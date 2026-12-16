@@ -1,7 +1,8 @@
+import { useBlocker } from '@tanstack/react-router';
 import { Button, Checkbox, Tag } from 'antd';
 import { FileKey2, Fingerprint, KeyRound, ShieldUser, UserLock } from 'lucide-react';
 import type { ComponentType } from 'react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
@@ -13,6 +14,7 @@ import {
 	StatusBanner,
 	Tooltip
 } from '@/components/Primitives';
+import { blocksAnonymous } from '@/credentialDisplay';
 import type { AuthCredential } from '@/gateway-config';
 import {
 	useConfigResourcesByKind,
@@ -27,7 +29,12 @@ import { policyUi } from '@/policies/registry';
 import type { PolicyKey } from '@/policies/types';
 import { useSchemaHelp } from '@/schemaHelp';
 import type { TrafficGateway } from '@/types';
-import { type Feature, type FeatureKey, useAuthentication } from '@/useAuthentication';
+import {
+	type Feature,
+	type FeatureKey,
+	featureAccess,
+	useAuthentication
+} from '@/useAuthentication';
 
 type SignInKey = 'oidc' | 'apiKey' | 'mcpAuthentication' | 'jwtAuth' | 'basicAuth';
 type Policies = Record<string, unknown>;
@@ -88,7 +95,7 @@ const signInMethods: Array<{
 const credentials: Array<{ value: AuthCredential; label: string; setupName: string }> = [
 	{ value: 'oidc', label: 'SSO', setupName: 'SSO' },
 	{ value: 'apiKey', label: 'API key', setupName: 'API keys' },
-	{ value: 'jwtAuth', label: 'OAuth / JWT', setupName: 'MCP client sign-in or JWT' },
+	{ value: 'jwtAuth', label: 'JWT', setupName: 'MCP client sign-in or JWT' },
 	{ value: 'basicAuth', label: 'Basic auth', setupName: 'Basic auth' }
 ];
 
@@ -107,12 +114,11 @@ type ConfirmState =
 	| { kind: 'mcpOnly'; only: boolean };
 
 export function AuthenticationSettingsPage() {
-	const { runtime, gateways, features, loading, uiPolicies, config } = useAuthentication();
+	const { runtime, targets, features, loading, uiPolicies, config } = useAuthentication();
 	const [editingUi, setEditingUi] = useState<SignInKey>();
 	const uiRow = useLoadedRow(uiPolicies, 'ui.policy', editingUi);
 	const help = useSchemaHelp();
 	const globalKeys = useConfigResourcesByKind('identity.apiKey');
-	const llmKeys = useConfigResourcesByKind('llm.apiKey');
 	const upsertGateway = useUpsertConfigResource();
 	const upsertPolicy = useUpsertPolicyResource();
 	const deleteResource = useDeleteConfigResource();
@@ -120,32 +126,39 @@ export function AuthenticationSettingsPage() {
 	const [draft, setDraft] = useState<Partial<Record<FeatureKey, AuthCredential[]>>>({});
 	const [confirm, setConfirm] = useState<ConfirmState | null>(null);
 	const [applying, setApplying] = useState(false);
+	const [focused] = useState(() => decodeURIComponent(window.location.hash.slice(1)));
+	useEffect(() => {
+		if (!loading && focused) document.getElementById(focused)?.scrollIntoView({ block: 'center' });
+	}, [loading, focused]);
 
-	function methodSummary(key: SignInKey, value: unknown, feature?: FeatureKey) {
+	function methodSummary(key: SignInKey, value: unknown) {
 		const policy = value as { issuer?: string; keys?: unknown[] };
 		if (key === 'apiKey') {
 			const total = globalKeys.data?.resources.length;
-			const local = feature === 'llm' ? llmKeys.data?.resources.length : (policy.keys?.length ?? 0);
+			const local = policy.keys?.length ?? 0;
 			const global =
 				total === undefined ? 'Global keys' : `${total} global ${total === 1 ? 'key' : 'keys'}`;
-			return local === undefined
-				? `${global} and LLM-only keys`
-				: local
-					? `${global} + ${local}${feature === 'llm' ? ' LLM-only' : ' local'}`
-					: global;
+			return local ? `${global} + ${local} local` : global;
 		}
 		return policy.issuer?.replace(/^https?:\/\//, '') ?? 'Set up';
 	}
 	const accepts = (feature: Feature) => draft[feature.key] ?? feature.saved;
 	const changed = features.filter(feature => !sameSet(accepts(feature), feature.saved));
+	const dirty = changed.length > 0 && !applying;
+	const blocker = useBlocker({
+		shouldBlockFn: ({ current, next }) => dirty && current.pathname !== next.pathname,
+		enableBeforeUnload: dirty,
+		withResolver: true
+	});
+	const fileOwned =
+		runtime.data?.ui.configStoreMode === 'file' ||
+		uiPolicies?.some(row => row.id === 'requireAuthentication' && row.source === 'file') === true;
 	const saving =
 		applying || upsertGateway.isPending || upsertPolicy.isPending || deleteResource.isPending;
 	const saveError =
 		upsertGateway.error?.message ?? upsertPolicy.error?.message ?? deleteResource.error?.message;
-	const usedGateways = [
-		...new Set(features.map(feature => feature.gateway).filter(Boolean) as string[])
-	];
-	const shownGateways = usedGateways.length ? usedGateways : Object.keys(gateways);
+	const usedGateways = [...new Set(features.flatMap(feature => feature.listenerRefs))];
+	const shownGateways = usedGateways.length ? usedGateways : Object.keys(targets);
 	const uiFeature = features.find(feature => feature.key === 'ui');
 	function toggle(feature: Feature, credential: AuthCredential, checked: boolean) {
 		let next = accepts(feature).filter(value => value !== credential);
@@ -191,18 +204,37 @@ export function AuthenticationSettingsPage() {
 		}
 	}
 
+	function gatewayPayload(ref: string, updated: TrafficGateway) {
+		const { name, gateway, index } = targets[ref];
+		const next =
+			index < 0
+				? updated
+				: {
+						...gateway,
+						listeners: gateway.listeners?.map((listener, i) => (i === index ? updated : listener))
+					};
+		return {
+			kind: 'traffic.gateway' as const,
+			value: {
+				name,
+				...Object.fromEntries(Object.entries(next).filter(([, value]) => value != null))
+			},
+			previousId: name
+		};
+	}
+
 	function saveGateway(name: string, gateway: TrafficGateway) {
 		upsertGateway.mutate(gatewayPayload(name, gateway), { onSuccess: () => setEditing(null) });
 	}
 
 	// Features that would lose their only way to sign in if this method were turned off.
 	function dependents(gatewayName: string, key: SignInKey) {
-		const gateway = gateways[gatewayName] as Policies;
+		const gateway = targets[gatewayName].listener as Policies;
 		const method = signInMethods.find(item => item.key === key);
 		if (!method) return [];
 		return features.filter(
 			feature =>
-				feature.gateway === gatewayName &&
+				feature.listenerRefs.includes(gatewayName) &&
 				((feature.saved.includes(method.credential) &&
 					!providers(method.credential).some(
 						other => other !== key && (gateway[other] || feature.policies[other])
@@ -215,7 +247,7 @@ export function AuthenticationSettingsPage() {
 	// MCP client sign-in belongs to MCP itself, so it is saved in `mcp.policy` instead of on a gateway.
 	function methodValue(gatewayName: string, key: SignInKey) {
 		if (key === 'mcpAuthentication') return mcpFeature?.policies.mcpAuthentication;
-		return (gateways[gatewayName] as Policies | undefined)?.[key];
+		return (targets[gatewayName].listener as Policies | undefined)?.[key];
 	}
 
 	function saveMcpAuthentication(value: unknown) {
@@ -235,23 +267,17 @@ export function AuthenticationSettingsPage() {
 		);
 	}
 
-	// Everything a feature needs before what it ticks under "Required for" is even checked.
-	function requiredMethods(feature: Feature) {
-		const gateway = (feature.gateway ? gateways[feature.gateway] : undefined) as
-			| Policies
-			| undefined;
-		const gatewayWide = signInMethods.filter(
-			method =>
-				method.key !== 'mcpAuthentication' && blocksAnonymous(method.key, gateway?.[method.key])
-		);
-		return [...new Set([...gatewayWide, ...featureLocks(feature)])];
-	}
-
 	function unavailableReason(feature: Feature, credential: AuthCredential) {
-		const gateway = (feature.gateway ? gateways[feature.gateway] : undefined) as
-			| Policies
-			| undefined;
-		if (!gateway) return 'This part of agentgateway is not served on a gateway.';
+		if (!feature.listenerRefs.length) return 'This feature has no gateway.';
+		if (feature.key === 'ui' && credential === 'oidc') {
+			if (config?.ui?.basePath != null) return 'UI sign-in requires removing ui.basePath.';
+			for (const name of feature.listenerRefs) {
+				const oidc = targets[name].listener.oidc;
+				if (!oidc) return `Set up SSO on gateway ${name} first.`;
+				if (oidc.login != null || oidc.logout != null)
+					return `Remove custom login and logout settings on gateway ${name}. The UI manages both paths.`;
+			}
+		}
 		const locks = featureLocks(feature);
 		const label = featureInfo[feature.key].label;
 		if (locks.some(method => method.credential === credential)) {
@@ -260,9 +286,13 @@ export function AuthenticationSettingsPage() {
 		if (locks.length) {
 			return `${label} only lets in ${locks.map(method => method.title).join(' and ')}, so it cannot accept other methods.`;
 		}
-		const available = providers(credential).some(key => gateway[key] || feature.policies[key]);
+		const available =
+			feature.listeners.length &&
+			feature.listeners.every(listener =>
+				providers(credential).some(key => (listener as Policies)[key] || feature.policies[key])
+			);
 		const setupName = credentials.find(item => item.value === credential)?.setupName;
-		if (!available) return `Set up ${setupName} first.`;
+		if (!available) return `Set up ${setupName} on every gateway serving ${label}.`;
 		return undefined;
 	}
 
@@ -301,7 +331,7 @@ export function AuthenticationSettingsPage() {
 		const method = signInMethods.find(item => item.key === key) as SignInMethod;
 		const affected = features.filter(
 			feature =>
-				feature.gateway === gatewayName &&
+				feature.listenerRefs.includes(gatewayName) &&
 				(key !== 'mcpAuthentication' || feature.key === 'mcp') &&
 				feature.saved.length === 0
 		);
@@ -325,7 +355,7 @@ export function AuthenticationSettingsPage() {
 				await upsertPolicy.mutateAsync({ kind: 'mcp.policy', id: key, value });
 			} else {
 				await upsertGateway.mutateAsync(
-					gatewayPayload(gatewayName, { ...gateways[gatewayName], [key]: value })
+					gatewayPayload(gatewayName, { ...targets[gatewayName].listener, [key]: value })
 				);
 			}
 		} catch {
@@ -336,13 +366,24 @@ export function AuthenticationSettingsPage() {
 	}
 
 	const editingMethod = signInMethods.find(method => method.key === editing?.key);
-	const editingGateway = editing ? gateways[editing.gateway] : undefined;
+	const editingGateway = editing ? targets[editing.gateway]?.listener : undefined;
 	const editingPolicies =
 		editing?.key === 'mcpAuthentication' ? mcpFeature?.policies : (editingGateway as Policies);
 
 	return (
 		<div className="page-stack">
 			<PageHeader title="Authentication" />
+			{blocker.status === 'blocked' && (
+				<ConfirmDialog
+					title="Discard unsaved changes?"
+					destructive
+					confirmLabel="Discard changes"
+					onCancel={blocker.reset}
+					onConfirm={blocker.proceed}
+				>
+					<p>Your authentication changes will be lost.</p>
+				</ConfirmDialog>
+			)}
 			{loading ? <StatusBanner state="loading" title="Loading authentication settings" /> : null}
 			{saveError && !editing && !editingUi ? (
 				<StatusBanner state="bad" title="Save failed">
@@ -356,10 +397,14 @@ export function AuthenticationSettingsPage() {
 				</Panel>
 			) : null}
 			{shownGateways.map(name => {
-				const served = features.filter(feature => feature.gateway === name);
+				const served = features.filter(feature => feature.listenerRefs.includes(name));
 				return (
 					<section className="policy-page-section" key={name}>
-						<h3>{shownGateways.length > 1 ? `Sign-in methods on ${name}` : 'Sign-in methods'}</h3>
+						<h3>
+							{shownGateways.length > 1 || name.includes('/')
+								? `Sign-in methods on ${name}`
+								: 'Sign-in methods'}
+						</h3>
 						<div className="auth-methods">
 							{signInMethods.map(method => {
 								const mcpOnly = method.key === 'mcpAuthentication';
@@ -369,8 +414,19 @@ export function AuthenticationSettingsPage() {
 								const enforcing = !mcpOnly && enforces(method, value);
 								const blocking = blocksAnonymous(method.key, value);
 								const mcpLocked = mcpOnly && blocking;
+								const switchReason = changed.length
+									? 'Save or discard your changes first.'
+									: enforcing
+										? switchPlan(name, method.key)
+												.protect.map(feature => unavailableReason(feature, method.credential))
+												.find(Boolean)
+										: undefined;
 								const ownConfigs = served.filter(
-									feature => !mcpOnly && Boolean(feature.policies[method.key])
+									feature =>
+										!mcpOnly &&
+										Boolean(feature.policies[method.key]) &&
+										(feature.key === 'ui' ||
+											blocksAnonymous(method.key, feature.policies[method.key]))
 								);
 								const usable = served.filter(
 									feature =>
@@ -379,7 +435,17 @@ export function AuthenticationSettingsPage() {
 								);
 								const Icon = method.icon;
 								return (
-									<Panel className={on ? 'auth-method on' : 'auth-method'} key={method.key}>
+									<Panel
+										id={name === shownGateways[0] ? method.key : undefined}
+										className={[
+											'auth-method',
+											on && 'on',
+											focused === method.key && name === shownGateways[0] && 'focused'
+										]
+											.filter(Boolean)
+											.join(' ')}
+										key={method.key}
+									>
 										<div className="auth-method-header">
 											<span className="policy-icon">
 												<Icon size={18} />
@@ -399,18 +465,12 @@ export function AuthenticationSettingsPage() {
 											<Button
 												type={on ? 'default' : 'primary'}
 												ghost={!on}
-												disabled={saving || !gateways[name]}
+												disabled={saving || changed.length > 0 || !targets[name]}
 												onClick={() => setEditing({ gateway: name, key: method.key })}
 											>
 												{on ? 'Edit' : 'Set up'}
 											</Button>
 										</div>
-										{method.key === 'apiKey' && served.some(f => f.key === 'ui') && (
-											<p className="auth-method-note muted-copy">
-												Allowing API keys for the UI accepts all global keys for the UI and its
-												configuration API. Use UI authorization policies to restrict access.
-											</p>
-										)}
 										{enforcing ? (
 											<div className="auth-method-enforcing">
 												<p>
@@ -419,13 +479,9 @@ export function AuthenticationSettingsPage() {
 														: `This rejects requests whose token it does not recognize, so other sign-in methods can fail on this gateway.`}{' '}
 													Switch it to per-feature to choose what accepts it.
 												</p>
-												<Tooltip
-													content={
-														changed.length ? 'Save or discard your changes first.' : undefined
-													}
-												>
+												<Tooltip content={switchReason}>
 													<Button
-														disabled={saving || changed.length > 0}
+														disabled={saving || Boolean(switchReason)}
 														onClick={() =>
 															setConfirm({ kind: 'switch', gateway: name, key: method.key })
 														}
@@ -436,7 +492,7 @@ export function AuthenticationSettingsPage() {
 											</div>
 										) : usable.length ? (
 											<div className="auth-method-uses">
-												<span className="auth-method-uses-label">Required for</span>
+												<span className="auth-method-uses-label">Accepted by</span>
 												{usable.map(feature => {
 													const current = accepts(feature);
 													const locked = featureLocks(feature).some(
@@ -488,25 +544,19 @@ export function AuthenticationSettingsPage() {
 											</p>
 										) : null}
 										{ownConfigs.map(feature => {
-											const own = feature.policies[method.key];
 											const label = featureInfo[feature.key].label;
-
-											const summary = methodSummary(method.key, own, feature.key);
 											return (
 												<div className="auth-method-own" key={feature.key}>
 													<p>
-														<strong>
-															{label} has its own {method.title}
-															{summary === 'Set up' ? '' : ` (${summary})`}.
-														</strong>{' '}
-														{blocksAnonymous(method.key, own)
-															? `It is required on every ${label} request, so ${label} cannot accept other methods.`
-															: enforces(method, own)
-																? `${label} rejects tokens it does not recognize, so other methods can fail for ${label}.`
-																: `It counts when ${label} accepts ${method.title}.`}
+														{blocksAnonymous(method.key, feature.policies[method.key])
+															? `${label} requires ${method.title} on every request.`
+															: `${label} has its own ${method.title} settings.`}
 													</p>
 													{feature.key === 'ui' ? (
-														<Button onClick={() => setEditingUi(method.key)}>
+														<Button
+															disabled={saving || changed.length > 0}
+															onClick={() => setEditingUi(method.key)}
+														>
 															Edit UI sign-in
 														</Button>
 													) : feature.key === 'llm' ? (
@@ -527,31 +577,24 @@ export function AuthenticationSettingsPage() {
 
 			{features.length ? (
 				<section className="policy-page-section">
-					<h3>Result: who can get in</h3>
+					<h3>Access summary</h3>
 					<Panel className="auth-summary">
 						{features.map(feature => {
-							const current = accepts(feature);
-							const gateway = (feature.gateway ? gateways[feature.gateway] : {}) as Policies;
-							const names = current.map(value => {
+							const name = (value: AuthCredential) => {
 								const titles = signInMethods
 									.filter(
 										method =>
 											method.credential === value &&
-											(gateway?.[method.key] || feature.policies[method.key])
+											(feature.listeners.some(listener => (listener as Policies)[method.key]) ||
+												feature.policies[method.key])
 									)
 									.map(method => method.title);
 								return titles.length
 									? titles.join(' or ')
 									: credentials.find(item => item.value === value)?.label;
-							});
-							const required = requiredMethods(feature);
-							const ticked = names.filter(
-								(_, index) => !required.some(method => method.credential === current[index])
-							);
-							const needs = [
-								required.map(method => method.title).join(' and '),
-								ticked.join(' or ')
-							]
+							};
+							const { all, any } = featureAccess(feature, accepts(feature));
+							const needs = [all.map(name).join(' and '), any.map(name).join(' or ')]
 								.filter(Boolean)
 								.join(', and ');
 							return (
@@ -574,6 +617,7 @@ export function AuthenticationSettingsPage() {
 
 			{changed.length ? (
 				<div className="button-row auth-save-actions">
+					<span>Unsaved changes</span>
 					<ConfigDiffSaveActions
 						diffTitle="Authentication changes"
 						saveLabel="Save"
@@ -660,7 +704,11 @@ export function AuthenticationSettingsPage() {
 								return;
 							}
 							const next = { ...editingGateway, [editing.key]: saved };
-							if (editing.key === 'oidc' && uiFeature?.saved.includes('oidc')) {
+							if (
+								editing.key === 'oidc' &&
+								uiFeature?.saved.includes('oidc') &&
+								uiFeature.listenerRefs.includes(editing.gateway)
+							) {
 								setConfirm({ kind: 'sso', gateway: editing.gateway, next });
 							} else {
 								saveGateway(editing.gateway, next);
@@ -707,7 +755,7 @@ export function AuthenticationSettingsPage() {
 						can use it.
 					</p>
 					<p>To keep the UI usable, cancel and tick UI under SSO too.</p>
-					<UiRecovery />
+					<UiRecovery fileOwned={fileOwned} />
 				</ConfirmDialog>
 			) : null}
 			{confirm?.kind === 'ui' ? (
@@ -726,7 +774,7 @@ export function AuthenticationSettingsPage() {
 									? null
 									: ' You are not signed in yet, so you will be sent to the sign-in page.'}
 							</p>
-							<UiRecovery />
+							<UiRecovery fileOwned={fileOwned} />
 						</>
 					) : (
 						<p>Anyone who can reach the gateway will be able to use the UI without signing in.</p>
@@ -746,7 +794,7 @@ export function AuthenticationSettingsPage() {
 					<p>
 						The UI requires this SSO. If the new settings are wrong, nobody can sign in to the UI.
 					</p>
-					<UiRecovery />
+					<UiRecovery fileOwned={fileOwned} />
 				</ConfirmDialog>
 			) : null}
 			{confirm?.kind === 'switch'
@@ -762,8 +810,8 @@ export function AuthenticationSettingsPage() {
 								onConfirm={() => void applySwitch(confirm.gateway, confirm.key)}
 							>
 								<p>
-									{plan.method.title} will stop blocking requests by itself. Each part of
-									agentgateway then requires only what is ticked under "Required for".
+									{plan.method.title} will stop blocking requests by itself. Each feature will
+									accept any one of the methods selected for it.
 								</p>
 								{plan.protect.length ? (
 									<p>
@@ -814,7 +862,7 @@ export function AuthenticationSettingsPage() {
 				>
 					<p>
 						{confirm.features.join(' and ')} {confirm.features.length > 1 ? 'require' : 'requires'}{' '}
-						{confirm.method}. Untick it under "Required for" and save first, then turn it off.
+						{confirm.method}. Untick it under "Accepted by" and save first, then turn it off.
 					</p>
 				</ConfirmDialog>
 			) : null}
@@ -842,35 +890,21 @@ function withMode(method: SignInMethod, previous: unknown, value: Policies) {
 	return next;
 }
 
-function gatewayPayload(name: string, gateway: TrafficGateway) {
-	return {
-		kind: 'traffic.gateway' as const,
-		value: {
-			name,
-			...Object.fromEntries(Object.entries(gateway).filter(([, value]) => value != null))
-		},
-		previousId: name
-	};
-}
-
 function providers(credential: AuthCredential): SignInKey[] {
 	return signInMethods.filter(method => method.credential === credential).map(method => method.key);
-}
-
-function blocksAnonymous(key: SignInKey, value: unknown) {
-	if (!value || typeof value !== 'object') return false;
-	const policy = value as { mode?: string; credentials?: string };
-	if (key === 'oidc')
-		return policy.credentials !== 'passive' && policy.credentials !== 'permissive';
-	if (key === 'mcpAuthentication') return (policy.mode ?? 'strict') === 'strict';
-	return policy.mode === 'strict';
 }
 
 const uiRecoveryCommand =
 	'curl -X DELETE http://localhost:15000/api/config/resources/ui.policy/requireAuthentication';
 
-// The admin port does not go through gateway policies, so this works when nobody can sign in.
-function UiRecovery() {
+function UiRecovery({ fileOwned }: { fileOwned: boolean }) {
+	if (fileOwned)
+		return (
+			<p>
+				If you cannot sign in, remove <code>ui.policies.requireAuthentication</code> from the
+				configuration file.
+			</p>
+		);
 	return (
 		<>
 			<p>

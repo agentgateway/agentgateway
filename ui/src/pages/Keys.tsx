@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import { Button, Checkbox, Input, InputNumber, Table, Tag } from 'antd';
 import {
 	Bot,
@@ -38,14 +39,9 @@ import {
 } from '@/components/Primitives';
 import { upsertApiKey } from '@/config';
 import { contentKeys } from '@/contentKeys';
-import {
-	apiKeyRef,
-	hasKeyValue,
-	httpListeners,
-	keyDisplay,
-	keyHintMetadata
-} from '@/credentialDisplay';
+import { apiKeyRef, hasKeyValue, keyDisplay, keyHintMetadata } from '@/credentialDisplay';
 import { useStickyQueryParam } from '@/drawerRouteState';
+import type { AuthCredential } from '@/gateway-config';
 import {
 	useBudgetStatus,
 	useConfigResourcesByKind,
@@ -59,58 +55,95 @@ import { ListEditor } from '@/policies/ListEditor';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
-import type { GatewayConfig, LlmApiKeyPolicy, VirtualApiKey, VirtualApiKeyBudget } from '@/types';
-import { useAuthentication } from '@/useAuthentication';
+import type { GatewayConfig, VirtualApiKey, VirtualApiKeyBudget } from '@/types';
+import {
+	type Feature,
+	type FeatureKey,
+	featureAccess,
+	useAuthentication
+} from '@/useAuthentication';
 
 type KeyResource = ConfigResource<'identity.apiKey' | 'llm.apiKey'>;
 const managedMetadataPrefix = 'agentgateway.dev/';
 
 const keyHashSupported = Boolean(globalThis.crypto?.subtle);
 
-function ApiKeyUsage() {
-	const { features, gateways, loading, unavailable } = useAuthentication();
-	if (loading) return <span className="muted">Checking usage…</span>;
-	if (unavailable) return <span className="muted">Usage unavailable</span>;
-	const enabled: string[] = [];
-	for (const key of ['llm', 'mcp', 'ui'] as const) {
-		const feature = features.find(f => f.key === key);
-		if (!feature) continue;
-		const local = feature.policies.apiKey as LlmApiKeyPolicy | undefined;
-		const selected = feature.saved.includes('apiKey');
-		const listeners = feature.gatewayRefs.flatMap(ref => {
-			const [gateway, listener] = ref.split('/');
-			return httpListeners(gateways[gateway], listener);
-		});
-		// A permissive gateway identifies the caller for all services. Only those
-		// selecting API keys in requireAuthentication use it for sign-in.
-		const localEnabled =
-			local &&
-			(local.mode === 'strict' ||
-				selected ||
-				(!feature.saved.length && local.mode !== 'permissive'));
-		const count = listeners.filter(
-			({ apiKey }) => apiKey && (selected || apiKey.mode === 'strict')
-		).length;
-		if (localEnabled || count)
-			enabled.push(
-				key.toUpperCase() + (!localEnabled && count < listeners.length ? ' (some listeners)' : '')
-			);
-	}
+const credentialLabels: Record<AuthCredential, string> = {
+	oidc: 'SSO',
+	apiKey: 'an API key',
+	jwtAuth: 'a JWT',
+	basicAuth: 'basic auth'
+};
+const featureLabels: Record<FeatureKey, string> = { llm: 'LLM', mcp: 'MCP', ui: 'UI' };
+
+function keyAccess(feature: Feature) {
+	const { all, any } = featureAccess(feature);
+	if (!all.length && !any.length)
+		return { usable: false, label: 'Open to anyone', color: 'warning', text: 'No sign-in needed.' };
+	const usable = all.includes('apiKey') || any.includes('apiKey');
+	const needs = [
+		all.map(value => credentialLabels[value]).join(' and '),
+		any.map(value => credentialLabels[value]).join(' or ')
+	]
+		.filter(Boolean)
+		.join(', and ');
+	return {
+		usable,
+		label: usable ? 'Accepted' : 'Not accepted',
+		color: usable ? 'success' : 'default',
+		text: `Requires ${needs}.`
+	};
+}
+
+function useKeyAccess() {
+	const { features, loading, unavailable } = useAuthentication();
+	const known = !loading && !unavailable;
+	const rows = known
+		? (['llm', 'mcp', 'ui'] as const).flatMap(key => {
+				const feature = features.find(item => item.key === key);
+				return feature ? [{ key, ...keyAccess(feature) }] : [];
+			})
+		: [];
+	return {
+		rows,
+		usableIn: rows.filter(row => row.usable).map(row => featureLabels[row.key]),
+		llmUsable: !known || rows.some(row => row.key === 'llm' && row.usable)
+	};
+}
+
+function KeyAccess({ access }: { access: ReturnType<typeof useKeyAccess> }) {
+	if (!access.rows.length) return null;
+	const change = (
+		<ButtonLink to="/access/authentication" hash="apiKey">
+			Change
+		</ButtonLink>
+	);
+	if (!access.usableIn.length)
+		return (
+			<StatusBanner state="warn" title="API keys do not work anywhere yet" action={change}>
+				Choose which of LLM, MCP and UI accept them.
+			</StatusBanner>
+		);
 	return (
-		<span className="key-usage">
-			{enabled.length ? (
-				<>
-					Enabled for <strong>{enabled.join(', ')}</strong>
-				</>
-			) : (
-				'Not enabled for LLM, MCP or UI'
-			)}
-		</span>
+		<Panel className="auth-summary key-access">
+			<span className="key-access-title">Where keys work</span>
+			{access.rows.map(row => (
+				<span className="auth-summary-item" key={row.key}>
+					<strong>{featureLabels[row.key]}</strong>
+					<Tooltip focusable content={row.text}>
+						<Tag color={row.color}>{row.label}</Tag>
+					</Tooltip>
+				</span>
+			))}
+			{change}
+		</Panel>
 	);
 }
 
 export function KeysPage() {
 	const runtime = useRuntimeInfo();
+	const access = useKeyAccess();
+	const llmEnabled = access.llmUsable;
 	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
 	const keyQuery = useConfigResourcesByKind('identity.apiKey');
 	const llmQuery = useConfigResourcesByKind('llm.apiKey');
@@ -120,6 +153,7 @@ export function KeysPage() {
 		(): KeyResource[] => [...(keyQuery.data?.resources ?? []), ...(llmQuery.data?.resources ?? [])],
 		[keyQuery.data, llmQuery.data]
 	);
+	const showModels = llmEnabled || keys.some(row => row.kind === 'llm.apiKey');
 	const modelSuggestions = useMemo(
 		() =>
 			[...(modelQuery.data?.resources ?? []), ...(virtualModelQuery.data?.resources ?? [])]
@@ -196,14 +230,9 @@ export function KeysPage() {
 			<PageHeader
 				title="API Keys"
 				description="Manage keys for apps and scripts."
-				actions={
-					<>
-						<ApiKeyUsage />
-						<ButtonLink to="/access/authentication">Customize</ButtonLink>
-						{keys.length ? newButton : null}
-					</>
-				}
+				actions={keys.length ? newButton : null}
 			/>
+			<KeyAccess access={access} />
 			{(keyQuery.forbidden || llmQuery.forbidden) && (
 				<StatusBanner state="warn" title="Some keys are hidden">
 					You do not have access to view{' '}
@@ -269,11 +298,7 @@ export function KeysPage() {
 									<>
 										<strong>
 											{keyName(item) || <span className="muted">Unnamed key</span>}
-											{kind === 'llm.apiKey' && (
-												<Tooltip focusable content="This key only applies to LLM requests.">
-													<sup> *</sup>
-												</Tooltip>
-											)}
+											{kind === 'llm.apiKey' && <Tag>LLM only</Tag>}
 										</strong>
 										<VirtualKeyValue apiKey={item} compact />
 									</>
@@ -282,8 +307,14 @@ export function KeysPage() {
 							{
 								title: 'Model access',
 								key: 'models',
+								hidden: !showModels,
 								width: '18%',
-								render: (_, { value: item }) => <AllowedModelsSummary value={item.allowedModels} />
+								render: (_, { kind, value: item }) =>
+									llmEnabled || kind === 'llm.apiKey' ? (
+										<AllowedModelsSummary value={item.allowedModels} />
+									) : (
+										'—'
+									)
 							},
 							{
 								title: 'Metadata',
@@ -294,6 +325,7 @@ export function KeysPage() {
 							{
 								title: 'Budget usage',
 								key: 'budgets',
+								hidden: !showModels && !keys.some(row => row.value.budgets?.length),
 								width: '25%',
 								render: (_, { value: item }) => (
 									<BudgetSummary
@@ -395,6 +427,20 @@ export function KeysPage() {
 				>
 					<p>This key will not be shown again. Copy it now.</p>
 					<VirtualKeyValue apiKey={{ key: createdKey }} revealed />
+					{access.rows.length ? (
+						<p>
+							{access.usableIn.length ? (
+								`Works with ${access.usableIn.join(' and ')}.`
+							) : (
+								<>
+									API keys do not work anywhere yet.{' '}
+									<Link to="/access/authentication" hash="apiKey">
+										Change
+									</Link>
+								</>
+							)}
+						</p>
+					) : null}
 				</ConfirmDialog>
 			) : null}
 		</div>

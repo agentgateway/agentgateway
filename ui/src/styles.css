@@ -5627,17 +5627,17 @@ textarea {
 	color: var(--warn);
 }
 
-.key-usage {
+.key-access {
+	align-items: center;
+}
+
+.key-access-title {
 	color: var(--muted);
-	margin-right: 6px;
+	font-weight: 600;
 }
 
-.key-usage strong {
-	color: var(--text);
-}
-
-.page-actions:has(.key-usage) {
-	flex-wrap: wrap;
+.key-access > .ant-btn:last-child {
+	margin-left: auto;
 }
 
 .key-empty {
@@ -7265,6 +7265,10 @@ textarea {
 	padding: 16px 20px;
 }
 
+.auth-method.focused {
+	box-shadow: 0 0 0 2px var(--accent);
+}
+
 .auth-method-header {
 	display: flex;
 	align-items: center;
@@ -7345,7 +7349,20 @@ textarea {
 }
 
 .auth-save-actions {
-	justify-content: flex-end;
+	position: sticky;
+	bottom: 16px;
+	z-index: 5;
+	align-items: center;
+	padding: 10px 12px 10px 20px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--surface);
+	box-shadow: var(--shadow);
+}
+
+.auth-save-actions > span {
+	margin-right: auto;
+	font-weight: 600;
 }
 
 .auth-recovery {
@@ -7361,4 +7378,8 @@ textarea {
 	flex: 1;
 	font-size: 12px;
 	overflow-wrap: anywhere;
+}
+
+.key-cell strong .ant-tag {
+	margin-inline-start: 8px;
 }

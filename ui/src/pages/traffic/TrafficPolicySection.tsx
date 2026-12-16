@@ -34,6 +34,7 @@ import {
 	ReasonButton,
 	YamlBlock
 } from '@/components/Primitives';
+import { queryParam, writeQueryParam } from '@/drawerRouteState';
 import { PolicyEditorBody, type PolicyEditorKind, usePolicyRaw } from '@/policies/PolicyDrawer';
 import { policyEnabled, policySummary, titleFromKey } from '@/policies/policyUtils';
 import { policyUi } from '@/policies/registry';
@@ -166,8 +167,13 @@ export function TrafficPolicySection(props: {
 	const help = useSchemaHelp();
 	const instanceId = useId();
 	const markChanged = useContext(DrawerChangedContext);
-	const [drawerOpen, setDrawerOpen] = useState(false);
-	const [selected, setSelected] = useState<string | null>(null);
+	const linkedPolicy = props.schemaRoot === 'LocalGatewayPolicy' ? queryParam('policy') : null;
+	const [drawerOpen, setDrawerOpen] = useState(Boolean(linkedPolicy));
+	const [selected, setSelected] = useState<string | null>(linkedPolicy);
+	function backToPolicies() {
+		if (linkedPolicy) writeQueryParam('policy', null, 'replace');
+		setSelected(null);
+	}
 	const catalog = useMemo(() => {
 		const exclude = new Set(props.exclude);
 		const keys = help
@@ -213,12 +219,12 @@ export function TrafficPolicySection(props: {
 		else next[key] = value;
 		props.onChange(Object.keys(next).length ? next : null);
 		markChanged?.();
-		setSelected(null);
+		backToPolicies();
 	}
 
 	function closeDrawer() {
 		setDrawerOpen(false);
-		setSelected(null);
+		backToPolicies();
 	}
 
 	const policyCatalog = (
@@ -267,7 +273,7 @@ export function TrafficPolicySection(props: {
 					policy={selectedMeta}
 					schemaRoot={props.schemaRoot}
 					policies={props.policies}
-					onBack={() => setSelected(null)}
+					onBack={backToPolicies}
 					onClose={closeDrawer}
 					onSave={value => setPolicy(selectedMeta.key, value)}
 				/>

@@ -1,4 +1,8 @@
-import type { ConfigResource, LlmSettingsResource } from '@/api/configResourcesApi';
+import type {
+	ConfigResource,
+	LlmSettingsResource,
+	McpSettingsResource
+} from '@/api/configResourcesApi';
 import type { TrafficGateway, VirtualApiKey } from '@/types';
 
 export function httpListeners(gateway: TrafficGateway | undefined, listener?: string) {
@@ -16,22 +20,22 @@ export function apiKeyRef(row: { kind: string; id: string }) {
 	return `${row.kind}:${row.id}`;
 }
 
-// The browser can reach any of the attached HTTP listeners. Only default to a
-// global key when all of them accept it, or LLM has its own API key policy.
-export function llmGatewayAcceptsApiKeys(
-	llm: LlmSettingsResource,
+export function featureGatewayListeners(
+	settings: LlmSettingsResource | McpSettingsResource,
 	gateways: ConfigResource<'traffic.gateway'>[]
 ) {
-	let refs = typeof llm.gateways === 'string' ? [llm.gateways] : (llm.gateways ?? []);
+	let refs =
+		typeof settings.gateways === 'string' ? [settings.gateways] : (settings.gateways ?? []);
 	if (!refs.length) {
-		if (llm.port != null || llm.tls) return false;
+		if (settings.port != null || ('tls' in settings && settings.tls)) return [];
 		refs = ['default'];
 	}
-	return refs.every(ref => {
+	// Keep unresolved references so callers can check whether every listener accepts a method.
+	return refs.flatMap(ref => {
 		const [name, listener] = ref.split('/');
 		const gateway = gateways.find(row => row.id === name)?.value;
 		const matching = httpListeners(gateway, listener);
-		return matching.length > 0 && matching.every(item => item.apiKey);
+		return matching.length ? matching : [undefined];
 	});
 }
 
@@ -63,4 +67,13 @@ function metadataRecord(value: unknown): Record<string, unknown> {
 	return value && typeof value === 'object' && !Array.isArray(value)
 		? (value as Record<string, unknown>)
 		: {};
+}
+
+export function blocksAnonymous(key: string, value: unknown) {
+	if (!value || typeof value !== 'object') return false;
+	const policy = value as { mode?: string; credentials?: string };
+	if (key === 'oidc')
+		return policy.credentials !== 'passive' && policy.credentials !== 'permissive';
+	if (key === 'mcpAuthentication') return (policy.mode ?? 'strict') === 'strict';
+	return policy.mode === 'strict';
 }

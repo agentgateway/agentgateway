@@ -205,7 +205,6 @@ export function PolicyDrawer(props: {
 					/>
 				)}
 			>
-				{props.disableReason && <p className="muted-copy">{props.disableReason}</p>}{' '}
 				<EditorValueContext.Provider value={policy.report}>
 					<PolicyEditorBody
 						key={JSON.stringify(policy.value ?? null)}
@@ -280,7 +279,9 @@ function CustomPolicyEditor(
 	return (
 		<EditorSchemaContext.Provider value={['$defs', schemaRoot, 'properties', props.policyKey]}>
 			<div className="policy-custom-editor">
-				{description ? <p className="policy-schema-description">{description}</p> : null}
+				{description && props.customEditor !== 'apiKey' ? (
+					<p className="policy-schema-description">{description}</p>
+				) : null}
 				{props.customEditor === 'accessLog' ? (
 					<AccessLogPolicyEditor
 						formId={props.formId}
@@ -361,6 +362,7 @@ function CustomPolicyEditor(
 					/>
 				) : props.customEditor === 'apiKey' ? (
 					<ApiKeyPolicyEditor
+						allowLocalKeys={schemaRoot !== 'LocalLLMPolicy'}
 						formId={props.formId}
 						policy={props.policyValue as LocalAPIKeys | null}
 						help={props.help}

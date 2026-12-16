@@ -2,6 +2,7 @@ export async function sendChatCompletion(args: {
 	baseUrl: string;
 	model: string;
 	apiKey?: string;
+	useSession?: boolean;
 	messages: Array<Record<string, unknown>>;
 	tools?: unknown[];
 	stream?: boolean;
@@ -15,8 +16,7 @@ export async function sendChatCompletion(args: {
 	if (args.apiKey) headers.Authorization = `Bearer ${args.apiKey}`;
 	const response = await fetch(url, {
 		method: 'POST',
-		// Without a key, a same-origin gateway can authenticate the signed-in UI session.
-		credentials: args.apiKey ? 'omit' : 'same-origin',
+		credentials: args.useSession ? 'same-origin' : 'omit',
 		headers,
 		body: JSON.stringify({
 			model: args.model,

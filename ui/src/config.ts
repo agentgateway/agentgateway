@@ -3,7 +3,6 @@ import { type McpServerEndpoint, mcpResourceId, trimTrailingSlash } from '@/mcp'
 import { providerNames } from '@/providerName';
 import type {
 	GatewayConfig,
-	LlmApiKeyPolicy,
 	LlmConfig,
 	LlmGuardrail,
 	LlmModel,
@@ -243,7 +242,7 @@ export function upsertApiKey(
 ) {
 	if (!llmOnly) config.apiKeys ??= [];
 	const keys = llmOnly ? config.llm?.policies?.apiKey?.keys : config.apiKeys;
-	if (!keys) return;
+	if (!keys) throw new Error('The LLM API key policy is missing. Reload before editing this key.');
 	if (!previousId) {
 		keys.push(key);
 		return;
@@ -252,7 +251,8 @@ export function upsertApiKey(
 		const metadata = item.metadata as Record<string, unknown> | undefined;
 		return (metadata?.['agentgateway.dev/id'] || `@index:${i}`) === previousId;
 	});
-	if (index >= 0) keys[index] = key;
+	if (index < 0) throw new Error('This API key no longer exists. Reload the key list.');
+	keys[index] = key;
 }
 
 export function promptCompletionLoggingEnabled(accessLog: AccessLogConfig | undefined) {
@@ -338,7 +338,6 @@ type ConfigWarning = { message: string; docsUrl?: string };
 
 export function configWarnings(
 	models: LlmModel[],
-	apiPolicy: LlmApiKeyPolicy | null | undefined,
 	mcpEndpoints: McpServerEndpoint[]
 ): ConfigWarning[] {
 	const warnings: ConfigWarning[] = [];
@@ -360,11 +359,6 @@ export function configWarnings(
 	if (duplicateIds.length > 0) {
 		warnings.push({
 			message: `Duplicate model IDs: ${Array.from(new Set(duplicateIds)).join(', ')}.`
-		});
-	}
-	if (apiPolicy?.mode && apiPolicy.mode !== 'strict') {
-		warnings.push({
-			message: `Virtual API key mode is ${apiPolicy.mode}; unauthenticated requests may be accepted.`
 		});
 	}
 	for (const model of models) {

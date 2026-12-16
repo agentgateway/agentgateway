@@ -4,7 +4,7 @@ import type { LocalRateLimitConfig, SchemaNode } from '@/policies/types';
 import type { CorsPolicy, LlmPolicy } from '@/types';
 
 const credentialLabels: Record<string, string> = {
-	oidc: 'OIDC',
+	oidc: 'SSO',
 	apiKey: 'API key',
 	jwtAuth: 'JWT',
 	basicAuth: 'Basic auth'

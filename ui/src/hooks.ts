@@ -20,7 +20,13 @@ import {
 import { getRuntimeInfo, type RuntimeInfo } from '@/api/runtimeApi';
 import { cloneConfig, enableTrafficConfig, startupLlmConfig, startupMcpConfig } from '@/config';
 import { validateGatewayConfig } from '@/configValidation';
-import { apiKeyRef, hasKeyValue, keyLabel, llmGatewayAcceptsApiKeys } from '@/credentialDisplay';
+import {
+	apiKeyRef,
+	blocksAnonymous,
+	featureGatewayListeners,
+	hasKeyValue,
+	keyLabel
+} from '@/credentialDisplay';
 import { type McpServerEndpoint, mcpResourceId, mcpTargetEndpoints } from '@/mcp';
 import { trafficGatewayMap } from '@/traffic';
 import type { CorsPolicy, GatewayConfig } from '@/types';
@@ -137,15 +143,26 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 	const settingsQuery = useConfigResourcesByKind('llm.settings', options);
 	const gateways = useConfigResourcesByKind('traffic.gateway', options);
 	const policies = policyQuery.data?.resources;
-	const local = policies?.some(row => row.id === 'apiKey' && row.value != null);
+	const local = policies?.find(row => row.id === 'apiKey')?.value;
 	const required = policies?.find(row => row.id === 'requireAuthentication')?.value;
-	const gatewayPolicy =
-		settingsQuery.isSuccess &&
-		gateways.isSuccess &&
-		llmGatewayAcceptsApiKeys(
-			settingsBySource(settingsQuery.data.resources).merged,
-			gateways.data.resources
+	const listeners =
+		settingsQuery.isSuccess && gateways.isSuccess
+			? featureGatewayListeners(
+					settingsBySource(settingsQuery.data.resources).merged,
+					gateways.data.resources
+				)
+			: [];
+	const gatewayPolicy = listeners.length > 0 && listeners.every(item => item?.apiKey);
+	function strictPolicy(key: 'apiKey' | 'jwtAuth' | 'basicAuth') {
+		return (
+			blocksAnonymous(key, policies?.find(row => row.id === key)?.value) ||
+			(listeners.length > 0 && listeners.every(item => blocksAnonymous(key, item?.[key])))
 		);
+	}
+	const requiresBasicAuth =
+		strictPolicy('basicAuth') ||
+		(Array.isArray(required) && required.length === 1 && required[0] === 'basicAuth');
+	const requiresCredential = requiresBasicAuth || strictPolicy('apiKey') || strictPolicy('jwtAuth');
 	const acceptsKeys = Boolean(
 		policyQuery.isSuccess &&
 			(!Array.isArray(required) || !required.length || required.includes('apiKey')) &&
@@ -200,6 +217,9 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 		virtualModels,
 		providers,
 		apiKeys,
+		acceptsSession: !requiresCredential && Array.isArray(required) && required.includes('oidc'),
+		requiresCredential: requiresCredential || (Array.isArray(required) && required.length > 0),
+		requiresBasicAuth,
 		modelsHidden: modelQuery.forbidden && virtualModelQuery.forbidden,
 		isLoading: queries.some(query => query.isLoading),
 		error: queries.find(query => query.error)?.error ?? null

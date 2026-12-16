@@ -4,9 +4,10 @@ import { Shield, TriangleAlert } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import type { PolicyResourceKind } from '@/api/configResourcesApi';
+import { type PolicyResourceKind, settingsBySource } from '@/api/configResourcesApi';
 import { Dropdown, PageHeader, StatusBanner, Tooltip, YamlBlock } from '@/components/Primitives';
 import { ensureLlm, ensureMcpPolicies } from '@/config';
+import { blocksAnonymous, featureGatewayListeners } from '@/credentialDisplay';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import {
 	resetFinishedSaves,
@@ -209,10 +210,13 @@ export function PolicyCatalogPage(props: {
 	const [selected, setSelected] = useState<PolicyKey | null>(() => policyKeyFromHash());
 	const llmKeyPolicy = props.resourceKind === 'llm.policy' && selected === 'apiKey';
 	const legacyKeys = useConfigResourcesByKind('llm.apiKey', { enabled: llmKeyPolicy });
-	const disableReason =
-		llmKeyPolicy && legacyKeys.data?.resources.length !== 0
-			? 'Remove LLM-only keys on the API Keys page before deleting this policy.'
-			: undefined;
+	const disableReason = !llmKeyPolicy
+		? undefined
+		: !legacyKeys.data
+			? 'Cannot verify whether this policy has LLM-only keys.'
+			: legacyKeys.data.resources.length
+				? 'Remove the LLM-only keys on the API Keys page before deleting this policy.'
+				: undefined;
 	const pendingScrollRestore = useRef<{ x: number; y: number } | null>(null);
 	const help = useSchemaHelp();
 	const policyCatalog = useMemo(() => {
@@ -250,9 +254,34 @@ export function PolicyCatalogPage(props: {
 			) as Record<string, unknown>,
 		[policyResources]
 	);
+	const llm = props.resourceKind === 'llm.policy';
+	const mcp = props.resourceKind === 'mcp.policy';
+	const gateways = useConfigResourcesByKind('traffic.gateway', { enabled: llm || mcp });
+	const settings = useConfigResourcesByKind(llm ? 'llm.settings' : 'mcp.settings', {
+		enabled: llm || mcp
+	});
 	const authenticationWarning = useMemo(() => {
 		if (policyDataUnavailable) return null;
 		if (!policyCatalog.some(policy => policy.key === 'requireAuthentication')) return null;
+		if (llm || mcp) {
+			if (!settings.data || !gateways.data) return null;
+			const listeners = featureGatewayListeners(
+				settingsBySource(settings.data.resources).merged,
+				gateways.data.resources
+			);
+			if (
+				listeners.length &&
+				listeners.every(
+					listener =>
+						listener &&
+						authenticationPolicyKeys.some(key =>
+							blocksAnonymous(key, (listener as Record<string, unknown>)[key])
+						)
+				)
+			)
+				return null;
+		}
+		if (authenticationPolicyKeys.some(key => blocksAnonymous(key, policies[key]))) return null;
 		const accepts = policies.requireAuthentication;
 		if (Array.isArray(accepts) && accepts.length > 0) return null;
 		if (Array.isArray(accepts)) {
@@ -266,7 +295,7 @@ export function PolicyCatalogPage(props: {
 			label: 'No authentication',
 			tooltip: 'Set Require authentication so requests must carry credentials.'
 		};
-	}, [policies, policyCatalog, policyDataUnavailable]);
+	}, [policies, policyCatalog, policyDataUnavailable, llm, mcp, settings.data, gateways.data]);
 	const selectedMeta = policyCatalog.find(policy => policy.key === selected);
 	const selectedFileOwned = Boolean(selected && policyResources.get(selected)?.source === 'file');
 	const diffConfig = useRawGatewayConfig({

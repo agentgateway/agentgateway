@@ -125,6 +125,9 @@ export function PlaygroundPage() {
 		virtualModels,
 		providers,
 		apiKeys,
+		acceptsSession,
+		requiresCredential,
+		requiresBasicAuth,
 		modelsHidden,
 		isLoading: configDataLoading,
 		error: configDataError
@@ -168,7 +171,7 @@ export function PlaygroundPage() {
 	const llmSameOrigin = isSameOriginUrl(llmBaseUrl);
 	const [specificModel, setSpecificModel] = useStoredStringState(storageKeys.specificModel, '');
 	const [apiKeyMode, setApiKeyMode] = useState<ApiKeyMode>(() => storedApiKeyMode());
-	const signedIn = Boolean(runtime.data?.user);
+	const canUseSession = Boolean(runtime.data?.user && llmSameOrigin && acceptsSession);
 	const [selectedKeyRef, setSelectedKeyRef] = useStoredStringState(storageKeys.selectedKey, '');
 	const [apiKey, setApiKey] = useState('');
 	const [system, setSystem] = useState('You are a concise assistant.');
@@ -206,7 +209,8 @@ export function PlaygroundPage() {
 		? catalogProviderName(selectedModelConfig.provider, providers)
 		: null;
 	const selectedKey = apiKeys.find(item => item.ref === selectedKeyRef) ?? apiKeys[0];
-	const usingSession = apiKeyMode === 'session' && signedIn;
+	const usingSession =
+		canUseSession && (apiKeyMode === 'session' || (apiKeyMode === 'saved' && !selectedKey));
 	const usingSaved = apiKeyMode === 'saved' && selectedKey;
 	const selectedKeyValue = usingSession ? '' : usingSaved ? selectedKey.key : apiKey;
 	const mcpKey = usingSaved && selectedKey.kind === 'llm.apiKey' ? '' : selectedKeyValue;
@@ -238,6 +242,16 @@ export function PlaygroundPage() {
 		prompt,
 		modelOptionsCount: modelOptions.length
 	});
+	if (requiresBasicAuth)
+		sendBlockers.push(
+			'This LLM endpoint requires Basic auth. Playground cannot send a username and password.'
+		);
+	else if (requiresCredential && !usingSession && !selectedKeyValue.trim())
+		sendBlockers.push(
+			canUseSession
+				? 'Select a key or your signed-in session.'
+				: 'Select a key or enter a bearer token.'
+		);
 	if (!llmBaseUrl) sendBlockers.push('Enter a gateway base URL');
 	if (applyCors.isPending || applyCors.isError)
 		sendBlockers.push('Waiting for the LLM CORS policy.');
@@ -375,6 +389,7 @@ export function PlaygroundPage() {
 					baseUrl: llmBaseUrl,
 					model: requestModel,
 					apiKey: selectedKeyValue,
+					useSession: usingSession,
 					messages: toOpenAiMessages(conversationMessages),
 					tools,
 					headers: selectedModelConfig && modelMatchHeaders(selectedModelConfig)
@@ -578,7 +593,7 @@ export function PlaygroundPage() {
 									ariaLabel="API key"
 									value={usingSession ? '__session__' : usingSaved ? selectedKey.ref : '__raw__'}
 									options={[
-										...(signedIn
+										...(canUseSession
 											? [
 													{
 														value: '__session__',

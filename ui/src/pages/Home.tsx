@@ -23,9 +23,9 @@ import { applyLlmSettings, LlmSettingsDrawer } from '@/pages/models/LlmSettingsD
 import { ReadonlyModeBanner, TrafficDumpOverview } from '@/pages/traffic/TrafficConfigDumpPanel';
 import { useSchemaHelp } from '@/schemaHelp';
 import { trafficGatewayMap, trafficStats } from '@/traffic';
-import type { GatewayConfig, LlmApiKeyPolicy } from '@/types';
+import type { GatewayConfig } from '@/types';
+import { featureAccess, useAuthentication } from '@/useAuthentication';
 
-const uiAuthPolicyKeys = ['oidc', 'jwtAuth', 'extAuthz', 'basicAuth', 'apiKey', 'authorization'];
 export function HomePage() {
 	const mode = useConfigDumpMode();
 	const dumpMode = mode.data?.mode === 'dump';
@@ -37,28 +37,24 @@ export function HomePage() {
 	const modelQuery = useConfigResourcesByKind('llm.model', { enabled });
 	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel', { enabled });
 	const providerQuery = useConfigResourcesByKind('llm.provider', { enabled });
-	const llmPolicyQuery = useConfigResourcesByKind('llm.policy', { enabled });
 	const llmSettingsQuery = useConfigResourcesByKind('llm.settings', { enabled });
 	const mcpTargetQuery = useConfigResourcesByKind('mcp.target', { enabled });
 	const mcpSettingsQuery = useConfigResourcesByKind('mcp.settings', { enabled });
 	const gatewayQuery = useConfigResourcesByKind('traffic.gateway', { enabled });
 	const routeQuery = useConfigResourcesByKind('traffic.route', { enabled });
 	const tcpRouteQuery = useConfigResourcesByKind('traffic.tcpRoute', { enabled });
-	const uiPolicyQuery = useConfigResourcesByKind('ui.policy', { enabled });
 	const queries = [
 		runtime,
 		rawConfig,
 		modelQuery,
 		virtualModelQuery,
 		providerQuery,
-		llmPolicyQuery,
 		llmSettingsQuery,
 		mcpTargetQuery,
 		mcpSettingsQuery,
 		gatewayQuery,
 		routeQuery,
-		tcpRouteQuery,
-		uiPolicyQuery
+		tcpRouteQuery
 	];
 	const pageDataLoading = queries.some(query => query.isLoading);
 	const pageDataError =
@@ -73,13 +69,16 @@ export function HomePage() {
 	);
 	const llmSettings = settingsBySource(llmSettingsQuery.data?.resources);
 	const mcpSettings = settingsBySource(mcpSettingsQuery.data?.resources);
-	const warnings = configWarnings(
-		models,
-		llmPolicyQuery.data?.resources.find(resource => resource.id === 'apiKey')?.value as
-			| LlmApiKeyPolicy
-			| undefined,
-		mcpEndpoints
-	);
+	const warnings = configWarnings(models, mcpEndpoints);
+	const authentication = useAuthentication();
+	const openFeatures = authentication.unavailable
+		? []
+		: authentication.features
+				.filter(feature => {
+					const { all, any } = featureAccess(feature);
+					return !all.length && !any.length && !feature.policies.extAuthz;
+				})
+				.map(feature => feature.key.toUpperCase());
 	const uiGateway =
 		firstGatewayRef(rawConfig.data?.ui?.gateways) ??
 		(runtimeConfig?.ui && gateways.default ? 'default' : undefined);
@@ -97,17 +96,6 @@ export function HomePage() {
 	const mcpServers = mcpEndpoints.flatMap(endpoint => endpoint.targets);
 	const fileOwnedLlmSettings = fileOwnedFields(llmSettingsFields, hybrid, llmSettings.file);
 	const fileOwnedMcpSettings = fileOwnedFields(mcpSettingsFields, hybrid, mcpSettings.file);
-	const uiPolicies = uiPolicyQuery.data?.resources;
-	// Unknown while the UI policies are hidden.
-	const uiGatewayNeedsAuthWarning = Boolean(
-		uiGateway &&
-			uiPolicies &&
-			!uiPolicies.some(policy =>
-				policy.id === 'requireAuthentication'
-					? Array.isArray(policy.value) && policy.value.length > 0
-					: policy.value && uiAuthPolicyKeys.includes(policy.id)
-			)
-	);
 	const callableModels = models.length + virtualModels.length;
 	// A hidden list is unknown, not empty: it must not prompt the user to set the surface up.
 	// Either model list hidden means models may exist.
@@ -281,15 +269,12 @@ export function HomePage() {
 					</ul>
 				</StatusBanner>
 			) : null}
-			{uiGatewayNeedsAuthWarning ? (
+			{openFeatures.length ? (
 				<StatusBanner
 					state="warn"
-					title="UI is exposed without authentication"
+					title={`${openFeatures.join(' and ')} ${openFeatures.length === 1 ? 'is' : 'are'} open to anyone`}
 					action={<ButtonLink to="/access/authentication">Configure authentication</ButtonLink>}
-				>
-					Unauthenticated users can access the UI. Set up a sign-in method and require it for the
-					UI.
-				</StatusBanner>
+				/>
 			) : null}
 
 			{pageDataError ? null : (

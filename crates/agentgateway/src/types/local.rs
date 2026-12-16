@@ -1304,6 +1304,15 @@ struct LocalGatewayListener {
 	policies: LocalGatewayPolicy,
 }
 
+impl LocalGatewayListener {
+	fn reference(&self, gateway: &str, index: usize) -> Strng {
+		match &self.name {
+			Some(name) => strng::format!("{gateway}/{name}"),
+			None => strng::format!("{gateway}/listener{index}"),
+		}
+	}
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "UPPERCASE", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -3829,23 +3838,15 @@ fn apply_ui_gateway_login(config: &mut LocalConfig) -> anyhow::Result<()> {
 	if ui.base_path.is_some() {
 		bail!("ui.basePath is not supported with ui.policies.requireAuthentication: [oidc]");
 	}
-	let gateway_names: Vec<Strng> = ui
-		.gateways
-		.iter()
-		.map(|r| strng::new(r.split('/').next().unwrap_or(r)))
-		.collect();
-	for (name, gateway) in config.gateways.iter_mut() {
-		if !gateway_names.contains(name) {
-			continue;
-		}
-		let Some(oidc) = gateway.policies.oidc.as_mut() else {
+	let configure = |reference: &str, policies: &mut LocalGatewayPolicy| -> anyhow::Result<()> {
+		let Some(oidc) = policies.oidc.as_mut() else {
 			bail!(
-				"ui.policies.requireAuthentication includes oidc, but gateways.{name} has no oidc policy"
+				"ui.policies.requireAuthentication includes oidc, but gateways.{reference} has no oidc policy"
 			);
 		};
 		if oidc.login.is_some() || oidc.logout.is_some() {
 			bail!(
-				"gateways.{name}.oidc.login and logout are managed by the built-in UI and must be omitted"
+				"gateways.{reference}.oidc.login and logout are managed by the built-in UI and must be omitted"
 			);
 		}
 		oidc.login = Some(crate::http::oidc::OidcLogin {
@@ -3856,6 +3857,26 @@ fn apply_ui_gateway_login(config: &mut LocalConfig) -> anyhow::Result<()> {
 			path: "/api/auth/logout".into(),
 			redirect: Some("/ui/login".into()),
 		});
+		Ok(())
+	};
+	for (name, gateway) in &mut config.gateways {
+		let whole_gateway = ui.gateways.contains(name);
+		if gateway.listeners.is_empty() {
+			if whole_gateway {
+				configure(name, &mut gateway.policies)?;
+			}
+			continue;
+		}
+		for (idx, listener) in gateway.listeners.iter_mut().enumerate() {
+			let reference = listener.reference(name, idx);
+			if !whole_gateway && !ui.gateways.contains(&reference) {
+				continue;
+			}
+			let protocol = effective_gateway_protocol(listener.protocol, listener.tls.is_some())?;
+			if gateway_route_kind(protocol) == GatewayRouteKind::Http {
+				configure(&reference, &mut listener.policies)?;
+			}
+		}
 	}
 	Ok(())
 }
@@ -4139,11 +4160,7 @@ async fn convert_gateways(
 		} else {
 			let mut listener_keys = Vec::new();
 			for (idx, listener_config) in gateway_config.listeners.into_iter().enumerate() {
-				let listener_name = listener_config
-					.name
-					.clone()
-					.unwrap_or_else(|| strng::format!("listener{}", idx));
-				let reference = strng::format!("{gateway_name}/{listener_name}");
+				let reference = listener_config.reference(&gateway_name, idx);
 				let (listener, policies) = Box::pin(convert_gateway_listener(
 					resources,
 					ctx,

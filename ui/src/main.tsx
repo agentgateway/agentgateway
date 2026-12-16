@@ -139,6 +139,13 @@ const costsRoute = createRoute({
 	component: CostsPage
 });
 
+const legacyKeysRoute = createRoute({
+	getParentRoute: () => appRoute,
+	path: '/llm/keys',
+	beforeLoad: () => {
+		throw redirect({ to: '/access/api-keys', replace: true });
+	}
+});
 const keysRoute = createRoute({
 	getParentRoute: () => appRoute,
 	path: '/access/api-keys',
@@ -284,6 +291,7 @@ const router = createRouter({
 			costsRoute,
 			logsRoute,
 			analyticsRoute,
+			legacyKeysRoute,
 			keysRoute,
 			playgroundRoute,
 			clientSetupRoute,

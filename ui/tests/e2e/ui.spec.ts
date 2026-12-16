@@ -1606,10 +1606,7 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 	});
 
 	await page.goto('/');
-	await expect(page.getByText('UI is exposed without authentication')).toHaveCount(0);
-	await expect(
-		page.getByText('Virtual API key mode is optional; unauthenticated requests may be accepted.')
-	).toBeVisible();
+	await expect(page.getByText(/^LLM( and MCP)? (is|are) open to anyone$/)).toBeVisible();
 
 	await page.goto('/llm/playground');
 	await page.getByRole('button', { name: 'Apply CORS' }).click();
@@ -1668,14 +1665,14 @@ test('distinguishes same-named global and LLM-only API keys when revealing a key
 	config.apiKeys = [{ key: 'global-example-123456789', metadata: { name: 'Test key' } }];
 	await mockGateway(page, config);
 	await page.goto('/access/api-keys');
-	await expect(page.locator('.key-usage')).toHaveText('Enabled for LLM, MCP');
-	await expect(page.getByRole('link', { name: 'Customize' })).toHaveAttribute(
+	await expect(
+		page.locator('.key-access .auth-summary-item').filter({ hasText: 'MCP' })
+	).toHaveText('MCPAccepted');
+	await expect(page.getByRole('link', { name: 'Change' })).toHaveAttribute(
 		'href',
-		'/access/authentication'
+		'/access/authentication#apiKey'
 	);
-	const legacy = page.getByRole('row').filter({ hasText: '*' });
-	await legacy.locator('sup').hover();
-	await expect(page.getByRole('tooltip')).toContainText('only applies to LLM');
+	const legacy = page.getByRole('row').filter({ hasText: 'LLM only' });
 	await expect(page.getByText('agw_sk_testkey123456789')).toHaveCount(0);
 	await legacy.getByRole('button', { name: 'Show full key' }).click();
 	await expect(page.getByText('agw_sk_testkey123456789')).toBeVisible();

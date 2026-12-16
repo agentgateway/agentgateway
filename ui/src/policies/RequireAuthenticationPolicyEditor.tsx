@@ -13,7 +13,7 @@ const authCredentialOptions: Array<{
 }> = [
 	{
 		value: 'oidc',
-		label: 'OIDC',
+		label: 'SSO',
 		description: 'A browser session or ID token from an OIDC policy.'
 	},
 	{
@@ -24,7 +24,7 @@ const authCredentialOptions: Array<{
 	{
 		value: 'jwtAuth',
 		label: 'JWT',
-		description: 'A token validated by a JWT auth or MCP authentication policy.'
+		description: 'A JWT validated by the gateway or by MCP client sign-in.'
 	},
 	{
 		value: 'basicAuth',
