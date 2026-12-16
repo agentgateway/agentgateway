@@ -25,6 +25,27 @@ impl ReadIntoIr<ir::Reply> for messages::MessagesResponse {
 			..
 		} = self;
 
+		let parts = reader.read_parts(content);
+		let stop_reason = read_stop_reason(stop_reason, stop_sequence);
+
+		Ok(ir::Reply {
+			id,
+			model,
+			parts,
+			stop_reason,
+			usage: Some(read_usage(&usage, input_audio_tokens, output_audio_tokens)),
+			speed: super::read_served_speed(usage.speed.as_ref()),
+			service_tier: usage.service_tier,
+		})
+	}
+}
+
+struct Reader<'a> {
+	dropped: &'a mut Drops,
+}
+
+impl Reader<'_> {
+	fn read_parts(&mut self, content: Vec<messages::ContentBlock>) -> Vec<ReplyPart> {
 		let mut parts = Vec::with_capacity(content.len());
 		for (index, block) in content.into_iter().enumerate() {
 			let path = || format!("content[{index}]");
@@ -32,7 +53,7 @@ impl ReadIntoIr<ir::Reply> for messages::MessagesResponse {
 				messages::ContentBlock::Text(messages::ContentTextBlock {
 					text, citations, ..
 				}) => ReplyPart::Text {
-					citations: reader.read_citations(citations, path),
+					citations: self.read_citations(citations, path),
 					text,
 				},
 				messages::ContentBlock::Thinking {
@@ -57,43 +78,14 @@ impl ReadIntoIr<ir::Reply> for messages::MessagesResponse {
 				| messages::ContentBlock::Document(_)
 				| messages::ContentBlock::SearchResult(_)
 				| messages::ContentBlock::Unknown => {
-					reader.dropped.unread(path);
+					self.dropped.unread(path);
 					continue;
 				},
 			});
 		}
-
-		let stop_reason = match stop_reason {
-			// A server-tool pause also ends the turn because its tool blocks were dropped.
-			None
-			| Some(
-				messages::StopReason::EndTurn
-				| messages::StopReason::ToolUse
-				| messages::StopReason::PauseTurn,
-			) => StopReason::Completed,
-			Some(messages::StopReason::StopSequence) => StopReason::StopSequence(stop_sequence),
-			Some(messages::StopReason::MaxTokens) => StopReason::Length,
-			Some(messages::StopReason::Refusal) => StopReason::ContentFilter,
-			Some(messages::StopReason::ModelContextWindowExceeded) => StopReason::ContextWindow,
-		};
-
-		Ok(ir::Reply {
-			id,
-			model,
-			parts,
-			stop_reason,
-			usage: Some(read_usage(&usage, input_audio_tokens, output_audio_tokens)),
-			speed: super::read_served_speed(usage.speed.as_ref()),
-			service_tier: usage.service_tier,
-		})
+		parts
 	}
-}
 
-struct Reader<'a> {
-	dropped: &'a mut Drops,
-}
-
-impl Reader<'_> {
 	/// Only web search citations name a page; other kinds point into the request's documents.
 	fn read_citations(
 		&mut self,
@@ -120,6 +112,25 @@ impl Reader<'_> {
 			}
 		}
 		out
+	}
+}
+
+fn read_stop_reason(
+	reason: Option<messages::StopReason>,
+	stop_sequence: Option<String>,
+) -> StopReason {
+	match reason {
+		// A server-tool pause also ends the turn because its tool blocks were dropped.
+		None
+		| Some(
+			messages::StopReason::EndTurn
+			| messages::StopReason::ToolUse
+			| messages::StopReason::PauseTurn,
+		) => StopReason::Completed,
+		Some(messages::StopReason::StopSequence) => StopReason::StopSequence(stop_sequence),
+		Some(messages::StopReason::MaxTokens) => StopReason::Length,
+		Some(messages::StopReason::Refusal) => StopReason::ContentFilter,
+		Some(messages::StopReason::ModelContextWindowExceeded) => StopReason::ContextWindow,
 	}
 }
 

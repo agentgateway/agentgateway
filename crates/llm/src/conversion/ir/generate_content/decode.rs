@@ -28,7 +28,7 @@ impl ReadIntoIr<ir::Reply> for generate_content::GenerateContentResponse {
 				let parts = candidate
 					.content
 					.map_or_default(|content| reader.read_parts(content.parts, &id));
-				(parts, stop_reason(candidate.finish_reason.as_deref()))
+				(parts, read_stop_reason(candidate.finish_reason.as_deref()))
 			},
 			// A blocked prompt gets no candidate.
 			None if prompt_feedback.is_some_and(|feedback| feedback.block_reason.is_some()) => {
@@ -140,7 +140,7 @@ impl Reader<'_> {
 }
 
 /// Gemini does not say which stop sequence matched.
-fn stop_reason(reason: Option<&str>) -> StopReason {
+fn read_stop_reason(reason: Option<&str>) -> StopReason {
 	match reason {
 		Some("MAX_TOKENS") => StopReason::Length,
 		Some(

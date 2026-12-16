@@ -39,54 +39,7 @@ impl ReadIntoIr<ir::Reply> for bedrock::ConverseResponse {
 			return Err(AIError::IncompleteResponse);
 		};
 
-		let mut parts = Vec::with_capacity(message.content.len());
-		for (index, block) in message.content.into_iter().enumerate() {
-			parts.push(match block {
-				bedrock::ContentBlock::Text(text) => ReplyPart::Text {
-					text,
-					citations: Vec::new(),
-				},
-				bedrock::ContentBlock::ReasoningContent(bedrock::ReasoningContentBlock::Structured {
-					reasoning_text,
-				}) => ReplyPart::Reasoning {
-					text: reasoning_text.text,
-					signature: reasoning_text.signature.unwrap_or_default(),
-				},
-				bedrock::ContentBlock::ReasoningContent(bedrock::ReasoningContentBlock::Simple {
-					text,
-				}) => ReplyPart::Reasoning {
-					text,
-					signature: String::new(),
-				},
-				bedrock::ContentBlock::ReasoningContent(bedrock::ReasoningContentBlock::Redacted {
-					redacted_content,
-				}) => ReplyPart::RedactedReasoning {
-					data: redacted_content,
-				},
-				bedrock::ContentBlock::ToolUse(bedrock::ToolUseBlock {
-					tool_use_id,
-					name,
-					input,
-				}) => ReplyPart::ToolCall {
-					id: tool_use_id,
-					name: match plan {
-						Some(plan) => plan.restore_tool_name(&name).to_owned(),
-						None => name,
-					},
-					arguments: ToolArguments(input.to_string()),
-				},
-				bedrock::ContentBlock::Image(bedrock::ImageBlock { format, source }) => ReplyPart::Image {
-					media_type: format!("image/{format}"),
-					data: source.bytes,
-				},
-				bedrock::ContentBlock::Document(_)
-				| bedrock::ContentBlock::ToolResult(_)
-				| bedrock::ContentBlock::CachePoint(_) => {
-					dropped.unread(|| format!("output.message.content[{index}]"));
-					continue;
-				},
-			});
-		}
+		let parts = read_parts(message.content, plan, dropped);
 
 		Ok(ir::Reply {
 			id,
@@ -98,6 +51,62 @@ impl ReadIntoIr<ir::Reply> for bedrock::ConverseResponse {
 			service_tier: None,
 		})
 	}
+}
+
+fn read_parts(
+	content: Vec<bedrock::ContentBlock>,
+	plan: Option<&ReplyPlan>,
+	dropped: &mut Drops,
+) -> Vec<ReplyPart> {
+	let mut parts = Vec::with_capacity(content.len());
+	for (index, block) in content.into_iter().enumerate() {
+		parts.push(match block {
+			bedrock::ContentBlock::Text(text) => ReplyPart::Text {
+				text,
+				citations: Vec::new(),
+			},
+			bedrock::ContentBlock::ReasoningContent(bedrock::ReasoningContentBlock::Structured {
+				reasoning_text,
+			}) => ReplyPart::Reasoning {
+				text: reasoning_text.text,
+				signature: reasoning_text.signature.unwrap_or_default(),
+			},
+			bedrock::ContentBlock::ReasoningContent(bedrock::ReasoningContentBlock::Simple { text }) => {
+				ReplyPart::Reasoning {
+					text,
+					signature: String::new(),
+				}
+			},
+			bedrock::ContentBlock::ReasoningContent(bedrock::ReasoningContentBlock::Redacted {
+				redacted_content,
+			}) => ReplyPart::RedactedReasoning {
+				data: redacted_content,
+			},
+			bedrock::ContentBlock::ToolUse(bedrock::ToolUseBlock {
+				tool_use_id,
+				name,
+				input,
+			}) => ReplyPart::ToolCall {
+				id: tool_use_id,
+				name: match plan {
+					Some(plan) => plan.restore_tool_name(&name).to_owned(),
+					None => name,
+				},
+				arguments: ToolArguments(input.to_string()),
+			},
+			bedrock::ContentBlock::Image(bedrock::ImageBlock { format, source }) => ReplyPart::Image {
+				media_type: format!("image/{format}"),
+				data: source.bytes,
+			},
+			bedrock::ContentBlock::Document(_)
+			| bedrock::ContentBlock::ToolResult(_)
+			| bedrock::ContentBlock::CachePoint(_) => {
+				dropped.unread(|| format!("output.message.content[{index}]"));
+				continue;
+			},
+		});
+	}
+	parts
 }
 
 /// Converse does not say which stop sequence matched.
