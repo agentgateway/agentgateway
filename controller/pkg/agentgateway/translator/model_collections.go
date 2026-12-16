@@ -812,6 +812,7 @@ func translateModelLLMProvider(ctx RouteContext, owner *agentgateway.Agentgatewa
 			Region:              ptr.NonEmptyOrDefault(llm.Bedrock.Region, "us-east-1"),
 			GuardrailIdentifier: guardrailIdentifier,
 			GuardrailVersion:    guardrailVersion,
+			EndpointPreference:  TranslateBedrockEndpointPreference(llm.Bedrock.EndpointPreference),
 		}}
 	case llm.Custom != nil:
 		formats, err := plugins.TranslateCustomProviderFormats(llm.Custom.Formats)
@@ -834,6 +835,19 @@ func translateModelLLMProvider(ctx RouteContext, owner *agentgateway.Agentgatewa
 		return nil, fmt.Errorf("no supported LLM provider configured")
 	}
 	return provider, nil
+}
+
+func TranslateBedrockEndpointPreference(preference agentgateway.BedrockEndpointPreference) api.AIBackend_BedrockEndpointPreference {
+	switch preference {
+	case agentgateway.BedrockEndpointPreferenceMantlePreferred:
+		return api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_MANTLE_PREFERRED
+	case agentgateway.BedrockEndpointPreferenceMantleOnly:
+		return api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_MANTLE_ONLY
+	case agentgateway.BedrockEndpointPreferenceRuntimeOnly:
+		return api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_RUNTIME_ONLY
+	default:
+		return api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_RUNTIME_PREFERRED
+	}
 }
 
 func translateModelPolicies(ctx RouteContext, model *agentgateway.AgentgatewayModel) ([]*api.BackendPolicySpec, error) {
