@@ -667,7 +667,7 @@ impl Client {
 		}
 	}
 
-	pub async fn simple_call(&self, req: http::Request) -> Result<http::Response, ProxyError> {
+	pub async fn simple_call(&self, mut req: http::Request) -> Result<http::Response, ProxyError> {
 		let dynamic_backend = req
 			.extensions()
 			.get::<DynamicBackendAddressValidation>()
@@ -685,12 +685,17 @@ impl Client {
 			.port()
 			.map(|p| p.as_u16())
 			.unwrap_or_else(|| if scheme == &Scheme::HTTPS { 443 } else { 80 });
+		let target = Target::from((host.trim_start_matches('[').trim_end_matches(']'), port));
 		let app = if scheme == &Scheme::HTTPS {
-			ApplicationTransport::Tls(http::backendtls::SYSTEM_TRUST.base_config())
+			ApplicationTransport::Tls(
+				req
+					.extensions_mut()
+					.remove::<VersionedBackendTLS>()
+					.unwrap_or_else(|| http::backendtls::SYSTEM_TRUST.base_config()),
+			)
 		} else {
 			ApplicationTransport::Plaintext
 		};
-		let target = Target::from((host.trim_start_matches('[').trim_end_matches(']'), port));
 		let transport = self.callout_transport(Transport::Plain(app), &target);
 		let tcp = req
 			.extensions()
