@@ -311,9 +311,13 @@ impl Writer<'_> {
 				id,
 				name,
 				arguments,
+				thought_signature,
 				custom: _,
 				cache,
 			} => {
+				if let Some((location, _)) = thought_signature {
+					self.dropped.unsupported(|| location.to_string());
+				}
 				if cache.is_some() {
 					self
 						.dropped

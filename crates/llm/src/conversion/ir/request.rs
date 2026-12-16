@@ -3,6 +3,9 @@ use std::fmt;
 
 use serde_json::Value;
 
+use super::Drops;
+use crate::conversion::GeminiThoughtSignature;
+
 /// A chat request, as the client asked for it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Request {
@@ -79,6 +82,9 @@ pub enum ItemKind {
 		id: String,
 		name: String,
 		arguments: ToolArguments,
+		/// Gemini's signature for the call and where the client sent it, which may be a separate
+		/// reasoning entry.
+		thought_signature: Option<(Location, String)>,
 		custom: bool,
 		cache: Option<CacheMark>,
 	},
@@ -168,6 +174,53 @@ pub enum Side {
 pub(super) struct Turn {
 	pub(super) side: Side,
 	pub(super) items: Vec<Item>,
+}
+
+/// Moves Gemini signatures that the client sent back apart from their calls, such as in a thinking
+/// block, onto the calls. A signature goes to a call with its ID in the same assistant turn: first
+/// to the call right after it, as replies are written, then in order when IDs repeat. One with no
+/// such call is dropped.
+pub(super) fn attach_thought_signatures(history: &mut Vec<Item>, dropped: &mut Drops) {
+	// TODO(mk): Preserve Gemini call signatures across intervening user turns.
+	for turn in history.chunk_by_mut(|a, b| a.kind.side() == b.kind.side()) {
+		let mut carriers: Vec<_> = turn
+			.iter()
+			.enumerate()
+			.filter_map(|(index, item)| match &item.kind {
+				ItemKind::Reasoning { signature, .. } => Some(Some((
+					index,
+					item.location,
+					GeminiThoughtSignature::decode(signature)?,
+				))),
+				_ => None,
+			})
+			.collect();
+		// Calls that share an ID may not all be signed, so a carrier right before a call is its own.
+		for adjacent_only in [true, false] {
+			for (index, item) in turn.iter_mut().enumerate() {
+				if let ItemKind::ToolCall {
+					id,
+					thought_signature: thought_signature @ None,
+					..
+				} = &mut item.kind
+					&& let Some(slot) = carriers.iter_mut().find(|slot| {
+						slot.as_ref().is_some_and(|(carrier_index, _, carrier)| {
+							carrier.call_id == *id && (!adjacent_only || carrier_index + 1 == index)
+						})
+					}) {
+					let (_, location, carrier) = slot.take().expect("the slot was just matched");
+					*thought_signature = Some((location, carrier.signature));
+				}
+			}
+		}
+		for (_, location, _) in carriers.into_iter().flatten() {
+			dropped.unsupported(|| location.to_string());
+		}
+	}
+	history.retain(|item| {
+		!matches!(&item.kind, ItemKind::Reasoning { signature, .. }
+			if GeminiThoughtSignature::decode(signature).is_some())
+	});
 }
 
 /// Groups consecutive history entries from the same side into turns.

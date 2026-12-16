@@ -107,6 +107,37 @@ fn records_unmatched_gemini_signature() {
 	);
 }
 
+/// Messages has no place for a Gemini signature, so a signed call goes without it.
+#[test]
+fn drops_gemini_signature_for_messages() {
+	let (request, dropped) = completions_to_messages(json!({
+		"model": "claude-sonnet-4-5",
+		"messages": [
+			{"role": "user", "content": "weather?"},
+			{"role": "assistant", "content": null, "tool_calls": [{
+				"type": "function",
+				"id": "call_1",
+				"function": {"name": "lookup", "arguments": "{}"},
+				"extra_content": {"google": {"thought_signature": "sig_1"}},
+			}]},
+			{"role": "tool", "tool_call_id": "call_1", "content": "sunny"},
+		],
+	}))
+	.expect("translates");
+	let wire = serde_json::to_value(request).expect("messages request serializes");
+	assert_eq!(
+		wire["messages"][1]["content"],
+		json!([{"type": "tool_use", "id": "call_1", "name": "lookup", "input": {}}])
+	);
+	assert_eq!(
+		dropped
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![("messages[1]", DropReason::Unsupported)]
+	);
+}
+
 /// Chat Completions takes one assistant message per turn, so consecutive assistant entries join.
 #[test]
 fn joins_consecutive_assistant_messages_for_completions() {

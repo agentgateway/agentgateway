@@ -6,7 +6,6 @@ use async_openai::types::chat::{
 };
 use serde_json::Value;
 
-use crate::conversion::GeminiThoughtSignature;
 use crate::conversion::ir::{
 	self, CacheMark, Drops, File, ImageDetail, Instructions, Item, ItemKind, Location, OutputFormat,
 	Part, ReadIntoIr, Reasoning, ReasoningMode, RequestField, Role, Source, Tool, ToolChoice,
@@ -388,22 +387,21 @@ impl Reader<'_> {
 		}
 
 		for call in tool_calls.into_iter().flatten() {
-			let (id, name, arguments, custom) = match call {
+			let (id, name, arguments, thought_signature, custom) = match call {
 				completions::MessageToolCalls::Function(call) => {
-					// A Gemini thought signature rides in a reasoning item placed before its tool call.
-					if let Some(signature) = call.thought_signature() {
-						history.push(Item {
-							location,
-							kind: ItemKind::Reasoning {
-								text: String::new(),
-								signature: GeminiThoughtSignature::encode(&call.id, signature),
-							},
-						});
-					}
-					(call.id, call.function.name, call.function.arguments, false)
+					let thought_signature = call
+						.thought_signature()
+						.map(|signature| (location, signature.to_string()));
+					(
+						call.id,
+						call.function.name,
+						call.function.arguments,
+						thought_signature,
+						false,
+					)
 				},
 				completions::MessageToolCalls::Custom(call) => {
-					(call.id, call.custom.name, call.custom.input, true)
+					(call.id, call.custom.name, call.custom.input, None, true)
 				},
 			};
 			history.push(Item {
@@ -412,6 +410,7 @@ impl Reader<'_> {
 					id,
 					name,
 					arguments: arguments.into(),
+					thought_signature,
 					custom,
 					cache: None,
 				},

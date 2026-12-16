@@ -1821,6 +1821,42 @@ fn responses_signed_call_round_trips() {
 	assert_eq!(call["thoughtSignature"], "c2lnbmVk");
 }
 
+/// Gemini may sign only one of two calls that share an ID, and the signature must come back on
+/// that call.
+#[test]
+fn responses_signature_stays_on_its_call_when_ids_repeat() {
+	let reply = gemini_response_bytes(json!({
+		"responseId": "resp-1",
+		"candidates": [{
+			"content": { "role": "model", "parts": [
+				{ "functionCall": { "id": "a", "name": "lookup", "args": {} } },
+				{ "functionCall": { "id": "a", "name": "lookup", "args": {} }, "thoughtSignature": "second" }
+			] },
+			"finishReason": "STOP"
+		}]
+	}));
+	let response = to_responses::translate_response(&reply, None).expect("translates");
+	let reply = client_json(response.as_ref());
+	let mut input = vec![json!({ "role": "user", "content": "Run it twice." })];
+	input.extend(reply["output"].as_array().expect("output").iter().cloned());
+	input.push(json!({ "type": "function_call_output", "call_id": "a", "output": "1" }));
+	input.push(json!({ "type": "function_call_output", "call_id": "a", "output": "2" }));
+	let request: types::responses::Request = serde_json::from_value(json!({
+		"model": "gemini-3-pro",
+		"input": input
+	}))
+	.expect("valid responses request");
+	let (body, _) = from_responses::translate(&request).expect("translates");
+	let body: Value = serde_json::from_slice(&body).expect("valid json");
+	let signatures: Vec<_> = body["contents"][1]["parts"]
+		.as_array()
+		.expect("assistant parts")
+		.iter()
+		.map(|part| part.get("thoughtSignature").cloned())
+		.collect();
+	assert_eq!(signatures, [None, Some(json!("second"))]);
+}
+
 #[rstest::rstest]
 #[case::call_and_output(json!([
 	{ "role": "user", "content": "Rename foo to bar." },

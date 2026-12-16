@@ -171,6 +171,7 @@ impl Reader<'_> {
 				history.push(Item { location, kind });
 			}
 		}
+		ir::attach_thought_signatures(&mut history, self.dropped);
 		Ok(history)
 	}
 
@@ -309,6 +310,7 @@ impl Reader<'_> {
 					id: call_id,
 					name,
 					arguments: arguments.into(),
+					thought_signature: None,
 					custom: false,
 					cache: None,
 				}
@@ -347,6 +349,7 @@ impl Reader<'_> {
 				id: call_id,
 				name,
 				arguments: input.into(),
+				thought_signature: None,
 				custom: true,
 				cache: None,
 			},

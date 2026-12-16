@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 
 use crate::AIError;
 use crate::bedrock::Provider;
+use crate::conversion;
 use crate::conversion::bedrock::from_responses::{derive_doc_format, sanitize_doc_name};
 use crate::conversion::bedrock::helpers::{
 	self, insert_cache_point_on_retained_prefix, maybe_insert_cache_point,
@@ -16,7 +17,6 @@ use crate::conversion::ir::{
 	Location, OutputFormat, Part, Reasoning, ReasoningMode, Role, Side, Source, TextPart, Tool,
 	ToolChoice, ToolResultContent, ToolResultPart, Turn, WriteFromIr, turns,
 };
-use crate::conversion::{self, GeminiThoughtSignature};
 use crate::model_catalog::{self, Catalog};
 use crate::types::messages::typed as messages;
 use crate::types::{bedrock, thinking_budget_for_anthropic_effort};
@@ -449,12 +449,9 @@ impl Writer<'_> {
 					self.part(location, part, content, messages, system.as_deref_mut())?;
 				}
 			},
-			// An Anthropic model refuses replayed reasoning without the signature it issued, and
-			// another provider's signature means nothing to any model.
+			// An Anthropic model refuses replayed reasoning without the signature it issued.
 			ItemKind::Reasoning { text, signature } => {
-				if GeminiThoughtSignature::decode(&signature).is_some()
-					|| (signature.is_empty() && self.anthropic)
-				{
+				if signature.is_empty() && self.anthropic {
 					self.dropped.unsupported(path);
 					return Ok(());
 				}
@@ -478,9 +475,13 @@ impl Writer<'_> {
 				id,
 				name,
 				arguments,
+				thought_signature,
 				custom,
 				cache,
 			} => {
+				if let Some((location, _)) = thought_signature {
+					self.dropped.unsupported(|| location.to_string());
+				}
 				// Converse requires tool inputs to be JSON objects.
 				let input = if custom {
 					json!({ "input": arguments.into_text() })

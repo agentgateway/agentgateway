@@ -134,7 +134,6 @@ pub mod from_completions {
 
 	use super::*;
 	use crate::InputFormat;
-	use crate::conversion::GeminiThoughtSignature;
 	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::types::completions::typed as completions;
 
@@ -391,23 +390,19 @@ pub mod from_completions {
 		ir::generate_content::extension_media_type(named).map(str::to_string)
 	}
 
-	/// Calls keep their full IDs, signature included, so calls that share a base ID keep their own
-	/// signatures.
-	fn read_id_signatures(history: &mut Vec<ir::Item>) {
+	/// Match results on the full ID because calls can share a base ID.
+	fn read_id_signatures(history: &mut [ir::Item]) {
 		let mut call_ids = HashMap::new();
-		let mut out = Vec::with_capacity(history.len());
-		for mut item in history.drain(..) {
+		for item in history {
 			match &mut item.kind {
-				ir::ItemKind::ToolCall { id, .. } => {
+				ir::ItemKind::ToolCall {
+					id,
+					thought_signature,
+					..
+				} => {
 					let (base, signature) = split_tool_call_id(id);
 					if let Some(signature) = signature {
-						out.push(ir::Item {
-							location: item.location,
-							kind: ir::ItemKind::Reasoning {
-								text: String::new(),
-								signature: GeminiThoughtSignature::encode(id, signature),
-							},
-						});
+						*thought_signature = Some((item.location, signature.to_string()));
 					}
 					call_ids.insert(base.to_string(), id.clone());
 				},
@@ -418,9 +413,7 @@ pub mod from_completions {
 				},
 				_ => {},
 			}
-			out.push(item);
 		}
-		*history = out;
 	}
 }
 

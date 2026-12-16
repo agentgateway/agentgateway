@@ -4,7 +4,6 @@ use agent_core::strng;
 use serde_json::{Map, Value, json};
 
 use crate::AIError;
-use crate::conversion::GeminiThoughtSignature;
 use crate::conversion::completions::parse_data_url;
 use crate::conversion::ir::{
 	self, CacheMark, Document, Drops, Effort, File, Instructions, Item, ItemKind, Location,
@@ -414,10 +413,7 @@ impl Writer<'_> {
 		calls: &mut HashMap<String, (String, usize)>,
 		contents: &mut Contents,
 	) {
-		let mut signatures = HashMap::new();
 		let mut parts = Vec::new();
-		// The ID of each call part, by its index in `parts`.
-		let mut call_ids = Vec::new();
 		let mut position = 0;
 		for Item { location, kind } in turn {
 			let path = || location.to_string();
@@ -439,17 +435,14 @@ impl Writer<'_> {
 						}
 					}
 				},
-				ItemKind::Reasoning { signature, .. } => match GeminiThoughtSignature::decode(&signature) {
-					Some(carrier) => {
-						signatures.insert(carrier.call_id, (location, carrier.signature));
-					},
-					None => self.dropped.unsupported(path),
+				ItemKind::Reasoning { .. } | ItemKind::RedactedReasoning { .. } => {
+					self.dropped.unsupported(path);
 				},
-				ItemKind::RedactedReasoning { .. } => self.dropped.unsupported(path),
 				ItemKind::ToolCall {
 					id,
 					name,
 					arguments,
+					thought_signature,
 					custom: _,
 					cache,
 				} => {
@@ -463,9 +456,8 @@ impl Writer<'_> {
 							json!({})
 						},
 					};
-					calls.insert(id.clone(), (name.clone(), position));
+					calls.insert(id, (name.clone(), position));
 					position += 1;
-					call_ids.push((parts.len(), id));
 					parts.push(generate_content::Part::FunctionCall(
 						generate_content::FunctionCallPart {
 							function_call: generate_content::FunctionCall {
@@ -475,27 +467,13 @@ impl Writer<'_> {
 								rest: Value::default(),
 							},
 							thought: None,
-							thought_signature: None,
+							thought_signature: thought_signature.map(|(_, signature)| signature),
 							rest: Value::default(),
 						},
 					));
 				},
 				ItemKind::ToolResult { .. } => unreachable!("tool results are not in an assistant turn"),
 			}
-		}
-		// A carrier may come after its call, so signatures are attached once the turn is read.
-		for (index, id) in call_ids {
-			if let Some((_, signature)) = signatures.remove(&id) {
-				let generate_content::Part::FunctionCall(call) = &mut parts[index] else {
-					unreachable!("call IDs index call parts");
-				};
-				call.thought_signature = Some(signature);
-			}
-		}
-		let mut unmatched = signatures.into_values().collect::<Vec<_>>();
-		unmatched.sort_unstable_by_key(|(location, _)| (location.index, location.part));
-		for (location, _) in unmatched {
-			self.dropped.unsupported(|| location.to_string());
 		}
 		contents.push("model", parts);
 	}

@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use agent_core::strng;
 
 use crate::AIError;
@@ -8,7 +6,7 @@ use crate::conversion::ir::{
 	Reasoning, ReasoningMode, RequestField, Role, Side, Source, TextPart, Tool, ToolChoice,
 	ToolResultContent, ToolResultPart, Turn, WriteFromIr, base64_data_url, keep_cache, turns,
 };
-use crate::conversion::{self, GeminiThoughtSignature, supports_prompt_cache_breakpoint};
+use crate::conversion::{self, supports_prompt_cache_breakpoint};
 use crate::types::completions::typed as completions;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -148,7 +146,6 @@ impl Writer<'_> {
 	) -> Result<Vec<completions::RequestMessage>, AIError> {
 		let mut out = Vec::with_capacity(usize::from(instructions.is_some()) + history.len());
 		out.extend(instructions.map(|instructions| self.instructions(instructions)));
-		// TODO(mk): Preserve Gemini call signatures across intervening user turns.
 		for Turn { side, items } in turns(history) {
 			match side {
 				Side::User => self.user_turn(items, &mut out)?,
@@ -462,9 +459,6 @@ impl Writer<'_> {
 	/// One assistant message for the whole turn. Chat Completions carries one reasoning text per
 	/// turn, so reasoning parts are joined.
 	fn assistant_turn(&mut self, turn: Vec<Item>, out: &mut Vec<completions::RequestMessage>) {
-		// Gemini thought signatures ride in reasoning parts and go back on their tool calls. They
-		// are attached after the loop because a carrier may come after its call.
-		let mut gemini_signatures = HashMap::new();
 		let mut content = Vec::new();
 		let mut tool_calls = Vec::new();
 		let mut reasoning_content: Option<String> = None;
@@ -503,6 +497,7 @@ impl Writer<'_> {
 					id,
 					name,
 					arguments,
+					thought_signature,
 					custom,
 					cache,
 				} => {
@@ -517,17 +512,17 @@ impl Writer<'_> {
 					} else {
 						arguments.into_text()
 					};
-					tool_calls.push(completions::MessageToolCall {
+					let mut call = completions::MessageToolCall {
 						id,
 						function: completions::FunctionCall { name, arguments },
 						extra_content: None,
-					});
+					};
+					if let Some((_, signature)) = thought_signature {
+						call.set_thought_signature(signature);
+					}
+					tool_calls.push(completions::MessageToolCalls::Function(call));
 				},
 				ItemKind::Reasoning { text, signature } => {
-					if let Some(carrier) = GeminiThoughtSignature::decode(&signature) {
-						gemini_signatures.insert(carrier.call_id, (location, carrier.signature));
-						continue;
-					}
 					match reasoning_content.as_mut() {
 						Some(joined) => {
 							joined.push_str("\n\n");
@@ -554,22 +549,6 @@ impl Writer<'_> {
 				None
 			},
 		};
-		let tool_calls: Vec<_> = tool_calls
-			.into_iter()
-			.map(|mut call| {
-				if let Some((_, signature)) = gemini_signatures.remove(&call.id) {
-					call.set_thought_signature(signature);
-				}
-				completions::MessageToolCalls::Function(call)
-			})
-			.collect();
-		if !gemini_signatures.is_empty() {
-			let mut unmatched = gemini_signatures.into_values().collect::<Vec<_>>();
-			unmatched.sort_unstable_by_key(|(location, _)| (location.index, location.part));
-			for (location, _) in unmatched {
-				self.dropped.unsupported(|| location.to_string());
-			}
-		}
 		let content = match plain_content {
 			Some(text) => Some(completions::RequestAssistantMessageContent::Text(text)),
 			None => {
@@ -762,23 +741,11 @@ impl Writer<'_> {
 	}
 }
 
-/// Responses reasoning belongs with the following message. Gemini signatures belong with
-/// their matching calls, even when they appear elsewhere in the turn.
+/// Responses reasoning belongs with the following message.
 fn separate_messages(items: Vec<Item>) -> Vec<Vec<Item>> {
-	let mut carriers: HashMap<String, Vec<Item>> = HashMap::new();
-	let mut rest = Vec::with_capacity(items.len());
-	for item in items {
-		match &item.kind {
-			ItemKind::Reasoning { signature, .. } => match GeminiThoughtSignature::decode(signature) {
-				Some(carrier) => carriers.entry(carrier.call_id).or_default().push(item),
-				None => rest.push(item),
-			},
-			_ => rest.push(item),
-		}
-	}
 	let mut groups: Vec<Vec<Item>> = Vec::new();
 	let mut joins_previous = false;
-	for item in rest {
+	for item in items {
 		let message = matches!(item.kind, ItemKind::Message { .. });
 		let after_reasoning = message
 			&& joins_previous
@@ -790,20 +757,12 @@ fn separate_messages(items: Vec<Item>) -> Vec<Vec<Item>> {
 		if (message && !after_reasoning) || !joins_previous {
 			groups.push(Vec::new());
 		}
-		let group = groups.last_mut().expect("a group was just pushed");
-		if let ItemKind::ToolCall { id, .. } = &item.kind
-			&& let Some(carriers) = carriers.get_mut(id)
-			&& !carriers.is_empty()
-		{
-			group.push(carriers.remove(0));
-		}
-		group.push(item);
+		groups
+			.last_mut()
+			.expect("a group was just pushed")
+			.push(item);
 		joins_previous = !message;
 	}
-	// Keep unmatched signatures so the writer can report each drop.
-	let mut unmatched: Vec<_> = carriers.into_values().flatten().collect();
-	unmatched.sort_unstable_by_key(|item| (item.location.index, item.location.part));
-	groups.extend(unmatched.into_iter().map(|item| vec![item]));
 	groups
 }
 

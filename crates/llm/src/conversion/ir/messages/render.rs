@@ -5,12 +5,12 @@ use base64::Engine;
 use serde_json::{Map, Value, json};
 
 use crate::AIError;
+use crate::conversion;
 use crate::conversion::ir::{
 	self, CacheMark, Document, DropPath, Drops, Effort, File, ImageDetail, Instructions, Item,
 	ItemKind, Location, Part, Reasoning, ReasoningMode, RequestField, Side, Source, TextPart, Tool,
 	ToolChoice, ToolResultContent, ToolResultPart, Turn, WriteFromIr, turns,
 };
-use crate::conversion::{self, GeminiThoughtSignature};
 use crate::model_catalog::{self, Catalog};
 use crate::types::messages::typed as messages;
 use crate::types::thinking_budget_for_anthropic_effort;
@@ -375,10 +375,9 @@ impl Writer<'_> {
 						}
 					}
 				},
-				// Messages refuses a thinking block without the signature it issued, and another
-				// provider's signature means nothing to it.
+				// Messages refuses a thinking block without the signature it issued.
 				ItemKind::Reasoning { text, signature } => {
-					if signature.is_empty() || GeminiThoughtSignature::decode(&signature).is_some() {
+					if signature.is_empty() {
 						self.dropped.unsupported(path);
 						continue;
 					}
@@ -394,9 +393,13 @@ impl Writer<'_> {
 					id,
 					name,
 					arguments,
+					thought_signature,
 					custom,
 					cache,
 				} => {
+					if let Some((location, _)) = thought_signature {
+						self.dropped.unsupported(|| location.to_string());
+					}
 					// Messages requires tool inputs to be JSON objects.
 					let input = if custom {
 						json!({ "input": arguments.into_text() })

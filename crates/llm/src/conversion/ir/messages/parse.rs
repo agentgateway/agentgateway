@@ -52,6 +52,7 @@ impl ReadIntoIr<ir::Request> for messages::Request {
 		for (index, message) in messages.into_iter().enumerate() {
 			reader.read_message(index, message, &mut history)?;
 		}
+		ir::attach_thought_signatures(&mut history, reader.dropped);
 
 		let (tool_choice, parallel_tool_calls) = tool_choice.map(read_tool_choice).unzip();
 
@@ -179,6 +180,7 @@ impl Reader<'_> {
 					arguments: serde_json::to_string(&input)
 						.map_err(AIError::RequestMarshal)?
 						.into(),
+					thought_signature: None,
 					custom: false,
 					cache: cache_control.map(CacheMark::from),
 				},
