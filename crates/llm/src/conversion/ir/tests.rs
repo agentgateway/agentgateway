@@ -108,6 +108,32 @@ fn records_unmatched_gemini_signature() {
 }
 
 #[test]
+fn records_malformed_gemini_signature() {
+	let request = serde_json::from_value(json!({
+		"model": "gemini-3.8-flash",
+		"max_tokens": 64,
+		"messages": [{
+			"role": "assistant",
+			"content": [{
+				"type": "thinking",
+				"thinking": "",
+				"signature": "agentgateway.gemini.thought-signature.v1:{",
+			}],
+		}],
+	}))
+	.expect("failed to parse request");
+
+	let (_, dropped) = messages_to_completions(&request).expect("translates");
+	assert_eq!(
+		dropped
+			.iter()
+			.map(|dropped| (dropped.path.as_str(), dropped.reason))
+			.collect::<Vec<_>>(),
+		vec![("messages[0].content[0]", DropReason::Unread)]
+	);
+}
+
+#[test]
 fn drops_gemini_signature_for_messages() {
 	let (request, dropped) = completions_to_messages(json!({
 		"model": "claude-sonnet-4-5",

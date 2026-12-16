@@ -104,7 +104,7 @@ fn record_provider_chunk(
 }
 
 pub mod from_completions {
-	use std::collections::HashMap;
+	use std::collections::{HashMap, HashSet};
 
 	use serde::Deserialize;
 	use serde_json::Value;
@@ -367,9 +367,10 @@ pub mod from_completions {
 		ir::generate_content::extension_media_type(named).map(str::to_string)
 	}
 
-	/// Match results on the full ID because calls can share a base ID.
+	/// Prefer exact IDs because parallel calls can share a base ID.
 	fn read_id_signatures(history: &mut [ir::Item]) {
-		let mut call_ids = HashMap::new();
+		let mut call_ids = HashSet::new();
+		let mut by_base = HashMap::new();
 		for item in history {
 			match &mut item.kind {
 				ir::ItemKind::ToolCall {
@@ -381,11 +382,14 @@ pub mod from_completions {
 					if let Some(signature) = signature {
 						*thought_signature = Some((item.location, signature.to_string()));
 					}
-					call_ids.insert(base.to_string(), id.clone());
+					call_ids.insert(id.as_str());
+					by_base.insert(base, id.as_str());
 				},
 				ir::ItemKind::ToolResult { call_id, .. } => {
-					if let Some(id) = call_ids.get(split_tool_call_id(call_id).0) {
-						*call_id = id.clone();
+					if !call_ids.contains(call_id.as_str())
+						&& let Some(&id) = by_base.get(split_tool_call_id(call_id).0)
+					{
+						id.clone_into(call_id);
 					}
 				},
 				_ => {},

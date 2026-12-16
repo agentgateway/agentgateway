@@ -181,7 +181,7 @@ impl Reader<'_> {
 	) {
 		let mut encrypted = reasoning.encrypted_content;
 		if let Some(signature) =
-			encrypted.take_if(|encrypted| ToolCallSignatureCarrier::decode(encrypted).is_some())
+			encrypted.take_if(|encrypted| ToolCallSignatureCarrier::is_encoded(encrypted))
 		{
 			history.push(Item {
 				location,

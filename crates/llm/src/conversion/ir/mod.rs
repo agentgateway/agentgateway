@@ -1,5 +1,7 @@
 #![doc = include_str!("README.md")]
 
+use std::collections::{HashMap, VecDeque};
+
 use serde_json::Value;
 
 mod drops;
@@ -117,44 +119,64 @@ fn keep_cache(
 fn attach_thought_signatures(history: &mut Vec<Item>, dropped: &mut Drops) {
 	// TODO(mk): Preserve Gemini call signatures across intervening user turns.
 	for turn in history.chunk_by_mut(|a, b| a.kind.side() == b.kind.side()) {
-		let mut carriers: Vec<_> = turn
-			.iter()
-			.enumerate()
-			.filter_map(|(index, item)| match &item.kind {
-				ItemKind::Reasoning { signature, .. } => Some(Some((
-					index,
-					item.location,
-					ToolCallSignatureCarrier::decode(signature)?,
-				))),
-				_ => None,
-			})
-			.collect();
-		// Match adjacent calls first because calls can share an ID and only some may be signed.
-		for adjacent_only in [true, false] {
-			for (index, item) in turn.iter_mut().enumerate() {
-				if let ItemKind::ToolCall {
-					id,
-					thought_signature: thought_signature @ None,
-					..
-				} = &mut item.kind
-					&& let Some(slot) = carriers.iter_mut().find(|slot| {
-						slot.as_ref().is_some_and(|(carrier_index, _, carrier)| {
-							carrier.call_id == *id && (!adjacent_only || carrier_index + 1 == index)
-						})
-					}) {
-					let (_, location, carrier) = slot.take().expect("the slot was just matched");
-					*thought_signature = Some((location, carrier.signature));
-				}
-			}
-		}
-		for (_, location, _) in carriers.into_iter().flatten() {
-			dropped.unsupported(|| location.to_string());
-		}
+		attach_turn_signatures(turn, dropped);
 	}
 	history.retain(|item| {
 		!matches!(&item.kind, ItemKind::Reasoning { signature, .. }
-			if ToolCallSignatureCarrier::decode(signature).is_some())
+			if ToolCallSignatureCarrier::is_encoded(signature))
 	});
+}
+
+/// Prefer the next call because Gemini may sign only one of several calls sharing an ID.
+fn attach_turn_signatures(turn: &mut [Item], dropped: &mut Drops) {
+	let mut detached = Vec::new();
+	let mut items = turn.iter_mut().peekable();
+	while let Some(Item { location, kind }) = items.next() {
+		let ItemKind::Reasoning { signature, .. } = kind else {
+			continue;
+		};
+		if !ToolCallSignatureCarrier::is_encoded(signature) {
+			continue;
+		}
+		let Some(carrier) = ToolCallSignatureCarrier::decode(signature) else {
+			dropped.unread(|| location.to_string());
+			continue;
+		};
+		if let Some((id, signature)) = items.peek_mut().and_then(|item| unsigned_call(item))
+			&& id == carrier.call_id
+		{
+			*signature = Some((*location, carrier.signature));
+		} else {
+			detached.push((*location, carrier));
+		}
+	}
+	if detached.is_empty() {
+		return;
+	}
+	let mut calls: HashMap<_, VecDeque<_>> = HashMap::new();
+	for (id, signature) in turn.iter_mut().filter_map(unsigned_call) {
+		calls.entry(id).or_default().push_back(signature);
+	}
+	for (location, carrier) in detached {
+		match calls
+			.get_mut(carrier.call_id.as_str())
+			.and_then(VecDeque::pop_front)
+		{
+			Some(signature) => *signature = Some((location, carrier.signature)),
+			None => dropped.unsupported(|| location.to_string()),
+		}
+	}
+}
+
+fn unsigned_call(item: &mut Item) -> Option<(&str, &mut Option<(Location, String)>)> {
+	match &mut item.kind {
+		ItemKind::ToolCall {
+			id,
+			thought_signature: signature @ None,
+			..
+		} => Some((id.as_str(), signature)),
+		_ => None,
+	}
 }
 
 /// Keeps its Gemini name: clients replay carriers already in their histories.
@@ -177,6 +199,11 @@ impl<'a> ToolCallSignatureCarrier<&'a str> {
 }
 
 impl ToolCallSignatureCarrier {
+	/// Recognizes the prefix even when the payload fails to decode.
+	pub fn is_encoded(value: &str) -> bool {
+		value.starts_with(CARRIER_PREFIX)
+	}
+
 	pub fn decode(carrier: &str) -> Option<Self> {
 		serde_json::from_str(carrier.strip_prefix(CARRIER_PREFIX)?).ok()
 	}

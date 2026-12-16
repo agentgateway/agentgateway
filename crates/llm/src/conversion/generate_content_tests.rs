@@ -483,23 +483,37 @@ fn thought_signature_round_trips_through_tool_call_id() {
 	);
 }
 
-#[test]
-fn thought_signatures_stay_with_calls_that_share_a_base_id() {
+#[rstest::rstest]
+#[case::both_signed("a__thought__first", Some("first"))]
+#[case::only_second_signed("a", None)]
+fn thought_signatures_stay_with_calls_that_share_a_base_id(
+	#[case] first_id: &str,
+	#[case] first_signature: Option<&str>,
+) {
 	let g = to_gemini(json!({
 		"model": "gemini-3-pro",
 		"messages": [
 			{ "role": "user", "content": "x" },
 			{ "role": "assistant", "content": null, "tool_calls": [
-				{ "id": "a__thought__first", "type": "function",
+				{ "id": first_id, "type": "function",
 					"function": { "name": "one", "arguments": "{}" } },
 				{ "id": "a__thought__second", "type": "function",
 					"function": { "name": "two", "arguments": "{}" } }
 			]},
+			{ "role": "tool", "tool_call_id": "a__thought__second", "content": "second result" },
+			{ "role": "tool", "tool_call_id": first_id, "content": "first result" }
 		]
 	}));
 	let parts = &g["contents"][1]["parts"];
-	assert_eq!(parts[0]["thoughtSignature"], "first");
+	assert_eq!(parts[0]["thoughtSignature"].as_str(), first_signature);
 	assert_eq!(parts[1]["thoughtSignature"], "second");
+	assert_eq!(
+		g["contents"][2]["parts"],
+		json!([
+			{"functionResponse": {"name": "one", "response": {"content": "first result"}}},
+			{"functionResponse": {"name": "two", "response": {"content": "second result"}}}
+		])
+	);
 }
 
 #[test]
