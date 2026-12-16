@@ -30,23 +30,23 @@ runs:
         "$python_command" - --commit-time
 
   # rust-cache includes nested .cargo/config.toml files in its exact key, but
-  # excludes them from its fallback prefix. The crates/ tree therefore rolls the
-  # cache forward after Rust changes without making unrelated changes write it.
+  # excludes them from its fallback prefix. Roll the cache forward when Rust sources
+  # or the embedded model catalog change.
   - name: Set Rust cache generation
     id: rust-cache-generation
     shell: bash
     run: |
       crates_generation="$(git rev-parse HEAD:crates)"
+      catalog="$(git rev-parse HEAD:catalog/model-catalog.json)"
 
       if [[ "${{ runner.os }}" != "Linux" ]]; then
         mkdir -p .github/rust-cache/.cargo .github/rust-cache-state
-        # v2 ensures immutable caches created before the commit marker was added
-        # are restored only as fallbacks, then replaced by a marker-bearing cache.
-        printf '# generation-v2 = %s\n' "$crates_generation" > .github/rust-cache/.cargo/config.toml
+        printf '# generation-v3 = %s %s\n' "$crates_generation" "$catalog" > .github/rust-cache/.cargo/config.toml
       fi
       {
         echo "commit=$(git rev-parse HEAD)"
         echo "crates=$crates_generation"
+        echo "catalog=$catalog"
         echo "cargo_home=${CARGO_HOME:-$HOME/.cargo}"
       } >> "$GITHUB_OUTPUT"
 
@@ -112,6 +112,7 @@ runs:
     shell: bash
     env:
       CURRENT_COMMIT: ${{ steps.rust-cache-generation.outputs.commit }}
+      CURRENT_CATALOG: ${{ steps.rust-cache-generation.outputs.catalog }}
       CURRENT_CRATES: ${{ steps.rust-cache-generation.outputs.crates }}
       STATE_DIR: ${{ runner.os == 'Linux' && 'target/.rust-cache-state' || '.github/rust-cache-state' }}
     run: |
@@ -123,6 +124,12 @@ runs:
       echo "Cached crates generation: ${cached_crates:-missing}"
       echo "Current Rust commit: $CURRENT_COMMIT"
       echo "Current crates generation: $CURRENT_CRATES"
+
+      # include_str! embeds this file from outside crates/. Older caches never
+      # tracked it, so refresh it once even if the producer commit matches.
+      if [[ "$(cat "$STATE_DIR/catalog" 2>/dev/null || true)" != "$CURRENT_CATALOG" ]]; then
+        touch catalog/model-catalog.json
+      fi
 
       if [[ "$cached_crates" != "$CURRENT_CRATES" ]]; then
         # Legacy caches predate the producer-commit marker. Approximate them
@@ -160,9 +167,10 @@ runs:
           done
         fi
       else
-        echo "Crates generation matches; restored workspace artifacts are current"
+        echo "Crates generation matches"
       fi
 
       rm -f "$STATE_DIR/protos"
       printf '%s\n' "$CURRENT_COMMIT" > "$STATE_DIR/commit"
       printf '%s\n' "$CURRENT_CRATES" > "$STATE_DIR/crates"
+      printf '%s\n' "$CURRENT_CATALOG" > "$STATE_DIR/catalog"
