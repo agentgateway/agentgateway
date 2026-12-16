@@ -189,146 +189,6 @@ impl Writer<'_> {
 		})
 	}
 
-	fn reasoning(
-		&mut self,
-		model: &str,
-		reasoning: Reasoning,
-		tools_require_no_reasoning: bool,
-	) -> Option<completions::ReasoningEffort> {
-		let effort = self.reasoning_effort(model, reasoning);
-		if tools_require_no_reasoning {
-			if let Some(effort) = effort {
-				self.dropped.unsupported(effort.path);
-			}
-			Some(completions::ReasoningEffort::None)
-		} else {
-			effort.map(|effort| effort.value.into())
-		}
-	}
-
-	/// Chat Completions takes only an effort:
-	/// a budget uses its fallback, adaptive defaults to `high`.
-	fn reasoning_effort(
-		&mut self,
-		model: &str,
-		reasoning: Reasoning,
-	) -> Option<ReasoningField<Effort>> {
-		let Reasoning {
-			mode,
-			effort,
-			display,
-		} = reasoning;
-		let rendered = match &mode {
-			None
-			| Some(ReasoningField {
-				value: ReasoningMode::Effort,
-				..
-			}) => effort,
-			Some(ReasoningField {
-				value: ReasoningMode::Off | ReasoningMode::BetweenTools,
-				..
-			}) => {
-				if let Some(effort) = effort {
-					self.dropped.unsupported(effort.path);
-				}
-				return None;
-			},
-			Some(ReasoningField {
-				value: ReasoningMode::Adaptive,
-				path,
-			}) => Some(effort.unwrap_or_else(|| ReasoningField::new(Effort::High, path))),
-			Some(ReasoningField {
-				value: ReasoningMode::Budget {
-					tokens,
-					fallback_effort,
-				},
-				..
-			}) => {
-				if effort.is_some() {
-					self.dropped.unsupported(tokens.path);
-				}
-				Some(effort.unwrap_or_else(|| ReasoningField::new(*fallback_effort, tokens.path)))
-			},
-		};
-		if !self.keep_reasoning_effort && !conversion::supports_reasoning_effort(model) {
-			// The display belongs to the mode, so it needs no drop of its own. An effort mode is
-			// dropped with its effort.
-			if let Some(mode) = mode.filter(|mode| mode.value != ReasoningMode::Effort) {
-				self.dropped.unsupported(mode.path);
-			}
-			if let Some(effort) = effort {
-				self.dropped.unsupported(effort.path);
-			}
-			return None;
-		}
-		if let Some(display) = display {
-			self.dropped.unsupported(display.path);
-		}
-		rendered
-	}
-
-	fn tools(
-		&mut self,
-		tools: Vec<Tool>,
-		choice: Option<&ToolChoice>,
-	) -> Result<Vec<completions::Tool>, AIError> {
-		let mut out = Vec::with_capacity(tools.len());
-		let mut dropped_names = Vec::new();
-		for (index, tool) in tools.into_iter().enumerate() {
-			match tool {
-				Tool::Function {
-					name,
-					description,
-					parameters,
-					strict,
-					cache,
-				} => {
-					if cache.is_some() {
-						self
-							.dropped
-							.unsupported(|| format!("tools[{index}].cache_control"));
-					}
-					out.push(completions::Tool::Function(completions::FunctionTool {
-						function: completions::FunctionObject {
-							name,
-							description,
-							parameters,
-							strict,
-						},
-					}));
-				},
-				Tool::Custom { name, .. } => {
-					self.dropped.unsupported(|| format!("tools[{index}]"));
-					dropped_names.push(name);
-				},
-				// Chat Completions cannot run an Anthropic server tool; drop it rather than fail.
-				Tool::Server { kind, name, .. } => {
-					tracing::warn!(%kind, "unsupported server tool in completions conversion");
-					self.dropped.unsupported(|| format!("tools[{index}]"));
-					dropped_names.push(name);
-				},
-			}
-		}
-		// Leave undeclared names to the provider. A surviving function can share a dropped tool's name.
-		let forced_tool_dropped = match choice {
-			Some(ToolChoice::Tool(name)) => {
-				dropped_names.contains(name)
-					&& !out.iter().any(
-						|tool| matches!(tool, completions::Tool::Function(tool) if tool.function.name == *name),
-					)
-			},
-			Some(ToolChoice::Custom(_)) => true,
-			Some(ToolChoice::Required) => out.is_empty() && !dropped_names.is_empty(),
-			Some(ToolChoice::Auto | ToolChoice::None) | None => false,
-		};
-		if forced_tool_dropped {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"tool_choice requires a tool that completions cannot send"
-			)));
-		}
-		Ok(out)
-	}
-
 	/// Tool results become tool messages ahead of the user's own messages, so each follows the
 	/// assistant turn that made the call.
 	fn user_turn(
@@ -759,6 +619,145 @@ impl Writer<'_> {
 				ttl: None,
 			},
 		)
+	}
+
+	fn tools(
+		&mut self,
+		tools: Vec<Tool>,
+		choice: Option<&ToolChoice>,
+	) -> Result<Vec<completions::Tool>, AIError> {
+		let mut out = Vec::with_capacity(tools.len());
+		let mut dropped_names = Vec::new();
+		for (index, tool) in tools.into_iter().enumerate() {
+			match tool {
+				Tool::Function {
+					name,
+					description,
+					parameters,
+					strict,
+					cache,
+				} => {
+					if cache.is_some() {
+						self
+							.dropped
+							.unsupported(|| format!("tools[{index}].cache_control"));
+					}
+					out.push(completions::Tool::Function(completions::FunctionTool {
+						function: completions::FunctionObject {
+							name,
+							description,
+							parameters,
+							strict,
+						},
+					}));
+				},
+				Tool::Custom { name, .. } => {
+					self.dropped.unsupported(|| format!("tools[{index}]"));
+					dropped_names.push(name);
+				},
+				// Chat Completions cannot run an Anthropic server tool; drop it rather than fail.
+				Tool::Server { kind, name, .. } => {
+					tracing::warn!(%kind, "unsupported server tool in completions conversion");
+					self.dropped.unsupported(|| format!("tools[{index}]"));
+					dropped_names.push(name);
+				},
+			}
+		}
+		// Leave undeclared names to the provider. A surviving function can share a dropped tool's name.
+		let forced_tool_dropped = match choice {
+			Some(ToolChoice::Tool(name)) => {
+				dropped_names.contains(name)
+					&& !out.iter().any(
+						|tool| matches!(tool, completions::Tool::Function(tool) if tool.function.name == *name),
+					)
+			},
+			Some(ToolChoice::Custom(_)) => true,
+			Some(ToolChoice::Required) => out.is_empty() && !dropped_names.is_empty(),
+			Some(ToolChoice::Auto | ToolChoice::None) | None => false,
+		};
+		if forced_tool_dropped {
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"tool_choice requires a tool that completions cannot send"
+			)));
+		}
+		Ok(out)
+	}
+
+	fn reasoning(
+		&mut self,
+		model: &str,
+		reasoning: Reasoning,
+		tools_require_no_reasoning: bool,
+	) -> Option<completions::ReasoningEffort> {
+		let effort = self.reasoning_effort(model, reasoning);
+		if tools_require_no_reasoning {
+			if let Some(effort) = effort {
+				self.dropped.unsupported(effort.path);
+			}
+			Some(completions::ReasoningEffort::None)
+		} else {
+			effort.map(|effort| effort.value.into())
+		}
+	}
+
+	/// Chat Completions can express reasoning effort only.
+	fn reasoning_effort(
+		&mut self,
+		model: &str,
+		reasoning: Reasoning,
+	) -> Option<ReasoningField<Effort>> {
+		let Reasoning {
+			mode,
+			effort,
+			display,
+		} = reasoning;
+		let rendered = match &mode {
+			None
+			| Some(ReasoningField {
+				value: ReasoningMode::Effort,
+				..
+			}) => effort,
+			Some(ReasoningField {
+				value: ReasoningMode::Off | ReasoningMode::BetweenTools,
+				..
+			}) => {
+				if let Some(effort) = effort {
+					self.dropped.unsupported(effort.path);
+				}
+				return None;
+			},
+			Some(ReasoningField {
+				value: ReasoningMode::Adaptive,
+				path,
+			}) => Some(effort.unwrap_or_else(|| ReasoningField::new(Effort::High, path))),
+			Some(ReasoningField {
+				value: ReasoningMode::Budget {
+					tokens,
+					fallback_effort,
+				},
+				..
+			}) => {
+				if effort.is_some() {
+					self.dropped.unsupported(tokens.path);
+				}
+				Some(effort.unwrap_or_else(|| ReasoningField::new(*fallback_effort, tokens.path)))
+			},
+		};
+		if !self.keep_reasoning_effort && !conversion::supports_reasoning_effort(model) {
+			// The display belongs to the mode, so it needs no drop of its own. An effort mode is
+			// dropped with its effort.
+			if let Some(mode) = mode.filter(|mode| mode.value != ReasoningMode::Effort) {
+				self.dropped.unsupported(mode.path);
+			}
+			if let Some(effort) = effort {
+				self.dropped.unsupported(effort.path);
+			}
+			return None;
+		}
+		if let Some(display) = display {
+			self.dropped.unsupported(display.path);
+		}
+		rendered
 	}
 }
 
