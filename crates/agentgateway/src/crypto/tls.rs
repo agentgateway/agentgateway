@@ -19,7 +19,7 @@ use crate::transport::tls::{
 /// Returns a [`CryptoProvider`] for the compiled-in backend using the default
 /// cipher suites and key exchange groups.
 pub fn provider() -> Arc<CryptoProvider> {
-	provider_with_options(&[], &[])
+	provider_with_options_validated(&[], &[]).expect("default TLS settings must be supported")
 }
 
 pub(crate) fn key_provider(provider: &CryptoProvider) -> &'static dyn rustls::crypto::KeyProvider {
@@ -30,13 +30,14 @@ pub(crate) fn signature_verification_algorithms() -> rustls::crypto::WebPkiSuppo
 	provider().signature_verification_algorithms
 }
 
-/// Returns a [`CryptoProvider`] restricted to the given cipher suites and key
-/// exchange groups. An empty slice means "use the backend defaults".
-pub(crate) fn provider_with_options(
+/// Returns a provider restricted to the selected cipher suites and key exchange
+/// groups. Empty slices use the defaults. Explicit selections must be supported
+/// by the compiled-in backend and approved when built with FIPS.
+pub fn provider_with_options_validated(
 	cipher_suites: &[CipherSuite],
 	key_exchange_groups: &[KeyExchangeGroup],
-) -> Arc<CryptoProvider> {
-	let cipher_suites = if cipher_suites.is_empty() {
+) -> anyhow::Result<Arc<CryptoProvider>> {
+	let supported_suites = if cipher_suites.is_empty() {
 		DEFAULT_CIPHER_SUITES.to_vec()
 	} else {
 		cipher_suites
@@ -45,49 +46,28 @@ pub(crate) fn provider_with_options(
 			.collect()
 	};
 
-	let key_exchange_groups = if key_exchange_groups.is_empty() {
+	let supported_groups = if key_exchange_groups.is_empty() {
 		DEFAULT_KEY_EXCHANGE_GROUPS.to_vec()
 	} else {
 		key_exchange_groups
 			.iter()
-			.map(KeyExchangeGroup::to_supported_kx_group)
-			.collect()
+			.map(KeyExchangeGroup::supported_kx_group)
+			.collect::<anyhow::Result<Vec<_>>>()?
 	};
 
-	let mut provider = default_crypto_provider();
-	// Restrict negotiation to our allowlist.
-	provider.cipher_suites = cipher_suites;
-	provider.kx_groups = key_exchange_groups;
-	Arc::new(provider)
-}
-
-/// Like [`provider_with_options`], but rejects selections the compiled-in backend
-/// must not negotiate. Use this for anything derived from user configuration:
-/// overriding the defaults otherwise bypasses the backend's own filtering and
-/// yields a provider that silently reports `fips() == false`.
-///
-/// In a FIPS build a non-approved suite or group is an error, so the affected
-/// listener or backend fails to build instead of degrading TLS at request time.
-/// Outside a FIPS build every selection is permitted and this is equivalent to
-/// [`provider_with_options`].
-pub fn provider_with_options_validated(
-	cipher_suites: &[CipherSuite],
-	key_exchange_groups: &[KeyExchangeGroup],
-) -> anyhow::Result<Arc<CryptoProvider>> {
 	#[cfg(feature = "fips")]
 	{
-		// Ask the backend rather than maintaining a parallel table: the linked module
-		// is the authority on what it treats as approved, and a hardcoded list would
-		// drift from it.
 		let bad_suites: Vec<&str> = cipher_suites
 			.iter()
-			.filter(|c| !c.to_supported_cipher_suite().fips())
-			.map(|c| c.as_str_name())
+			.zip(&supported_suites)
+			.filter(|(_, suite)| !suite.fips())
+			.map(|(configured, _)| configured.as_str_name())
 			.collect();
 		let bad_groups: Vec<&str> = key_exchange_groups
 			.iter()
-			.filter(|g| !g.to_supported_kx_group().fips())
-			.map(|g| g.as_str_name())
+			.zip(&supported_groups)
+			.filter(|(_, group)| !group.fips())
+			.map(|(configured, _)| configured.as_str_name())
 			.collect();
 		if !bad_suites.is_empty() || !bad_groups.is_empty() {
 			anyhow::bail!(
@@ -99,7 +79,10 @@ pub fn provider_with_options_validated(
 			);
 		}
 	}
-	Ok(provider_with_options(cipher_suites, key_exchange_groups))
+	let mut provider = default_crypto_provider();
+	provider.cipher_suites = supported_suites;
+	provider.kx_groups = supported_groups;
+	Ok(Arc::new(provider))
 }
 
 /// Verifies the default provider actually operates in FIPS mode, and fails closed
@@ -211,12 +194,25 @@ mod tests {
 	// Outside a FIPS build the same selections stay available.
 	#[cfg(not(feature = "fips"))]
 	#[test]
-	fn validated_provider_permits_everything_outside_fips() {
+	fn validated_provider_accepts_non_fips_selection_outside_fips() {
 		super::provider_with_options_validated(
 			&[CipherSuite::TLS_CHACHA20_POLY1305_SHA256],
 			&[KeyExchangeGroup::X25519],
 		)
-		.expect("non-FIPS builds must not restrict selections");
+		.expect("non-FIPS builds must accept ChaCha20 and X25519");
+	}
+
+	#[cfg(feature = "crypto-symcrypt")]
+	#[test]
+	fn validated_provider_rejects_mlkem_on_symcrypt() {
+		for group in [
+			KeyExchangeGroup::MLKEM1024,
+			KeyExchangeGroup::X25519_MLKEM768,
+		] {
+			let err = super::provider_with_options_validated(&[], &[KeyExchangeGroup::P256, group])
+				.expect_err("an unsupported group must invalidate the entire allowlist");
+			assert!(err.to_string().contains(group.as_str_name()), "{err}");
+		}
 	}
 
 	// TLS 1.2 is permitted under FIPS 140-3 provided Extended Master Secret is
@@ -236,15 +232,5 @@ mod tests {
 			cfg.fips(),
 			"TLS 1.2 config must satisfy FIPS via Extended Master Secret"
 		);
-	}
-
-	#[test]
-	fn provider_with_options_applies_selection() {
-		let p = super::provider_with_options(
-			&[CipherSuite::TLS_AES_256_GCM_SHA384],
-			&[KeyExchangeGroup::P256],
-		);
-		assert_eq!(p.cipher_suites.len(), 1);
-		assert_eq!(p.kx_groups.len(), 1);
 	}
 }

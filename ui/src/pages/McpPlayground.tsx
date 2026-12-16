@@ -1,6 +1,6 @@
 import { Button, Checkbox, Input, InputNumber, Tag } from 'antd';
-import { Braces, Cable, Play, RotateCcw } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useMemo, useState } from 'react';
+import { Braces, Cable, Play, RotateCcw, Server } from 'lucide-react';
+import { type KeyboardEvent, useEffect, useState } from 'react';
 
 import { sendMcpJsonRpc } from '@/api/playgroundApi';
 import { EnumSelector } from '@/components/EnumSelector';
@@ -16,20 +16,22 @@ import {
 	Panel,
 	StatusBanner
 } from '@/components/Primitives';
-import { mcpPolicies } from '@/config';
+import { contentKeys } from '@/contentKeys';
 import { corsNeedsUpdate, currentOrigin, playgroundCorsPolicy } from '@/cors';
-import { mcpPlaygroundEndpoint } from '@/gatewayUrls';
-import { useMcpConfigData, useStoredStringState, useUpsertPolicyResource } from '@/hooks';
+import { isSameOriginUrl, mcpGatewayUrl } from '@/gatewayUrls';
+import {
+	useMcpEndpoints,
+	useRuntimeInfo,
+	useStoredStringState,
+	useUpsertPolicyResource
+} from '@/hooks';
 import {
 	extractMcpTools,
 	type McpTool,
 	mcpEndpointLabel,
-	mcpResourceId,
-	mcpServerEndpoints,
 	nextRpcId,
 	sendInitializedNotification
 } from '@/mcp';
-import type { CorsPolicy } from '@/types';
 
 type JsonSchema = {
 	type?: string | string[];
@@ -52,23 +54,21 @@ const storageKeys = {
 };
 
 export function McpPlaygroundPage() {
-	const mcpData = useMcpConfigData();
-	const effectiveConfig = mcpData.data;
+	const { endpoints, targetsHidden, targetsLoaded, targetsError, corsFor } = useMcpEndpoints();
+	const runtime = useRuntimeInfo();
+	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
 	const upsertPolicy = useUpsertPolicyResource();
-	const endpoints = useMemo(() => mcpServerEndpoints(effectiveConfig?.mcp), [effectiveConfig]);
 	const [endpointPath, setEndpointPath] = useStoredStringState(storageKeys.endpoint, '');
 	const selectedEndpoint =
 		endpoints.find(endpoint => (endpoint.endpoint ?? '') === endpointPath) ?? endpoints[0];
 	const targets = selectedEndpoint?.targets ?? [];
-	const mcpEndpoint = mcpPlaygroundEndpoint(effectiveConfig, selectedEndpoint?.path);
-	// An endpoint's own CORS policy replaces the shared one.
-	const endpointCors = selectedEndpoint?.endpoint
-		? (mcpPolicies(effectiveConfig?.mcp, selectedEndpoint.endpoint)?.cors as CorsPolicy | undefined)
-		: undefined;
-	const corsEndpoint = endpointCors ? selectedEndpoint?.endpoint : undefined;
-	const cors = endpointCors ?? effectiveConfig?.mcp?.policies?.cors;
-	const derivedBaseUrl = mcpEndpoint.baseUrl;
-	const baseUrl = derivedBaseUrl;
+	const noServers = !targetsHidden && targetsLoaded && targets.length === 0;
+	const targetsPending = !targetsLoaded && !targetsError && !targetsHidden;
+	const derivedBaseUrl = mcpGatewayUrl(runtime.data?.config?.endpoints.mcp, selectedEndpoint?.path);
+	const cors = corsFor(selectedEndpoint);
+	const [baseUrlOverride, setBaseUrlOverride] = useState('');
+	const [baseUrlTouched, setBaseUrlTouched] = useState(false);
+	const baseUrl = (baseUrlTouched ? baseUrlOverride : derivedBaseUrl).trim();
 	const [initialized, setInitialized] = useState(false);
 	const [sessionId, setSessionId] = useState('');
 	const [tools, setTools] = useState<McpTool[]>([]);
@@ -81,10 +81,7 @@ export function McpPlaygroundPage() {
 	const [loading, setLoading] = useState<'initialize' | 'call' | null>(null);
 
 	const selectedTool = tools.find(tool => tool.name === toolName);
-	const needsCors =
-		effectiveConfig && !mcpEndpoint.sameOrigin ? corsNeedsUpdate(cors, 'mcp') : false;
-	const fileCorsPolicies = mcpPolicies(mcpData.rawConfig.data?.mcp, corsEndpoint);
-	const fileCorsOwned = Boolean(fileCorsPolicies && Object.hasOwn(fileCorsPolicies, 'cors'));
+	const needsCors = cors && !isSameOriginUrl(baseUrl) ? corsNeedsUpdate(cors.policy, 'mcp') : false;
 
 	useEffect(() => {
 		localStorage.removeItem('mcpPlaygroundArgs');
@@ -186,196 +183,246 @@ export function McpPlaygroundPage() {
 				title="MCP Playground"
 				description="List and call tools through the MCP gateway."
 			/>
-			{needsCors ? (
-				<StatusBanner
-					state="warn"
-					title="Browser access is not allowed"
-					action={
-						mcpData.hybrid && fileCorsOwned ? (
-							<ButtonLink to="/mcp/policies" hash="cors">
-								Configure CORS
-							</ButtonLink>
-						) : (
-							<Button
-								disabled={upsertPolicy.isPending}
-								onClick={() => {
-									upsertPolicy.mutate({
-										kind: 'mcp.policy',
-										id: mcpResourceId('cors', corsEndpoint),
-										value: playgroundCorsPolicy(cors, 'mcp')
-									});
-								}}
-							>
-								Apply CORS
-							</Button>
-						)
-					}
-				>
-					Add {currentOrigin()} to the MCP CORS policy and expose Mcp-Session-Id so this playground
-					can keep a browser session.
-				</StatusBanner>
-			) : null}
-			{targets.length === 0 ? (
-				<StatusBanner state="warn" title="No MCP servers">
-					Create an MCP server before testing MCP traffic.
-				</StatusBanner>
-			) : null}
-			{error ? (
-				<StatusBanner state="bad" title="MCP request failed">
-					{error}
-				</StatusBanner>
-			) : null}
-			<section className="two-column wide-left playground-layout">
-				<Panel>
-					<div className="mcp-session-bar">
-						<div>
-							<span>Session</span>
-							<strong className="mono">
-								{initialized ? sessionId || 'initialized' : 'not initialized'}
-							</strong>
-						</div>
-						{initialized ? (
-							<Button
-								icon={<RotateCcw size={16} />}
-								onClick={() => {
-									setInitialized(false);
-									setSessionId('');
-									setTools([]);
-									setToolName('');
-									setResult(null);
-									setError(null);
-								}}
-							>
-								Reset
-							</Button>
-						) : (
-							<Button
-								type="primary"
-								icon={<Cable size={16} />}
-								loading={loading === 'initialize'}
-								disabled={loading !== null || !baseUrl.trim()}
-								onClick={initialize}
-							>
-								Initialize
-							</Button>
-						)}
-					</div>
-
-					{endpoints.length > 1 ? (
-						<FieldGroup label="Endpoint">
-							<Dropdown
-								ariaLabel="Endpoint"
-								value={selectedEndpoint?.endpoint ?? ''}
-								disabled={loading !== null}
-								options={endpoints.map(endpoint => ({
-									value: endpoint.endpoint ?? '',
-									label: mcpEndpointLabel(endpoint)
-								}))}
-								onChange={value => {
-									setEndpointPath(value);
-									setInitialized(false);
-									setSessionId('');
-									setTools([]);
-									setResult(null);
-									setError(null);
-								}}
+			{targetsPending ? (
+				<StatusBanner state="loading" title="Loading MCP servers" />
+			) : (
+				<>
+					{noServers ? (
+						<Panel>
+							<EmptyState
+								title="No MCP servers yet"
+								description="Add an MCP server to list and call its tools, or enter an MCP endpoint URL below."
+								action={
+									<ButtonLink
+										color="primary"
+										variant="solid"
+										to="/mcp/servers"
+										icon={<Server size={16} />}
+									>
+										Add MCP server
+									</ButtonLink>
+								}
 							/>
-						</FieldGroup>
+						</Panel>
 					) : null}
-
-					<details className="schema-details mcp-auth-details">
-						<summary>Authorization header</summary>
-						<Field label="Bearer token">
-							<Input
-								value={bearerToken}
-								className="masked-secret-input"
-								autoComplete="off"
-								autoCorrect="off"
-								autoCapitalize="none"
-								data-1p-ignore="true"
-								data-lpignore="true"
-								data-form-type="other"
-								name="agw-mcp-playground-bearer-token"
-								spellCheck={false}
-								onChange={event => setBearerToken(event.target.value)}
-								placeholder="Optional token"
-							/>
-						</Field>
-					</details>
-
-					<FieldGroup label="Tool">
-						<Dropdown
-							ariaLabel="Tool"
-							value={toolName}
-							placeholder={initialized ? 'No tools returned' : 'Initialize first'}
-							searchable
-							options={tools.map(tool => ({
-								value: tool.name,
-								label: tool.description ? `${tool.name} - ${tool.description}` : tool.name,
-								icon: <Braces size={16} />,
-								searchText: `${tool.name} ${tool.description ?? ''}`
-							}))}
-							onChange={setToolName}
-						/>
-					</FieldGroup>
-
-					{selectedTool?.description ? (
-						<div className="tool-description">{selectedTool.description}</div>
-					) : null}
-					{selectedTool?.inputSchema ? (
-						<details className="schema-details">
-							<summary>Input schema</summary>
-							<JsonBlock value={selectedTool.inputSchema} />
-						</details>
-					) : null}
-
-					{!selectedTool ? (
-						<div className="empty-inline">
-							Initialize the session and select a tool to configure arguments.
-						</div>
-					) : selectedTool.inputSchema && schemaHasSimpleProperties(selectedTool.inputSchema) ? (
-						<ToolArgumentsForm
-							schema={selectedTool.inputSchema}
-							values={argumentValues}
-							onChange={setArgumentValues}
-							onSubmit={callTool}
-						/>
-					) : (
-						<FieldGroup label="Arguments JSON">
-							<MiniMonacoEditor
-								language="json"
-								value={argumentsJson}
-								onChange={setArgumentsJson}
-								onSubmit={() => void callTool()}
-							/>
-						</FieldGroup>
-					)}
-					<div className="button-row mcp-call-actions">
-						<Button
-							type="primary"
-							icon={<Play size={16} />}
-							loading={loading === 'call'}
-							disabled={loading !== null || !initialized || !baseUrl.trim() || !toolName.trim()}
-							onClick={callTool}
+					{needsCors ? (
+						<StatusBanner
+							state="warn"
+							title="Browser access is not allowed"
+							action={
+								hybrid && cors?.fileOwned ? (
+									<ButtonLink to="/mcp/policies" hash="cors">
+										Configure CORS
+									</ButtonLink>
+								) : (
+									<Button
+										disabled={upsertPolicy.isPending}
+										onClick={() => {
+											if (!cors) return;
+											upsertPolicy.mutate({
+												kind: 'mcp.policy',
+												id: cors.id,
+												value: playgroundCorsPolicy(cors.policy, 'mcp')
+											});
+										}}
+									>
+										Apply CORS
+									</Button>
+								)
+							}
 						>
-							Call tool
-						</Button>
-					</div>
-				</Panel>
-				<Panel className="playground-response-panel">
-					<div className="section-heading">
-						<h3>Result</h3>
-					</div>
-					{result ? (
-						<McpResultView response={result} />
-					) : (
-						<EmptyState
-							title="No response yet"
-							description="Initialize or send a tool request to inspect MCP behavior."
-						/>
-					)}
-				</Panel>
-			</section>
+							Add {currentOrigin()} to the MCP CORS policy and expose Mcp-Session-Id so this
+							playground can keep a browser session.
+						</StatusBanner>
+					) : null}
+					{targetsError ? (
+						<StatusBanner state="bad" title="Configuration API unavailable">
+							{targetsError.message}
+						</StatusBanner>
+					) : null}
+					{targetsHidden ? (
+						<StatusBanner state="info" title="MCP servers are hidden">
+							Your access does not include viewing MCP servers.
+						</StatusBanner>
+					) : null}
+					{error ? (
+						<StatusBanner state="bad" title="MCP request failed">
+							{error}
+						</StatusBanner>
+					) : null}
+					<section className="two-column wide-left playground-layout">
+						<Panel>
+							<div className="mcp-session-bar">
+								<div>
+									<span>Session</span>
+									<strong className="mono">
+										{initialized ? sessionId || 'initialized' : 'not initialized'}
+									</strong>
+								</div>
+								{initialized ? (
+									<Button
+										icon={<RotateCcw size={16} />}
+										onClick={() => {
+											setInitialized(false);
+											setSessionId('');
+											setTools([]);
+											setToolName('');
+											setResult(null);
+											setError(null);
+										}}
+									>
+										Reset
+									</Button>
+								) : (
+									<Button
+										type="primary"
+										icon={<Cable size={16} />}
+										loading={loading === 'initialize'}
+										disabled={loading !== null || !baseUrl.trim()}
+										onClick={initialize}
+									>
+										Initialize
+									</Button>
+								)}
+							</div>
+
+							<Field label="MCP endpoint URL">
+								<Input
+									value={baseUrlTouched ? baseUrlOverride : derivedBaseUrl}
+									disabled={loading !== null}
+									onChange={event => {
+										setBaseUrlTouched(true);
+										setBaseUrlOverride(event.target.value);
+										setInitialized(false);
+										setSessionId('');
+										setTools([]);
+										setResult(null);
+										setError(null);
+									}}
+									placeholder={derivedBaseUrl}
+								/>
+							</Field>
+
+							{endpoints.length > 1 ? (
+								<FieldGroup label="Endpoint">
+									<Dropdown
+										ariaLabel="Endpoint"
+										value={selectedEndpoint?.endpoint ?? ''}
+										disabled={loading !== null}
+										options={endpoints.map(endpoint => ({
+											value: endpoint.endpoint ?? '',
+											label: mcpEndpointLabel(endpoint)
+										}))}
+										onChange={value => {
+											setEndpointPath(value);
+											setBaseUrlTouched(false);
+											setBaseUrlOverride('');
+											setInitialized(false);
+											setSessionId('');
+											setTools([]);
+											setResult(null);
+											setError(null);
+										}}
+									/>
+								</FieldGroup>
+							) : null}
+
+							<details className="schema-details mcp-auth-details">
+								<summary>Authorization header</summary>
+								<Field label="Bearer token">
+									<Input
+										value={bearerToken}
+										className="masked-secret-input"
+										autoComplete="off"
+										autoCorrect="off"
+										autoCapitalize="none"
+										data-1p-ignore="true"
+										data-lpignore="true"
+										data-form-type="other"
+										name="agw-mcp-playground-bearer-token"
+										spellCheck={false}
+										onChange={event => setBearerToken(event.target.value)}
+										placeholder="Optional token"
+									/>
+								</Field>
+							</details>
+
+							<FieldGroup label="Tool">
+								<Dropdown
+									ariaLabel="Tool"
+									value={toolName}
+									placeholder={initialized ? 'No tools returned' : 'Initialize first'}
+									searchable
+									options={tools.map(tool => ({
+										value: tool.name,
+										label: tool.description ? `${tool.name} - ${tool.description}` : tool.name,
+										icon: <Braces size={16} />,
+										searchText: `${tool.name} ${tool.description ?? ''}`
+									}))}
+									onChange={setToolName}
+								/>
+							</FieldGroup>
+
+							{selectedTool?.description ? (
+								<div className="tool-description">{selectedTool.description}</div>
+							) : null}
+							{selectedTool?.inputSchema ? (
+								<details className="schema-details">
+									<summary>Input schema</summary>
+									<JsonBlock value={selectedTool.inputSchema} />
+								</details>
+							) : null}
+
+							{!selectedTool ? (
+								<div className="empty-inline">
+									Initialize the session and select a tool to configure arguments.
+								</div>
+							) : selectedTool.inputSchema &&
+								schemaHasSimpleProperties(selectedTool.inputSchema) ? (
+								<ToolArgumentsForm
+									schema={selectedTool.inputSchema}
+									values={argumentValues}
+									onChange={setArgumentValues}
+									onSubmit={callTool}
+								/>
+							) : (
+								<FieldGroup label="Arguments JSON">
+									<MiniMonacoEditor
+										language="json"
+										value={argumentsJson}
+										onChange={setArgumentsJson}
+										onSubmit={() => void callTool()}
+									/>
+								</FieldGroup>
+							)}
+							<div className="button-row mcp-call-actions">
+								<Button
+									type="primary"
+									icon={<Play size={16} />}
+									loading={loading === 'call'}
+									disabled={loading !== null || !initialized || !baseUrl.trim() || !toolName.trim()}
+									onClick={callTool}
+								>
+									Call tool
+								</Button>
+							</div>
+						</Panel>
+						<Panel className="playground-response-panel">
+							<div className="section-heading">
+								<h3>Result</h3>
+							</div>
+							{result ? (
+								<McpResultView response={result} />
+							) : (
+								<EmptyState
+									title="No response yet"
+									description="Initialize or send a tool request to inspect MCP behavior."
+								/>
+							)}
+						</Panel>
+					</section>
+				</>
+			)}
 		</div>
 	);
 }
@@ -578,6 +625,7 @@ function McpResultView(props: { response: McpResponse }) {
 		result && typeof result === 'object' && Array.isArray((result as { content?: unknown }).content)
 			? (result as { content: unknown[] }).content
 			: [];
+	const contentBlockKeys = contentKeys(content.map(contentBlockKey));
 	const structuredContent =
 		result && typeof result === 'object'
 			? (result as { structuredContent?: unknown }).structuredContent
@@ -615,8 +663,7 @@ function McpResultView(props: { response: McpResponse }) {
 				<div className="mcp-result-card">
 					<strong>{toolError ? 'Tool error' : 'Tool output'}</strong>
 					{content.map((item, index) => (
-						// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-						<ContentBlock block={item} key={index} />
+						<ContentBlock block={item} key={contentBlockKeys[index]} />
 					))}
 					{structuredContent !== undefined ? (
 						<details className="schema-details" open>
@@ -638,6 +685,14 @@ function McpResultView(props: { response: McpResponse }) {
 			</details>
 		</div>
 	);
+}
+
+// Keyed by type and URI, never the whole block: an image block carries its base64 data.
+function contentBlockKey(item: unknown) {
+	if (!item || typeof item !== 'object') return typeof item;
+	const block = item as { type?: unknown; uri?: unknown; resource?: { uri?: unknown } | null };
+	const uri = block.uri ?? block.resource?.uri;
+	return typeof uri === 'string' ? `${String(block.type)}:${uri}` : String(block.type);
 }
 
 function ContentBlock(props: { block: unknown }) {

@@ -3,9 +3,9 @@ import { useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import { Field, FieldGroup } from '@/components/Primitives';
-import { ListEditor } from '@/policies/ListEditor';
+import { HeaderNameList, uniqueNames } from '@/policies/InlineRows';
 import { OptionCheckbox } from '@/policies/PolicyFormControls';
-import { appendUnique, cleanEmpty, toggleStringSet } from '@/policies/policyUtils';
+import { cleanEmpty, toggleStringSet } from '@/policies/policyUtils';
 import type { SchemaHelp } from '@/schemaHelp';
 import type { CorsPolicy } from '@/types';
 
@@ -61,19 +61,13 @@ export function CorsPolicyEditor(props: {
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<ListEditor
+			<HeaderNameList
 				label="Allowed origins"
 				tooltip={props.help.field<CorsPolicy>('CorsSerde', 'allowOrigins')}
 				values={origins}
 				placeholder="http://localhost:19000"
 				onChange={setOrigins}
-				actions={
-					<Button
-						onClick={() => setOrigins(current => appendUnique(current, window.location.origin))}
-					>
-						Add current origin
-					</Button>
-				}
+				origin
 			/>
 			<FieldGroup
 				label="Allowed methods"
@@ -119,7 +113,7 @@ export function CorsPolicyEditor(props: {
 				/>
 			</FieldGroup>
 			{!allHeaders ? (
-				<ListEditor
+				<HeaderNameList
 					label="Header allowlist"
 					values={headers}
 					placeholder="authorization"
@@ -127,7 +121,7 @@ export function CorsPolicyEditor(props: {
 					onChange={setHeaders}
 				/>
 			) : null}
-			<ListEditor
+			<HeaderNameList
 				label="Expose headers"
 				tooltip={props.help.field<CorsPolicy>('CorsSerde', 'exposeHeaders')}
 				values={exposeHeaders}
@@ -138,13 +132,13 @@ export function CorsPolicyEditor(props: {
 			<div className="form-grid">
 				<FieldGroup
 					label="Credentials"
+					className="cors-credentials"
 					tooltip={props.help.field<CorsPolicy>('CorsSerde', 'allowCredentials')}
 				>
 					<OptionCheckbox
 						checked={allowCredentials}
 						onChange={setAllowCredentials}
 						title="Allow credentials"
-						description="Permit browser credentials on CORS requests"
 					/>
 				</FieldGroup>
 				<Field
@@ -174,10 +168,10 @@ function buildCorsPolicy(args: {
 	maxAge: string;
 }): CorsPolicy {
 	return cleanEmpty({
-		allowOrigins: args.origins,
-		allowHeaders: args.allHeaders ? ['*'] : args.headers,
+		allowOrigins: uniqueNames(args.origins),
+		allowHeaders: args.allHeaders ? ['*'] : uniqueNames(args.headers),
 		allowMethods: args.allMethods ? ['*'] : Array.from(args.methods),
-		exposeHeaders: args.exposeHeaders,
+		exposeHeaders: uniqueNames(args.exposeHeaders),
 		allowCredentials: args.allowCredentials ? true : undefined,
 		maxAge: args.maxAge.trim() || undefined
 	}) as CorsPolicy;

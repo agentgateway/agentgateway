@@ -9,6 +9,8 @@ use crate::*;
 const CODEX_SESSION_HEADERS: [&str; 4] =
 	["session-id", "session_id", "thread-id", "conversation_id"];
 
+static X_SESSION_ID: ::http::HeaderName = ::http::HeaderName::from_static("x-session-id");
+
 /// Resolves `request.agent.session` from `standardAttributes.session` and attaches it to the request.
 /// Without an expression, or if the expression fails, the session is detected from well-known
 /// agent headers. An expression returning null or an empty string means the request has no session.
@@ -77,7 +79,7 @@ fn detect(headers: &HeaderMap) -> Option<&str> {
 	};
 	vendor
 		.or_else(codex)
-		.or_else(|| headers.get("x-session-id").and_then(valid))
+		.or_else(|| headers.get(&X_SESSION_ID).and_then(valid))
 }
 
 #[cfg(test)]

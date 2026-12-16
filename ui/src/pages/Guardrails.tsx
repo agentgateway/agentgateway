@@ -1,7 +1,16 @@
 import { useBlocker } from '@tanstack/react-router';
-import { Button, Checkbox, Collapse, Input } from 'antd';
-import { Braces, ListChecks, Pencil, Plus, Save, ShieldCheck, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Button, Checkbox, Input, InputNumber, Select } from 'antd';
+import {
+	Braces,
+	ChevronDown,
+	ChevronRight,
+	ListChecks,
+	Pencil,
+	Plus,
+	ShieldCheck,
+	Trash2
+} from 'lucide-react';
+import { type ReactNode, useRef, useState } from 'react';
 
 import azureIcon from '@/assets/providers/azure.svg';
 import bedrockIcon from '@/assets/providers/bedrock.svg';
@@ -9,19 +18,18 @@ import googleCloudIcon from '@/assets/providers/googlecloud.svg';
 import openAiIcon from '@/assets/providers/openai.svg';
 import { CloudRegionCombobox } from '@/components/CloudRegionCombobox';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
-import { UnsupportedInForm, useMergedEdits } from '@/components/EditorContracts';
-import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
+import { UnsupportedInForm, useRowKeys } from '@/components/EditorContracts';
 import {
 	ConfirmDialog,
 	Drawer,
-	DrawerSaveButton,
 	Field,
 	FieldGroup,
 	PageHeader,
 	Panel,
-	StatusBanner,
-	YamlBlock
+	SegmentedControl,
+	StatusBanner
 } from '@/components/Primitives';
+import { ProviderOptionIcon } from '@/components/ProviderIcon';
 import { setLlmGuardrails } from '@/config';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type {
@@ -36,9 +44,18 @@ import type {
 	RequestRejection1,
 	Webhook
 } from '@/gateway-config';
-import { useDeleteConfigResource, useLlmConfigData, useUpsertPolicyResource } from '@/hooks';
+import {
+	useConfigResourcesByKind,
+	useDeleteConfigResource,
+	useRawGatewayConfig,
+	useRuntimeInfo,
+	useUpsertPolicyResource
+} from '@/hooks';
 import { deepEqual, mergeEdits } from '@/mergeEdits';
-import { BackendPoliciesField } from '@/policies/PolicyFormControls';
+import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
+import { InlineRows } from '@/policies/InlineRows';
+import { FailureModeField } from '@/policies/PolicyFormControls';
+import { PolicySteps } from '@/policies/PolicyLayout';
 import { cleanEmpty } from '@/policies/policyUtils';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
 import type { GatewayConfig, LlmGuardrail } from '@/types';
@@ -105,7 +122,7 @@ type AzureContentSafetyGuardDraft = RemoteGuardDraftBase & {
 	endpoint: string;
 	severityThreshold: string;
 	analyzeApiVersion: string;
-	blocklistNames: string;
+	blocklistNames: string[];
 	haltOnBlocklistHit: boolean;
 	detectJailbreak: boolean;
 	jailbreakApiVersion: string;
@@ -120,17 +137,12 @@ type GuardDraft =
 	| GoogleModelArmorGuardDraft
 	| AzureContentSafetyGuardDraft;
 type SupportedGuardDraft = Exclude<GuardDraft, UnsupportedGuardDraft>;
-type RemoteGuardDraft = Exclude<SupportedGuardDraft, BuiltinGuardDraft | RegexGuardDraft>;
+
 type RegexAction = 'mask' | 'reject' | 'audit';
 type RegexRulesShape = {
 	action?: RegexAction;
 	rules?: Array<{ builtin?: BuiltinRule; pattern?: string }>;
 };
-type GuardrailDraft = {
-	request: GuardDraft[];
-	response: GuardDraft[];
-};
-
 const builtinOptions: Array<{ value: BuiltinRule; label: string }> = [
 	{ value: 'email', label: 'Email' },
 	{ value: 'phoneNumber', label: 'Phone' },
@@ -139,11 +151,10 @@ const builtinOptions: Array<{ value: BuiltinRule; label: string }> = [
 	{ value: 'caSin', label: 'CA SIN' }
 ];
 
-const requestGuardKinds: Array<EnumSelectorOption<GuardKind>> = [
+const requestGuardKinds: Array<{ value: GuardKind; label: string; icon: ReactNode }> = [
 	{
 		value: 'builtin',
 		label: 'Built-in detectors',
-		description: 'Detect common sensitive data types with built-in regex rules.',
 		icon: <ListChecks size={16} />
 	},
 	{
@@ -159,167 +170,275 @@ const requestGuardKinds: Array<EnumSelectorOption<GuardKind>> = [
 	{
 		value: 'openAIModeration',
 		label: 'OpenAI Moderation',
-		icon: <GuardrailProviderIcon src={openAiIcon} alt="" />
+		icon: <ProviderOptionIcon src={openAiIcon} />
 	},
 	{
 		value: 'bedrockGuardrails',
 		label: 'Bedrock Guardrails',
-		icon: <GuardrailProviderIcon src={bedrockIcon} alt="" />
+		icon: <ProviderOptionIcon src={bedrockIcon} />
 	},
 	{
 		value: 'googleModelArmor',
 		label: 'Google Model Armor',
-		icon: <GuardrailProviderIcon src={googleCloudIcon} alt="" />
+		icon: <ProviderOptionIcon src={googleCloudIcon} />
 	},
 	{
 		value: 'azureContentSafety',
 		label: 'Azure Content Safety',
-		icon: <GuardrailProviderIcon src={azureIcon} alt="" />
+		icon: <ProviderOptionIcon src={azureIcon} />
 	}
 ];
 
-const responseGuardKinds: Array<EnumSelectorOption<GuardKind>> = requestGuardKinds.filter(
-	kind => kind.value !== 'openAIModeration'
-);
-
-function GuardrailProviderIcon(props: { src: string; alt: string }) {
-	return <img className="guardrail-provider-icon" src={props.src} alt={props.alt} />;
-}
+const responseGuardKinds = requestGuardKinds.filter(kind => kind.value !== 'openAIModeration');
 
 export function GuardrailsPage() {
-	const { config, rawConfig, hybrid, policies, isLoading, error } = useLlmConfigData();
-	const upsertPolicy = useUpsertPolicyResource();
-	const deleteResource = useDeleteConfigResource();
-	const help = useSchemaHelp();
-	const guardrails = (policies.guardrails ?? null) as LlmGuardrail | null;
-	const fileOwned = Boolean(
-		rawConfig.data?.llm?.policies && Object.hasOwn(rawConfig.data.llm.policies, 'guardrails')
-	);
-	const saving = upsertPolicy.isPending || deleteResource.isPending;
-	const saveError = upsertPolicy.error?.message ?? deleteResource.error?.message ?? null;
-	const [removeAllOpen, setRemoveAllOpen] = useState(false);
+	const runtime = useRuntimeInfo();
+	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
+	const query = useConfigResourcesByKind('llm.policy');
+	const current = query.data?.resources.find(item => item.id === 'guardrails');
+	const [drawer, setDrawer] = useStickyQueryParam('guard');
+	const [deleting, setDeleting] = useState<{ phase: GuardPhase; index: number } | null>(null);
+	// Guard indices and the write revision belong to the same policy snapshot.
+	const action = query.data && (drawer ?? deleting);
+	const [snapshot, setSnapshot] = useState({ action, resource: current });
+	if (snapshot.action !== action) setSnapshot({ action, resource: current });
+	const resource = action && snapshot.action === action ? snapshot.resource : current;
+	const stale = !deepEqual(resource, current);
+	const policy = (resource?.value ?? {}) as LlmGuardrail;
+	const fileOwned = hybrid && resource?.source === 'file';
+	const loading = runtime.isLoading || query.isLoading;
+	const error = runtime.error ?? query.error;
+	const config = useRawGatewayConfig({ enabled: !loading && !hybrid });
+	const upsert = useUpsertPolicyResource();
 
-	function save(nextGuardrails: LlmGuardrail) {
-		upsertPolicy.mutate({
-			kind: 'llm.policy',
-			id: 'guardrails',
-			value: nextGuardrails
-		});
+	const remove = useDeleteConfigResource();
+	const saving = upsert.isPending || remove.isPending;
+	const saveError = stale
+		? 'Guardrails changed. Reopen to load the latest policy before making changes.'
+		: (upsert.error?.message ?? remove.error?.message);
+	const rowKeys = {
+		request: useRowKeys(policy.request?.length ?? 0),
+		response: useRowKeys(policy.response?.length ?? 0)
+	};
+	const phase = drawer?.startsWith('response:') ? 'response' : 'request';
+	const guards = (policy[phase] ?? []) as GuardObject[];
+	const index = guardDrawerIndex(drawer, phase, guards.length);
+	const removal = deleting ? policy[deleting.phase]?.[deleting.index] : undefined;
+	const editing = drawer === `${phase}:new` || index !== null;
+	function close() {
+		setDrawer(null, 'replace');
+		setDeleting(null);
+		upsert.reset();
+		remove.reset();
 	}
-
-	function remove() {
-		deleteResource.mutate(
-			{ kind: 'llm.policy', id: 'guardrails' },
-			{
-				onSuccess: () => setRemoveAllOpen(false)
-			}
+	function save(next: LlmGuardrail) {
+		if (fileOwned || stale) return;
+		upsert.mutate(
+			{ kind: 'llm.policy', id: 'guardrails', value: next, row: resource },
+			{ onSuccess: close }
 		);
 	}
+	function confirmRemove() {
+		if (!deleting || fileOwned || stale) return;
 
+		const next = {
+			...policy,
+			[deleting.phase]: policy[deleting.phase]?.filter((_, i) => i !== deleting.index)
+		};
+		if (!next.request?.length) delete next.request;
+		if (!next.response?.length) delete next.response;
+		if (Object.keys(next).length) return save(next);
+		remove.mutate({ kind: 'llm.policy', id: 'guardrails', row: resource }, { onSuccess: close });
+	}
 	return (
 		<div className="page-stack">
 			<PageHeader
 				title="LLM Guardrails"
-				description="Apply prompt and response guardrails to all LLM models."
-				actions={
-					guardrails ? (
-						<Button
-							danger
-							icon={<Trash2 size={16} />}
-							disabled={saving || (hybrid && fileOwned)}
-							onClick={() => setRemoveAllOpen(true)}
-						>
-							Remove
-						</Button>
-					) : null
-				}
+				description="Check prompts and responses across all LLM models."
 			/>
-
-			{saveError ? (
-				<StatusBanner state="bad" title="Save failed">
-					{saveError}
+			{loading ? (
+				<StatusBanner state="loading" title="Loading guardrails" />
+			) : error ? (
+				<StatusBanner state="bad" title="Configuration API unavailable">
+					{error.message}
 				</StatusBanner>
-			) : null}
-
-			<Panel>
-				{isLoading ? (
-					<StatusBanner state="loading" title="Loading guardrails" />
-				) : error ? (
-					<StatusBanner state="bad" title="Configuration API unavailable">
-						{error.message}
-					</StatusBanner>
-				) : (
-					<GuardrailsEditor
-						key={JSON.stringify(guardrails ?? emptyGuardrails())}
-						initial={guardrails ?? emptyGuardrails()}
-						config={config.data}
-						help={help}
-						databaseBacked={hybrid && !fileOwned}
-						saving={saving}
-						saveError={saveError}
-						onSave={save}
-					/>
-				)}
-			</Panel>
-			{removeAllOpen ? (
-				<ConfirmDialog
-					title="Remove all LLM guardrails?"
-					destructive
-					confirmLabel="Remove guardrails"
-					confirmDisabled={saving}
-					onCancel={() => setRemoveAllOpen(false)}
-					onConfirm={remove}
-				>
-					<p>
-						Remove all request and response guardrails? LLM traffic will no longer be checked by
-						these rules.
-					</p>
-				</ConfirmDialog>
-			) : null}
+			) : query.forbidden ? (
+				<StatusBanner state="warn" title="Guardrails are hidden">
+					Your access does not include viewing LLM policies.
+				</StatusBanner>
+			) : (
+				<>
+					{fileOwned && (
+						<StatusBanner state="warn" title="Guardrails are managed in the configuration file">
+							Edit the file to change these guards.
+						</StatusBanner>
+					)}
+					{(['request', 'response'] as const).map(side => {
+						const items = (policy[side] ?? []) as GuardObject[];
+						return (
+							<Panel key={side}>
+								<section className="guard-section">
+									<header>
+										<div>
+											<h3>{capitalize(side)} guards</h3>
+											<p>
+												{side === 'request'
+													? 'Check prompts before they reach the model.'
+													: 'Check model output before returning it to the caller.'}
+											</p>
+										</div>
+										<Button
+											icon={<Plus size={15} />}
+											disabled={saving || fileOwned}
+											onClick={() => setDrawer(`${side}:new`)}
+										>
+											Add {side} guard
+										</Button>
+									</header>
+									{items.map((item, i) => {
+										const guard = parseGuard(item);
+										const label = guardKindLabel(guard.kind);
+										return (
+											<div className="guard-row" key={rowKeys[side].keys[i]}>
+												<button
+													type="button"
+													className="guard-edit"
+													disabled={saving || fileOwned}
+													onClick={() => setDrawer(`${side}:${i}`)}
+													aria-label={`Edit ${label} ${side} guard ${i + 1}`}
+												>
+													{guardKindIcon(guard.kind)}
+													<span>
+														<strong>{label}</strong>
+														<small>{guardSummary(guard)}</small>
+													</span>
+													{guard.kind !== 'unsupported' && (
+														<span className="guard-action">{capitalize(guard.action)}</span>
+													)}
+													{!fileOwned && <Pencil size={15} />}
+												</button>
+												<Button
+													type="text"
+													danger
+													disabled={saving || fileOwned}
+													aria-label={`Remove ${label} ${side} guard ${i + 1}`}
+													icon={<Trash2 size={15} />}
+													onClick={() => setDeleting({ phase: side, index: i })}
+												/>
+											</div>
+										);
+									})}
+								</section>
+							</Panel>
+						);
+					})}
+					{editing && !fileOwned && (
+						<GuardDrawer
+							key={drawer}
+							phase={phase}
+							index={index}
+							policy={policy}
+							config={config.data}
+							databaseBacked={hybrid}
+							stale={stale}
+							saving={saving}
+							error={saveError}
+							onSave={save}
+							onClose={close}
+						/>
+					)}
+					{deleting && (
+						<ConfirmDialog
+							destructive
+							title="Remove guard?"
+							confirmLabel="Remove guard"
+							confirmDisabled={saving || stale || fileOwned}
+							onCancel={close}
+							onConfirm={confirmRemove}
+						>
+							<p>
+								{`Remove the ${removal ? guardKindLabel(parseGuard(removal as GuardObject).kind) : ''} ${deleting.phase} guard from all models?`}
+							</p>
+							{saveError && (
+								<StatusBanner state="bad" title="Remove failed">
+									{saveError}
+								</StatusBanner>
+							)}
+						</ConfirmDialog>
+					)}
+				</>
+			)}
 		</div>
 	);
 }
 
-function GuardrailsEditor(props: {
-	initial: LlmGuardrail;
+function GuardDrawer(props: {
+	phase: GuardPhase;
+	index: number | null;
+	policy: LlmGuardrail;
 	config?: GatewayConfig | null;
-	databaseBacked?: boolean;
-	help: SchemaHelp;
+	databaseBacked: boolean;
+	stale: boolean;
 	saving: boolean;
-	saveError?: string | null;
-	onSave: (guardrails: LlmGuardrail) => void;
+	error?: string;
+	onSave: (next: LlmGuardrail) => void;
+	onClose: () => void;
 }) {
-	const initialDraft = useMemo(() => draftFromGuardrails(props.initial), [props.initial]);
-	const [draft, setDraft] = useState<GuardrailDraft>(() => initialDraft);
+	const { phase, index } = props;
+	const help = useSchemaHelp();
+	const schemaPath = ['$defs', phase === 'request' ? 'RequestGuard' : 'ResponseGuard'];
+	const options = phase === 'request' ? requestGuardKinds : responseGuardKinds;
+	const guards = (props.policy[phase] ?? []) as GuardObject[];
+	const original = index === null ? undefined : guards[index];
+	const [draft, setDraft] = useState<GuardDraft | null>(() =>
+		original ? draftFromGuard(original) : null
+	);
+	const [step, setStep] = useState<number | null>(original ? 1 : 0);
+	const drafts = useRef<Partial<Record<GuardKind, SupportedGuardDraft>>>({});
 	const [error, setError] = useState<string | null>(null);
-	const value = buildGuardrails(draft, props.initial);
-	const [initialValue] = useState(value);
-	const dirty = !deepEqual(value, initialValue);
+	const value = draft ? buildGuard(draft, original) : null;
+	const [position, setPosition] = useState(index ?? guards.length);
+	const others = guards.filter((_, i) => i !== index);
+	const nextGuards = [...others];
+	if (value) nextGuards.splice(position, 0, value);
+	const next: LlmGuardrail = { ...props.policy, [phase]: nextGuards };
+	const dirty = position !== (index ?? guards.length) || !deepEqual(value, original ?? null);
 	const blocker = useBlocker({
-		shouldBlockFn: ({ current, next }) => dirty && current.pathname !== next.pathname,
-		enableBeforeUnload: dirty,
+		shouldBlockFn: ({ current, next }) =>
+			dirty && !props.saving && current.pathname !== next.pathname,
+		enableBeforeUnload: false,
 		withResolver: true
 	});
-
 	function validate() {
-		const validationError = validateDraft(draft);
-		setError(validationError);
-		return !validationError;
+		if (!draft) return false;
+		const message = validateGuard(draft);
+		setError(message);
+		if (message) setStep(1);
+		return !message;
 	}
-
-	function applyDraft(nextDraft: GuardrailDraft) {
-		setDraft(nextDraft);
-		const validationError = validateDraft(nextDraft);
-		setError(validationError);
+	function choose(kind: GuardKind) {
+		if (draft && draft.kind !== 'unsupported') drafts.current[draft.kind] = draft;
+		setDraft(drafts.current[kind] ?? emptyGuardDraft(kind));
+		setStep(1);
+		setError(null);
 	}
-
-	function save() {
-		if (validate()) props.onSave(value);
-	}
-
+	const picker = (
+		<div className="guard-picker">
+			{options.map(option => (
+				<Button
+					key={option.value}
+					aria-pressed={draft?.kind === option.value}
+					icon={option.icon}
+					onClick={() => choose(option.value)}
+				>
+					{option.label}
+				</Button>
+			))}
+		</div>
+	);
 	return (
-		<div className="guardrails-editor">
-			{blocker.status === 'blocked' ? (
+		<>
+			{blocker.status === 'blocked' && (
 				<ConfirmDialog
 					title="Discard unsaved changes?"
 					destructive
@@ -327,353 +446,103 @@ function GuardrailsEditor(props: {
 					onCancel={blocker.reset}
 					onConfirm={blocker.proceed}
 				>
-					<p>Your guardrail changes have not been saved and will be lost.</p>
+					<p>Your guard changes will be lost.</p>
 				</ConfirmDialog>
-			) : null}
-			{error ? (
-				<StatusBanner state="bad" title="Invalid guardrails">
-					{error}
-				</StatusBanner>
-			) : null}
-			{props.saveError ? (
-				<StatusBanner state="bad" title="Save failed">
-					{props.saveError}
-				</StatusBanner>
-			) : null}
-			<GuardrailSection
-				phase="request"
-				help={props.help}
-				guards={draft.request}
-				onChange={request => applyDraft({ ...draft, request })}
-			/>
-			<GuardrailSection
-				phase="response"
-				help={props.help}
-				guards={draft.response}
-				onChange={response => applyDraft({ ...draft, response })}
-			/>
-			{dirty ? (
-				<ConfigDiffSaveActions
-					config={props.config}
-					resourceDiff={
-						props.databaseBacked
-							? () => ({
-									original: props.initial,
-									modified: value
+			)}
+			<Drawer
+				title={`${original ? 'Edit' : 'Add'} ${phase} guard`}
+				onClose={props.onClose}
+				headerActions={
+					others.length > 0 && (
+						<Select<number>
+							aria-label="Guard position"
+							value={position}
+							onChange={setPosition}
+							disabled={props.saving}
+							popupMatchSelectWidth={300}
+							labelRender={() => `Position ${position + 1} of ${others.length + 1}`}
+							options={[
+								{ value: 0, label: '1. First' },
+								...others.map((item, i) => {
+									const guard = parseGuard(item);
+									return {
+										value: i + 1,
+										label: `${i + 2}. After ${guardKindLabel(guard.kind)} · ${guardSummary(guard)}`
+									};
 								})
-							: undefined
-					}
-					diffTitle="Guardrails config diff"
-					saveLabel="Save guardrails"
-					saving={props.saving}
-					onSave={save}
-					beforeDiff={validate}
-					applyDiff={next => setLlmGuardrails(next, value)}
-				/>
-			) : null}
-		</div>
-	);
-}
-
-function emptyGuardrails(): LlmGuardrail {
-	return {
-		request: [],
-		response: []
-	} as LlmGuardrail;
-}
-
-function GuardrailSection(props: {
-	phase: GuardPhase;
-	help: SchemaHelp;
-	guards: GuardDraft[];
-	onChange: (guards: GuardDraft[]) => void;
-}) {
-	const [guardDrawer, setGuardDrawer] = useStickyQueryParam('guard');
-	const [deletingIndex, setDeletingIndex] = useState<number | null>(null);
-	const title = props.phase === 'request' ? 'Request guards' : 'Response guards';
-	const description =
-		props.phase === 'request'
-			? 'Inspect prompts before they reach the upstream model.'
-			: 'Inspect model output before it is returned to the caller.';
-	const addOpen = guardDrawer === `${props.phase}:new`;
-	const editingIndex = guardDrawerIndex(guardDrawer, props.phase, props.guards.length);
-
-	function closeGuardDrawer() {
-		setGuardDrawer(null, 'replace');
-	}
-
-	function patch(index: number, next: GuardDraft) {
-		props.onChange(props.guards.map((guard, guardIndex) => (guardIndex === index ? next : guard)));
-	}
-
-	return (
-		<section className="policy-form-section guardrail-section">
-			<div className="policy-form-section-header">
-				<span className="policy-form-section-icon">
-					<ShieldCheck size={17} />
-				</span>
-				<div>
-					<h4>{title}</h4>
-					<p>{description}</p>
-				</div>
-			</div>
-			<div className="policy-form-section-body">
-				{props.guards.length === 0 ? <p className="muted-copy">No guards configured.</p> : null}
-				{props.guards.map((guard, index) => (
-					<GuardCard
-						// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-						key={index}
-						phase={props.phase}
-						guard={guard}
-						index={index}
-						onEdit={() => setGuardDrawer(`${props.phase}:${index}`)}
-						onRemove={() => setDeletingIndex(index)}
-					/>
-				))}
-				<AddGuardButton onOpen={() => setGuardDrawer(`${props.phase}:new`)} />
-				{addOpen ? (
-					<AddGuardModal
-						phase={props.phase}
-						help={props.help}
-						onClose={closeGuardDrawer}
-						onAdd={guard => {
-							props.onChange([...props.guards, guard]);
-							closeGuardDrawer();
-						}}
-					/>
-				) : null}
-				{editingIndex != null && props.guards[editingIndex] ? (
-					<EditGuardDrawer
-						phase={props.phase}
-						help={props.help}
-						guard={props.guards[editingIndex]}
-						onClose={closeGuardDrawer}
-						onApply={guard => {
-							patch(editingIndex, guard);
-							closeGuardDrawer();
-						}}
-					/>
-				) : null}
-				{deletingIndex != null && props.guards[deletingIndex] ? (
-					<ConfirmDialog
-						title="Remove guardrail?"
-						destructive
-						confirmLabel="Remove guardrail"
-						onCancel={() => setDeletingIndex(null)}
-						onConfirm={() => {
-							props.onChange(props.guards.filter((_, guardIndex) => guardIndex !== deletingIndex));
-							setDeletingIndex(null);
-						}}
-					>
-						<p>
-							Remove the <strong>{guardKindLabel(props.guards[deletingIndex].kind)}</strong> guard?
-							This takes effect immediately.
-						</p>
-					</ConfirmDialog>
-				) : null}
-			</div>
-		</section>
-	);
-}
-
-function AddGuardButton(props: { onOpen: () => void }) {
-	return (
-		<Button icon={<Plus size={16} />} onClick={props.onOpen}>
-			Add guard
-		</Button>
-	);
-}
-
-function AddGuardModal(props: {
-	phase: GuardPhase;
-	help: SchemaHelp;
-	onClose: () => void;
-	onAdd: (guard: GuardDraft) => void;
-}) {
-	const options = props.phase === 'request' ? requestGuardKinds : responseGuardKinds;
-	const schemaPath = ['$defs', props.phase === 'request' ? 'RequestGuard' : 'ResponseGuard'];
-	const [kind, setKind] = useState<GuardKind | ''>('');
-	const [guard, setGuard] = useState<GuardDraft | null>(null);
-	const merged = useMergedEdits(undefined, guard ? buildGuard(guard) : undefined, schemaPath);
-
-	function selectKind(value: string) {
-		const nextKind = value as GuardKind;
-		setKind(nextKind);
-		setGuard(emptyGuardDraft(nextKind));
-		merged.reset(undefined);
-	}
-
-	return (
-		<Drawer
-			title={`Add ${props.phase} guard`}
-			onClose={props.onClose}
-			dirty={guard != null}
-			raw={{
-				schemaPath,
-				// Before a type is chosen, raw mode starts from nothing.
-				value: () => merged.value ?? null,
-				onChange: value => {
-					const next = draftFromGuard(value as GuardObject);
-					setGuard(next);
-					merged.reset(value);
-					if (next.kind !== 'unsupported') setKind(next.kind);
-				},
-				empty: buildGuard(emptyGuardDraft())
-			}}
-			footer={requestClose => (
-				<div className="button-row">
-					<Button onClick={requestClose}>Cancel</Button>
-					<DrawerSaveButton
-						disabled={!merged.value}
-						onClick={() => guard && merged.value && props.onAdd(withValue(guard, merged.value))}
-					>
-						<Plus size={16} />
-						Add guard
-					</DrawerSaveButton>
-				</div>
-			)}
-		>
-			<FieldGroup label="Guard type" tooltip={guardTypeHelp(props.phase, props.help)}>
-				<EnumSelector
-					ariaLabel="Guard type"
-					value={kind}
-					options={options}
-					schema={props.help.node(schemaPath)}
-					placeholder="Select guard type"
-					allowEmpty
-					onChange={selectKind}
-				/>
-			</FieldGroup>
-			{guard?.kind === 'unsupported' ? (
-				<UnsupportedInForm supports="the guard types and options it lists" />
-			) : guard ? (
-				<section className="guardrail-rule-card compact">
-					<GuardFields phase={props.phase} help={props.help} guard={guard} onChange={setGuard} />
-				</section>
-			) : null}
-		</Drawer>
-	);
-}
-
-function GuardCard(props: {
-	phase: GuardPhase;
-	guard: GuardDraft;
-	index: number;
-	onEdit: () => void;
-	onRemove: () => void;
-}) {
-	return (
-		<section className="guardrail-summary-card">
-			<div className="guardrail-rule-header">
-				<span className="guardrail-rule-title">
-					{guardKindIcon(props.guard.kind)}
-					<strong>{guardKindLabel(props.guard.kind)}</strong>
-				</span>
-				<div className="button-row compact">
-					<Button
-						className="table-action"
-						size="small"
-						icon={<Pencil size={14} />}
-						onClick={props.onEdit}
-					>
-						Edit
-					</Button>
-					<Button
-						className="table-action danger"
-						size="small"
-						icon={<Trash2 size={14} />}
-						onClick={props.onRemove}
-					>
-						Remove
-					</Button>
-				</div>
-			</div>
-			<p className="muted-copy">{guardSummary(props.guard)}</p>
-			{props.guard.kind === 'unsupported' ? (
-				<Collapse
-					size="small"
-					items={[
-						{
-							key: 'raw',
-							label: 'Raw guard YAML',
-							children: <YamlBlock value={props.guard.raw} />
-						}
-					]}
-				/>
-			) : null}
-			{props.guard.kind !== 'unsupported' && props.guard.policies ? (
-				<Collapse
-					size="small"
-					items={[
-						{
-							key: 'policies',
-							label: 'Backend policies',
-							children: <YamlBlock value={props.guard.policies} />
-						}
-					]}
-				/>
-			) : null}
-		</section>
-	);
-}
-
-function EditGuardDrawer(props: {
-	phase: GuardPhase;
-	help: SchemaHelp;
-	guard: GuardDraft;
-	onClose: () => void;
-	onApply: (guard: GuardDraft) => void;
-}) {
-	const schemaPath = ['$defs', props.phase === 'request' ? 'RequestGuard' : 'ResponseGuard'];
-	const [draft, setDraft] = useState<GuardDraft>(props.guard);
-	const merged = useMergedEdits(buildGuard(props.guard), buildGuard(draft), schemaPath);
-
-	return (
-		<Drawer
-			title={`Edit ${props.phase} guard`}
-			onClose={props.onClose}
-			dirty={JSON.stringify(draft) !== JSON.stringify(props.guard)}
-			raw={{
-				schemaPath,
-				value: () => merged.value,
-				onChange: value => {
-					setDraft(draftFromGuard(value as GuardObject));
-					merged.reset(value);
-				},
-				empty: buildGuard(emptyGuardDraft())
-			}}
-			footer={requestClose => (
-				<div className="button-row">
-					<Button onClick={requestClose}>Cancel</Button>
-					<DrawerSaveButton onClick={() => props.onApply(withValue(draft, merged.value))}>
-						<Save size={16} />
-						Apply changes
-					</DrawerSaveButton>
-				</div>
-			)}
-		>
-			{draft.kind === 'unsupported' ? (
-				<UnsupportedInForm supports="the guard types and options it lists" />
-			) : (
-				<>
-					<FieldGroup label="Guard type" tooltip={guardTypeHelp(props.phase, props.help)}>
-						<EnumSelector
-							ariaLabel="Guard type"
-							value={draft.kind}
-							options={props.phase === 'request' ? requestGuardKinds : responseGuardKinds}
-							schema={props.help.node(schemaPath)}
-							onChange={value => {
-								setDraft(emptyGuardDraft(value));
-								merged.reset(undefined);
-							}}
+							]}
 						/>
-					</FieldGroup>
-					<section className="guardrail-rule-card compact">
-						<GuardFields phase={props.phase} help={props.help} guard={draft} onChange={setDraft} />
-					</section>
-				</>
-			)}
-		</Drawer>
+					)
+				}
+				dirty={dirty}
+				saving={props.saving}
+				error={props.error ?? error}
+				raw={{
+					schemaPath,
+					value: () => value,
+					onChange: raw => {
+						setDraft(raw ? draftFromGuard(raw as GuardObject) : null);
+						setStep(raw ? 1 : 0);
+						setError(null);
+					},
+					empty: buildGuard(emptyGuardDraft())
+				}}
+				footer={requestClose => (
+					<ConfigDiffSaveActions
+						config={props.config}
+						resourceDiff={
+							props.databaseBacked ? { original: props.policy, modified: next } : undefined
+						}
+						diffTitle="Guardrails config diff"
+						saveLabel="Save guard"
+						saving={props.saving}
+						saveDisabled={!value || props.stale}
+						diffDisabled={!dirty}
+						onCancel={requestClose}
+						onSave={() => {
+							if (validate()) props.onSave(next);
+						}}
+						beforeDiff={validate}
+						applyDiff={config => setLlmGuardrails(config, next)}
+					/>
+				)}
+			>
+				{draft?.kind === 'unsupported' ? (
+					<UnsupportedInForm supports="the listed guard types and options" />
+				) : (
+					<PolicySteps
+						active={step}
+						onChange={setStep}
+						steps={[
+							{
+								title: 'Guard type',
+								summary: draft ? guardKindLabel(draft.kind) : '',
+								content: picker
+							},
+							...(draft
+								? [
+										{
+											title: 'Configuration',
+											content: (
+												<GuardFields
+													key={draft.kind}
+													phase={phase}
+													help={help}
+													guard={draft}
+													onChange={next => {
+														setError(null);
+														setDraft(next);
+													}}
+												/>
+											)
+										}
+									]
+								: [])
+						]}
+					/>
+				)}
+			</Drawer>
+		</>
 	);
 }
 
@@ -682,207 +551,152 @@ function GuardFields(props: {
 	help: SchemaHelp;
 	guard: SupportedGuardDraft;
 	onChange: (guard: SupportedGuardDraft) => void;
-	patch?: (next: Partial<SupportedGuardDraft>) => void;
 }) {
-	const patch =
-		props.patch ??
-		((next: Partial<SupportedGuardDraft>) =>
-			props.onChange({ ...props.guard, ...next } as SupportedGuardDraft));
+	const { guard, help, phase } = props;
+	const patch = (next: Partial<SupportedGuardDraft>) =>
+		props.onChange({ ...guard, ...next } as SupportedGuardDraft);
+	const remote = 'failureMode' in guard;
+
 	return (
 		<>
-			{props.guard.kind === 'builtin' ? (
-				<BuiltinGuardFields
-					phase={props.phase}
-					help={props.help}
-					guard={props.guard}
-					onChange={props.onChange}
-				/>
-			) : null}
-			{props.guard.kind === 'regex' ? (
-				<RegexGuardFields
-					phase={props.phase}
-					help={props.help}
-					guard={props.guard}
-					onChange={props.onChange}
-				/>
-			) : null}
-			{props.guard.kind === 'webhook' ? (
-				<WebhookGuardFields help={props.help} guard={props.guard} onChange={patch} />
-			) : null}
-			{props.guard.kind === 'openAIModeration' ? (
-				<OpenAIModerationFields help={props.help} guard={props.guard} onChange={patch} />
-			) : null}
-			{props.guard.kind === 'bedrockGuardrails' ? (
-				<BedrockGuardFields help={props.help} guard={props.guard} onChange={patch} />
-			) : null}
-			{props.guard.kind === 'googleModelArmor' ? (
-				<GoogleModelArmorFields help={props.help} guard={props.guard} onChange={patch} />
-			) : null}
-			{props.guard.kind === 'azureContentSafety' ? (
-				<AzureContentSafetyFields
-					phase={props.phase}
-					help={props.help}
-					guard={props.guard}
-					onChange={patch}
-				/>
-			) : null}
-			{props.guard.kind !== 'builtin' && props.guard.kind !== 'regex' ? (
-				<>
-					<RemoteGuardFields help={props.help} guard={props.guard} onChange={patch} />
-					<BackendPoliciesField
-						key={props.guard.kind}
-						help={props.help}
-						value={props.guard.policies}
-						onChange={policies => patch({ policies })}
+			{guard.kind === 'builtin' && (
+				<FieldGroup
+					label="Detect"
+					path="regex.rules"
+					missing={!guard.builtins.length}
+					tooltip={help.field<RegexRules>('RegexRules', 'rules')}
+				>
+					<div className="method-grid">
+						{builtinOptions.map(({ label, value }) => {
+							const selected = guard.builtins.includes(value);
+							return (
+								<Button
+									shape="round"
+									type={selected ? 'primary' : 'default'}
+									aria-pressed={selected}
+									key={value}
+									onClick={() =>
+										patch({
+											builtins: selected
+												? guard.builtins.filter(item => item !== value)
+												: [...guard.builtins, value]
+										})
+									}
+								>
+									{label}
+								</Button>
+							);
+						})}
+					</div>
+				</FieldGroup>
+			)}
+			{guard.kind === 'regex' && (
+				<FieldGroup
+					label="Patterns"
+					path="regex.rules"
+					missing={!guard.patterns.some(pattern => pattern.trim())}
+					tooltip={help.field<RegexRules>('RegexRules', 'rules')}
+				>
+					<InlineRows
+						value={guard.patterns}
+						empty=""
+						addLabel="Add pattern"
+						deleteLabel="Remove pattern"
+						rowClass={() => 'policy-field-row single'}
+						onChange={patterns => patch({ patterns })}
+					>
+						{(pattern, update) => (
+							<Input
+								className="mono-input"
+								aria-label="Pattern"
+								value={pattern}
+								onChange={event => update(event.target.value)}
+								placeholder="(?i)secret-[a-z0-9]+"
+							/>
+						)}
+					</InlineRows>
+				</FieldGroup>
+			)}
+			{guard.kind === 'webhook' && (
+				<WebhookGuardFields help={help} guard={guard} onChange={patch} />
+			)}
+			{guard.kind === 'openAIModeration' && (
+				<OpenAIModerationFields help={help} guard={guard} onChange={patch} />
+			)}
+			{guard.kind === 'bedrockGuardrails' && (
+				<BedrockGuardFields help={help} guard={guard} onChange={patch} />
+			)}
+			{guard.kind === 'googleModelArmor' && (
+				<GoogleModelArmorFields help={help} guard={guard} onChange={patch} />
+			)}
+			{guard.kind === 'azureContentSafety' && (
+				<AzureContentSafetyFields phase={phase} help={help} guard={guard} onChange={patch} />
+			)}
+			<div className={remote ? 'form-grid' : undefined}>
+				<FieldGroup
+					label="Action"
+					path={remote ? `${guard.kind}.action` : 'regex.action'}
+					tooltip={
+						remote
+							? help.field<Moderation>('Moderation', 'action')
+							: help.field<RegexRules>('RegexRules', 'action')
+					}
+				>
+					<SegmentedControl<RegexAction>
+						ariaLabel="Action"
+						value={guard.action}
+						options={[
+							{ value: 'reject', label: 'Reject' },
+							...(remote ? [] : [{ value: 'mask' as const, label: 'Mask' }]),
+							{ value: 'audit', label: 'Audit' }
+						]}
+						onChange={action => patch({ action })}
 					/>
-					{props.guard.action === 'reject' ? (
-						<RejectionFields
-							phase={props.phase}
-							help={props.help}
-							guard={props.guard}
-							onChange={patch}
-						/>
-					) : null}
-				</>
-			) : null}
+				</FieldGroup>
+				{remote && (
+					<FailureModeField
+						path={`${guard.kind}.failureMode`}
+						value={guard.failureMode}
+						tooltip={help.field<Moderation>('Moderation', 'failureMode')}
+						onChange={failureMode => patch({ failureMode })}
+					/>
+				)}
+			</div>
+			{remote && (
+				<TrafficPolicySection
+					title="Backend policies"
+					schemaRoot="SimpleLocalBackendPolicies"
+					policies={guard.policies as Record<string, unknown> | undefined}
+					onChange={policies => patch({ policies: policies ?? undefined })}
+				/>
+			)}
+			{guard.action === 'reject' && (
+				<GuardOptions
+					title="Rejection response"
+					defaultOpen={Boolean(guard.rejectionStatus || guard.rejectionBody)}
+				>
+					<RejectionFields phase={phase} help={help} guard={guard} onChange={patch} />
+				</GuardOptions>
+			)}
 		</>
 	);
 }
 
-function BuiltinGuardFields(props: {
-	phase: GuardPhase;
-	help: SchemaHelp;
-	guard: BuiltinGuardDraft;
-	onChange: (guard: SupportedGuardDraft) => void;
-}) {
-	function patch(next: Partial<BuiltinGuardDraft>) {
-		props.onChange({ ...props.guard, ...next });
-	}
+function GuardOptions(props: { title: string; defaultOpen: boolean; children: ReactNode }) {
+	const [open, setOpen] = useState(props.defaultOpen);
 	return (
 		<>
-			<FieldGroup
-				label="Action"
-				path="regex.action"
-				tooltip={props.help.field<RegexRules>('RegexRules', 'action')}
+			<Button
+				type="text"
+				size="small"
+				className="guard-settings-toggle"
+				aria-expanded={open}
+				icon={open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+				onClick={() => setOpen(!open)}
 			>
-				<EnumSelector
-					ariaLabel="Action"
-					value={props.guard.action}
-					options={[
-						{
-							value: 'reject',
-							label: 'Reject request',
-							description: 'Reject the request when a detector matches.'
-						},
-						{
-							value: 'mask',
-							label: 'Mask matched text',
-							description: 'Replace matched content and continue.'
-						},
-						{
-							value: 'audit',
-							label: 'Audit',
-							description: 'Record matches without rejecting or masking.'
-						}
-					]}
-					schema={props.help.node(['$defs', 'RegexRules', 'properties', 'action'])}
-					onChange={value => patch({ action: value })}
-				/>
-			</FieldGroup>
-			<FieldGroup
-				className="guardrail-builtins"
-				label="Built-in detectors"
-				path="regex.rules"
-				tooltip={props.help.field<RegexRules>('RegexRules', 'rules')}
-			>
-				<div className="method-grid">
-					{builtinOptions.map(option => {
-						const selected = props.guard.builtins.includes(option.value);
-						return (
-							<Button
-								shape="round"
-								type={selected ? 'primary' : 'default'}
-								aria-pressed={selected}
-								key={option.value}
-								onClick={() =>
-									patch({
-										builtins: selected
-											? props.guard.builtins.filter(item => item !== option.value)
-											: [...props.guard.builtins, option.value]
-									})
-								}
-							>
-								{option.label}
-							</Button>
-						);
-					})}
-				</div>
-			</FieldGroup>
-			{props.guard.action === 'reject' ? (
-				<RejectionFields
-					phase={props.phase}
-					help={props.help}
-					guard={props.guard}
-					onChange={next => patch(next as Partial<BuiltinGuardDraft>)}
-				/>
-			) : null}
-		</>
-	);
-}
-
-function RegexGuardFields(props: {
-	phase: GuardPhase;
-	help: SchemaHelp;
-	guard: RegexGuardDraft;
-	onChange: (guard: SupportedGuardDraft) => void;
-}) {
-	function patch(next: Partial<RegexGuardDraft>) {
-		props.onChange({ ...props.guard, ...next });
-	}
-	return (
-		<>
-			<FieldGroup
-				label="Action"
-				path="regex.action"
-				tooltip={props.help.field<RegexRules>('RegexRules', 'action')}
-			>
-				<EnumSelector
-					ariaLabel="Action"
-					value={props.guard.action}
-					options={[
-						{
-							value: 'reject',
-							label: 'Reject request',
-							description: 'Reject the request when a regex matches.'
-						},
-						{
-							value: 'mask',
-							label: 'Mask matched text',
-							description: 'Replace matched content and continue.'
-						},
-						{
-							value: 'audit',
-							label: 'Audit',
-							description: 'Record matches without rejecting or masking.'
-						}
-					]}
-					schema={props.help.node(['$defs', 'RegexRules', 'properties', 'action'])}
-					onChange={value => patch({ action: value })}
-				/>
-			</FieldGroup>
-			<PatternList
-				help={props.help}
-				patterns={props.guard.patterns}
-				onChange={patterns => patch({ patterns })}
-			/>
-			{props.guard.action === 'reject' ? (
-				<RejectionFields
-					phase={props.phase}
-					help={props.help}
-					guard={props.guard}
-					onChange={next => patch(next as Partial<RegexGuardDraft>)}
-				/>
-			) : null}
+				{props.title}
+			</Button>
+			{open && props.children}
 		</>
 	);
 }
@@ -897,85 +711,13 @@ function WebhookGuardFields(props: {
 			label="Webhook target"
 			path="webhook.target.host"
 			tooltip={props.help.field<Webhook>('Webhook', 'target')}
-			hint="Backend host URL for guardrail checks."
 		>
 			<Input
 				value={props.guard.target}
-				onChange={event =>
-					props.onChange({
-						target: event.target.value
-					} as Partial<SupportedGuardDraft>)
-				}
-				placeholder="http://guardrail.internal:8080"
+				onChange={event => props.onChange({ target: event.target.value })}
+				placeholder="guardrail.internal:8080"
 			/>
 		</Field>
-	);
-}
-
-function RemoteGuardFields(props: {
-	help: SchemaHelp;
-	guard: RemoteGuardDraft;
-	onChange: (next: Partial<SupportedGuardDraft>) => void;
-}) {
-	return (
-		<div className="form-grid">
-			<FieldGroup
-				label="Failure mode"
-				path={`${props.guard.kind}.failureMode`}
-				tooltip={props.help.field<Moderation>('Moderation', 'failureMode')}
-			>
-				<EnumSelector
-					ariaLabel="Failure mode"
-					value={props.guard.failureMode}
-					options={[
-						{
-							value: 'failClosed',
-							label: 'Fail closed',
-							description: 'Reject when the provider is unavailable or errors.'
-						},
-						{
-							value: 'failOpen',
-							label: 'Fail open',
-							description: 'Continue when the provider is unavailable or errors.'
-						}
-					]}
-					schema={props.help.node(['$defs', 'Moderation', 'properties', 'failureMode'])}
-					onChange={value =>
-						props.onChange({
-							failureMode: value
-						} as Partial<SupportedGuardDraft>)
-					}
-				/>
-			</FieldGroup>
-			<FieldGroup
-				label="Action"
-				path={`${props.guard.kind}.action`}
-				tooltip={props.help.field<Moderation>('Moderation', 'action')}
-			>
-				<EnumSelector
-					ariaLabel="Action"
-					value={props.guard.action}
-					options={[
-						{
-							value: 'reject',
-							label: 'Reject',
-							description: 'Enforce the provider verdict.'
-						},
-						{
-							value: 'audit',
-							label: 'Audit',
-							description: 'Record the verdict without blocking.'
-						}
-					]}
-					schema={props.help.node(['$defs', 'Moderation', 'properties', 'action'])}
-					onChange={value =>
-						props.onChange({
-							action: value
-						} as Partial<SupportedGuardDraft>)
-					}
-				/>
-			</FieldGroup>
-		</div>
 	);
 }
 
@@ -989,15 +731,10 @@ function OpenAIModerationFields(props: {
 			label="Moderation model"
 			path="openAIModeration.model"
 			tooltip={props.help.field<Moderation>('Moderation', 'model')}
-			hint="Optional. Defaults to omni-moderation-latest."
 		>
 			<Input
 				value={props.guard.model}
-				onChange={event =>
-					props.onChange({
-						model: event.target.value
-					} as Partial<SupportedGuardDraft>)
-				}
+				onChange={event => props.onChange({ model: event.target.value })}
 				placeholder="omni-moderation-latest"
 			/>
 		</Field>
@@ -1018,11 +755,7 @@ function BedrockGuardFields(props: {
 			>
 				<Input
 					value={props.guard.guardrailIdentifier}
-					onChange={event =>
-						props.onChange({
-							guardrailIdentifier: event.target.value
-						} as Partial<SupportedGuardDraft>)
-					}
+					onChange={event => props.onChange({ guardrailIdentifier: event.target.value })}
 				/>
 			</Field>
 			<Field
@@ -1032,11 +765,7 @@ function BedrockGuardFields(props: {
 			>
 				<Input
 					value={props.guard.guardrailVersion}
-					onChange={event =>
-						props.onChange({
-							guardrailVersion: event.target.value
-						} as Partial<SupportedGuardDraft>)
-					}
+					onChange={event => props.onChange({ guardrailVersion: event.target.value })}
 				/>
 			</Field>
 			<Field
@@ -1048,11 +777,7 @@ function BedrockGuardFields(props: {
 					cloud="aws"
 					ariaLabel="AWS region"
 					value={props.guard.region}
-					onChange={value =>
-						props.onChange({
-							region: value
-						} as Partial<SupportedGuardDraft>)
-					}
+					onChange={value => props.onChange({ region: value })}
 					placeholder="us-west-2"
 				/>
 			</Field>
@@ -1074,11 +799,7 @@ function GoogleModelArmorFields(props: {
 			>
 				<Input
 					value={props.guard.templateId}
-					onChange={event =>
-						props.onChange({
-							templateId: event.target.value
-						} as Partial<SupportedGuardDraft>)
-					}
+					onChange={event => props.onChange({ templateId: event.target.value })}
 				/>
 			</Field>
 			<Field
@@ -1088,28 +809,19 @@ function GoogleModelArmorFields(props: {
 			>
 				<Input
 					value={props.guard.projectId}
-					onChange={event =>
-						props.onChange({
-							projectId: event.target.value
-						} as Partial<SupportedGuardDraft>)
-					}
+					onChange={event => props.onChange({ projectId: event.target.value })}
 				/>
 			</Field>
 			<Field
 				label="Location"
 				path="googleModelArmor.location"
 				tooltip={props.help.field<GoogleModelArmor>('GoogleModelArmor', 'location')}
-				hint="Optional. Defaults to us-central1."
 			>
 				<CloudRegionCombobox
 					cloud="google"
 					ariaLabel="Location"
 					value={props.guard.location}
-					onChange={value =>
-						props.onChange({
-							location: value
-						} as Partial<SupportedGuardDraft>)
-					}
+					onChange={value => props.onChange({ location: value })}
 					placeholder="us-central1"
 				/>
 			</Field>
@@ -1132,11 +844,7 @@ function AzureContentSafetyFields(props: {
 			>
 				<Input
 					value={props.guard.endpoint}
-					onChange={event =>
-						props.onChange({
-							endpoint: event.target.value
-						} as Partial<SupportedGuardDraft>)
-					}
+					onChange={event => props.onChange({ endpoint: event.target.value })}
 					placeholder="resource.cognitiveservices.azure.com"
 				/>
 			</Field>
@@ -1145,15 +853,13 @@ function AzureContentSafetyFields(props: {
 					label="Severity threshold"
 					path="azureContentSafety.analyzeText.severityThreshold"
 					tooltip={props.help.field<AnalyzeTextConfig>('AnalyzeTextConfig', 'severityThreshold')}
-					hint="Optional. 0-6; default is 2."
 				>
-					<Input
-						value={props.guard.severityThreshold}
-						onChange={event =>
-							props.onChange({
-								severityThreshold: event.target.value
-							} as Partial<SupportedGuardDraft>)
-						}
+					<InputNumber
+						min={0}
+						max={6}
+						precision={0}
+						value={props.guard.severityThreshold ? Number(props.guard.severityThreshold) : null}
+						onChange={value => props.onChange({ severityThreshold: String(value ?? '') })}
 						placeholder="2"
 					/>
 				</Field>
@@ -1164,49 +870,53 @@ function AzureContentSafetyFields(props: {
 				>
 					<Input
 						value={props.guard.analyzeApiVersion}
-						onChange={event =>
-							props.onChange({
-								analyzeApiVersion: event.target.value
-							} as Partial<SupportedGuardDraft>)
-						}
+						onChange={event => props.onChange({ analyzeApiVersion: event.target.value })}
 						placeholder="2024-09-01"
 					/>
 				</Field>
-				<Field
-					label="Blocklists"
+			</div>
+			<GuardOptions
+				title="Blocklists"
+				defaultOpen={Boolean(props.guard.blocklistNames.length || props.guard.haltOnBlocklistHit)}
+			>
+				<FieldGroup
+					label="Blocklist names"
 					path="azureContentSafety.analyzeText.blocklistNames"
 					tooltip={props.help.field<AnalyzeTextConfig>('AnalyzeTextConfig', 'blocklistNames')}
-					hint="Comma-separated names."
 				>
-					<Input
+					<InlineRows
 						value={props.guard.blocklistNames}
-						onChange={event =>
-							props.onChange({
-								blocklistNames: event.target.value
-							} as Partial<SupportedGuardDraft>)
-						}
-					/>
-				</Field>
-			</div>
-			<Checkbox
-				checked={props.guard.haltOnBlocklistHit}
-				onChange={event =>
-					props.onChange({
-						haltOnBlocklistHit: event.target.checked
-					} as Partial<SupportedGuardDraft>)
-				}
-			>
-				Halt on blocklist hit
-			</Checkbox>
+						empty=""
+						addLabel="Add blocklist"
+						deleteLabel="Remove blocklist"
+						rowClass={() => 'policy-field-row single'}
+						onChange={blocklistNames => props.onChange({ blocklistNames })}
+					>
+						{(value, update) => (
+							<Input
+								aria-label="Blocklist name"
+								value={value}
+								placeholder="Blocklist name"
+								onChange={event => update(event.target.value)}
+							/>
+						)}
+					</InlineRows>
+				</FieldGroup>
+				{(props.guard.haltOnBlocklistHit ||
+					props.guard.blocklistNames.some(name => name.trim())) && (
+					<Checkbox
+						checked={props.guard.haltOnBlocklistHit}
+						onChange={event => props.onChange({ haltOnBlocklistHit: event.target.checked })}
+					>
+						Halt on blocklist hit
+					</Checkbox>
+				)}
+			</GuardOptions>
 			{props.phase === 'request' ? (
 				<>
 					<Checkbox
 						checked={props.guard.detectJailbreak}
-						onChange={event =>
-							props.onChange({
-								detectJailbreak: event.target.checked
-							} as Partial<SupportedGuardDraft>)
-						}
+						onChange={event => props.onChange({ detectJailbreak: event.target.checked })}
 					>
 						Detect jailbreak attempts
 					</Checkbox>
@@ -1221,11 +931,7 @@ function AzureContentSafetyFields(props: {
 						>
 							<Input
 								value={props.guard.jailbreakApiVersion}
-								onChange={event =>
-									props.onChange({
-										jailbreakApiVersion: event.target.value
-									} as Partial<SupportedGuardDraft>)
-								}
+								onChange={event => props.onChange({ jailbreakApiVersion: event.target.value })}
 								placeholder="2024-02-15-preview"
 							/>
 						</Field>
@@ -1243,7 +949,7 @@ function RejectionFields(props: {
 	onChange: (next: Partial<SupportedGuardDraft>) => void;
 }) {
 	return (
-		<div className="form-grid">
+		<div className="form-grid guard-rejection">
 			<Field
 				label="Rejection status"
 				path="rejection.status"
@@ -1255,11 +961,7 @@ function RejectionFields(props: {
 			>
 				<Input
 					value={props.guard.rejectionStatus}
-					onChange={event =>
-						props.onChange({
-							rejectionStatus: event.target.value
-						} as Partial<SupportedGuardDraft>)
-					}
+					onChange={event => props.onChange({ rejectionStatus: event.target.value })}
 					placeholder="403"
 				/>
 			</Field>
@@ -1281,70 +983,14 @@ function RejectionFields(props: {
 				}
 			>
 				<Input.TextArea
-					rows={4}
+					autoSize={{ minRows: 2, maxRows: 6 }}
 					value={props.guard.rejectionBody}
-					onChange={event =>
-						props.onChange({
-							rejectionBody: event.target.value
-						} as Partial<SupportedGuardDraft>)
-					}
+					onChange={event => props.onChange({ rejectionBody: event.target.value })}
 					placeholder="The request was rejected due to inappropriate content"
 				/>
 			</Field>
 		</div>
 	);
-}
-
-function PatternList(props: {
-	help: SchemaHelp;
-	patterns: string[];
-	onChange: (patterns: string[]) => void;
-}) {
-	return (
-		<FieldGroup
-			className="guardrail-pattern-list"
-			label="Custom regex patterns"
-			path="regex.rules"
-			tooltip={props.help.field<RegexRules>('RegexRules', 'rules')}
-		>
-			{props.patterns.map((pattern, index) => (
-				// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-				<div className="guardrail-pattern-row" key={index}>
-					<Input
-						className="mono-input"
-						value={pattern}
-						onChange={event =>
-							props.onChange(
-								props.patterns.map((item, itemIndex) =>
-									itemIndex === index ? event.target.value : item
-								)
-							)
-						}
-						placeholder="(?i)secret-[a-z0-9]+"
-					/>
-					<Button
-						className="guardrail-pattern-remove"
-						danger
-						aria-label="Remove pattern"
-						icon={<Trash2 size={16} />}
-						onClick={() =>
-							props.onChange(props.patterns.filter((_, itemIndex) => itemIndex !== index))
-						}
-					/>
-				</div>
-			))}
-			<Button icon={<Plus size={16} />} onClick={() => props.onChange([...props.patterns, ''])}>
-				Add pattern
-			</Button>
-		</FieldGroup>
-	);
-}
-
-function draftFromGuardrails(guardrails: LlmGuardrail): GuardrailDraft {
-	return {
-		request: (guardrails.request ?? []).map(draftFromGuard),
-		response: ((guardrails.response ?? []) as GuardObject[]).map(draftFromGuard)
-	};
 }
 
 function draftFromGuard(guard: GuardObject): GuardDraft {
@@ -1443,8 +1089,8 @@ function parseGuard(guard: GuardObject): GuardDraft {
 			severityThreshold: analyze.severityThreshold == null ? '' : String(analyze.severityThreshold),
 			analyzeApiVersion: String(analyze.apiVersion ?? ''),
 			blocklistNames: Array.isArray(analyze.blocklistNames)
-				? analyze.blocklistNames.join(', ')
-				: '',
+				? analyze.blocklistNames.map(String)
+				: [],
 			haltOnBlocklistHit: Boolean(analyze.haltOnBlocklistHit),
 			detectJailbreak: Boolean(azure.detectJailbreak),
 			jailbreakApiVersion: String(jailbreak.apiVersion ?? ''),
@@ -1472,32 +1118,14 @@ function rejectionDraft(
 	};
 }
 
-// Each guard keeps the fields the form hides through its `source`; other
-// guardrail settings (e.g. `streaming`) come from the original.
-function buildGuardrails(draft: GuardrailDraft, original: LlmGuardrail): LlmGuardrail {
-	const request = draft.request.map(buildGuard);
-	const response = draft.response.map(buildGuard);
-	return cleanEmpty({
-		...original,
-		request: request.length ? request : undefined,
-		response: response.length ? response : undefined
-	}) as LlmGuardrail;
-}
-
 // Applies the form's fields onto the guard's source, keeping fields the form
 // does not show (see mergeEdits).
-function buildGuard(guard: GuardDraft): GuardObject {
+function buildGuard(guard: GuardDraft, original?: GuardObject): GuardObject {
 	const built = buildGuardFields(guard);
-	if (guard.kind === 'unsupported' || !guard.source) return built;
+	if (guard.kind === 'unsupported') return built;
+	if (!guard.source) return original?.scope ? { ...built, scope: original.scope } : built;
 	const baseline = buildGuardFields(parseGuard(guard.source));
 	return mergeEdits(guard.source, baseline, built).value as GuardObject;
-}
-
-// A drawer's draft with the guard it saves. The draft keeps the form's fields
-// (which the guardrails page validates) even where the guard would not parse
-// back into them, e.g. a regex guard with no patterns yet.
-function withValue(guard: GuardDraft, value: GuardObject): GuardDraft {
-	return guard.kind === 'unsupported' ? { ...guard, raw: value } : { ...guard, source: value };
 }
 
 function buildGuardFields(guard: GuardDraft): GuardObject {
@@ -1554,7 +1182,7 @@ function buildGuardFields(guard: GuardDraft): GuardObject {
 							? Number(guard.severityThreshold)
 							: undefined,
 						apiVersion: guard.analyzeApiVersion.trim() || undefined,
-						blocklistNames: commaList(guard.blocklistNames),
+						blocklistNames: guard.blocklistNames.map(name => name.trim()).filter(Boolean),
 						haltOnBlocklistHit: guard.haltOnBlocklistHit || undefined
 					}),
 					detectJailbreak: guard.detectJailbreak
@@ -1637,7 +1265,7 @@ function emptyGuardDraft(kind: GuardKind = 'builtin'): SupportedGuardDraft {
 				endpoint: '',
 				severityThreshold: '',
 				analyzeApiVersion: '',
-				blocklistNames: '',
+				blocklistNames: [],
 				haltOnBlocklistHit: false,
 				detectJailbreak: false,
 				jailbreakApiVersion: ''
@@ -1645,43 +1273,40 @@ function emptyGuardDraft(kind: GuardKind = 'builtin'): SupportedGuardDraft {
 	}
 }
 
-function validateDraft(draft: GuardrailDraft) {
-	const guards = [...draft.request, ...draft.response];
-	for (const guard of guards) {
-		if (guard.kind === 'unsupported') continue;
-		if (guard.kind === 'builtin' && guard.builtins.length === 0) {
-			return 'Each built-in detector guard needs at least one detector.';
-		}
-		if (guard.kind === 'regex' && guard.patterns.every(pattern => !pattern.trim())) {
-			return 'Each custom regex guard needs at least one pattern.';
-		}
-		if (guard.kind === 'webhook' && !guard.target.trim()) return 'Webhook guards require a target.';
-		if (
-			guard.kind === 'bedrockGuardrails' &&
-			(!guard.guardrailIdentifier.trim() || !guard.guardrailVersion.trim() || !guard.region.trim())
-		)
-			return 'Bedrock guardrails require identifier, version, and region.';
-		if (guard.kind === 'googleModelArmor' && (!guard.templateId.trim() || !guard.projectId.trim()))
-			return 'Google Model Armor requires template ID and project ID.';
-		if (guard.kind === 'azureContentSafety' && !guard.endpoint.trim())
-			return 'Azure Content Safety requires an endpoint.';
-		if (
-			guard.kind === 'azureContentSafety' &&
-			guard.severityThreshold.trim() &&
-			(!Number.isInteger(Number(guard.severityThreshold)) ||
-				Number(guard.severityThreshold) < 0 ||
-				Number(guard.severityThreshold) > 6)
-		) {
-			return 'Azure severity threshold must be an integer from 0 to 6.';
-		}
-		if (
-			guard.rejectionStatus.trim() &&
-			(!Number.isInteger(Number(guard.rejectionStatus)) ||
-				Number(guard.rejectionStatus) < 100 ||
-				Number(guard.rejectionStatus) > 599)
-		) {
-			return 'Rejection status must be a valid HTTP status code.';
-		}
+function validateGuard(guard: GuardDraft) {
+	if (guard.kind === 'unsupported') return null;
+	if (guard.kind === 'builtin' && guard.builtins.length === 0) {
+		return 'Each built-in detector guard needs at least one detector.';
+	}
+	if (guard.kind === 'regex' && guard.patterns.every(pattern => !pattern.trim())) {
+		return 'Each custom regex guard needs at least one pattern.';
+	}
+	if (guard.kind === 'webhook' && !guard.target.trim()) return 'Webhook guards require a target.';
+	if (
+		guard.kind === 'bedrockGuardrails' &&
+		(!guard.guardrailIdentifier.trim() || !guard.guardrailVersion.trim() || !guard.region.trim())
+	)
+		return 'Bedrock guardrails require identifier, version, and region.';
+	if (guard.kind === 'googleModelArmor' && (!guard.templateId.trim() || !guard.projectId.trim()))
+		return 'Google Model Armor requires template ID and project ID.';
+	if (guard.kind === 'azureContentSafety' && !guard.endpoint.trim())
+		return 'Azure Content Safety requires an endpoint.';
+	if (
+		guard.kind === 'azureContentSafety' &&
+		guard.severityThreshold.trim() &&
+		(!Number.isInteger(Number(guard.severityThreshold)) ||
+			Number(guard.severityThreshold) < 0 ||
+			Number(guard.severityThreshold) > 6)
+	) {
+		return 'Azure severity threshold must be an integer from 0 to 6.';
+	}
+	if (
+		guard.rejectionStatus.trim() &&
+		(!Number.isInteger(Number(guard.rejectionStatus)) ||
+			Number(guard.rejectionStatus) < 100 ||
+			Number(guard.rejectionStatus) > 599)
+	) {
+		return 'Rejection status must be a valid HTTP status code.';
 	}
 	return null;
 }
@@ -1699,14 +1324,6 @@ function targetToHost(value: unknown) {
 	return '';
 }
 
-function commaList(value: string) {
-	const items = value
-		.split(',')
-		.map(item => item.trim())
-		.filter(Boolean);
-	return items.length ? items : undefined;
-}
-
 function guardKindLabel(kind: GuardDraft['kind']) {
 	if (kind === 'unsupported') return 'Unsupported guard';
 	return requestGuardKinds.find(item => item.value === kind)?.label ?? kind;
@@ -1715,13 +1332,6 @@ function guardKindLabel(kind: GuardDraft['kind']) {
 function guardKindIcon(kind: GuardDraft['kind']) {
 	if (kind === 'unsupported') return <Braces size={16} />;
 	return requestGuardKinds.find(item => item.value === kind)?.icon ?? <ShieldCheck size={16} />;
-}
-
-function guardTypeHelp(phase: GuardPhase, help: SchemaHelp) {
-	return help.definition(
-		phase === 'request' ? 'RequestGuard' : 'ResponseGuard',
-		'Select the guardrail integration or rule type to apply.'
-	);
 }
 
 function guardDrawerIndex(value: string | null, phase: GuardPhase, guardCount: number) {
@@ -1733,42 +1343,27 @@ function guardDrawerIndex(value: string | null, phase: GuardPhase, guardCount: n
 }
 
 function guardSummary(guard: GuardDraft) {
-	if (guard.kind === 'unsupported')
-		return 'Raw guard YAML is preserved. Use Raw Configuration for unsupported edits.';
-	const rejection =
-		'failureMode' in guard && guard.action === 'audit'
-			? ' Audit only.'
-			: guard.rejectionStatus.trim()
-				? ` Rejects with ${guard.rejectionStatus.trim()}.`
-				: '';
 	switch (guard.kind) {
+		case 'unsupported':
+			return 'Edit in YAML';
 		case 'builtin':
-			return `${capitalize(guard.action)} ${guard.builtins.length} built-in detector${guard.builtins.length === 1 ? '' : 's'}.${rejection}`;
+			return guard.builtins
+				.map(value => builtinOptions.find(item => item.value === value)?.label ?? value)
+				.join(', ');
 		case 'regex':
-			return `${capitalize(guard.action)} ${guard.patterns.filter(pattern => pattern.trim()).length} regex pattern${guard.patterns.filter(pattern => pattern.trim()).length === 1 ? '' : 's'}.${rejection}`;
+			return guard.patterns.join(' · ');
 		case 'webhook':
-			return guard.target.trim()
-				? `${guard.target.trim()} · ${guard.failureMode === 'failOpen' ? 'fail open' : 'fail closed'}.${rejection}`
-				: `Webhook target not set.${rejection}`;
+			return guard.target;
 		case 'openAIModeration':
-			return guard.model.trim()
-				? `Model ${guard.model.trim()}.${rejection}`
-				: `Default moderation model.${rejection}`;
+			return guard.model || 'omni-moderation-latest';
 		case 'bedrockGuardrails':
-			return (
-				[guard.guardrailIdentifier, guard.guardrailVersion, guard.region]
-					.filter(Boolean)
-					.join(' · ') || 'Bedrock guardrail details not set.'
-			);
+			return [guard.guardrailIdentifier, guard.guardrailVersion, guard.region]
+				.filter(Boolean)
+				.join(' · ');
 		case 'googleModelArmor':
-			return (
-				[guard.templateId, guard.projectId, guard.location].filter(Boolean).join(' · ') ||
-				'Model Armor details not set.'
-			);
+			return [guard.templateId, guard.projectId, guard.location].filter(Boolean).join(' · ');
 		case 'azureContentSafety':
-			return guard.endpoint.trim()
-				? `${guard.endpoint.trim()}${guard.detectJailbreak ? ' · jailbreak detection' : ''}.${rejection}`
-				: `Azure endpoint not set.${rejection}`;
+			return guard.endpoint;
 	}
 }
 

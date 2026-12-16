@@ -150,25 +150,36 @@ pub fn amend_request_info(llm_info: &mut LLMRequest, path: &str) {
 	}
 }
 
+/// Returns the path prefix before `/models/`, the model segment, and the method.
+pub fn vertex_publisher_model_path(path: &str) -> Option<(&str, &str, &str)> {
+	let (prefix, model_and_method) = path.rsplit_once("/models/")?;
+	let (_, publisher) = prefix.rsplit_once("/publishers/")?;
+	let (model, method) = model_and_method.rsplit_once(':')?;
+	if [publisher, model, method]
+		.into_iter()
+		.any(|segment| segment.is_empty() || segment.contains('/'))
+	{
+		return None;
+	}
+	// Vertex's Anthropic count-tokens endpoint carries the model in the body.
+	if model == "count-tokens" && matches!(method, "rawPredict" | "streamRawPredict") {
+		return None;
+	}
+	Some((prefix, model, method))
+}
+
 pub fn extract_model_from_path(path: &str) -> Option<Strng> {
-	let model = if path.ends_with(":streamRawPredict") || path.ends_with(":rawPredict") {
-		// Vertex's Anthropic count-tokens endpoint is `models/count-tokens:rawPredict`, with the
-		// model in the body.
-		path
-			.split_once("/publishers/")
-			.and_then(|(_, rest)| rest.split_once("/models/"))
-			.and_then(|(_, rest)| rest.split_once(':').map(|(model, _)| model))
-			.filter(|model| *model != "count-tokens")
+	let model = if let Some((_, model, _)) = vertex_publisher_model_path(path) {
+		Some(model)
 	} else if path.ends_with(":streamGenerateContent")
 		|| path.ends_with(":generateContent")
 		|| path.ends_with(":countTokens")
 	{
-		// Vertex nests models under publishers/{publisher}/models/; the Gemini API uses a
-		// bare /v1beta/models/{model}:suffix with no publisher segment.
-		let scoped = path
-			.split_once("/publishers/")
-			.map_or(path, |(_, rest)| rest);
-		scoped
+		// Gemini API: /v1beta/models/{model}:suffix.
+		if path.contains("/publishers/") {
+			return None;
+		}
+		path
 			.split_once("/models/")
 			.and_then(|(_, rest)| rest.split_once(':').map(|(model, _)| model))
 	} else if path.ends_with("/invoke-with-response-stream")
@@ -536,7 +547,7 @@ impl Response {
 }
 
 mod lookups {
-	pub const MODEL: [&[&str]; 2] = [&["model"], &["message", "model"]];
+	pub const MODEL: [&[&str]; 3] = [&["model"], &["message", "model"], &["interaction", "model"]];
 	pub const TEMPERATURE: [&[&str]; 1] = [&["temperature"]];
 	pub const STREAM: [&[&str]; 1] = [&["stream"]];
 	pub const TOP_P: [&[&str]; 1] = [&["top_p"]];
@@ -546,7 +557,7 @@ mod lookups {
 	pub const MAX_TOKENS: [&[&str]; 2] = [&["max_completion_tokens"], &["max_tokens"]];
 	pub const ENCODING_FORMAT: [&[&str]; 1] = [&["encoding_format"]];
 	pub const DIMENSIONS: [&[&str]; 1] = [&["dimensions"]];
-	pub const REASONING_EFFORT: [&[&str]; 4] = [
+	pub const REASONING_EFFORT: [&[&str]; 5] = [
 		// Completions
 		&["reasoning_effort"],
 		// Responses
@@ -555,8 +566,10 @@ mod lookups {
 		&["output_config", "effort"],
 		// Gemini
 		&["generationConfig", "thinkingConfig", "thinkingLevel"],
+		// Gemini / Vertex Interactions
+		&["generation_config", "thinking_level"],
 	];
-	pub const USAGE_INPUT_TOKENS: [&[&str]; 9] = [
+	pub const USAGE_INPUT_TOKENS: [&[&str]; 11] = [
 		&["usage", "input_tokens"],
 		&["message", "usage", "input_tokens"],
 		// Responses streaming
@@ -573,8 +586,11 @@ mod lookups {
 		// Gemini generateContent via Cloud Code, which wraps the payload in a
 		// `response` envelope
 		&["response", "usageMetadata", "promptTokenCount"],
+		// Gemini / Vertex Interactions
+		&["usage", "total_input_tokens"],
+		&["interaction", "usage", "total_input_tokens"],
 	];
-	pub const USAGE_OUTPUT_TOKENS: [&[&str]; 8] = [
+	pub const USAGE_OUTPUT_TOKENS: [&[&str]; 10] = [
 		&["usage", "output_tokens"],
 		// Responses streaming
 		&["response", "usage", "output_tokens"],
@@ -589,8 +605,11 @@ mod lookups {
 		&["usageMetadata", "candidatesTokenCount"],
 		// Gemini generateContent via Cloud Code
 		&["response", "usageMetadata", "candidatesTokenCount"],
+		// Gemini / Vertex Interactions
+		&["usage", "total_output_tokens"],
+		&["interaction", "usage", "total_output_tokens"],
 	];
-	pub const USAGE_TOTAL_TOKENS: [&[&str]; 4] = [
+	pub const USAGE_TOTAL_TOKENS: [&[&str]; 5] = [
 		&["usage", "total_tokens"],
 		// Bedrock converse
 		&["usage", "totalTokens"],
@@ -598,6 +617,8 @@ mod lookups {
 		&["usageMetadata", "totalTokenCount"],
 		// Gemini generateContent via Cloud Code
 		&["response", "usageMetadata", "totalTokenCount"],
+		// Gemini / Vertex Interactions streaming
+		&["interaction", "usage", "total_tokens"],
 	];
 	pub const PAGES: [&[&str]; 1] = [&["usage_info", "pages_processed"]];
 	pub const INPUT_IMAGE_TOKENS: [&[&str]; 1] = [&["usage", "input_tokens_details", "image_tokens"]];
@@ -624,7 +645,7 @@ mod lookups {
 	pub const OUTPUT_TEXT_TOKENS: [&[&str]; 1] = [&["usage", "output_tokens_details", "text_tokens"]];
 	pub const OUTPUT_AUDIO_TOKENS: [&[&str]; 1] =
 		[&["usage", "completion_tokens_details", "audio_tokens"]];
-	pub const REASONING: [&[&str]; 3] = [
+	pub const REASONING: [&[&str]; 5] = [
 		// Responses
 		&["usage", "output_tokens_details", "reasoning_tokens"],
 		// Responses streaming
@@ -636,6 +657,9 @@ mod lookups {
 		],
 		// Completions
 		&["usage", "completion_tokens_details", "reasoning_tokens"],
+		// Gemini / Vertex Interactions
+		&["usage", "total_thought_tokens"],
+		&["interaction", "usage", "total_thought_tokens"],
 	];
 	pub const CACHE_CREATION_INPUT_TOKENS: [&[&str]; 8] = [
 		// Responses
@@ -677,7 +701,7 @@ mod lookups {
 			"ttl_12h_tokens",
 		],
 	];
-	pub const CACHED_INPUT_TOKENS: [&[&str]; 8] = [
+	pub const CACHED_INPUT_TOKENS: [&[&str]; 10] = [
 		// Message
 		&["usage", "cache_read_input_tokens"],
 		&["message", "usage", "cache_read_input_tokens"],
@@ -694,14 +718,19 @@ mod lookups {
 			"amazon-bedrock-invocationMetrics",
 			"cacheReadInputTokenCount",
 		],
+		// Gemini / Vertex Interactions
+		&["usage", "total_cached_tokens"],
+		&["interaction", "usage", "total_cached_tokens"],
 	];
-	pub const SERVICE_TIER: [&[&str]; 4] = [
+	pub const SERVICE_TIER: [&[&str]; 5] = [
 		// Completions
 		&["service_tier"],
 		&["response", "service_tier"],
 		// Messages
 		&["usage", "service_tier"],
 		&["message", "usage", "service_tier"],
+		// Gemini / Vertex Interactions streaming
+		&["interaction", "service_tier"],
 	];
 	// Messages fast mode; takes precedence over SERVICE_TIER when "fast".
 	pub const SPEED: [&[&str]; 2] = [&["usage", "speed"], &["message", "usage", "speed"]];

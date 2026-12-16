@@ -17,7 +17,7 @@ pub(in crate::tests) fn setup_proxy_test_with_oidc() -> TestBind {
 	setup_proxy_test_with_config(config)
 }
 
-fn test_jwks() -> JwkSet {
+pub(in crate::tests) fn test_jwks() -> JwkSet {
 	serde_json::from_value(json!({
 		"keys": [{
 			"use": "sig",
@@ -119,13 +119,13 @@ pub async fn oidc_backend_mock() -> (MockServer, Arc<StdMutex<Option<String>>>) 
 	(mock, token_response)
 }
 
-const TEST_PRIVATE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----
+pub(in crate::tests) const TEST_PRIVATE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----
 MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
 7OtwJIZ/dpm8ygE2MBTjPCY3hgahRANCAARYzu50EeBrT0rELmTGroaGtn0zdjxL
 1lOGr9fGw5wOGcXO0+Gn5F5sIxGyTM0FwnUHFNz2SoixZR5dtxhNc+Lo
 -----END PRIVATE KEY-----
 ";
-const TEST_KEY_ID: &str = "kid-1";
+pub(in crate::tests) const TEST_KEY_ID: &str = "kid-1";
 const TEST_ISSUER: &str = "https://issuer.example.com";
 const TEST_CLIENT_ID: &str = "client-id";
 
@@ -215,6 +215,9 @@ async fn gateway_phase_oidc_callback_authenticates_and_strips_reserved_cookies()
 			.cloned()
 			.expect("compiled gateway oidc policy")
 			.pol
+	};
+	let agentgateway::http::oidc::OidcAuthentication::Valid(oidc) = oidc.as_ref() else {
+		panic!("invalid gateway oidc policy");
 	};
 
 	let io = bind.serve_http(BIND_KEY);
@@ -327,7 +330,7 @@ fn permissive_oidc_policy(mock: &MockServer, siblings: Value) -> Value {
 }
 
 /// The compiled route-phase OIDC policy attached to the test route.
-fn compiled_route_oidc(bind: &TestBind) -> Arc<agentgateway::http::oidc::OidcPolicy> {
+fn compiled_route_oidc(bind: &TestBind) -> agentgateway::http::oidc::OidcPolicy {
 	bind
 		.pi
 		.stores
@@ -336,7 +339,12 @@ fn compiled_route_oidc(bind: &TestBind) -> Arc<agentgateway::http::oidc::OidcPol
 		.into_iter()
 		.find_map(|policy| match policy.policy.as_traffic_route_phase() {
 			Some(agentgateway::types::agent::TrafficPolicy::Oidc(oidc)) => {
-				oidc.iter().next().map(|entry| entry.pol.clone())
+				oidc.iter().next().map(|entry| match entry.pol.as_ref() {
+					agentgateway::http::oidc::OidcAuthentication::Valid(policy) => (**policy).clone(),
+					agentgateway::http::oidc::OidcAuthentication::Invalid { reason } => {
+						panic!("invalid oidc policy: {reason}")
+					},
+				})
 			},
 			_ => None,
 		})
@@ -701,6 +709,35 @@ async fn network_authorization_deny() {
 		.send(io)
 		.await
 		.expect_err("should be denied");
+}
+
+#[tokio::test]
+async fn network_authorization_https_sni() {
+	let mock = simple_mock().await;
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_backend(*mock.address())
+		.with_bind(crate::tests::tls::https_bind())
+		.with_route(basic_route(*mock.address()));
+	t.attach_frontend_policy(json!({
+		"networkAuthorization": {
+			"rules": ["destination.hostname == 'a.example.com'"],
+		},
+	}))
+	.await;
+
+	let io = t.serve_https(BIND_KEY, Some("a.example.com"));
+	let res = RequestBuilder::new(Method::GET, "http://a.example.com")
+		.send(io)
+		.await
+		.expect("matching SNI should be allowed");
+	assert_eq!(res.status(), 200);
+
+	let io = t.serve_https(BIND_KEY, Some("b.example.com"));
+	RequestBuilder::new(Method::GET, "http://b.example.com")
+		.send(io)
+		.await
+		.expect_err("non-matching SNI should be denied");
 }
 
 #[tokio::test]

@@ -33,6 +33,21 @@ impl RawInputItem {
 		Self(item)
 	}
 
+	/// A tool output given as a string becomes a list, which a breakpoint needs.
+	pub(crate) fn last_content_part_mut(&mut self) -> Option<&mut Value> {
+		let item = self.0.as_object_mut()?;
+		let key = if item.contains_key("content") {
+			"content"
+		} else {
+			"output"
+		};
+		let parts = item.get_mut(key)?;
+		if let Value::String(text) = parts {
+			*parts = serde_json::json!([{"type": "input_text", "text": std::mem::take(text)}]);
+		}
+		parts.as_array_mut()?.last_mut()
+	}
+
 	fn from_user_text(text: String) -> Self {
 		Self::from_typed(InputItem::from(InputMessage {
 			content: vec![InputContent::InputText(InputTextContent {
@@ -369,7 +384,9 @@ fn visit_output_tool_item(item: &mut OutputItem, f: &mut dyn FnMut(ContentScope,
 				sdk::WebSearchToolCallAction::Find(action)
 				| sdk::WebSearchToolCallAction::FindInPage(action),
 			) => {
-				f(ToolInput, &mut action.url);
+				if let Some(url) = &mut action.url {
+					f(ToolInput, url);
+				}
 				f(ToolInput, &mut action.pattern);
 			},
 			None => {},
@@ -756,6 +773,7 @@ impl ResponseBuilder {
 		incomplete_details: Option<typed::IncompleteDetails>,
 	) -> typed::Response {
 		typed::Response {
+			access_programs: None,
 			background: None,
 			billing: None,
 			conversation: None,
@@ -784,6 +802,7 @@ impl ResponseBuilder {
 			temperature: None,
 			text: None,
 			tool_choice: None,
+			tool_usage: None,
 			tools: None,
 			top_logprobs: None,
 			top_p: None,
@@ -1476,21 +1495,23 @@ pub mod typed {
 	use async_openai::types::responses as openai_responses;
 	// Re-export async-openai Responses API types for cleaner usage
 	pub use async_openai::types::responses::{
-		Annotation, AssistantRole, CreateResponse, CustomToolCallOutput, CustomToolCallOutputOutput,
-		EasyInputContent, EasyInputMessage, FunctionCallOutput, FunctionToolCall, IncompleteDetails,
-		InputContent, InputItem, InputMessage, InputParam, InputRole, InputTextContent,
-		InputTokenDetails, Item, MessageItem, OutputContent, OutputItem, OutputMessage,
-		OutputMessageContent, OutputStatus, OutputTextContent, OutputTokenDetails,
-		PromptCacheBreakpointConfig, Reasoning, ReasoningEffort, ReasoningItem, ReasoningItemContent,
-		ReasoningTextContent, Response, ResponseCompletedEvent, ResponseContentPartAddedEvent,
-		ResponseContentPartDoneEvent, ResponseCreatedEvent, ResponseError, ResponseErrorCode,
-		ResponseErrorEvent, ResponseFailedEvent, ResponseFunctionCallArgumentsDeltaEvent,
+		Annotation, AssistantRole, CreateResponse, CustomToolCall, CustomToolCallOutput,
+		CustomToolCallOutputOutput, CustomToolParam, EasyInputContent, EasyInputMessage,
+		FunctionCallOutput, FunctionCallOutputItemParam, FunctionTool, FunctionToolCall,
+		IncompleteDetails, InputContent, InputFileContent, InputImageContent, InputItem, InputMessage,
+		InputParam, InputRole, InputTextContent, InputTokenDetails, Item, MessageItem, OutputContent,
+		OutputItem, OutputMessage, OutputMessageContent, OutputStatus, OutputTextContent,
+		OutputTokenDetails, PromptCacheBreakpointConfig, Reasoning, ReasoningEffort, ReasoningItem,
+		ReasoningItemContent, ReasoningTextContent, RefusalContent, Response, ResponseCompletedEvent,
+		ResponseContentPartAddedEvent, ResponseContentPartDoneEvent, ResponseCreatedEvent,
+		ResponseError, ResponseErrorCode, ResponseErrorEvent, ResponseFailedEvent,
+		ResponseFormatJsonSchema, ResponseFunctionCallArgumentsDeltaEvent,
 		ResponseFunctionCallArgumentsDoneEvent, ResponseInProgressEvent, ResponseIncompleteEvent,
 		ResponseOutputItemAddedEvent, ResponseOutputItemDoneEvent, ResponseReasoningTextDeltaEvent,
 		ResponseReasoningTextDoneEvent, ResponseRefusalDeltaEvent, ResponseRefusalDoneEvent,
 		ResponseTextDeltaEvent, ResponseTextDoneEvent, ResponseTextParam, ResponseUsage, Role,
-		ServiceTierResponses, Status, TextResponseFormatConfiguration, Tool, ToolChoiceFunction,
-		ToolChoiceOptions, ToolChoiceParam,
+		ServiceTierResponses, Status, TextResponseFormatConfiguration, Tool, ToolChoiceCustom,
+		ToolChoiceFunction, ToolChoiceOptions, ToolChoiceParam,
 	};
 	use serde::{Deserialize, Serialize};
 

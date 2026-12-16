@@ -1,0 +1,50 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/refusal.json
+info:
+  id: chatcmpl-refusal
+  object: chat.completion
+  created: 1772656915
+  model: gpt-5.6-luna
+  choices:
+    - index: 0
+      message:
+        role: assistant
+        content: ~
+        refusal: "I can't help with that."
+      finish_reason: stop
+  usage:
+    prompt_tokens: 14
+    completion_tokens: 7
+    total_tokens: 21
+---
+{
+  "response": {
+    "id": "[id]",
+    "type": "message",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "I can't help with that."
+      }
+    ],
+    "model": "gpt-5.6-luna",
+    "stop_reason": "refusal",
+    "stop_sequence": null,
+    "usage": {
+      "input_tokens": 14,
+      "output_tokens": 7
+    }
+  },
+  "parsed": {
+    "input_tokens": 14,
+    "output_tokens": 7,
+    "total_tokens": 21,
+    "provider_model": "gpt-5.6-luna",
+    "response_id": "chatcmpl-refusal",
+    "finish_reasons": [
+      "stop"
+    ]
+  }
+}

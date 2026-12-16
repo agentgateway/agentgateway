@@ -34,9 +34,10 @@ type NackEvent struct {
 
 // Publisher converts proxy configuration diagnostics into Kubernetes Events.
 type Publisher struct {
-	eventRecorder record.EventRecorder
-	gatewayClient kclient.Client[*gwv1.Gateway]
-	HasSynced     func() bool
+	eventRecorder    record.EventRecorder
+	eventBroadcaster record.EventBroadcaster
+	gatewayClient    kclient.Client[*gwv1.Gateway]
+	HasSynced        func() bool
 }
 
 // NewPublisher creates a new NACK event publisher that will publish k8s events
@@ -53,10 +54,16 @@ func NewPublisher(client kube.Client) *Publisher {
 	filter := kclient.Filter{ObjectFilter: client.ObjectFilter()}
 	gatewayClient := kclient.NewFilteredDelayed[*gwv1.Gateway](client, gvr.KubernetesGateway, filter)
 	return &Publisher{
-		eventRecorder: eventRecorder,
-		gatewayClient: gatewayClient,
-		HasSynced:     gatewayClient.HasSynced,
+		eventRecorder:    eventRecorder,
+		eventBroadcaster: eventBroadcaster,
+		gatewayClient:    gatewayClient,
+		HasSynced:        gatewayClient.HasSynced,
 	}
+}
+
+// Shutdown stops the event broadcaster. No events should be published afterwards.
+func (p *Publisher) Shutdown() {
+	p.eventBroadcaster.Shutdown()
 }
 
 // PublishNack publishes a NACK event as a k8s event.

@@ -21,6 +21,15 @@ info:
 ---
 {
   "request": {
+    "anthropic_version": "vertex-2023-10-16",
+    "max_tokens": 1024,
+    "output_config": {
+      "effort": "high"
+    },
+    "thinking": {
+      "type": "adaptive",
+      "display": "updates"
+    },
     "messages": [
       {
         "role": "user",
@@ -34,16 +43,7 @@ info:
           }
         ]
       }
-    ],
-    "anthropic_version": "vertex-2023-10-16",
-    "max_tokens": 1024,
-    "output_config": {
-      "effort": "high"
-    },
-    "thinking": {
-      "type": "adaptive",
-      "display": "updates"
-    }
+    ]
   },
   "parsed": {
     "input_format": "Messages",

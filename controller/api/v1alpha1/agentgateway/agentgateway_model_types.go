@@ -54,6 +54,7 @@ type AgentgatewayModelList struct {
 // +kubebuilder:validation:XValidation:rule="has(self.vertexai) == (has(self.provider) && self.provider == 'VertexAI')",message="vertexai must be set if and only if provider is VertexAI"
 // +kubebuilder:validation:XValidation:rule="has(self.bedrock) == (has(self.provider) && self.provider == 'Bedrock')",message="bedrock must be set if and only if provider is Bedrock"
 // +kubebuilder:validation:XValidation:rule="has(self.custom) == (has(self.provider) && self.provider == 'Custom')",message="custom must be set if and only if provider is Custom"
+// +kubebuilder:validation:XValidation:rule="has(self.databricks) == (has(self.provider) && self.provider == 'Databricks')",message="databricks must be set if and only if provider is Databricks"
 type AgentgatewayModelSpec struct {
 	// Parent resources to which this model attaches. Supported parent kinds are
 	// Gateway, ListenerSet, and HTTPRoute.
@@ -98,6 +99,10 @@ type AgentgatewayModelSpec struct {
 	// Provider-specific settings for a custom provider.
 	// +optional
 	Custom *CustomProviderSettings `json:"custom,omitempty"`
+
+	// Provider-specific settings for Databricks.
+	// +optional
+	Databricks *DatabricksSettings `json:"databricks,omitempty"`
 
 	// BaseURL overrides the provider address and base path prefix. It must use the
 	// http or https scheme. Backend policies may override the default TLS
@@ -165,8 +170,8 @@ type ModelPolicies struct {
 }
 
 // ModelBackendAuth configures credentials for a model provider.
-// +kubebuilder:validation:AtMostOneOf=key;secretRef;passthrough;aws;azure;gcp;oauthTokenExchange
-// +kubebuilder:validation:XValidation:rule="has(self.credentials) || has(self.key) || has(self.secretRef) || has(self.passthrough) || has(self.aws) || has(self.azure) || has(self.gcp) || has(self.oauthTokenExchange)",message="must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange (credentials may be combined with a primary auth kind)"
+// +kubebuilder:validation:AtMostOneOf=key;secretRef;passthrough;aws;azure;gcp;oauthTokenExchange;oauthClientCredentials
+// +kubebuilder:validation:XValidation:rule="has(self.credentials) || has(self.key) || has(self.secretRef) || has(self.passthrough) || has(self.aws) || has(self.azure) || has(self.gcp) || has(self.oauthTokenExchange) || has(self.oauthClientCredentials)",message="must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/oauthClientCredentials (credentials may be combined with a primary auth kind)"
 // +kubebuilder:validation:XValidation:rule="has(self.location) ? has(self.key) || has(self.secretRef) || has(self.passthrough) : true",message="location may only be set for key, secretRef, or passthrough auth"
 type ModelBackendAuth struct {
 	// Inline key to use as the value of the `Authorization` header. This option
@@ -207,6 +212,10 @@ type ModelBackendAuth struct {
 	// +optional
 	OAuthTokenExchange *OAuthTokenExchange `json:"oauthTokenExchange,omitempty"`
 
+	// OAuth 2.0 client credentials grant (RFC 6749 §4.4) authentication.
+	// +optional
+	OAuthClientCredentials *OAuthClientCredentials `json:"oauthClientCredentials,omitempty"`
+
 	// Where backend credentials are inserted. If omitted, credentials are
 	// written to the `Authorization` header with the `Bearer ` prefix. This
 	// applies to `key`, `secretRef`, and `passthrough`. Entries in
@@ -230,15 +239,16 @@ func (a *ModelBackendAuth) BackendAuth() *BackendAuth {
 		return nil
 	}
 	return &BackendAuth{
-		InlineKey:          a.InlineKey,
-		SecretRef:          a.SecretRef,
-		Passthrough:        a.Passthrough,
-		AWS:                a.AWS,
-		Azure:              a.Azure,
-		GCP:                a.GCP,
-		OAuthTokenExchange: a.OAuthTokenExchange,
-		Location:           a.Location,
-		Credentials:        a.Credentials,
+		InlineKey:              a.InlineKey,
+		SecretRef:              a.SecretRef,
+		Passthrough:            a.Passthrough,
+		AWS:                    a.AWS,
+		Azure:                  a.Azure,
+		GCP:                    a.GCP,
+		OAuthTokenExchange:     a.OAuthTokenExchange,
+		OAuthClientCredentials: a.OAuthClientCredentials,
+		Location:               a.Location,
+		Credentials:            a.Credentials,
 	}
 }
 
@@ -260,6 +270,7 @@ const (
 	ModelProviderOpenAI      ModelProvider = "OpenAI"
 	ModelProviderCopilot     ModelProvider = "Copilot"
 	ModelProviderAzure       ModelProvider = "Azure"
+	ModelProviderDatabricks  ModelProvider = "Databricks"
 	ModelProviderAnthropic   ModelProvider = "Anthropic"
 	ModelProviderGemini      ModelProvider = "Gemini"
 	ModelProviderVertexAI    ModelProvider = "VertexAI"

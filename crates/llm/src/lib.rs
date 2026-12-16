@@ -14,6 +14,7 @@ pub mod bedrock;
 pub mod conversion;
 pub mod copilot;
 pub mod custom;
+pub mod databricks;
 pub mod gemini;
 pub mod model_catalog;
 pub mod openai;
@@ -236,6 +237,7 @@ impl InputFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum DetectedOperation {
 	Chat,
+	TextCompletion,
 	GenerateContent,
 	Embeddings,
 	CountTokens,
@@ -303,7 +305,13 @@ pub enum ProviderState {
 	OpenAICompletions {
 		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
 	},
-	VertexGemini,
+	AnthropicMessages {
+		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
+	},
+	VertexGemini {
+		namespaces: Arc<conversion::namespace_tools::NamespaceToolMap>,
+	},
+	VertexBatchEmbedContents,
 	SystemOneDecisions(Arc<conversion::systemone::from_decisions::State>),
 	DecisionsSystemOne(Arc<conversion::systemone::from_systemone::State>),
 	GeminiSystemOne(Arc<conversion::gemini::from_systemone::State>),

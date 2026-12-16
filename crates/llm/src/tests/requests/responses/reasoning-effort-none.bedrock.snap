@@ -1,0 +1,42 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/reasoning-effort-none.json
+info:
+  model: gpt-5
+  input: Say hello.
+  reasoning:
+    effort: none
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "Say hello."
+          }
+        ]
+      }
+    ],
+    "inferenceConfig": {
+      "maxTokens": 4096
+    }
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-5",
+    "provider": "bedrock",
+    "streaming": false,
+    "params": {
+      "reasoning_effort": "none"
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Say hello."
+      }
+    ]
+  }
+}

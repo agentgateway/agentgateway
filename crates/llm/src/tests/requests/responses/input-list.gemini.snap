@@ -55,6 +55,11 @@ info:
         "content": "Continue."
       },
       {
+        "role": "assistant",
+        "reasoning_content": "Let me check the signature.",
+        "reasoning_signature": "SIG-xyz=="
+      },
+      {
         "role": "user",
         "content": "Keep going."
       },
@@ -101,6 +106,15 @@ info:
         "role": "user",
         "content": "Please continue."
       }
+    ]
+  },
+  "translation": {
+    "unsupported": [
+      "input[1]"
+    ],
+    "unread": [
+      "input[8]",
+      "input[4]"
     ]
   }
 }

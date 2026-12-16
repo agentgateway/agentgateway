@@ -1,0 +1,96 @@
+# The client authenticates with a private_key_jwt client assertion instead of a client secret.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: oidc-private-key-jwt
+  namespace: default
+spec:
+  targetRefs:
+  - kind: Gateway
+    name: test
+    group: gateway.networking.k8s.io
+  traffic:
+    oidc:
+      provider:
+        issuer: https://idp.example.com
+        authorizationEndpoint: https://idp.example.com/authorize
+        tokenEndpoint: https://idp.example.com/token
+        jwks:
+          inline: '{"keys":[{"kty":"EC","kid":"k1","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}]}'
+      client:
+        id: my-app
+        privateKeyJwt:
+          signingKeyRef:
+            name: oidc-client-key
+          alg: ES256
+          kid: my-app-1
+      redirectURI: https://app.example.com/oauth/callback
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: oidc-client-key
+  namespace: default
+type: Opaque
+data:
+  signingKey: c2lnbmluZy1rZXk=
+
+---
+# Output
+output:
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      key: traffic/default/oidc-private-key-jwt:oidc:default/test
+      name:
+        kind: AgentgatewayPolicy
+        name: oidc-private-key-jwt
+        namespace: default
+      target:
+        gateway:
+          name: test
+          namespace: default
+      traffic:
+        oidc:
+          authorizationEndpoint: https://idp.example.com/authorize
+          clientAuth:
+            clientId: my-app
+            method: PRIVATE_KEY_JWT
+            privateKeyJwt:
+              alg: ES256
+              assertionAudience: https://idp.example.com/token
+              kid: my-app-1
+              signingKey: signing-key
+          issuer: https://idp.example.com
+          jwksInline: '{"keys":[{"kty":"EC","kid":"k1","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}]}'
+          policyId: default/oidc-private-key-jwt
+          redirectUri: https://app.example.com/oauth/callback
+          tokenEndpoint: https://idp.example.com/token
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: oidc-private-key-jwt
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: Policy accepted
+        reason: Valid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway

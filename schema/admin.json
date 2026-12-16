@@ -89,7 +89,8 @@
           "enum": [
             "http",
             "tls",
-            "tcp"
+            "tcp",
+            "udp"
           ]
         },
         {
@@ -184,6 +185,12 @@
           "additionalProperties": {
             "$ref": "#/$defs/TCPRoute"
           }
+        },
+        "udpRoutes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UDPRoute"
+          }
         }
       },
       "additionalProperties": false,
@@ -264,6 +271,11 @@
           "description": "Opaque TCP",
           "type": "string",
           "const": "TCP"
+        },
+        {
+          "description": "Opaque UDP",
+          "type": "string",
+          "const": "UDP"
         }
       ]
     },
@@ -817,6 +829,48 @@
     },
     "Expression": {
       "type": "string"
+    },
+    "UDPRoute": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "description": "Name identifying this route.",
+          "type": "string"
+        },
+        "namespace": {
+          "description": "Namespace scoping this route, used in fully qualified `namespace/name` references.",
+          "type": "string"
+        },
+        "ruleName": {
+          "description": "Specific rule within the route, for targeted policy references.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "Resource kind used in policy target references.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "backends": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TCPRouteBackendReference"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "namespace"
+      ]
     },
     "RoutesDump": {
       "type": "object",
@@ -1575,14 +1629,14 @@
           ]
         },
         "root": {
-          "description": "Root certificate bundle used to verify the backend certificate.",
+          "description": "Root certificate bundle used to verify the backend certificate. If unset, the system trust\nstore is used.",
           "type": [
             "string",
             "null"
           ]
         },
         "hostname": {
-          "description": "Server name to use for TLS verification and SNI.",
+          "description": "Server name to use for TLS verification and SNI. If unset, the backend hostname is used.",
           "type": [
             "string",
             "null"
@@ -1632,7 +1686,7 @@
           "default": null
         },
         "spiffe": {
-          "description": "Get the gateway's client identity and trust roots from the SPIFFE Workload API.\nMutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.\nPin specific upstream SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`);\nIf `subjectAltNames` is omitted, any SVID chaining to the SPIFFE trust bundle is accepted",
+          "description": "Get the gateway's client identity and trust roots from the SPIFFE Workload API.\nMutually exclusive with `cert`/`key`/`root`/`insecure`/`insecureHost`.\nVerify upstream DNS names or SPIFFE IDs via `subjectAltNames` (e.g. `spiffe://td/ns/foo/sa/bar`).\nOnly SPIFFE IDs select additional trust domains' Workload API bundles; DNS names do not.\nThe backend must match one of the listed SANs. If `subjectAltNames` is omitted, any SVID\nfrom the gateway's local trust domain is accepted.",
           "anyOf": [
             {
               "$ref": "#/$defs/LocalSpiffeBackendTLS"
@@ -1662,7 +1716,8 @@
         "X25519",
         "P-256",
         "P-384",
-        "X25519_MLKEM768"
+        "X25519_MLKEM768",
+        "MLKEM1024"
       ]
     },
     "LocalSpiffeBackendTLS": {
@@ -1847,6 +1902,18 @@
               ]
             },
             {
+              "description": "Use OAuth client credentials grant (RFC 6749 §4.4) to obtain a backend access token.",
+              "type": "object",
+              "properties": {
+                "oauthClientCredentials": {
+                  "$ref": "#/$defs/OAuthClientCredentialsAuth"
+                }
+              },
+              "required": [
+                "oauthClientCredentials"
+              ]
+            },
+            {
               "description": "Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.",
               "type": "object",
               "properties": {
@@ -1856,6 +1923,18 @@
               },
               "required": [
                 "crossAppAccess"
+              ]
+            },
+            {
+              "description": "Use a Workload Authorization Grant (WAG) to obtain a backend access token for the\ncalling workload.",
+              "type": "object",
+              "properties": {
+                "workloadAuthorizationGrant": {
+                  "$ref": "#/$defs/WorkloadAuthorizationGrantAuth"
+                }
+              },
+              "required": [
+                "workloadAuthorizationGrant"
               ]
             }
           ],
@@ -1968,7 +2047,7 @@
                   "type": "string"
                 },
                 "prefix": {
-                  "description": "Prefix to remove from the header value before validation, such as `Bearer ` or `Basic `.",
+                  "description": "Text before the credential in the header value, such as `Bearer ` or `Basic `.",
                   "type": [
                     "string",
                     "null"
@@ -2050,7 +2129,7 @@
     "GcpAuth": {
       "anyOf": [
         {
-          "description": "Fetch an id token",
+          "description": "Fetch an ID token, for services that verify the caller's identity, such as Cloud Run and IAP.",
           "type": "object",
           "properties": {
             "type": {
@@ -2064,7 +2143,7 @@
               ]
             },
             "credential": {
-              "description": "ADC-compatible Google credential JSON. If not set, ambient credentials are used.",
+              "description": "ADC-compatible Google credential JSON. If not set, Application Default Credentials are used.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/FileOrInline"
@@ -2082,7 +2161,7 @@
           ]
         },
         {
-          "description": "Fetch an access token",
+          "description": "Fetch an OAuth access token, for Google Cloud APIs.",
           "type": "object",
           "properties": {
             "type": {
@@ -2097,7 +2176,7 @@
               "default": null
             },
             "credential": {
-              "description": "ADC-compatible Google credential JSON. If not set, ambient credentials are used.",
+              "description": "ADC-compatible Google credential JSON. If not set, Application Default Credentials are used.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/FileOrInline"
@@ -2312,6 +2391,7 @@
               "unevaluatedProperties": false,
               "oneOf": [
                 {
+                  "description": "A service principal authenticated with a client secret.",
                   "type": "object",
                   "properties": {
                     "clientSecret": {
@@ -2340,12 +2420,14 @@
                   ]
                 },
                 {
+                  "description": "The system-assigned managed identity, or a user-assigned one.",
                   "type": "object",
                   "properties": {
                     "managedIdentity": {
                       "type": "object",
                       "properties": {
                         "userAssignedIdentity": {
+                          "description": "The user-assigned identity to use. When unset, the system-assigned identity is used.",
                           "anyOf": [
                             {
                               "$ref": "#/$defs/AzureUserAssignedIdentity"
@@ -2367,6 +2449,7 @@
                   ]
                 },
                 {
+                  "description": "Federated credentials from Kubernetes workload identity.",
                   "type": "object",
                   "properties": {
                     "workloadIdentity": {
@@ -2386,7 +2469,7 @@
           ]
         },
         {
-          "description": "Use implicit Azure auth. Note that this is for developer use-cases only!",
+          "description": "Use local developer tools, such as the Azure CLI. For development only.",
           "type": "object",
           "properties": {
             "developerImplicit": {
@@ -2479,6 +2562,23 @@
           "additionalProperties": true,
           "default": {}
         },
+        "claimExpressions": {
+          "description": "Per-request claims from CEL over the request, keyed by claim name\n(e.g. `jwt.sub` from frontend JWT validation). Results may be any JSON\nvalue; names must not appear in `claims`, and `iat`/`exp`/`nbf` are reserved.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Expression"
+          },
+          "default": {}
+        },
+        "requiredClaims": {
+          "description": "Claims that must be present; a required expression claim that fails or\nyields null rejects the request. Static claims are always present, even if null.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
         "ttl": {
           "description": "Token lifetime used for `exp`. Defaults to 300s.",
           "type": [
@@ -2502,7 +2602,9 @@
       "required": [
         "signingKey",
         "alg",
-        "claims"
+        "claims",
+        "claimExpressions",
+        "requiredClaims"
       ]
     },
     "JwtSigningAlg": {
@@ -2517,6 +2619,7 @@
       ]
     },
     "OAuthTokenExchangeAuth": {
+      "description": "Exchanges the incoming request's token for a backend access token at an OAuth 2.0 token\nendpoint, using RFC 8693 token exchange or an RFC 7523 JWT bearer grant. Responses are cached.",
       "type": "object",
       "properties": {
         "policies": {
@@ -2910,7 +3013,133 @@
         "clientSecret"
       ]
     },
+    "OAuthClientCredentialsAuth": {
+      "description": "Obtains a backend access token from an OAuth 2.0 token endpoint using the\nRFC 6749 §4.4 `client_credentials` grant. Responses are cached.",
+      "type": "object",
+      "properties": {
+        "policies": {
+          "description": "Backend policies used when connecting to the service.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "description": "Token endpoint path on the backend; defaults to \"/\".",
+          "type": "string"
+        },
+        "clientAuth": {
+          "description": "Client authentication used when calling the token endpoint.",
+          "$ref": "#/$defs/OAuthClientAuth"
+        },
+        "audiences": {
+          "description": "`audience` parameters naming the target services at the authorization server.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scopes": {
+          "description": "`scope` values for the requested token, sent space-delimited.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "resources": {
+          "description": "`resource` parameters with the target service URIs.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "additionalParams": {
+          "description": "Extra form parameters appended to the token request.\nValues are CEL expressions evaluated against the incoming request.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Expression"
+          }
+        },
+        "authorizationLocation": {
+          "description": "Where to place the issued token in the backend request. Defaults to the\nAuthorization header with a \"Bearer \" prefix. The CEL `expression` source is\nnot valid here (it cannot insert).",
+          "$ref": "#/$defs/AuthorizationLocation",
+          "default": {
+            "header": {
+              "name": "authorization",
+              "prefix": "Bearer "
+            }
+          }
+        }
+      },
+      "unevaluatedProperties": false,
+      "oneOf": [
+        {
+          "description": "Service reference. Service must be defined in the top level services list.",
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "Name of the target Service, as defined in the top-level `services` list.",
+                  "$ref": "#/$defs/NamespacedHostname"
+                },
+                "port": {
+                  "description": "Port on the target Service to route to.",
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "port"
+              ]
+            }
+          },
+          "required": [
+            "service"
+          ]
+        },
+        {
+          "description": "Hostname or IP address",
+          "type": "object",
+          "properties": {
+            "host": {
+              "description": "Hostname or IP address",
+              "type": "string"
+            }
+          },
+          "required": [
+            "host"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "backend": {
+              "description": "Explicit backend reference. Backend must be defined in the top level backends list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "backend"
+          ]
+        }
+      ],
+      "required": [
+        "clientAuth",
+        "authorizationLocation"
+      ]
+    },
     "CrossAppAccessAuth": {
+      "description": "Cross App Access (Identity Assertion JWT Authorization Grant, ID-JAG). The user's identity\nprovider exchanges their ID token for an identity assertion, which the resource authorization\nserver then exchanges for the backend access token.",
       "type": "object",
       "properties": {
         "identityProvider": {
@@ -2918,29 +3147,33 @@
           "$ref": "#/$defs/CrossAppAccessEndpoint"
         },
         "resourceAuthorizationServer": {
-          "description": "The resource authorization server, which exchanges the ID-JAG for an access token.",
+          "description": "Authorization server that redeems the grant for an access token.",
           "$ref": "#/$defs/CrossAppAccessEndpoint"
         },
         "audience": {
-          "description": "Identifier of the resource authorization server. The issued ID-JAG is bound to this audience.",
+          "description": "Grant audience, set to the resource authorization server's identifier.",
           "type": "string"
         },
+        "profile": {
+          "description": "Grant profile for the first exchange. Defaults to `idJag`.",
+          "$ref": "#/$defs/CrossAppAccessProfile"
+        },
         "resources": {
-          "description": "`resource` parameters naming the protected resource APIs.",
+          "description": "`resource` parameters naming the protected resource APIs. Sent to the identity provider for\n`idJag`, and when redeeming the grant for `identityChaining`.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "scopes": {
-          "description": "`scope` values requested when obtaining the ID-JAG from the identity provider, sent\nspace-delimited.",
+          "description": "Scopes requested from the identity provider for the grant.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "accessTokenScopes": {
-          "description": "`scope` values requested when exchanging the ID-JAG for an access token. When unset,\ninherits `scopes`. When empty, omits `scope`.",
+          "description": "Scopes for grant redemption. Defaults to `scopes`. An empty list omits `scope`.",
           "type": [
             "array",
             "null"
@@ -2969,6 +3202,7 @@
       ]
     },
     "CrossAppAccessEndpoint": {
+      "description": "A backend reference whose `host` URL may include a request path, such as `https://example.com/v1/route`.",
       "type": "object",
       "properties": {
         "policies": {
@@ -2989,6 +3223,13 @@
         "clientAuth": {
           "description": "Client authentication used when calling the token endpoint.",
           "$ref": "#/$defs/OAuthClientAuth"
+        },
+        "additionalParams": {
+          "description": "Extra form parameters appended to this endpoint's token request.\nValues are CEL expressions evaluated against the incoming request.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Expression"
+          }
         }
       },
       "unevaluatedProperties": false,
@@ -3053,6 +3294,20 @@
         "clientAuth"
       ]
     },
+    "CrossAppAccessProfile": {
+      "oneOf": [
+        {
+          "description": "Request `id-jag` and require it as `issued_token_type`. Accept `token_type=N_A` or no `token_type`.",
+          "type": "string",
+          "const": "idJag"
+        },
+        {
+          "description": "Omit `requested_token_type` and require `issued_token_type=jwt` and `token_type=N_A`.",
+          "type": "string",
+          "const": "identityChaining"
+        }
+      ]
+    },
     "CrossAppAccessSubjectToken": {
       "type": "object",
       "properties": {
@@ -3068,6 +3323,185 @@
         },
         "tokenType": {
           "description": "RFC 8693 subject token type URI. Defaults to an OpenID Connect ID token.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ]
+    },
+    "WorkloadAuthorizationGrantAuth": {
+      "description": "Workload Authorization Grant (WAG). The platform's Workload Identity Provider exchanges the\nworkload's own credential for a WAG, which the resource authorization server then exchanges\nfor the backend access token.",
+      "type": "object",
+      "properties": {
+        "workloadIdentityProvider": {
+          "description": "The platform's Workload Identity Provider, used for the RFC 8693 token exchange that turns\nthe workload's credential into a Workload Authorization Grant (WAG).",
+          "$ref": "#/$defs/WorkloadAuthorizationGrantEndpoint"
+        },
+        "authorizationServer": {
+          "description": "The authorization server, which exchanges the WAG for an access token.",
+          "$ref": "#/$defs/WorkloadAuthorizationGrantEndpoint"
+        },
+        "audience": {
+          "description": "Issuer identifier of the authorization server. The issued WAG is bound to this audience.",
+          "type": "string"
+        },
+        "resources": {
+          "description": "`resource` parameters naming the protected resource APIs, sent when exchanging the WAG for\nan access token.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scopes": {
+          "description": "`scope` values requested when obtaining the WAG from the Workload Identity Provider, sent\nspace-delimited.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "accessTokenScopes": {
+          "description": "`scope` values requested when exchanging the WAG for an access token. When unset or empty,\nomits `scope`, and the authorization server grants from the WAG's `scope` claim (WAG\nsection 5.1).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "subjectToken": {
+          "description": "Subject token sent to the Workload Identity Provider: the workload's own credential, such\nas a Kubernetes service account token or a SPIFFE JWT-SVID. Defaults to a JWT read from the\nAuthorization Bearer header.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkloadAuthorizationGrantSubjectToken"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "workloadIdentityProvider",
+        "authorizationServer",
+        "audience"
+      ]
+    },
+    "WorkloadAuthorizationGrantEndpoint": {
+      "description": "A backend reference whose `host` URL may include a request path, such as `https://example.com/v1/route`.",
+      "type": "object",
+      "properties": {
+        "policies": {
+          "description": "Backend policies used when connecting to the service.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SimpleLocalBackendPolicies"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "description": "Token endpoint path on the backend; defaults to \"/\".",
+          "type": "string"
+        },
+        "clientAuth": {
+          "description": "Client authentication used when calling the token endpoint. Optional: an authorization\nserver identifies the workload from the WAG and must not require a client registration\nper workload (WAG section 5). When unset, no client authentication is sent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OAuthClientAuth"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "additionalParams": {
+          "description": "Extra form parameters appended to this endpoint's token request.\nValues are CEL expressions evaluated against the incoming request.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Expression"
+          }
+        }
+      },
+      "unevaluatedProperties": false,
+      "oneOf": [
+        {
+          "description": "Service reference. Service must be defined in the top level services list.",
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "Name of the target Service, as defined in the top-level `services` list.",
+                  "$ref": "#/$defs/NamespacedHostname"
+                },
+                "port": {
+                  "description": "Port on the target Service to route to.",
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "port"
+              ]
+            }
+          },
+          "required": [
+            "service"
+          ]
+        },
+        {
+          "description": "Hostname or IP address",
+          "type": "object",
+          "properties": {
+            "host": {
+              "description": "Hostname or IP address",
+              "type": "string"
+            }
+          },
+          "required": [
+            "host"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "backend": {
+              "description": "Explicit backend reference. Backend must be defined in the top level backends list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "backend"
+          ]
+        }
+      ]
+    },
+    "WorkloadAuthorizationGrantSubjectToken": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "description": "Where to read the subject token. Defaults to the Authorization Bearer header.",
+          "$ref": "#/$defs/AuthorizationLocation",
+          "default": {
+            "header": {
+              "name": "authorization",
+              "prefix": "Bearer "
+            }
+          }
+        },
+        "tokenType": {
+          "description": "RFC 8693 subject token type URI. Defaults to a JWT.",
           "type": "string"
         }
       },
@@ -3230,6 +3664,19 @@
           "additionalProperties": false
         },
         {
+          "description": "Use OAuth client credentials grant (RFC 6749 §4.4) to obtain a backend access token.",
+          "type": "object",
+          "properties": {
+            "oauthClientCredentials": {
+              "$ref": "#/$defs/OAuthClientCredentialsAuth"
+            }
+          },
+          "required": [
+            "oauthClientCredentials"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.",
           "type": "object",
           "properties": {
@@ -3239,6 +3686,19 @@
           },
           "required": [
             "crossAppAccess"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Use a Workload Authorization Grant (WAG) to obtain a backend access token for the\ncalling workload.",
+          "type": "object",
+          "properties": {
+            "workloadAuthorizationGrant": {
+              "$ref": "#/$defs/WorkloadAuthorizationGrantAuth"
+            }
+          },
+          "required": [
+            "workloadAuthorizationGrant"
           ],
           "additionalProperties": false
         }

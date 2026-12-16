@@ -1,0 +1,26 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/stream-vllm_reasoning.json
+---
+data: {"id":"chatcmpl-9f2c","object":"chat.completion.chunk","created":123,"model":"Qwen/Qwen3-8B","choices":[{"index":0,"delta":{"role":"assistant","content":""},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9f2c","object":"chat.completion.chunk","created":123,"model":"Qwen/Qwen3-8B","choices":[{"index":0,"delta":{"reasoning":"The user wants"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9f2c","object":"chat.completion.chunk","created":123,"model":"Qwen/Qwen3-8B","choices":[{"index":0,"delta":{"reasoning":" a sum."},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9f2c","object":"chat.completion.chunk","created":123,"model":"Qwen/Qwen3-8B","choices":[{"index":0,"delta":{"content":"2 + 2 = 4."},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9f2c","object":"chat.completion.chunk","created":123,"model":"Qwen/Qwen3-8B","choices":[{"index":0,"delta":{"content":""},"logprobs":null,"finish_reason":"stop","stop_reason":null}]}
+
+data: {"id":"chatcmpl-9f2c","object":"chat.completion.chunk","created":123,"model":"Qwen/Qwen3-8B","choices":[],"usage":{"prompt_tokens":17,"total_tokens":40,"completion_tokens":23}}
+
+data: [DONE]
+
+
+
+{
+  "input_tokens": 17,
+  "output_tokens": 23,
+  "total_tokens": 40,
+  "provider_model": "Qwen/Qwen3-8B"
+}

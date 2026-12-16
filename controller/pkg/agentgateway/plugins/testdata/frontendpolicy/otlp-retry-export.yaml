@@ -1,0 +1,148 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: otlp-retry-export
+  namespace: default
+spec:
+  targetRefs:
+  - kind: Gateway
+    name: test
+    group: gateway.networking.k8s.io
+  frontend:
+    tracing:
+      backendRef:
+        name: otel-collector
+        port: 4317
+      retry:
+        attempts: 5
+        backoff: 200ms
+        codes: [429, 503]
+      export:
+        batch:
+          maxRecords: 1024
+          maxBytes: 8Mi
+          interval: 2s
+        queue:
+          maxRecords: 4096
+          maxBytes: 128Mi
+        concurrency: 4
+    accessLog:
+      otlp:
+        backendRef:
+          name: otel-collector
+          port: 4317
+        retry:
+          attempts: 2
+        export:
+          batch:
+            interval: 500ms
+          queue:
+            maxBytes: 32Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  namespace: default
+spec:
+  ports:
+    - port: 4317
+
+---
+# Output
+output:
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      frontend:
+        logging:
+          otlpAccessLog:
+            export:
+              batch:
+                interval: 0.500s
+              queue:
+                maxBytes: "33554432"
+            inlinePolicies:
+            - retry:
+                attempts: 2
+            protocol: GRPC
+            providerBackend:
+              port: 4317
+              service:
+                hostname: otel-collector.default.svc.cluster.local
+                namespace: default
+      key: frontend/default/otlp-retry-export:frontend-logging:default/test
+      name:
+        kind: AgentgatewayPolicy
+        name: otlp-retry-export
+        namespace: default
+      target:
+        gateway:
+          name: test
+          namespace: default
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      frontend:
+        tracing:
+          export:
+            batch:
+              interval: 2s
+              maxBytes: "8388608"
+              maxRecords: 1024
+            concurrency: 4
+            queue:
+              maxBytes: "134217728"
+              maxRecords: 4096
+          inlinePolicies:
+          - retry:
+              attempts: 5
+              backoff: 0.200s
+              retryStatusCodes:
+              - 429
+              - 503
+          protocol: GRPC
+          providerBackend:
+            port: 4317
+            service:
+              hostname: otel-collector.default.svc.cluster.local
+              namespace: default
+      key: frontend/default/otlp-retry-export:frontend-tracing:default/test
+      name:
+        kind: AgentgatewayPolicy
+        name: otlp-retry-export
+        namespace: default
+      target:
+        gateway:
+          name: test
+          namespace: default
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: otlp-retry-export
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: Policy accepted
+        reason: Valid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway

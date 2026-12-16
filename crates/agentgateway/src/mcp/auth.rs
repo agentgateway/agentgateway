@@ -18,6 +18,10 @@ use crate::proxy::{ProxyError, dtrace};
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
 use crate::types::agent::{McpAuthentication, McpIDP};
 
+/// Marks a request whose path was reserved for OAuth before route policies ran.
+#[derive(Clone, Copy)]
+pub(crate) struct ReservedOAuthPath;
+
 pub(crate) fn is_well_known_endpoint(path: &str) -> bool {
 	path == "/.well-known/oauth-protected-resource"
 		|| path.starts_with("/.well-known/oauth-protected-resource/")
@@ -80,16 +84,21 @@ pub(crate) async fn handle_mcp_request(
 ) -> Result<Option<Response>, ProxyError> {
 	match req.uri().path() {
 		// TODO: indicate this is a DirectResponse
-		path if path.ends_with("client-registration") => Ok(Some(
-			client_registration(req, auth, client.clone())
-				.await
-				.map_err(|e| {
-					warn!("client_registration error: {}", e);
-					StatusCode::INTERNAL_SERVER_ERROR
-				})
-				.into_response()
-				.map(Body::new),
-		)),
+		path
+			if path.starts_with("/.well-known/oauth-authorization-server/")
+				&& path.ends_with("/client-registration") =>
+		{
+			Ok(Some(
+				client_registration(req, auth, client.clone())
+					.await
+					.map_err(|e| {
+						warn!("client_registration error: {}", e);
+						StatusCode::INTERNAL_SERVER_ERROR
+					})
+					.into_response()
+					.map(Body::new),
+			))
+		},
 		path
 			if path == "/.well-known/oauth-protected-resource"
 				|| path.starts_with("/.well-known/oauth-protected-resource/") =>
@@ -175,7 +184,8 @@ pub struct McpResourceChallenge {
 
 impl McpResourceChallenge {
 	pub fn new(req: &Request, auth: &McpAuthentication) -> Self {
-		let request_path = req.uri().path();
+		let request_uri = request_uri_for_oauth_metadata(req);
+		let request_path = request_uri.path();
 		// If the `resource` is explicitly configured, use that as the base.
 		// Otherwise, derive it from the the request URL
 		let proxy_url = auth

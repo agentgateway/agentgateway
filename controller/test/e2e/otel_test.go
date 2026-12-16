@@ -22,7 +22,6 @@ import (
 
 const (
 	collectorLogTimeout = 20 * time.Second
-	collectorLogPoll    = 500 * time.Millisecond
 	otelTestIDHeader    = "x-otel-test-id"
 )
 
@@ -131,7 +130,7 @@ func testOTelTracing(t base.Test) {
 			return fmt.Errorf("missing expected trace resource attributes")
 		}
 		return nil
-	}, retry.Timeout(collectorLogTimeout), retry.Delay(collectorLogPoll), retry.Message("should find traces in collector pod logs"))
+	}, retry.Timeout(collectorLogTimeout), retry.Message("should find traces in collector pod logs"))
 }
 
 func testOTelAccessLog(t base.Test) {
@@ -190,7 +189,7 @@ func testOTelAccessLog(t base.Test) {
 			return fmt.Errorf("OTLP LogRecord: %w", err)
 		}
 		return nil
-	}, retry.Timeout(collectorLogTimeout), retry.Delay(collectorLogPoll), retry.Message("should find access logs in collector pod logs"))
+	}, retry.Timeout(collectorLogTimeout), retry.Message("should find access logs in collector pod logs"))
 }
 
 func findLogLine(logs, marker string) (string, bool) {
@@ -314,7 +313,7 @@ func testStdoutAccessLog(t base.Test, manifestName, policyName string, otelPrese
 		}
 
 		return nil
-	}, retry.Timeout(collectorLogTimeout), retry.Delay(collectorLogPoll))
+	}, retry.Timeout(collectorLogTimeout))
 }
 
 func findCollectorBlock(logs, kind, marker string, required ...string) (string, bool) {

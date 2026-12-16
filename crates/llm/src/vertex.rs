@@ -9,13 +9,15 @@ use crate::{AIError, RouteType, apply};
 const ANTHROPIC_VERSION: &str = "vertex-2023-10-16";
 
 // Betas Vertex accepts for Anthropic models; it rejects the request if any other value is sent.
-// Checked against Vertex 2026-11-13. AGENTGATEWAY_VERTEX_ANTHROPIC_BETA_HEADERS replaces this list,
+// AGENTGATEWAY_VERTEX_ANTHROPIC_BETA_HEADERS replaces this list,
 // and `default` in it expands to this list.
 const DEFAULT_ALLOWED_BETA_HEADERS: &[&str] = &[
 	"afk-mode-2026-01-31",
 	"auto-mode-classifier-2026-07-16",
 	"claude-code-20250219",
 	"compact-2026-01-12",
+	"compact-2026-09-04",
+	"computer-use-2024-10-22",
 	"computer-use-2025-01-24",
 	"computer-use-2025-11-24",
 	"context-1m-2025-08-07",
@@ -23,11 +25,15 @@ const DEFAULT_ALLOWED_BETA_HEADERS: &[&str] = &[
 	"dangerous-tool-use-2026-09-03",
 	"effort-2025-11-24",
 	"fallback-credit-2026-06-01",
+	"fallback-credit-2026-07-01",
 	"fine-grained-tool-streaming-2025-05-14",
+	"inline-tools-2026-09-15",
 	"interleaved-thinking-2025-05-14",
 	"mid-conversation-output-config-2026-07-01",
 	"mid-conversation-system-2026-04-07",
+	"mid-conversation-system-clear-at-2026-08-21",
 	"mid-conversation-tool-changes-2026-07-01",
+	"model-context-window-exceeded-2025-08-26",
 	"oauth-2025-04-20",
 	"output-128k-2025-02-19",
 	"pdfs-2024-09-25",
@@ -37,6 +43,8 @@ const DEFAULT_ALLOWED_BETA_HEADERS: &[&str] = &[
 	"structured-outputs-2025-11-13",
 	"structured-outputs-2025-12-15",
 	"task-budgets-2026-03-13",
+	"thinking-binding-controls-2026-08-01",
+	"thinking-display-updates-2026-08-18",
 	"thinking-token-count-2026-05-13",
 	"token-counting-2024-11-01",
 	"token-efficient-tools-2025-02-19",
@@ -154,7 +162,18 @@ fn prepare_anthropic_body(
 	);
 	apply(&mut body);
 	remove_unsupported_vertex_fields(&mut body);
+	move_cache_prefix_last(&mut body);
 	serde_json::to_vec(&body).map_err(AIError::RequestMarshal)
+}
+
+/// Vertex misses the prompt cache at random when `messages` comes before `system` or `tools` in
+/// the body, so the three go last, in the order the cache prefix is built.
+fn move_cache_prefix_last(body: &mut Map<String, Value>) {
+	for key in ["tools", "system", "messages"] {
+		if let Some(value) = body.shift_remove(key) {
+			body.insert(key.to_string(), value);
+		}
+	}
 }
 
 impl Provider {
@@ -189,21 +208,7 @@ impl Provider {
 					location
 				)
 			},
-			(RouteType::Embeddings, _, _) => {
-				let model = strip_google_model_prefix(request_model);
-				let method = if self.uses_embed_content(request_model) {
-					"embedContent"
-				} else {
-					"predict"
-				};
-				strng::format!(
-					"/v1/projects/{}/locations/{}/publishers/google/models/{}:{}",
-					self.project_id,
-					location,
-					model,
-					method
-				)
-			},
+			(RouteType::Embeddings, _, _) => self.embeddings_path(request_model, false),
 			(_, Some(model), _) => {
 				strng::format!(
 					"/v1/projects/{}/locations/{}/publishers/anthropic/models/{}:{}",
@@ -257,6 +262,22 @@ impl Provider {
 		}
 	}
 
+	pub fn embeddings_path(&self, request_model: &str, batch_embed_contents: bool) -> Strng {
+		let model = strip_google_model_prefix(request_model);
+		let location = self.region.as_deref().unwrap_or("global");
+		let method = if batch_embed_contents {
+			"batchEmbedContents"
+		} else if self.uses_embed_content(request_model) {
+			"embedContent"
+		} else {
+			"predict"
+		};
+		strng::format!(
+			"/v1/projects/{}/locations/{location}/publishers/google/models/{model}:{method}",
+			self.project_id
+		)
+	}
+
 	pub fn get_host(&self, route_type: RouteType) -> Strng {
 		// Rerank is served by the Discovery Engine ranking endpoint, not the aiplatform host. Deciding
 		// it here keeps the request authority (Host header) and the TCP/TLS connection target in sync.
@@ -273,9 +294,7 @@ impl Provider {
 		}
 	}
 
-	/// `gemini-embedding-2` and later are served only by `:embedContent`; `:predict`
-	/// returns FAILED_PRECONDITION for them. `-001` stays on `:predict`, that supports
-	/// batch prediction and avoids regression
+	/// `gemini-embedding-2` and later use the native embed content methods.
 	pub fn uses_embed_content(&self, request_model: &str) -> bool {
 		let model = strip_google_model_prefix(request_model);
 		model.starts_with("gemini-embedding-") && !model.starts_with("gemini-embedding-001")
@@ -504,6 +523,23 @@ mod tests {
 		assert!(p.is_gemini_model("gemini-2.5-flash"));
 		assert!(!p.is_gemini_model("claude-sonnet-4-5"));
 		assert!(!p.is_gemini_model("gemini-embedding-001"));
+	}
+
+	#[test]
+	fn test_anthropic_body_ends_with_cache_prefix() {
+		let body = serde_json::json!({
+			"messages": [{"role": "user", "content": "hi"}],
+			"model": "claude-haiku-4-5",
+			"system": "be brief",
+			"max_tokens": 16,
+			"tools": [{"name": "lookup", "input_schema": {"type": "object"}}],
+		});
+		let out = prepare_anthropic_message_body(serde_json::to_vec(&body).unwrap()).unwrap();
+		let out: Map<String, Value> = serde_json::from_slice(&out).unwrap();
+		let keys: Vec<&str> = out.keys().map(String::as_str).collect();
+		assert_eq!(keys[keys.len() - 3..], ["tools", "system", "messages"]);
+		assert_eq!(out["messages"], body["messages"]);
+		assert_eq!(out["tools"], body["tools"]);
 	}
 
 	#[test]

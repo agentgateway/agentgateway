@@ -238,15 +238,7 @@ impl RuleSets {
 		}
 	}
 	fn expressions(&self) -> impl Iterator<Item = &cel::Expression> {
-		self.0.iter().flat_map(|rule_set| {
-			rule_set
-				.rules
-				.allow
-				.iter()
-				.chain(rule_set.rules.deny.iter())
-				.chain(rule_set.rules.require.iter())
-				.map(|rule| rule.as_ref())
-		})
+		self.0.iter().flat_map(|rule_set| rule_set.expressions())
 	}
 	pub(crate) fn has_rules(&self) -> bool {
 		self.0.iter().any(|r| r.has_rules())
@@ -322,6 +314,16 @@ impl RuleSets {
 impl RuleSet {
 	pub fn new(rules: PolicySet) -> Self {
 		Self { rules }
+	}
+
+	pub(crate) fn expressions(&self) -> impl Iterator<Item = &cel::Expression> {
+		self
+			.rules
+			.allow
+			.iter()
+			.chain(self.rules.deny.iter())
+			.chain(self.rules.require.iter())
+			.map(AsRef::as_ref)
 	}
 
 	pub fn has_rules(&self) -> bool {

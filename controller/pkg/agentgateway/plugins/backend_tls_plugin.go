@@ -21,7 +21,6 @@ import (
 	"github.com/agentgateway/agentgateway/api"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/policyselection"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
-	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 
@@ -46,13 +45,12 @@ func NewBackendTLSPluginWithTargetBuilders(agw *AgwCollections, targetBuilders m
 			}
 		})
 	})
-	backendTLSTarget := backendTLSTargetIndex.AsCollection(append(agw.KrtOpts.ToOptions("policies/BackendTLSPolicyTargets"), utils.TypedNamespacedNameIndexCollectionFunc)...)
 	return AgwPlugin{
 		ContributesPolicies: map[schema.GroupKind]PolicyPlugin{
 			wellknown.BackendTLSPolicyGVK.GroupKind(): {
 				Build: func(input PolicyPluginInput) (krt.StatusCollection[controllers.Object, any], krt.Collection[AgwPolicy]) {
 					st, o := krt.NewStatusManyCollection(agw.BackendTLSPolicies, func(krtctx krt.HandlerContext, btls *gwv1.BackendTLSPolicy) (*gwv1.PolicyStatus, []AgwPolicy) {
-						return translatePoliciesForBackendTLS(krtctx, agw.ControllerName, input.References, agw.ConfigMaps, agw.ClusterTrustBundles, agw.Secrets, agw.Services, targetBuilders, backendTLSTarget, agw.Gateways, btls)
+						return translatePoliciesForBackendTLS(krtctx, agw.ControllerName, input.References, agw.ConfigMaps, agw.ClusterTrustBundles, agw.Secrets, agw.Services, targetBuilders, backendTLSTargetIndex, agw.Gateways, btls)
 					}, agw.KrtOpts.ToOptions("policies/BackendTLS")...)
 					return ConvertStatusCollection(st, agw.KrtOpts.ToOptions, "policies/BackendTLS"), o
 				},
@@ -71,7 +69,7 @@ func translatePoliciesForBackendTLS(
 	secrets krt.Collection[*corev1.Secret],
 	svcs krt.Collection[*corev1.Service],
 	targetBuilders map[schema.GroupKind]BackendTLSTargetBuilder,
-	targetIndex krt.IndexCollection[utils.TypedNamespacedName, *gwv1.BackendTLSPolicy],
+	targetIndex krt.Index[utils.TypedNamespacedName, *gwv1.BackendTLSPolicy],
 	gateways krt.Collection[*gwv1.Gateway],
 	btls *gwv1.BackendTLSPolicy,
 ) (*gwv1.PolicyStatus, []AgwPolicy) {
@@ -128,7 +126,7 @@ func translatePoliciesForBackendTLS(
 		gatewayTargets := references.LookupGatewaysForBackend(krtctx, tgtRef).UnsortedList()
 		uniqueGateways = uniqueGateways.InsertAll(gatewayTargets...)
 
-		backendTLSPoliciesForThisTarget := krtutil.FetchIndexObjects(krtctx, targetIndex, tgtRef)
+		backendTLSPoliciesForThisTarget := targetIndex.Fetch(krtctx, tgtRef)
 		if err := checkConflicted(btls, target, backendTLSPoliciesForThisTarget); err != nil {
 			conds[string(gwv1.PolicyConditionAccepted)].Error = &ConfigError{
 				Reason:  string(gwv1.PolicyReasonConflicted),

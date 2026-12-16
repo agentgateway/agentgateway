@@ -308,7 +308,14 @@ pub struct SourceContext {
 	/// The (Istio SPIFFE) identity of the downstream connection, if available.
 	#[serde(flatten, default, deserialize_with = "none_if_empty")]
 	#[dynamic(flatten)]
-	pub tls: Option<crate::transport::tls::TlsInfo>,
+	pub tls_info: Option<crate::transport::tls::TlsInfo>,
+	/// The TLS handshake of the downstream connection, when agentgateway terminated TLS on it:
+	/// the cipher suites and key exchange groups the client offered, and the version, cipher suite
+	/// and key exchange group that were negotiated. Absent on a plaintext connection and on TLS
+	/// passed through to the backend.
+	#[serde(default, rename = "tls", skip_serializing_if = "Option::is_none")]
+	#[dynamic(rename = "tls")]
+	pub tls_handshake: Option<Arc<crate::transport::tls::TlsHandshakeInfo>>,
 	/// The workload context of the downstream connection, resolved from the
 	/// workload discovery store by source IP. Available when the source pod is
 	/// known to the controller's workload discovery store.
@@ -372,7 +379,7 @@ pub struct WorkloadContext {
 impl SourceContext {
 	pub fn from_tcp_connection(
 		tcp: &crate::transport::stream::TCPConnectionInfo,
-		tls: Option<crate::transport::tls::TlsInfo>,
+		tls_info: Option<crate::transport::tls::TlsInfo>,
 		unverified_workload: Option<WorkloadContext>,
 	) -> Self {
 		let raw_peer_addr = tcp.raw_peer_addr.unwrap_or(tcp.peer_addr);
@@ -381,7 +388,8 @@ impl SourceContext {
 			port: tcp.peer_addr.port(),
 			raw_address: raw_peer_addr.ip(),
 			raw_port: raw_peer_addr.port(),
-			tls,
+			tls_info,
+			tls_handshake: None,
 			unverified_workload,
 			connect_headers: http::HeaderMap::new(),
 		}
@@ -495,6 +503,7 @@ pub enum BackendProtocol {
 	#[default]
 	http,
 	tcp,
+	udp,
 	a2a,
 	mcp,
 	llm,
@@ -585,12 +594,7 @@ impl<'a> Executor<'a> {
 	fn set_request_extensions(&mut self, ext: &'a Extensions) {
 		self.api_key = ExtensionOrDirect::Extension(ext);
 		self.jwt = ExtensionOrDirect::Extension(ext);
-		self.llm = match ext.get::<LLMContext>() {
-			Some(llm) => LLMView::Context(llm),
-			None => ext
-				.get::<RequestModel>()
-				.map_or(LLMView::None, LLMView::RequestModel),
-		};
+		self.llm = LLMView::new(ext.get::<LLMContext>(), ext.get::<RequestModel>());
 		self.mcp = ext.get::<MCPInfo>().map(MCPView::new);
 		self.basic_auth = ExtensionOrDirect::Extension(ext);
 		self.extauthz = ExtensionOrDirect::Extension(ext);
@@ -606,7 +610,7 @@ impl<'a> Executor<'a> {
 		self.request = Some(req.into());
 		self.api_key = ExtensionOrDirect::Direct(req.api_key.as_ref());
 		self.jwt = ExtensionOrDirect::Direct(req.jwt.as_ref());
-		self.llm = req.llm.as_ref().into();
+		self.llm = LLMView::new(req.llm.as_ref(), req.request_model.as_ref());
 		self.basic_auth = ExtensionOrDirect::Direct(req.basic_auth.as_ref());
 		self.extauthz = ExtensionOrDirect::Direct(req.extauthz.as_ref());
 		self.extproc = ExtensionOrDirect::Direct(req.extproc.as_ref());
@@ -883,6 +887,7 @@ pub fn snapshot_request(req: &mut crate::http::Request, clear: bool) -> RequestS
 		mcp_guardrails: ext::<McpGuardrailsDynamicMetadata>(req, clear),
 		metadata: ext::<TransformationMetadata>(req, clear),
 		llm: ext::<LLMContext>(req, clear),
+		request_model: ext::<RequestModel>(req, clear),
 		agent: ext::<AgentContext>(req, clear),
 		start_time: ext::<RequestTime>(req, clear),
 	}
@@ -941,6 +946,8 @@ pub struct RequestSnapshot {
 	pub metadata: Option<TransformationMetadata>,
 
 	pub llm: Option<LLMContext>,
+	/// Backs `llm.requestModel` and `llm.originalModel` when `llm` is unset.
+	pub request_model: Option<RequestModel>,
 
 	pub agent: Option<AgentContext>,
 }
@@ -1550,6 +1557,16 @@ pub enum LLMView<'a> {
 	RequestModel(&'a RequestModel),
 }
 
+impl<'a> LLMView<'a> {
+	fn new(llm: Option<&'a LLMContext>, request_model: Option<&'a RequestModel>) -> Self {
+		match (llm, request_model) {
+			(Some(llm), _) => Self::Context(llm),
+			(None, Some(model)) => Self::RequestModel(model),
+			(None, None) => Self::None,
+		}
+	}
+}
+
 impl<'a> From<Option<&'a LLMContext>> for LLMView<'a> {
 	fn from(value: Option<&'a LLMContext>) -> Self {
 		value.map_or(Self::None, Self::Context)
@@ -1729,8 +1746,8 @@ pub struct LLMContext {
 	/// Unset when the model is not in the catalog.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub model: Option<Arc<llm::catalog::ModelInfo>>,
-	#[serde(skip)]
-	#[dynamic(skip)]
+	#[dynamic(rename = "costStatus", with_value = "cost_status_to_value")]
+	#[serde(skip_serializing_if = "Option::is_none")]
 	pub cost_status: Option<llm::catalog::CostLookupStatus>,
 }
 
@@ -1934,6 +1951,12 @@ impl DynamicType for SecretStringValue<'_> {
 pub fn secret_string_to_value(secret: &SecretString) -> Value<'_> {
 	Value::Dynamic(DynamicValue::new_owned(SecretStringValue(secret)))
 }
+fn cost_status_to_value(c: &Option<llm::catalog::CostLookupStatus>) -> Value<'_> {
+	c.map_or(Value::Null, |status| {
+		Value::String(llm::catalog::status_name(status).into())
+	})
+}
+
 fn service_tier_to_value(c: &Option<llm::catalog::PricingTier>) -> Value<'_> {
 	match c {
 		None => Value::Null,
@@ -2554,7 +2577,7 @@ pub fn full_example_executor() -> ExecutorSerde {
 			port: 12345,
 			raw_address: "127.0.0.1".parse().unwrap(),
 			raw_port: 12345,
-			tls: Some(TlsInfo {
+			tls_info: Some(TlsInfo {
 				identity: None,
 				spiffe_id: None,
 				subject_alt_names: vec!["san".into()],
@@ -2563,6 +2586,16 @@ pub fn full_example_executor() -> ExecutorSerde {
 				subject_cn: Some("cn".into()),
 				certificate: Default::default(),
 			}),
+			tls_handshake: Some(Arc::new(crate::transport::tls::TlsHandshakeInfo {
+				version: Some("1.3".into()),
+				cipher_suite: Some("TLS13_AES_256_GCM_SHA384".into()),
+				key_exchange_group: Some("X25519_MLKEM768".into()),
+				offered_cipher_suites: vec![
+					"TLS13_AES_128_GCM_SHA256".into(),
+					"TLS13_AES_256_GCM_SHA384".into(),
+				],
+				offered_key_exchange_groups: vec!["X25519_MLKEM768".into(), "X25519".into()],
+			})),
 			unverified_workload: Some(WorkloadContext {
 				name: "pod-1".into(),
 				namespace: "ns-1".into(),

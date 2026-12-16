@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-jose/go-jose/v4"
 	"golang.org/x/sync/errgroup"
 	"istio.io/istio/pkg/util/sets"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -209,13 +208,13 @@ func signalWake(wake chan<- struct{}) {
 // Fetcher fetches and periodically refreshes remote JWKS keysets.
 // Fetched keysets are stored in JwksCache and updates are sent to subscribers.
 type Fetcher struct {
-	mu                sync.Mutex
-	cache             *JwksCache
-	defaultJwksClient JwksHttpClient
-	requests          map[remotehttp.FetchKey]fetchState
-	schedule          *fetchSchedule
-	subscribers       []chan sets.Set[remotehttp.FetchKey]
-	wake              chan struct{}
+	mu            sync.Mutex
+	cache         *JwksCache
+	defaultClient HttpClient
+	requests      map[remotehttp.FetchKey]fetchState
+	schedule      *fetchSchedule
+	subscribers   []chan sets.Set[remotehttp.FetchKey]
+	wake          chan struct{}
 }
 
 type fetchState struct {
@@ -223,11 +222,12 @@ type fetchState struct {
 	generation uint64
 }
 
-type JwksHttpClient interface {
-	FetchJwks(ctx context.Context, target remotehttp.FetchTarget) (jose.JSONWebKeySet, error)
+// HttpClient fetches the raw body of a remote document.
+type HttpClient interface {
+	Fetch(ctx context.Context, target remotehttp.FetchTarget) ([]byte, error)
 }
 
-type jwksHttpClientImpl struct {
+type httpClientImpl struct {
 	Client *http.Client
 }
 
@@ -235,12 +235,12 @@ func NewFetcher(cache *JwksCache) *Fetcher {
 	// Default client has no TLS or proxy config, so makeFetchClient cannot fail.
 	defaultClient, _ := makeFetchClient(nil, "", nil)
 	return &Fetcher{
-		cache:             cache,
-		defaultJwksClient: &jwksHttpClientImpl{Client: defaultClient},
-		requests:          make(map[remotehttp.FetchKey]fetchState),
-		schedule:          newFetchSchedule(),
-		subscribers:       make([]chan sets.Set[remotehttp.FetchKey], 0),
-		wake:              make(chan struct{}, 1),
+		cache:         cache,
+		defaultClient: &httpClientImpl{Client: defaultClient},
+		requests:      make(map[remotehttp.FetchKey]fetchState),
+		schedule:      newFetchSchedule(),
+		subscribers:   make([]chan sets.Set[remotehttp.FetchKey], 0),
+		wake:          make(chan struct{}, 1),
 	}
 }
 
@@ -324,7 +324,7 @@ func (f *Fetcher) maybeFetchJwks(ctx context.Context) {
 		g.Go(func() error {
 			logger.Debug("fetching jwks", "request_key", vf.fetch.RequestKey, "target", vf.state.source.Target.URL)
 
-			requestURL, jwks, err := f.fetchJwks(gctx, vf.state.source)
+			document, err := f.fetchDocument(gctx, vf.state.source)
 			if err != nil {
 				retryDelay := nextRetryDelay(vf.fetch.RetryAttempt)
 				logger.Error("error fetching jwks", "request_key", vf.fetch.RequestKey, "target", vf.state.source.Target.URL, "error", err, "retry_attempt", vf.fetch.RetryAttempt, "next", retryDelay.String())
@@ -335,20 +335,9 @@ func (f *Fetcher) maybeFetchJwks(ctx context.Context) {
 				return nil
 			}
 
-			keyset, err := buildKeyset(vf.fetch.RequestKey, requestURL, jwks)
-			if err != nil {
-				retryDelay := nextRetryDelay(vf.fetch.RetryAttempt)
-				logger.Error("error adding jwks", "request_key", vf.fetch.RequestKey, "jwks_uri", requestURL, "error", err)
-				results <- fetchResult{
-					requestKey: vf.fetch.RequestKey, generation: vf.fetch.Generation,
-					retryErr: err, retryDelay: retryDelay, retryAttempt: vf.fetch.RetryAttempt,
-				}
-				return nil
-			}
-
 			results <- fetchResult{
 				requestKey: vf.fetch.RequestKey, generation: vf.fetch.Generation,
-				ttl: vf.state.source.TTL, keyset: keyset,
+				ttl: vf.state.source.TTL, keyset: buildKeyset(vf.state.source, document),
 			}
 			return nil
 		})
@@ -516,55 +505,47 @@ func (f *Fetcher) sweepRetiredCache() sets.Set[remotehttp.FetchKey] {
 	return swept
 }
 
-func (f *Fetcher) fetchJwks(ctx context.Context, source JwksSource) (string, jose.JSONWebKeySet, error) {
-	jwks, err := f.fetchJwksFromTarget(ctx, source.TLSConfig, source.Target, source.ProxyTLSConfig)
-	if err != nil {
-		return "", jose.JSONWebKeySet{}, err
-	}
-	return source.Target.URL, jwks, nil
-}
-
-func (f *Fetcher) fetchJwksFromTarget(ctx context.Context, tlsConfig *tls.Config, target remotehttp.FetchTarget, proxyTLSConfig *tls.Config) (jose.JSONWebKeySet, error) {
-	if tlsConfig != nil || target.ProxyURL != "" {
-		client, err := makeFetchClient(tlsConfig, target.ProxyURL, proxyTLSConfig)
+// fetchDocument fetches source and returns the document in its persisted form.
+func (f *Fetcher) fetchDocument(ctx context.Context, source JwksSource) (string, error) {
+	client := f.defaultClient
+	if source.TLSConfig != nil || source.Target.ProxyURL != "" {
+		c, err := makeFetchClient(source.TLSConfig, source.Target.ProxyURL, source.ProxyTLSConfig)
 		if err != nil {
-			return jose.JSONWebKeySet{}, err
+			return "", err
 		}
-		return (&jwksHttpClientImpl{Client: client}).FetchJwks(ctx, target)
+		client = &httpClientImpl{Client: c}
 	}
-	return f.defaultJwksClient.FetchJwks(ctx, target)
+	body, err := client.Fetch(ctx, source.Target)
+	if err != nil {
+		return "", err
+	}
+	return parseDocument(source.Kind, body)
 }
 
-func (c *jwksHttpClientImpl) FetchJwks(ctx context.Context, target remotehttp.FetchTarget) (jose.JSONWebKeySet, error) {
+func (c *httpClientImpl) Fetch(ctx context.Context, target remotehttp.FetchTarget) ([]byte, error) {
 	log := log.FromContext(ctx)
-	log.Info("fetching jwks", "url", target.URL)
+	log.Info("fetching remote document", "url", target.URL)
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.URL, nil)
 	if err != nil {
-		return jose.JSONWebKeySet{}, fmt.Errorf("could not build request to get JWKS: %w", err)
+		return nil, fmt.Errorf("could not build request for %s: %w", target.URL, err)
 	}
 
 	response, err := c.Client.Do(request)
 	if err != nil {
-		return jose.JSONWebKeySet{}, err
+		return nil, err
 	}
 	defer response.Body.Close() //nolint:errcheck
 
 	if response.StatusCode != http.StatusOK {
-		return jose.JSONWebKeySet{}, fmt.Errorf("unexpected status code from jwks endpoint at %s: %d", target.URL, response.StatusCode)
+		return nil, fmt.Errorf("unexpected status code from %s: %d", target.URL, response.StatusCode)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil {
-		return jose.JSONWebKeySet{}, fmt.Errorf("could not read jwks: %w", err)
+		return nil, fmt.Errorf("could not read %s: %w", target.URL, err)
 	}
-
-	jwks, err := ParseKeySet(body)
-	if err != nil {
-		return jose.JSONWebKeySet{}, fmt.Errorf("could not decode jwks: %w", err)
-	}
-
-	return jwks, nil
+	return body, nil
 }
 
 func (f *Fetcher) popDue(now time.Time) []fetchAt {

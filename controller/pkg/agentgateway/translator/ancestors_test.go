@@ -13,6 +13,7 @@ import (
 
 	apitests "github.com/agentgateway/agentgateway/controller/api/tests"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/testutils"
+	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
 )
 
 const (
@@ -452,10 +453,12 @@ func TestAncestors(t *testing.T) {
 					ctx := testutils.BuildMockPolicyContext(t, []any{yml})
 					_, ri := testutils.Syncer(t, ctx)
 
-					ancestors := ri.Outputs.References.Ancestors.List()
-					assert.Equal(t, len(ancestors), 1)
-					assert.Equal(t, len(ancestors[0].Objects), 1)
-					got := ancestors[0].Objects[0]
+					ancestors := ri.Outputs.References.Ancestors.Lookup(utils.TypedNamespacedName{
+						NamespacedName: tgt.NamespacedName(),
+						Kind:           tgt.Kind,
+					})
+					require.Len(t, ancestors, 1)
+					got := ancestors[0]
 
 					// No matter what the path is, we should have a route from Gateway <--> Backend
 					assert.Equal(t, got.Gateway.Name, "gateway")

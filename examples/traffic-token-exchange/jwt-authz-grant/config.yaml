@@ -21,8 +21,8 @@ binds:
         policies:
           backendAuth:
             oauthTokenExchange:
-              host: localhost:7090           # stands in for login.microsoftonline.com:443
-              path: /token       # stands in for /<TENANT_ID>/oauth2/v2.0/token
+              # stands in for https://login.microsoftonline.com/<TENANT_ID>/oauth2/v2.0/token
+              host: http://localhost:7090/token
               grantType: jwtBearer
               clientAuth:
                 clientId: my-app-client-id
@@ -43,8 +43,7 @@ binds:
         policies:
           backendAuth:
             oauthTokenExchange:
-              host: localhost:7090
-              path: /token
+              host: http://localhost:7090/token
               grantType: jwtBearer
               audiences:
               - target-client

@@ -1,10 +1,12 @@
 package translator
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/pem"
 	"math/big"
 	"sync"
@@ -68,6 +70,40 @@ func TestTLSValidatorCachesValidAndInvalidResults(t *testing.T) {
 	assert.Equal(t, originalMessage, secondErr.Message)
 	assert.NotSame(t, firstErr, secondErr)
 	assert.Equal(t, 2, validator.cache.Len())
+}
+
+func TestTLSValidatorBoundsParserError(t *testing.T) {
+	// crypto/x509 quotes a URI SAN it cannot parse, escaping every control character, so the
+	// error is several times the size of the certificate.
+	uri := bytes.Repeat([]byte{0x01}, 64<<10)
+	san, err := asn1.Marshal([]asn1.RawValue{{Class: asn1.ClassContextSpecific, Tag: 6, Bytes: uri}})
+	require.NoError(t, err)
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber:    big.NewInt(1),
+		NotBefore:       time.Unix(0, 0),
+		NotAfter:        time.Unix(1<<31, 0),
+		ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 17}, Value: san}},
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, publicKey, privateKey)
+	require.NoError(t, err)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(privateKey)
+	require.NoError(t, err)
+	invalid := &TLSInfo{
+		Cert: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}),
+		Key:  pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
+	}
+
+	validator := newTLSValidator(1)
+	// The second result comes from the cache, which must not retain the full error either.
+	for range 2 {
+		validationErr := validator.validate(invalid)
+		require.NotNil(t, validationErr)
+		assert.Equal(t, InvalidTLS, validationErr.Reason)
+		assert.Contains(t, validationErr.Message, "the certificate is malformed: x509: cannot parse URI")
+		assert.Less(t, len(validationErr.Message), 1024)
+	}
 }
 
 func TestTLSValidatorReturnsCachedResultWithoutRevalidating(t *testing.T) {

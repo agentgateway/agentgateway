@@ -332,7 +332,15 @@ async fn initialization_prunes_expired_rows_and_preloads_live_ones() {
 	let restarted = Arc::new(BudgetPolicy::default());
 	restarted.counters.insert(
 		"preloaded".to_string(),
-		BudgetCounter::configured("key", &budget, now).unwrap(),
+		BudgetCounter::configured(
+			&BudgetDefinition {
+				api_key: "key".to_string(),
+				budget,
+				legacy_id: None,
+			},
+			now,
+		)
+		.unwrap(),
 	);
 	restarted
 		.initialize(DatabasePool::Postgres(pool.clone()))
@@ -368,4 +376,80 @@ async fn upsert_ignores_stale_windows_and_accepts_reconfigured_ones() {
 		"postgres_upsert.sql",
 		"SELECT window_start, window_end, used_amount FROM budget_usage WHERE budget_id = $1"
 	);
+}
+
+/// TODO: temporary migration from key-hash budget ids, see `BudgetPolicy::move_legacy_rows`.
+/// Two upgraded proxies share a database holding usage written under the key hash. Both move it
+/// at once, so it must be moved exactly once.
+#[tokio::test]
+async fn legacy_key_hash_usage_is_moved_once_across_proxies() {
+	let Some(postgres) = TestPostgres::from_env() else {
+		return;
+	};
+	let database = postgres.create_database("legacy").await;
+	let pool = postgres.pool(&database, 2).await;
+	Arc::new(BudgetPolicy::default())
+		.initialize(DatabasePool::Postgres(pool.clone()))
+		.await
+		.unwrap();
+
+	let keys: crate::http::apikey::LocalAPIKeys = serde_json::from_value(serde_json::json!({
+		"keys": [{
+			"key": "sk-upgraded",
+			"metadata": {"name": "upgraded", "agentgateway.dev/id": "upgraded-id"},
+			"budgets": [{
+				"name": "lifetime",
+				"limit": {"unit": "Tokens", "amount": 100},
+				"onBudgetExceeded": "Block"
+			}]
+		}]
+	}))
+	.unwrap();
+	let authentication = keys.compile().unwrap();
+	let (key_hash, key) = authentication.users.iter().next().unwrap();
+	let budgets = key.budgets.clone().unwrap();
+	let current_id = budget_id(&budgets.api_key_id, &budgets.budgets[0]);
+	let legacy_id = budget_id(key_hash.as_str(), &budgets.budgets[0]);
+
+	let (window_start, window_end) = budget_window(Utc::now(), UNBOUNDED_WINDOW).unwrap();
+	for (id, used_amount) in [(&legacy_id, 7), (&current_id, 1)] {
+		sqlx::query(
+			"INSERT INTO budget_usage (budget_id, window_start, window_end, unit, used_amount, updated_at) \
+			 VALUES ($1, $2, $3, 'Tokens', $4, 0)",
+		)
+		.bind(id)
+		.bind(window_start.timestamp_millis())
+		.bind(window_end.timestamp_millis())
+		.bind(used_amount)
+		.execute(&pool)
+		.await
+		.unwrap();
+	}
+	let start = || async {
+		let policy = Arc::new(BudgetPolicy::default());
+		policy
+			.initialize(DatabasePool::Postgres(postgres.pool(&database, 2).await))
+			.await
+			.unwrap();
+		policy.register(&authentication, true).unwrap();
+		policy
+	};
+
+	let (first, second) = (start().await, start().await);
+	let (a, b) = tokio::join!(first.move_legacy_rows(), second.move_legacy_rows());
+	a.unwrap();
+	b.unwrap();
+	let rows = sqlx::query_as::<_, (String, i64)>(
+		"SELECT budget_id, used_amount FROM budget_usage ORDER BY budget_id",
+	)
+	.fetch_all(&pool)
+	.await
+	.unwrap();
+	assert_eq!(rows, vec![(current_id.clone(), 8)]);
+	for policy in [&first, &second] {
+		assert_eq!(
+			policy.counters.get(&current_id).unwrap().amount,
+			Decimal::from(8)
+		);
+	}
 }

@@ -26,6 +26,7 @@ pub fn insert_all(ctx: &mut Context) {
 	// Keep old and new name for compatibility
 	ctx.add_function("toJson", to_json);
 	ctx.add_function("with", with);
+	ctx.add_qualified_function("cel", "bind", bind);
 	ctx.add_function("mapValues", map_values);
 	ctx.add_function("filterKeys", filter_keys);
 	ctx.add_function("merge", map_merge);
@@ -162,27 +163,24 @@ pub fn form_decode<'a>(ftx: &mut FunctionContext<'a, '_>, v: Argument) -> Resolv
 	let v = v.load(ftx)?.always_materialize_owned();
 	let bytes = v.as_bytes_pre_materialized()?;
 	let pairs = form_urlencoded::parse(bytes);
-	let mut map = cel::types::map::IndexMap::<Key, Value<'static>>::default();
+	let mut grouped = cel::types::map::IndexMap::<Key, Vec<Value<'static>>>::default();
 	for (key, value) in pairs {
-		let key = Key::from(key.into_owned());
-		let value = Value::from(value.into_owned());
-		match map.entry(key) {
-			indexmap::map::Entry::Vacant(entry) => {
-				entry.insert(value);
-			},
-			indexmap::map::Entry::Occupied(mut entry) => match entry.get_mut() {
-				Value::List(values) => {
-					let mut values = values.as_ref().to_vec();
-					values.push(value);
-					entry.insert(Value::from(values));
-				},
-				existing => {
-					let first = std::mem::replace(existing, Value::Null);
-					entry.insert(Value::from(vec![first, value]));
-				},
-			},
-		}
+		grouped
+			.entry(Key::from(key.into_owned()))
+			.or_default()
+			.push(Value::from(value.into_owned()));
 	}
+	let map = grouped
+		.into_iter()
+		.map(|(key, mut values)| {
+			let value = if values.len() == 1 {
+				values.pop().unwrap()
+			} else {
+				Value::from(values)
+			};
+			(key, value)
+		})
+		.collect::<cel::types::map::IndexMap<_, _>>();
 
 	Ok(Value::Map(MapValue::Owned(Arc::new(map))))
 }
@@ -234,6 +232,21 @@ fn with<'a, 'rf, 'b>(
 	drop(resolver);
 	Ok(v)
 }
+/// `cel.bind(x, init, body)`: evaluates `body` with `x` bound to `init`.
+fn bind<'a, 'rf, 'b>(
+	ftx: &'b mut FunctionContext<'a, 'rf>,
+	ident: Argument,
+	init: Argument,
+	body: Argument,
+) -> ResolveResult<'a> {
+	let ident = ident.load_identifier(ftx)?;
+	let init = init.load_unmaterialized(ftx)?;
+	let body = body.load_expression(ftx)?;
+	let x: &'rf dyn VariableResolver<'a> = ftx.vars();
+	let resolver = SingleVarResolver::<'a, 'rf>::new(x, ident, init);
+	Value::resolve(body, ftx.ptx, &resolver)
+}
+
 pub fn variables<'a, 'rf>(ftx: &mut FunctionContext<'a, 'rf>) -> ResolveResult<'a> {
 	if let Some(variables) = ftx.variables.variables() {
 		return Ok(variables);

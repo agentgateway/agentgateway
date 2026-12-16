@@ -1,22 +1,19 @@
-import { InputNumber } from 'antd';
-import { ShieldCheck } from 'lucide-react';
+import { Input, InputNumber } from 'antd';
 import { useState } from 'react';
 
 import { LostFieldsWarning, UnsupportedInForm, useMergedEdits } from '@/components/EditorContracts';
-import { EnumSelector } from '@/components/EnumSelector';
-import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
-import { Field, FieldGroup } from '@/components/Primitives';
+import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
 import type { BodyOptions, ExtAuthz } from '@/gateway-config';
-import { ListEditor } from '@/policies/ListEditor';
+import { HeaderNameList, uniqueNames } from '@/policies/InlineRows';
 import {
 	hasUnsupportedTarget,
-	KeyValueEditor,
 	OptionCheckbox,
-	TargetEditor,
+	TargetFields,
 	targetFrom
 } from '@/policies/PolicyFormControls';
-import { PolicySection } from '@/policies/PolicyLayout';
+import { PolicySteps } from '@/policies/PolicyLayout';
 import { cleanEmpty } from '@/policies/policyUtils';
+import { buildTransformation, celInput, ExpressionFields } from '@/policies/TransformationFields';
 import type { ExtAuthzDraft } from '@/policies/types';
 import type { SchemaHelp } from '@/schemaHelp';
 
@@ -30,6 +27,9 @@ export function ExtAuthzPolicyEditor(props: {
 	saving: boolean;
 	onSave: (value: ExtAuthzDraft) => void;
 }) {
+	const [step, setStep] = useState<number | null>(0);
+	const [attempted, setAttempted] = useState(false);
+	const errors: string[] = [];
 	const unsupportedTarget = hasUnsupportedTarget(props.extAuthz);
 	const [target, setTarget] = useState(() => targetFrom(props.extAuthz));
 	const [protocolMode, setProtocolMode] = useState<ProtocolMode>(
@@ -64,15 +64,29 @@ export function ExtAuthzPolicyEditor(props: {
 		props.extAuthz?.protocol && 'http' in props.extAuthz.protocol
 			? props.extAuthz.protocol.http
 			: {};
-	const [grpcContext, setGrpcContext] = useState(grpc.context ?? {});
-	const [grpcMetadata, setGrpcMetadata] = useState(grpc.metadata ?? {});
+	const [grpcContext, setGrpcContext] = useState(() => Object.entries(grpc.context ?? {}));
+	const [grpcMetadata, setGrpcMetadata] = useState(() => Object.entries(grpc.metadata ?? {}));
 	const [httpPath, setHttpPath] = useState(http.path ?? '');
 	const [httpRedirect, setHttpRedirect] = useState(http.redirect ?? '');
 	const [includeResponseHeaders, setIncludeResponseHeaders] = useState(
 		http.includeResponseHeaders ?? []
 	);
-	const [addRequestHeaders, setAddRequestHeaders] = useState(http.addRequestHeaders ?? {});
-	const [httpMetadata, setHttpMetadata] = useState(http.metadata ?? {});
+	const [addRequestHeaders, setAddRequestHeaders] = useState(() =>
+		Object.entries(http.addRequestHeaders ?? {})
+	);
+	const [httpMetadata, setHttpMetadata] = useState(() => Object.entries(http.metadata ?? {}));
+	const context =
+		protocolMode === 'grpc' ? buildTransformation(grpcContext, 'gRPC context', errors, true) : null;
+	const metadata = buildTransformation(
+		protocolMode === 'grpc' ? grpcMetadata : httpMetadata,
+		'metadata',
+		errors
+	);
+	const headers =
+		protocolMode === 'http'
+			? buildTransformation(addRequestHeaders, 'request headers', errors)
+			: null;
+	const requestHeaders = uniqueNames(includeRequestHeaders);
 	const preview = buildExtAuthz();
 	const merged = useMergedEdits(props.extAuthz, preview);
 
@@ -84,34 +98,31 @@ export function ExtAuthzPolicyEditor(props: {
 		return cleanEmpty({
 			...target,
 			failureMode: failureMode === 'denyWithStatus' ? { denyWithStatus: denyStatus } : failureMode,
-			includeRequestHeaders,
+			includeRequestHeaders: requestHeaders,
 			includeRequestBody: includeBody
 				? {
 						maxRequestBytes: maxRequestBytes === '' ? undefined : Number(maxRequestBytes),
 						allowPartialMessage: allowPartialMessage ? true : undefined,
-						packAsBytes: packAsBytes ? true : undefined
+						packAsBytes: protocolMode === 'grpc' && packAsBytes ? true : undefined
 					}
 				: undefined,
 			protocol:
 				protocolMode === 'grpc'
 					? {
 							grpc: {
-								context: Object.keys(grpcContext).length ? grpcContext : undefined,
+								context,
 								// Without metadata the gateway forwards JWT claims, so an
 								// emptied map stays.
-								metadata:
-									Object.keys(grpcMetadata).length || grpc.metadata ? grpcMetadata : undefined
+								metadata: metadata ?? (grpc.metadata ? {} : undefined)
 							}
 						}
 					: {
 							http: {
 								path: httpPath,
 								redirect: httpRedirect,
-								includeResponseHeaders,
-								addRequestHeaders: Object.keys(addRequestHeaders).length
-									? addRequestHeaders
-									: undefined,
-								metadata: Object.keys(httpMetadata).length ? httpMetadata : undefined
+								includeResponseHeaders: uniqueNames(includeResponseHeaders),
+								addRequestHeaders: headers,
+								metadata
 							}
 						}
 		}) as ExtAuthzDraft;
@@ -123,183 +134,226 @@ export function ExtAuthzPolicyEditor(props: {
 			className="policy-editor-stack"
 			onSubmit={event => {
 				event.preventDefault();
+				setAttempted(true);
+				if (errors.length) {
+					setStep(2);
+					return;
+				}
 				props.onSave(merged.value);
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<TargetEditor
-				value={target}
-				help={props.help}
-				tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'host')}
-				onChange={setTarget}
+			<PolicySteps
+				active={step}
+				onChange={setStep}
+				steps={[
+					{
+						title: 'Target',
+						summary: target.host,
+						content: (
+							<TargetFields
+								value={target}
+								tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'host')}
+								onChange={setTarget}
+							>
+								<FieldGroup
+									label="Protocol"
+									tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol')}
+								>
+									<SegmentedControl
+										ariaLabel="Protocol"
+										value={protocolMode}
+										options={[
+											{ value: 'grpc', label: 'gRPC' },
+											{ value: 'http', label: 'HTTP' }
+										]}
+										onChange={setProtocolMode}
+									/>
+								</FieldGroup>
+								<FieldGroup
+									label="Failure mode"
+									tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'failureMode')}
+								>
+									<SegmentedControl
+										ariaLabel="Failure mode"
+										value={failureMode}
+										options={[
+											{ value: 'deny', label: 'Deny' },
+											{ value: 'allow', label: 'Allow' },
+											{ value: 'denyWithStatus', label: 'Deny with status' }
+										]}
+										onChange={setFailureMode}
+									/>
+								</FieldGroup>
+								{failureMode === 'denyWithStatus' ? (
+									<Field
+										label="Deny status"
+										tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'failureMode.denyWithStatus')}
+									>
+										<InputNumber
+											value={denyStatus}
+											onChange={value => setDenyStatus(Number(value ?? 0))}
+										/>
+									</Field>
+								) : null}
+							</TargetFields>
+						)
+					},
+					{
+						title: 'Request',
+						summary: [requestHeaders.join(', '), includeBody ? 'Body' : '']
+							.filter(Boolean)
+							.join(' · '),
+						content: (
+							<>
+								<HeaderNameList
+									label="Include request headers"
+									tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'includeRequestHeaders')}
+									values={includeRequestHeaders}
+									placeholder="Header name"
+									hint={
+										!requestHeaders.length
+											? protocolMode === 'grpc'
+												? 'By default, all request headers are sent.'
+												: 'By default, only Authorization is sent.'
+											: undefined
+									}
+									onChange={setIncludeRequestHeaders}
+								/>
+								<OptionCheckbox
+									checked={includeBody}
+									onChange={setIncludeBody}
+									title="Include request body"
+									description={props.help.field<ExtAuthz>('ExtAuthz', 'includeRequestBody')}
+								/>
+								{includeBody ? (
+									<div className="form-grid">
+										<Field
+											label="Max request bytes"
+											tooltip={props.help.field<BodyOptions>('BodyOptions', 'maxRequestBytes')}
+										>
+											<InputNumber
+												value={maxRequestBytes === '' ? null : maxRequestBytes}
+												onChange={value => setMaxRequestBytes(value == null ? '' : Number(value))}
+												placeholder="8192"
+											/>
+										</Field>
+										<FieldGroup
+											label="Body options"
+											tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'includeRequestBody')}
+										>
+											<OptionCheckbox
+												checked={allowPartialMessage}
+												onChange={setAllowPartialMessage}
+												title="Allow partial message"
+												description={props.help.field<BodyOptions>(
+													'BodyOptions',
+													'allowPartialMessage'
+												)}
+											/>
+											{protocolMode === 'grpc' && (
+												<OptionCheckbox
+													checked={packAsBytes}
+													onChange={setPackAsBytes}
+													title="Pack as bytes"
+													description={props.help.field<BodyOptions>('BodyOptions', 'packAsBytes')}
+												/>
+											)}
+										</FieldGroup>
+									</div>
+								) : null}
+							</>
+						)
+					},
+					{
+						title: protocolMode === 'grpc' ? 'gRPC settings' : 'HTTP settings',
+						content: (
+							<>
+								{attempted && errors.length > 0 && <div className="field-error">{errors[0]}</div>}
+								{protocolMode === 'grpc' ? (
+									<>
+										<FieldGroup
+											label="Context"
+											tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.grpc.context')}
+										>
+											<ExpressionFields
+												value={grpcContext}
+												noun="context entry"
+												keyPlaceholder="Key"
+												plain
+												onChange={setGrpcContext}
+											/>
+										</FieldGroup>
+										<FieldGroup
+											label="Metadata"
+											tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.grpc.metadata')}
+										>
+											<ExpressionFields value={grpcMetadata} metadata onChange={setGrpcMetadata} />
+										</FieldGroup>
+									</>
+								) : (
+									<>
+										<FieldGroup
+											label="Path expression"
+											tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.http.path')}
+										>
+											<Input.TextArea
+												{...celInput}
+												aria-label="Path expression"
+												value={httpPath}
+												onChange={event => setHttpPath(event.target.value)}
+												placeholder={'"/oauth2/auth"'}
+											/>
+										</FieldGroup>
+										<FieldGroup
+											label="Redirect expression"
+											tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.http.redirect')}
+										>
+											<Input.TextArea
+												{...celInput}
+												aria-label="Redirect expression"
+												value={httpRedirect}
+												onChange={event => setHttpRedirect(event.target.value)}
+												placeholder={'"/oauth2/start?rd=" + request.path'}
+											/>
+										</FieldGroup>
+										<HeaderNameList
+											label="Include response headers"
+											tooltip={props.help.field<ExtAuthz>(
+												'ExtAuthz',
+												'protocol.http.includeResponseHeaders'
+											)}
+											values={includeResponseHeaders}
+											placeholder="Header name"
+											onChange={setIncludeResponseHeaders}
+										/>
+										<FieldGroup
+											label="Add request headers"
+											tooltip={props.help.field<ExtAuthz>(
+												'ExtAuthz',
+												'protocol.http.addRequestHeaders'
+											)}
+										>
+											<ExpressionFields
+												value={addRequestHeaders}
+												noun="header"
+												keyPlaceholder="Header name"
+												onChange={setAddRequestHeaders}
+											/>
+										</FieldGroup>
+										<FieldGroup
+											label="Metadata"
+											tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.http.metadata')}
+										>
+											<ExpressionFields value={httpMetadata} metadata onChange={setHttpMetadata} />
+										</FieldGroup>
+									</>
+								)}
+							</>
+						)
+					}
+				]}
 			/>
-			<PolicySection
-				icon={<ShieldCheck size={17} />}
-				title="Authorization behavior"
-				description="Choose protocol and fail-open/fail-closed behavior."
-			>
-				<div className="form-grid">
-					<FieldGroup label="Protocol" tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol')}>
-						<EnumSelector
-							ariaLabel="Protocol"
-							value={protocolMode}
-							schema={props.help.fieldNode<ExtAuthz>('ExtAuthz', 'protocol')}
-							labels={{ grpc: 'gRPC', http: 'HTTP' }}
-							onChange={setProtocolMode}
-						/>
-					</FieldGroup>
-					<FieldGroup
-						label="Failure mode"
-						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'failureMode')}
-					>
-						<EnumSelector
-							ariaLabel="Failure mode"
-							value={failureMode}
-							options={[
-								{ value: 'deny', label: 'Deny' },
-								{ value: 'allow', label: 'Allow' },
-								{ value: 'denyWithStatus', label: 'Deny with status' }
-							]}
-							schema={props.help.fieldNode<ExtAuthz>('ExtAuthz', 'failureMode')}
-							onChange={setFailureMode}
-						/>
-					</FieldGroup>
-				</div>
-				{failureMode === 'denyWithStatus' ? (
-					<Field
-						label="Deny status"
-						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'failureMode.denyWithStatus')}
-					>
-						<InputNumber value={denyStatus} onChange={value => setDenyStatus(Number(value ?? 0))} />
-					</Field>
-				) : null}
-				<ListEditor
-					label="Include request headers"
-					tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'includeRequestHeaders')}
-					values={includeRequestHeaders}
-					placeholder="authorization"
-					onChange={setIncludeRequestHeaders}
-				/>
-				<OptionCheckbox
-					checked={includeBody}
-					onChange={setIncludeBody}
-					title="Include request body"
-					description={props.help.field<ExtAuthz>('ExtAuthz', 'includeRequestBody')}
-				/>
-				{includeBody ? (
-					<div className="form-grid">
-						<Field
-							label="Max request bytes"
-							tooltip={props.help.field<BodyOptions>('BodyOptions', 'maxRequestBytes')}
-						>
-							<InputNumber
-								value={maxRequestBytes === '' ? null : maxRequestBytes}
-								onChange={value => setMaxRequestBytes(value == null ? '' : Number(value))}
-								placeholder="8192"
-							/>
-						</Field>
-						<FieldGroup
-							label="Body options"
-							tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'includeRequestBody')}
-						>
-							<OptionCheckbox
-								checked={allowPartialMessage}
-								onChange={setAllowPartialMessage}
-								title="Allow partial message"
-								description={props.help.field<BodyOptions>('BodyOptions', 'allowPartialMessage')}
-							/>
-							<OptionCheckbox
-								checked={packAsBytes}
-								onChange={setPackAsBytes}
-								title="Pack as bytes"
-								description={props.help.field<BodyOptions>('BodyOptions', 'packAsBytes')}
-							/>
-						</FieldGroup>
-					</div>
-				) : null}
-			</PolicySection>
-
-			{protocolMode === 'grpc' ? (
-				<PolicySection
-					icon={<ShieldCheck size={17} />}
-					title="gRPC details"
-					description="Context extensions are static values; metadata values are CEL expressions."
-				>
-					<KeyValueEditor
-						label="Context"
-						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.grpc.context')}
-						values={grpcContext}
-						keyPlaceholder="key"
-						valuePlaceholder="value"
-						onChange={setGrpcContext}
-					/>
-					<KeyValueEditor
-						label="Metadata"
-						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.grpc.metadata')}
-						values={grpcMetadata}
-						keyPlaceholder="key"
-						valuePlaceholder="CEL expression"
-						valueKind="cel"
-						onChange={setGrpcMetadata}
-					/>
-				</PolicySection>
-			) : (
-				<PolicySection
-					icon={<ShieldCheck size={17} />}
-					title="HTTP details"
-					description="Configure the authorization request and response metadata extraction."
-				>
-					<FieldGroup
-						label="Path expression"
-						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.http.path')}
-					>
-						<MiniMonacoEditor
-							className="micro"
-							language="cel"
-							value={httpPath}
-							onChange={setHttpPath}
-							placeholder={'"/oauth2/auth"'}
-						/>
-					</FieldGroup>
-					<FieldGroup
-						label="Redirect expression"
-						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.http.redirect')}
-					>
-						<MiniMonacoEditor
-							className="micro"
-							language="cel"
-							value={httpRedirect}
-							onChange={setHttpRedirect}
-							placeholder={'"/oauth2/start?rd=" + request.path'}
-						/>
-					</FieldGroup>
-					<ListEditor
-						label="Include response headers"
-						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.http.includeResponseHeaders')}
-						values={includeResponseHeaders}
-						placeholder="x-auth-request-user"
-						onChange={setIncludeResponseHeaders}
-					/>
-					<KeyValueEditor
-						label="Add request headers"
-						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.http.addRequestHeaders')}
-						values={addRequestHeaders}
-						keyPlaceholder="x-forwarded-host"
-						valuePlaceholder="request.host"
-						valueKind="cel"
-						onChange={setAddRequestHeaders}
-					/>
-					<KeyValueEditor
-						label="Metadata"
-						tooltip={props.help.field<ExtAuthz>('ExtAuthz', 'protocol.http.metadata')}
-						values={httpMetadata}
-						keyPlaceholder="user"
-						valuePlaceholder={'response.headers["x-auth-request-user"]'}
-						valueKind="cel"
-						onChange={setHttpMetadata}
-					/>
-				</PolicySection>
-			)}
 		</form>
 	);
 }

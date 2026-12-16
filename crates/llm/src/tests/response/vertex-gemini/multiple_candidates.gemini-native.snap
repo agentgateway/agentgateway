@@ -1,0 +1,72 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/vertex-gemini/multiple_candidates.json
+info:
+  candidates:
+    - content:
+        role: model
+        parts:
+          - text: "First candidate: the provider is Gemini."
+      finishReason: STOP
+      index: 0
+    - content:
+        role: model
+        parts:
+          - text: "Second candidate: partial"
+      finishReason: SAFETY
+      index: 1
+  usageMetadata:
+    promptTokenCount: 8
+    candidatesTokenCount: 11
+    totalTokenCount: 19
+  modelVersion: gemini-2.5-pro
+  responseId: resp-multiple-candidates-1
+---
+{
+  "response": {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "First candidate: the provider is Gemini."
+            }
+          ]
+        },
+        "finishReason": "STOP",
+        "index": 0
+      },
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "Second candidate: partial"
+            }
+          ]
+        },
+        "finishReason": "SAFETY",
+        "index": 1
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 8,
+      "candidatesTokenCount": 11,
+      "totalTokenCount": 19
+    },
+    "responseId": "resp-multiple-candidates-1",
+    "modelVersion": "gemini-2.5-pro"
+  },
+  "parsed": {
+    "input_tokens": 8,
+    "output_tokens": 11,
+    "total_tokens": 19,
+    "provider_model": "gemini-2.5-pro",
+    "response_id": "resp-multiple-candidates-1",
+    "finish_reasons": [
+      "STOP",
+      "SAFETY"
+    ]
+  }
+}

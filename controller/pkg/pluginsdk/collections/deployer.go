@@ -45,8 +45,13 @@ func GatewaysForDeployerTransformationFunc(
 			return nil
 		}
 		ports := sets.New[int32]()
+		udpPorts := sets.New[int32]()
 		for _, l := range gw.Spec.Listeners {
-			ports.Insert(l.Port)
+			if l.Protocol == gwv1.UDPProtocolType {
+				udpPorts.Insert(l.Port)
+			} else {
+				ports.Insert(l.Port)
+			}
 		}
 
 		// Track spec and internal-port changes through generation and the annotation.
@@ -70,7 +75,11 @@ func GatewaysForDeployerTransformationFunc(
 				if portErr != nil {
 					continue
 				}
-				ports.Insert(port)
+				if l.Protocol == gwv1.UDPProtocolType {
+					udpPorts.Insert(port)
+				} else {
+					ports.Insert(port)
+				}
 			}
 		}
 
@@ -85,6 +94,7 @@ func GatewaysForDeployerTransformationFunc(
 			Name:            gw.Name,
 			ControllerName:  string(gwClass.Spec.ControllerName),
 			Ports:           smallset.New(ports.UnsortedList()...),
+			UDPPorts:        smallset.New(udpPorts.UnsortedList()...),
 			InternalPorts:   ComputeInternalPorts(gw, lsets),
 			MeshTrustDomain: td,
 		}
@@ -124,8 +134,11 @@ func ComputeInternalPorts(gw *gwv1.Gateway, lsets []*gwv1.ListenerSet) smallset.
 			return false
 		},
 	)
+	// Internal binds only serve in-process stream re-entry, so UDP listeners are never internal.
 	for _, l := range gw.Spec.Listeners {
-		portModes[l.Port] = gwInternal.Has(l.Port)
+		if l.Protocol != gwv1.UDPProtocolType {
+			portModes[l.Port] = gwInternal.Has(l.Port)
+		}
 	}
 
 	slices.SortFunc(lsets, func(a, b *gwv1.ListenerSet) int {
@@ -151,7 +164,7 @@ func ComputeInternalPorts(gw *gwv1.Gateway, lsets []*gwv1.ListenerSet) smallset.
 		)
 		for _, l := range ls.Spec.Listeners {
 			port, err := kubeutils.DetectListenerPortNumber(l.Protocol, l.Port)
-			if err != nil {
+			if err != nil || l.Protocol == gwv1.UDPProtocolType {
 				continue
 			}
 			if _, winnerSelected := portModes[port]; !winnerSelected {
@@ -173,8 +186,10 @@ type GatewayForDeployer struct {
 	ObjectSource
 	// Controller name for the gateway
 	ControllerName string
-	// All ports from all listeners
+	// Ports with a TCP-based listener
 	Ports smallset.Set[int32]
+	// Ports with a UDP listener
+	UDPPorts smallset.Set[int32]
 	// InternalPorts are ports whose bind is internal (routing-only). They are excluded
 	// from the generated Service and container ports. Derived from the winning listener's
 	// agentgateway.dev/internal-ports annotation.
@@ -236,5 +251,6 @@ func (c GatewayForDeployer) Equals(in GatewayForDeployer) bool {
 		c.ControllerName == in.ControllerName &&
 		c.MeshTrustDomain == in.MeshTrustDomain &&
 		slices.Equal(c.Ports.List(), in.Ports.List()) &&
+		slices.Equal(c.UDPPorts.List(), in.UDPPorts.List()) &&
 		slices.Equal(c.InternalPorts.List(), in.InternalPorts.List())
 }

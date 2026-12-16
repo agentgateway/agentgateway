@@ -1,8 +1,8 @@
-import '@/monacoWorkers';
 import Editor from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
 import { useEffect, useRef } from 'react';
 
+import { EditorLoading } from '@/components/EditorLoading';
 import {
 	configureConfigYamlMonaco,
 	installYamlKeySuggest,
@@ -10,28 +10,19 @@ import {
 } from '@/configMonaco';
 import { getGatewayConfigValidationErrors } from '@/configValidation';
 import type { LineEnding } from '@/lineEnding';
-import { configureConfigMonacoWorkers, monacoTheme } from '@/monacoWorkers';
+import { monacoTheme } from '@/monacoWorkers';
 import { parseYamlText } from '@/policies/policyUtils';
 import { useTheme } from '@/theme';
 import type { GatewayConfig } from '@/types';
 
 interface RawConfigEditorProps {
-	invalid: boolean;
 	lineEnding: LineEnding;
 	onChange: (value: string) => void;
 	onSave: () => void;
 	value: string;
 }
 
-configureConfigMonacoWorkers();
-
-export function RawConfigEditor({
-	invalid,
-	lineEnding,
-	onChange,
-	onSave,
-	value
-}: RawConfigEditorProps) {
+export function RawConfigEditor({ lineEnding, onChange, onSave, value }: RawConfigEditorProps) {
 	const saveRef = useRef(onSave);
 	const { theme } = useTheme();
 	// onMount runs once, so read the latest line ending from a ref
@@ -83,33 +74,28 @@ export function RawConfigEditor({
 	}
 
 	return (
-		<div
-			className={
-				invalid ? 'editor-wrap raw-config-editor invalid' : 'editor-wrap raw-config-editor'
-			}
-		>
-			<Editor
-				beforeMount={configureConfigYamlMonaco}
-				language="yaml"
-				path={rawConfigModelPath}
-				theme={monacoTheme(theme)}
-				value={value}
-				onChange={nextValue => onChange(nextValue ?? '')}
-				onMount={mountEditor}
-				options={{
-					automaticLayout: true,
-					copyWithSyntaxHighlighting: false,
-					fontSize: 13,
-					minimap: { enabled: false },
-					quickSuggestions: { other: true, comments: false, strings: false },
-					wordBasedSuggestions: 'off',
-					fixedOverflowWidgets: true,
-					scrollBeyondLastLine: false,
-					tabSize: 2,
-					wordWrap: 'off'
-				}}
-			/>
-		</div>
+		<Editor
+			beforeMount={configureConfigYamlMonaco}
+			language="yaml"
+			loading={<EditorLoading />}
+			path={rawConfigModelPath}
+			theme={monacoTheme(theme)}
+			value={value}
+			onChange={nextValue => onChange(nextValue ?? '')}
+			onMount={mountEditor}
+			options={{
+				automaticLayout: true,
+				copyWithSyntaxHighlighting: false,
+				fontSize: 13,
+				minimap: { enabled: false },
+				quickSuggestions: { other: true, comments: false, strings: false },
+				wordBasedSuggestions: 'off',
+				fixedOverflowWidgets: true,
+				scrollBeyondLastLine: false,
+				tabSize: 2,
+				wordWrap: 'off'
+			}}
+		/>
 	);
 }
 

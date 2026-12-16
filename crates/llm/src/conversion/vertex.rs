@@ -83,7 +83,7 @@ pub mod from_embeddings {
 	use crate::json;
 	use crate::types::vertex_gemini as vg;
 
-	/// Vertex embedding knobs, resolved once and shared by both endpoints. Everything except
+	/// Vertex embedding knobs, shared by the prediction and embedding endpoints. Everything except
 	/// `output_dimensionality` has no OpenAI equivalent and arrives via the passthrough `rest`.
 	struct Params {
 		task_type: Option<String>,
@@ -115,7 +115,7 @@ pub mod from_embeddings {
 	pub fn translate(
 		req: &types::embeddings::Request,
 		provider: &crate::vertex::Provider,
-	) -> Result<Vec<u8>, AIError> {
+	) -> Result<(Vec<u8>, Option<crate::ProviderState>), AIError> {
 		let typed = json::convert::<_, types::embeddings::typed::Request>(req)
 			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Embeddings, err))?;
 		let params = Params::extract(req, &typed);
@@ -123,7 +123,7 @@ pub mod from_embeddings {
 		if provider.uses_embed_content(&typed.model) {
 			translate_embed_content_request(&typed, params)
 		} else {
-			translate_predict_request(&typed, params)
+			translate_predict_request(&typed, params).map(|body| (body, None))
 		}
 	}
 
@@ -171,16 +171,12 @@ pub mod from_embeddings {
 	fn translate_embed_content_request(
 		typed: &types::embeddings::typed::Request,
 		params: Params,
-	) -> Result<Vec<u8>, AIError> {
-		// embedContent embeds one content and returns one embedding. Vertex has no batch
-		// variant, and extra parts would silently collapse into a single vector.
-		let mut inputs = typed.input.as_strings();
-		if inputs.len() != 1 {
+	) -> Result<(Vec<u8>, Option<crate::ProviderState>), AIError> {
+		let inputs = typed.input.as_strings();
+		if inputs.is_empty() {
 			return Err(AIError::RequestParsing(
 				crate::InputFormat::Embeddings,
-				serde::de::Error::custom(
-					"Vertex embedContent does not support batching; `input` must contain exactly one string",
-				),
+				serde::de::Error::custom("`input` must contain at least one string"),
 			));
 		}
 
@@ -206,20 +202,30 @@ pub mod from_embeddings {
 			None
 		};
 
-		let vertex_req = vg::EmbedContentRequest {
+		let mut requests = inputs.into_iter().map(|text| vg::EmbedContentRequest {
 			content: vg::Content {
 				role: None,
 				parts: vec![vg::Part::Text(vg::TextPart {
-					text: inputs.remove(0),
+					text,
 					thought: None,
 					thought_signature: None,
 					rest: Value::Null,
 				})],
 				rest: Value::Null,
 			},
-			embed_content_config,
+			embed_content_config: embed_content_config.clone(),
+		});
+		let (body, state) = if requests.len() == 1 {
+			(serde_json::to_vec(&requests.next().unwrap()), None)
+		} else {
+			(
+				serde_json::to_vec(&vg::BatchEmbedContentsRequest {
+					requests: requests.collect(),
+				}),
+				Some(crate::ProviderState::VertexBatchEmbedContents),
+			)
 		};
-		serde_json::to_vec(&vertex_req).map_err(AIError::RequestMarshal)
+		Ok((body.map_err(AIError::RequestMarshal)?, state))
 	}
 
 	pub fn translate_response(
@@ -276,20 +282,25 @@ pub mod from_embeddings {
 	fn translate_embed_content_response(
 		bytes: &[u8],
 	) -> Result<(Vec<types::embeddings::typed::Embedding>, u64), AIError> {
-		let mut resp: vg::EmbedContentResponse =
+		let resp: vg::EmbedContentResponse =
 			serde_json::from_slice(bytes).map_err(logged_response_parsing(bytes))?;
 
 		let prompt_tokens = resp
 			.usage_metadata
-			.as_ref()
 			.and_then(|u| u.prompt_token_count.or(u.total_token_count))
 			.unwrap_or_default();
 
-		let data = vec![types::embeddings::typed::Embedding {
-			object: "embedding".to_string(),
-			embedding: std::mem::take(&mut resp.embedding.values),
-			index: 0,
-		}];
+		let data = resp
+			.embedding
+			.into_iter()
+			.chain(resp.embeddings)
+			.enumerate()
+			.map(|(i, embedding)| types::embeddings::typed::Embedding {
+				object: "embedding".to_string(),
+				embedding: embedding.values,
+				index: i as u32,
+			})
+			.collect();
 		Ok((data, prompt_tokens))
 	}
 }

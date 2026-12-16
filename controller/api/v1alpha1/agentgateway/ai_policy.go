@@ -158,11 +158,8 @@ type Regex struct {
 	// +optional
 	Builtins []BuiltIn `json:"builtins,omitempty"`
 
-	// The action to take if a regex pattern is matched in a request or response.
-	// The action applies to request and response matches alike. Note that
-	// `Mask` is not applied to streamed responses: matched content in a
-	// streamed response is passed through unmodified.
-	// Defaults to `Mask`.
+	// On a match, `Mask` (default) redacts, `Reject` blocks, and `Audit` records the match and
+	// passes the content through. Masking is skipped for streamed responses.
 	// +optional
 	Action *Action `json:"action,omitempty"`
 }
@@ -201,7 +198,7 @@ type Webhook struct {
 }
 
 // Response to return to the client if request content
-// is matched against a regex pattern and the action is `REJECT`.
+// is matched against a regex pattern and the action is `Reject`.
 type CustomResponse struct {
 	// Custom response message to return to the client. If not specified, defaults to
 	// `The request was rejected due to inappropriate content`.
@@ -220,8 +217,7 @@ type CustomResponse struct {
 }
 
 type OpenAIModeration struct {
-	// Behavior when the provider is unavailable or returns an error.
-	// `FailOpen` allows the request to continue; `FailClosed` (default) rejects it.
+	// On provider error: `FailClosed` (default) rejects, `FailOpen` continues.
 	// +optional
 	FailureMode FailureMode `json:"failureMode,omitempty"`
 
@@ -229,9 +225,7 @@ type OpenAIModeration struct {
 	// `omni-moderation`.
 	// +optional
 	Model *string `json:"model,omitempty"`
-	// Action controls whether flagged content is rejected or only observed.
-	// `Reject` (the default) rejects flagged content; `Audit` records the
-	// would-be rejection without blocking.
+	// `Reject` (default) blocks flagged content; `Audit` only records it.
 	// +optional
 	Action *RejectAuditAction `json:"action,omitempty"`
 
@@ -244,8 +238,7 @@ type OpenAIModeration struct {
 }
 
 type BedrockGuardrails struct {
-	// Behavior when the provider is unavailable or returns an error.
-	// `FailOpen` allows the request to continue; `FailClosed` (default) rejects it.
+	// On provider error: `FailClosed` (default) rejects, `FailOpen` continues.
 	// +optional
 	FailureMode FailureMode `json:"failureMode,omitempty"`
 
@@ -262,12 +255,8 @@ type BedrockGuardrails struct {
 	// +required
 	Region ShortString `json:"region"`
 
-	// Action controls whether the guardrail's verdict is enforced or only
-	// observed. `Reject` (the default) enforces the guardrail: a blocked
-	// assessment rejects the request/response and an anonymized assessment masks
-	// the matched content. `Audit` runs the guardrail in observe mode: it is
-	// invoked and its assessment recorded (metrics + structured log), but the
-	// request/response is never blocked or masked.
+	// `Reject` (default) enforces the guardrail, blocking or masking content; `Audit` invokes it
+	// and records the assessment without blocking or masking.
 	// +optional
 	Action *RejectAuditAction `json:"action,omitempty"`
 
@@ -280,8 +269,7 @@ type BedrockGuardrails struct {
 }
 
 type GoogleModelArmor struct {
-	// Behavior when the provider is unavailable or returns an error.
-	// `FailOpen` allows the request to continue; `FailClosed` (default) rejects it.
+	// On provider error: `FailClosed` (default) rejects, `FailOpen` continues.
 	// +optional
 	FailureMode FailureMode `json:"failureMode,omitempty"`
 
@@ -298,9 +286,7 @@ type GoogleModelArmor struct {
 	// +optional
 	Location *ShortString `json:"location,omitempty"`
 
-	// Action controls whether flagged content is rejected or only observed.
-	// `Reject` (the default) rejects flagged content; `Audit` records the
-	// would-be rejection without blocking.
+	// `Reject` (default) blocks flagged content; `Audit` only records it.
 	// +optional
 	Action *RejectAuditAction `json:"action,omitempty"`
 
@@ -314,8 +300,7 @@ type GoogleModelArmor struct {
 
 // +kubebuilder:validation:XValidation:rule="has(self.analyzeText) || has(self.detectJailbreak)",message="at least one of analyzeText or detectJailbreak must be set"
 type AzureContentSafety struct {
-	// Behavior when the provider is unavailable or returns an error.
-	// `FailOpen` allows the request to continue; `FailClosed` (default) rejects it.
+	// On provider error: `FailClosed` (default) rejects, `FailOpen` continues.
 	// +optional
 	FailureMode FailureMode `json:"failureMode,omitempty"`
 
@@ -325,9 +310,7 @@ type AzureContentSafety struct {
 	// +required
 	Endpoint ShortString `json:"endpoint"`
 
-	// Action controls whether flagged content is rejected or only observed.
-	// `Reject` (the default) rejects flagged content; `Audit` records the
-	// would-be rejection without blocking.
+	// `Reject` (default) blocks flagged content; `Audit` only records it.
 	// +optional
 	Action *RejectAuditAction `json:"action,omitempty"`
 
@@ -342,12 +325,18 @@ type AzureContentSafety struct {
 	DetectJailbreak *AzureContentSafetyDetectJailbreak `json:"detectJailbreak,omitempty"`
 }
 
+// +kubebuilder:validation:XValidation:rule="!(has(self.severityThreshold) && has(self.categoryThresholds))",message="severityThreshold and categoryThresholds are mutually exclusive"
 type AzureContentSafetyAnalyzeText struct {
 	// Severity at or above which content is flagged (0-6). Defaults to 2.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=6
 	// +optional
 	SeverityThreshold *int32 `json:"severityThreshold,omitempty"`
+
+	// Per-category thresholds; omitted categories are never blocked.
+	// Mutually exclusive with severityThreshold.
+	// +optional
+	CategoryThresholds *AzureContentSafetyCategoryThresholds `json:"categoryThresholds,omitempty"`
 
 	// Analyze Text API version. Defaults to `2024-09-01`.
 	// +optional
@@ -365,6 +354,32 @@ type AzureContentSafetyAnalyzeText struct {
 	HaltOnBlocklistHit *bool `json:"haltOnBlocklistHit,omitempty"`
 }
 
+type AzureContentSafetyCategoryThresholds struct {
+	// Hate category threshold (0-6). Content at or above this level is blocked.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=6
+	// +optional
+	Hate *int32 `json:"hate,omitempty"`
+
+	// SelfHarm category threshold (0-6). Content at or above this level is blocked.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=6
+	// +optional
+	SelfHarm *int32 `json:"selfHarm,omitempty"`
+
+	// Sexual category threshold (0-6). Content at or above this level is blocked.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=6
+	// +optional
+	Sexual *int32 `json:"sexual,omitempty"`
+
+	// Violence category threshold (0-6). Content at or above this level is blocked.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=6
+	// +optional
+	Violence *int32 `json:"violence,omitempty"`
+}
+
 type AzureContentSafetyDetectJailbreak struct {
 	// Detect Text Jailbreak API version. Defaults to `2024-02-15-preview`.
 	// +optional
@@ -373,7 +388,7 @@ type AzureContentSafetyDetectJailbreak struct {
 
 // Prompt guards to apply to requests sent by the client.
 // +kubebuilder:validation:ExactlyOneOf=regex;webhook;openAIModeration;bedrockGuardrails;googleModelArmor;azureContentSafety
-// +kubebuilder:validation:XValidation:rule="!has(self.policies) || (!has(self.regex) && !has(self.webhook))",message="policies is not supported for regex or webhook guards"
+// +kubebuilder:validation:XValidation:rule="!has(self.policies) || !has(self.regex)",message="policies is not supported for regex guards"
 // +kubebuilder:validation:XValidation:rule="!has(self.policies) || ((!has(self.openAIModeration) || !has(self.openAIModeration.policies)) && (!has(self.bedrockGuardrails) || !has(self.bedrockGuardrails.policies)) && (!has(self.googleModelArmor) || !has(self.googleModelArmor.policies)))",message="policies may not be set together with the deprecated provider-level policies"
 // +kubebuilder:validation:XValidation:rule="!has(self.openAIModeration) || !has(self.policies) || !has(self.policies.auth) || (!has(self.policies.auth.aws) && !has(self.policies.auth.gcp) && !has(self.policies.auth.azure))",message="openAIModeration policies.auth supports only key or secretRef"
 // +kubebuilder:validation:XValidation:rule="!has(self.bedrockGuardrails) || !has(self.policies) || !has(self.policies.auth) || (!has(self.policies.auth.gcp) && !has(self.policies.auth.azure))",message="bedrockGuardrails policies.auth supports only key, secretRef, or aws"
@@ -427,14 +442,14 @@ type PromptguardRequest struct {
 	AzureContentSafety *AzureContentSafety `json:"azureContentSafety,omitempty"`
 
 	// Policies for communicating with the prompt guard provider. Not supported
-	// for `regex` or `webhook` guards.
+	// for `regex` guards.
 	// +optional
 	Policies *PromptGuardPolicy `json:"policies,omitempty"`
 }
 
 // Prompt guards to apply to responses returned by the LLM provider.
 // +kubebuilder:validation:ExactlyOneOf=regex;webhook;bedrockGuardrails;googleModelArmor;azureContentSafety
-// +kubebuilder:validation:XValidation:rule="!has(self.policies) || (!has(self.regex) && !has(self.webhook))",message="policies is not supported for regex or webhook guards"
+// +kubebuilder:validation:XValidation:rule="!has(self.policies) || !has(self.regex)",message="policies is not supported for regex guards"
 // +kubebuilder:validation:XValidation:rule="!has(self.policies) || ((!has(self.bedrockGuardrails) || !has(self.bedrockGuardrails.policies)) && (!has(self.googleModelArmor) || !has(self.googleModelArmor.policies)))",message="policies may not be set together with the deprecated provider-level policies"
 // +kubebuilder:validation:XValidation:rule="!has(self.bedrockGuardrails) || !has(self.policies) || !has(self.policies.auth) || (!has(self.policies.auth.gcp) && !has(self.policies.auth.azure))",message="bedrockGuardrails policies.auth supports only key, secretRef, or aws"
 // +kubebuilder:validation:XValidation:rule="!has(self.googleModelArmor) || !has(self.policies) || !has(self.policies.auth) || (!has(self.policies.auth.key) && !has(self.policies.auth.secretRef) && !has(self.policies.auth.aws) && !has(self.policies.auth.azure))",message="googleModelArmor policies.auth supports only gcp"
@@ -483,7 +498,7 @@ type PromptguardResponse struct {
 	AzureContentSafety *AzureContentSafety `json:"azureContentSafety,omitempty"`
 
 	// Policies for communicating with the prompt guard provider. Not supported
-	// for `regex` or `webhook` guards.
+	// for `regex` guards.
 	// +optional
 	Policies *PromptGuardPolicy `json:"policies,omitempty"`
 }
@@ -531,38 +546,8 @@ type AIPromptGuard struct {
 	Response []PromptguardResponse `json:"response,omitempty"`
 }
 
-// Default value for a field in the JSON request body sent to the LLM provider.
-// These defaults are merged with the user-provided request to ensure missing fields are populated.
-//
-// User input fields here refer to the fields in the JSON request body that a client sends when making a request to the LLM provider.
-// Defaults set here do _not_ override those user-provided values unless you explicitly set `override` to `true`.
-//
-// Example: Setting a default system field for Anthropic, which does not support system role messages:
-//
-//	defaults:
-//	  - field: "system"
-//	    value: "answer all questions in French"
-//
-// Example: Setting a default temperature and overriding `max_tokens`:
-//
-//	defaults:
-//	  - field: "temperature"
-//	    value: "0.5"
-//	  - field: "max_tokens"
-//	    value: "100"
-//	    override: true
-//
-// Example: Setting custom lists fields:
-//
-//	defaults:
-//	  - field: "custom_integer_list"
-//	    value: [1,2,3]
-//
-//	overrides:
-//	  - field: "custom_string_list"
-//	    value: ["one","two","three"]
-//
-// Note: The `field` values correspond to keys in the JSON request body, not fields in this CRD.
+// Default for a field in the JSON request body sent to the LLM provider. Client-supplied values win
+// unless `override` is `true`. `field` names a JSON body key, not a field in this CRD.
 type FieldDefault struct {
 	// Name of the field.
 	// +required

@@ -18,12 +18,6 @@ info:
 ---
 {
   "request": {
-    "messages": [
-      {
-        "role": "user",
-        "content": "Search the web for today's date"
-      }
-    ],
     "anthropic_version": "vertex-2023-10-16",
     "max_tokens": 64,
     "tools": [
@@ -38,6 +32,12 @@ info:
         "input_schema": {
           "type": "object"
         }
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": "Search the web for today's date"
       }
     ]
   },

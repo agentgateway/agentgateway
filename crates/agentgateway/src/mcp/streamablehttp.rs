@@ -169,10 +169,7 @@ impl StreamableHttpService {
 			return self.serve_stateless(inputs, ctx, message, protocol).await;
 		}
 
-		let session_id = part
-			.headers
-			.get(HEADER_SESSION_ID)
-			.and_then(|v| v.to_str().ok());
+		let session_id = session_id_header(&part.headers)?;
 
 		if let Some(session_id) = session_id {
 			if !protocol.uses_sessions() {
@@ -230,10 +227,20 @@ impl StreamableHttpService {
 		message: ClientJsonRpcMessage,
 		protocol: RequestProtocol,
 	) -> Result<Response, ProxyError> {
+		let initialize_upstream = protocol.uses_sessions();
+		// Each stateless request performs its own upstream handshake, so the client's
+		// handshake completion has no upstream session to apply to.
+		if initialize_upstream
+			&& let ClientJsonRpcMessage::Notification(n) = &message
+			&& let ClientNotification::InitializedNotification(init) = &n.notification
+		{
+			let (log, _) = mcp::handler::setup_request_log(&part);
+			log.non_atomic_mutate(|l| l.method_name = Some(init.method.as_str().into()));
+			return Ok(accepted_response());
+		}
 		let relay = inputs.build(&part, None)?;
 		// Use stateless session - not registered in session manager
 		let mut session = self.session_manager.create_stateless_session(relay);
-		let initialize_upstream = protocol.uses_sessions();
 		let needs_cleanup = initialize_upstream || session.has_connection_teardown();
 		// Teardown is needed when the synthetic upstream initialize may open upstream sessions,
 		// or when stdio/SSE targets hold per-connection state. Modern requests (no synthetic
@@ -275,11 +282,7 @@ impl StreamableHttpService {
 		}
 
 		let (parts, _) = request.into_parts();
-		let Some(session_id) = parts
-			.headers
-			.get(HEADER_SESSION_ID)
-			.and_then(|v| v.to_str().ok())
-		else {
+		let Some(session_id) = session_id_header(&parts.headers)? else {
 			return mcp::Error::SessionIdRequired.into();
 		};
 
@@ -302,10 +305,7 @@ impl StreamableHttpService {
 		// Session deletion is legacy-only (SEP-2567 removed sessions for modern).
 		reject_modern_session_request(request.headers())?;
 		// check session id
-		let session_id = request
-			.headers()
-			.get(HEADER_SESSION_ID)
-			.and_then(|v| v.to_str().ok());
+		let session_id = session_id_header(request.headers())?;
 		let Some(session_id) = session_id else {
 			return mcp::Error::SessionIdRequired.into();
 		};
@@ -394,12 +394,16 @@ fn validate_standard_header(
 	required: bool,
 	request_id: Option<RequestId>,
 ) -> Result<(), ProxyError> {
-	let Some(raw) = headers.get(header_name) else {
+	let mut values = headers.get_all(header_name).iter();
+	let Some(raw) = values.next() else {
 		if required {
 			return Err(mcp::Error::InvalidRoutingHeader(request_id, header_name).into());
 		}
 		return Ok(());
 	};
+	if values.next().is_some() {
+		return Err(mcp::Error::InvalidRoutingHeader(request_id, header_name).into());
+	}
 	let raw = raw
 		.to_str()
 		.map_err(|_| mcp::Error::InvalidRoutingHeader(request_id.clone(), header_name))?;
@@ -411,6 +415,18 @@ fn validate_standard_header(
 		return Err(mcp::Error::HeaderBodyMismatch(request_id, header_name).into());
 	}
 	Ok(())
+}
+
+/// Returns the single `Mcp-Session-Id` value; a repeated header is rejected.
+fn session_id_header(headers: &HeaderMap) -> Result<Option<&str>, ProxyError> {
+	let mut values = headers.get_all(HEADER_SESSION_ID).iter();
+	let Some(value) = values.next() else {
+		return Ok(None);
+	};
+	if values.next().is_some() {
+		return Err(mcp::Error::InvalidSessionIdHeader.into());
+	}
+	Ok(value.to_str().ok())
 }
 
 pub(crate) fn request_id(message: &ClientJsonRpcMessage) -> Option<RequestId> {
@@ -457,9 +473,13 @@ pub(crate) fn protocol_version_header(
 	request_id: Option<RequestId>,
 	include_supported_versions: bool,
 ) -> Result<Option<ProtocolVersion>, ProxyError> {
-	let Some(value) = headers.get(HEADER_MCP_PROTOCOL_VERSION) else {
+	let mut values = headers.get_all(HEADER_MCP_PROTOCOL_VERSION).iter();
+	let Some(value) = values.next() else {
 		return Ok(None);
 	};
+	if values.next().is_some() {
+		return Err(ProxyError::MCP(mcp::Error::InvalidProtocolVersion));
+	}
 	let value = value
 		.to_str()
 		.map_err(|_| ProxyError::MCP(mcp::Error::InvalidProtocolVersion))?;

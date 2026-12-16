@@ -12,6 +12,7 @@ import {
 import { dump } from 'js-yaml';
 import {
 	AlertTriangle,
+	ArrowLeft,
 	CheckCircle2,
 	ChevronDown,
 	Code,
@@ -51,6 +52,7 @@ import {
 	configValueErrors,
 	schemaRequires
 } from '@/configValidation';
+import { contentKeys } from '@/contentKeys';
 import { useSchemaHelp } from '@/schemaHelp';
 
 // antd marks select search inputs autocomplete="new-password", which opens browser and
@@ -77,6 +79,9 @@ export type DrawerRaw = {
 	// The value of a blank form. Clearing the raw text loads it, so the form can
 	// start over.
 	empty?: unknown;
+	// The value checked against `schemaPath`, for a saved value that may omit
+	// fields the schema requires.
+	validationValue?: (value: unknown) => unknown;
 };
 
 // Provided by a drawer with raw mode; pins it to raw with a reason.
@@ -86,37 +91,145 @@ export const PinRawContext = createContext<((reason: string) => void) | null>(nu
 // (with the errors shown on the form) when it is invalid.
 export const DrawerCheckContext = createContext<(() => boolean) | null>(null);
 
+// Marks the enclosing drawer as changed, for edits its own change tracking does
+// not see, such as a save in a nested drawer.
+export const DrawerChangedContext = createContext<(() => void) | null>(null);
+
+// A button that stays focusable while disabled, so keyboard users reach its reason.
+export function ReasonButton({
+	disabled,
+	reason,
+	tooltip,
+	tooltipSide,
+	className,
+	onClick,
+	...props
+}: ComponentProps<typeof Button> & {
+	// Shown and announced while disabled.
+	reason?: string;
+	// Shown while enabled.
+	tooltip?: ReactNode;
+	tooltipSide?: 'top' | 'right' | 'bottom' | 'left';
+}) {
+	const reasonId = useId();
+	const described = Boolean(disabled && reason);
+	// Without a reason there is nothing to announce, so use native disabled.
+	if (disabled && !reason) {
+		const native = <Button {...props} className={className} disabled />;
+		return tooltip ? (
+			<Tooltip content={tooltip} side={tooltipSide}>
+				{native}
+			</Tooltip>
+		) : (
+			native
+		);
+	}
+	const button = (
+		<Button
+			{...props}
+			aria-disabled={disabled || undefined}
+			aria-describedby={described ? reasonId : undefined}
+			className={[className, disabled && 'ant-btn-disabled'].filter(Boolean).join(' ') || undefined}
+			onClick={event => {
+				if (!disabled) onClick?.(event);
+			}}
+		/>
+	);
+	if (!reason && !tooltip) return button;
+	return (
+		<Tooltip content={disabled && reason ? reason : tooltip} side={tooltipSide}>
+			{button}
+			{described ? (
+				<span id={reasonId} className="visually-hidden">
+					{reason}
+				</span>
+			) : null}
+		</Tooltip>
+	);
+}
+
 // A drawer footer's primary button, which checks the form first (see
 // DrawerCheckContext).
 export function DrawerSaveButton(props: {
 	disabled?: boolean;
+	reason?: string;
 	onClick: () => void;
 	children: ReactNode;
 }) {
 	const check = useContext(DrawerCheckContext);
 	return (
-		<Button
+		<ReasonButton
 			type="primary"
 			disabled={props.disabled}
+			reason={props.reason}
+			// Footers sit at the window's right edge.
+			tooltipSide="left"
 			onClick={() => {
 				if (!check || check()) props.onClick();
 			}}
 		>
 			{props.children}
-		</Button>
+		</ReasonButton>
 	);
 }
 
-// Schema errors for a drawer's form, which Field and FieldGroup show for their
-// `path`.
+type FormField = {
+	element: HTMLElement;
+	path?: string;
+	missing?: boolean;
+	reveal: () => void;
+};
+
+const RevealContext = createContext(() => {});
+
+export function RevealFields(props: { onReveal: () => void; children: ReactNode }) {
+	const revealParent = useContext(RevealContext);
+	return (
+		<RevealContext.Provider
+			value={() => {
+				revealParent();
+				props.onReveal();
+			}}
+		>
+			{props.children}
+		</RevealContext.Provider>
+	);
+}
+
+function revealFirst(fields: Set<FormField>, errors: ConfigValueError[] = []) {
+	let first: FormField | undefined;
+	for (const field of fields) {
+		const path = field.path;
+		if (!field.missing && !(path && errors.some(error => pathsOverlap(error.path, path)))) continue;
+		if (
+			!first ||
+			first.element.compareDocumentPosition(field.element) & Node.DOCUMENT_POSITION_PRECEDING
+		)
+			first = field;
+	}
+	if (!first) return false;
+	first.reveal();
+	const element = first.element;
+	requestAnimationFrame(() => element.scrollIntoView({ block: 'nearest' }));
+	return true;
+}
+
 const FieldErrorsContext = createContext<{
 	schemaPath: string[];
 	// Errors for the current value once a save was attempted; null before.
 	errors: () => ConfigValueError[] | null;
-	register: (path: string) => () => void;
-	// Fields the form needs that are empty (see Field's `missing`).
-	missing: Set<symbol>;
+	reset: () => void;
+	fields: Set<FormField>;
 } | null>(null);
+
+export function useResetDrawerValidation() {
+	const drawer = useContext(FieldErrorsContext);
+	const step = useContext(StepFieldsContext);
+	return () => {
+		drawer?.reset();
+		for (let scope = step; scope; scope = scope.parent) scope.reset();
+	};
+}
 
 // Forms hold unset text fields as '' (or whitespace), which the schema would
 // accept as set. Only the check sees this; the saved value is unchanged.
@@ -137,24 +250,81 @@ function pathsOverlap(error: string, field: string) {
 	);
 }
 
-function useFieldError(path: string | undefined, missing: boolean | undefined) {
+// Check just the current step without triggering errors elsewhere in the drawer.
+type StepValidation = {
+	missing: Set<FormField>;
+	checked: boolean;
+	reset: () => void;
+	parent: StepValidation | null;
+};
+const StepFieldsContext = createContext<StepValidation | null>(null);
+
+export function StepFields(props: {
+	children: ReactNode;
+	last?: boolean;
+	onComplete: () => void;
+	actionClassName?: string;
+	actionLabel?: string;
+}) {
+	const parent = useContext(StepFieldsContext);
+	const [missing] = useState(() => new Set<FormField>());
+	const [checked, setChecked] = useState(false);
+	return (
+		<StepFieldsContext.Provider
+			value={{
+				missing,
+				checked: checked || !!parent?.checked,
+				reset: () => setChecked(false),
+				parent
+			}}
+		>
+			{props.children}
+			<div className={props.actionClassName}>
+				<Button
+					type="primary"
+					htmlType="button"
+					onClick={() => {
+						if (revealFirst(missing)) {
+							setChecked(true);
+							return;
+						}
+						setChecked(false);
+						props.onComplete();
+					}}
+				>
+					{props.actionLabel ?? (props.last ? 'Done' : 'Continue')}
+				</Button>
+			</div>
+		</StepFieldsContext.Provider>
+	);
+}
+
+function useFieldError<T extends HTMLElement>(
+	path: string | undefined,
+	missing: boolean | undefined
+) {
 	const context = useContext(FieldErrorsContext);
-	const [id] = useState(() => Symbol('field'));
-	useLayoutEffect(() => (path && context ? context.register(path) : undefined), [context, path]);
+	const step = useContext(StepFieldsContext);
+	const ref = useRef<T>(null);
+	const reveal = useContext(RevealContext);
 	useLayoutEffect(() => {
-		if (!context || !missing) return;
-		context.missing.add(id);
+		if (!context || !ref.current || (!missing && !path)) return;
+		const field = { element: ref.current, missing, path, reveal };
+		context.fields.add(field);
+		if (missing) for (let scope = step; scope; scope = scope.parent) scope.missing.add(field);
 		return () => {
-			context.missing.delete(id);
+			context.fields.delete(field);
+			for (let scope = step; scope; scope = scope.parent) scope.missing.delete(field);
 		};
-	}, [context, missing, id]);
-	if (!context) return { required: false, error: undefined };
+	}, [context, step, missing, path, reveal]);
+	if (!context) return { ref, required: false, error: undefined };
 	const errors = context.errors();
 	return {
+		ref,
 		required: missing !== undefined || (path ? schemaRequires(context.schemaPath, path) : false),
 		error:
 			(path ? errors?.find(error => pathsOverlap(error.path, path))?.message : undefined) ??
-			(errors && missing ? 'Required' : undefined)
+			((errors || step?.checked) && missing ? 'Required' : undefined)
 	};
 }
 
@@ -330,23 +500,59 @@ export function SegmentedControl<T extends string>(props: {
 }
 
 export function Tooltip(props: {
+	focusable?: boolean;
 	content: ReactNode;
 	children: ReactNode;
 	side?: 'top' | 'right' | 'bottom' | 'left';
 }) {
-	// A zero focus/blur delay makes the trigger call flushSync from inside focus events that
-	// React fires mid-commit (a drawer focusing itself or restoring focus); a tiny delay defers it.
-	const focusDelays = { focusDelay: 0.01, blurDelay: 0.01 };
+	const [hovered, setHovered] = useState(false);
+	const [focused, setFocused] = useState(false);
+	const wrapRef = useRef<HTMLSpanElement>(null);
+	// Only keyboard focus opens it; a dialog handing focus back after a click should not.
+	useEffect(() => {
+		const wrap = wrapRef.current;
+		if (!wrap) return;
+		const onFocus = (event: FocusEvent) =>
+			setFocused((event.target as HTMLElement).matches(':focus-visible'));
+		const onBlur = () => setFocused(false);
+		// A button focused by mouse becomes focus-visible on its first key press.
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key !== 'Escape' && (event.target as HTMLElement).matches(':focus-visible')) {
+				setFocused(true);
+			}
+		};
+		wrap.addEventListener('focusin', onFocus);
+		wrap.addEventListener('focusout', onBlur);
+		wrap.addEventListener('keydown', onKey);
+		return () => {
+			wrap.removeEventListener('focusin', onFocus);
+			wrap.removeEventListener('focusout', onBlur);
+			wrap.removeEventListener('keydown', onKey);
+		};
+	}, []);
 	return (
 		<AntTooltip
 			motion={{ motionName: '' }}
 			title={formatTooltipContent(props.content)}
 			placement={props.side ?? 'top'}
 			arrow={false}
-			trigger={['hover', 'focus']}
-			{...focusDelays}
+			trigger={['hover']}
+			open={hovered || focused}
+			onOpenChange={open => {
+				setHovered(open);
+				if (!open) setFocused(false);
+			}}
 		>
-			<span className="tooltip-wrap">{props.children}</span>
+			<span
+				ref={wrapRef}
+				className="tooltip-wrap"
+				tabIndex={props.focusable ? 0 : undefined}
+				aria-description={
+					props.focusable && typeof props.content === 'string' ? props.content : undefined
+				}
+			>
+				{props.children}
+			</span>
 		</AntTooltip>
 	);
 }
@@ -354,13 +560,12 @@ export function Tooltip(props: {
 function formatTooltipContent(content: ReactNode) {
 	if (typeof content !== 'string') return content;
 	const parts = content.split(/(`[^`]+`)/g);
+	const keys = contentKeys(parts);
 	return parts.map((part, index) => {
 		if (part.startsWith('`') && part.endsWith('`') && part.length > 1) {
-			// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-			return <code key={index}>{part.slice(1, -1)}</code>;
+			return <code key={keys[index]}>{part.slice(1, -1)}</code>;
 		}
-		// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-		return <span key={index}>{part}</span>;
+		return <span key={keys[index]}>{part}</span>;
 	});
 }
 
@@ -368,7 +573,10 @@ function checkRaw(text: string, raw: DrawerRaw): { value?: unknown; error: strin
 	if (!text.trim() && 'empty' in raw) return { value: raw.empty, error: null };
 	try {
 		const value = parseSchemaYamlEditorValue(text);
-		return { value, error: configValueError(raw.schemaPath, value) || null };
+		return {
+			value,
+			error: configValueError(raw.schemaPath, raw.validationValue?.(value) ?? value) || null
+		};
 	} catch (err) {
 		return { error: err instanceof Error ? err.message : 'Invalid YAML' };
 	}
@@ -380,6 +588,9 @@ export function Drawer(props: {
 	footer?: ReactNode | ((requestClose: () => void, dirty: boolean) => ReactNode);
 	headerActions?: ReactNode;
 	onClose: () => void;
+	// Nested drawers with onBack show a back button that returns to the drawer below.
+	onBack?: () => void;
+	backLabel?: string;
 	variant?: 'default' | 'nested';
 	dirty?: boolean;
 	saving?: boolean;
@@ -418,8 +629,15 @@ export function Drawer(props: {
 
 	// Form fields that show errors for a path, which also pick the shape errors
 	// are reported against (see configValueErrors).
-	const fieldPaths = useRef(new Map<string, number>());
-	const missingFields = useRef(new Set<symbol>());
+	const fields = useRef(new Set<FormField>());
+	const fieldPaths = useCallback(
+		() => [
+			...new Set(
+				Array.from(fields.current, field => field.path).filter((path): path is string => !!path)
+			)
+		],
+		[]
+	);
 	const lastErrors = useRef<{ value: unknown; errors: ConfigValueError[] } | null>(null);
 	const [checked, setChecked] = useState(false);
 	const formErrors = useCallback(() => {
@@ -431,13 +649,15 @@ export function Drawer(props: {
 		if (lastErrors.current?.value !== value) {
 			lastErrors.current = {
 				value,
-				errors: configValueErrors(raw.schemaPath, withoutEmptyStrings(value), [
-					...fieldPaths.current.keys()
-				])
+				errors: configValueErrors(
+					raw.schemaPath,
+					withoutEmptyStrings(raw.validationValue?.(value) ?? value),
+					fieldPaths()
+				)
 			};
 		}
 		return lastErrors.current.errors;
-	}, []);
+	}, [fieldPaths]);
 	const schemaPathKey = props.raw?.schemaPath.join('/');
 	const fieldErrors = useMemo(
 		() =>
@@ -445,15 +665,8 @@ export function Drawer(props: {
 				? {
 						schemaPath: rawRef.current.schemaPath,
 						errors: () => (checked ? formErrors() : null),
-						register(path: string) {
-							fieldPaths.current.set(path, (fieldPaths.current.get(path) ?? 0) + 1);
-							return () => {
-								const count = (fieldPaths.current.get(path) ?? 1) - 1;
-								if (count) fieldPaths.current.set(path, count);
-								else fieldPaths.current.delete(path);
-							};
-						},
-						missing: missingFields.current
+						reset: () => setChecked(false),
+						fields: fields.current
 					}
 				: null,
 		[checked, formErrors, schemaPathKey]
@@ -462,14 +675,15 @@ export function Drawer(props: {
 		// Raw text is validated as it is edited.
 		if (rawText !== null) return true;
 		lastErrors.current = null;
-		setChecked(true);
-		return !formErrors().length && !missingFields.current.size;
+		const errors = formErrors();
+		const invalidField = revealFirst(fields.current, errors);
+		const valid = !errors.length && !invalidField;
+		setChecked(!valid);
+		return valid;
 	}
 	const unshownErrors =
 		checked && rawText === null
-			? formErrors().filter(
-					error => ![...fieldPaths.current.keys()].some(path => pathsOverlap(error.path, path))
-				)
+			? formErrors().filter(error => !fieldPaths().some(path => pathsOverlap(error.path, path)))
 			: [];
 
 	// Derived from the text, so the value raw mode opens with is checked too.
@@ -486,12 +700,20 @@ export function Drawer(props: {
 		props.raw.onChange(checked.value);
 	}
 	const [formChanged, setFormChanged] = useState(false);
+	const markChanged = useCallback(() => setFormChanged(true), []);
 	const [confirmClose, setConfirmClose] = useState(false);
 	const dirty = (props.dirty ?? formChanged) || rawEdited;
 
+	// Closing and going back both ask before discarding edits.
+	const pendingExit = useRef<(() => void) | null>(null);
+	function requestExit(exit: () => void) {
+		if (dirty && !props.saving) {
+			pendingExit.current = exit;
+			setConfirmClose(true);
+		} else exit();
+	}
 	function requestClose() {
-		if (dirty && !props.saving) setConfirmClose(true);
-		else props.onClose();
+		requestExit(props.onClose);
 	}
 
 	useEffect(() => {
@@ -535,6 +757,8 @@ export function Drawer(props: {
 
 	// A nested drawer gets its own transparent mask, so outside clicks close only it.
 	const nested = props.variant === 'nested';
+	const onBack = nested ? props.onBack : undefined;
+	// A back arrow replaces the close button; Escape and outside clicks go back one drawer.
 	return (
 		<>
 			<AntDrawer
@@ -546,8 +770,21 @@ export function Drawer(props: {
 				styles={nested ? { mask: { background: 'transparent' } } : undefined}
 				keyboard={!confirmClose}
 				closable={false}
-				title={<h3>{props.title}</h3>}
-				onClose={requestClose}
+				title={
+					<div className="drawer-title">
+						{onBack ? (
+							<Tooltip content={props.backLabel ?? 'Back'}>
+								<Button
+									aria-label={props.backLabel ?? 'Back'}
+									icon={<ArrowLeft size={17} />}
+									onClick={() => requestExit(onBack)}
+								/>
+							</Tooltip>
+						) : null}
+						<h3>{props.title}</h3>
+					</div>
+				}
+				onClose={onBack ? () => requestExit(onBack) : requestClose}
 				classNames={{
 					section: nested ? 'drawer nested' : 'drawer',
 					header: 'drawer-header',
@@ -570,9 +807,11 @@ export function Drawer(props: {
 								/>
 							</Tooltip>
 						) : null}
-						<Tooltip content="Close">
-							<Button aria-label="Close" onClick={requestClose} icon={<X size={17} />} />
-						</Tooltip>
+						{onBack ? null : (
+							<Tooltip content="Close">
+								<Button aria-label="Close" onClick={requestClose} icon={<X size={17} />} />
+							</Tooltip>
+						)}
 					</div>
 				}
 				footer={
@@ -616,9 +855,11 @@ export function Drawer(props: {
 						</div>
 					) : (
 						<PinRawContext.Provider value={props.raw ? pinRaw : null}>
-							<FieldErrorsContext.Provider value={fieldErrors}>
-								{props.children}
-							</FieldErrorsContext.Provider>
+							<DrawerChangedContext.Provider value={markChanged}>
+								<FieldErrorsContext.Provider value={fieldErrors}>
+									{props.children}
+								</FieldErrorsContext.Provider>
+							</DrawerChangedContext.Provider>
 						</PinRawContext.Provider>
 					)}
 					{rawBlocked && rawText === null ? (
@@ -654,7 +895,7 @@ export function Drawer(props: {
 					onCancel={() => setConfirmClose(false)}
 					onConfirm={() => {
 						setConfirmClose(false);
-						props.onClose();
+						(pendingExit.current ?? props.onClose)();
 					}}
 				>
 					<p>Your changes have not been saved and will be lost.</p>
@@ -777,6 +1018,27 @@ export function EmptyState(props: { title: string; description: string; action?:
 	);
 }
 
+function FieldHelp({ id, text }: { id: string; text: string }) {
+	return (
+		<>
+			<span hidden id={id}>
+				{text}
+			</span>
+			<AntTooltip
+				title={formatTooltipContent(text)}
+				placement="right"
+				arrow={false}
+				trigger="hover"
+				motion={{ motionName: '' }}
+			>
+				<span className="help-icon" aria-hidden="true">
+					<HelpCircle size={13} />
+				</span>
+			</AntTooltip>
+		</>
+	);
+}
+
 export function Field(props: {
 	label: string;
 	children:
@@ -796,20 +1058,23 @@ export function Field(props: {
 }) {
 	const generatedId = useId();
 	const hintId = useId();
-	const field = useFieldError(props.path, props.missing);
+	const field = useFieldError<HTMLDivElement>(props.path, props.missing);
 	const hint = field.error ?? props.hint;
-	const describedBy = hint ? hintId : undefined;
+	const helpId = useId();
+	const describedBy =
+		[hint && hintId, props.tooltip && helpId].filter(Boolean).join(' ') || undefined;
 	const id =
 		typeof props.children === 'function' ? generatedId : (props.children.props.id ?? generatedId);
 	const className = ['field', props.className, field.error ? 'invalid' : null]
 		.filter(Boolean)
 		.join(' ');
-	const control = (
-		<div className={props.tooltip ? 'field field-control' : className}>
+	return (
+		<div ref={field.ref} className={className}>
 			<span className="field-label">
 				<label htmlFor={id} className={field.required ? 'field-required' : undefined}>
 					{props.label}
 				</label>
+				{props.tooltip ? <FieldHelp id={helpId} text={props.tooltip} /> : null}
 			</span>
 			{typeof props.children === 'function'
 				? props.children(id, describedBy, Boolean(field.error))
@@ -823,27 +1088,6 @@ export function Field(props: {
 			{hint ? <small id={hintId}>{hint}</small> : null}
 		</div>
 	);
-	if (!props.tooltip) return control;
-	return (
-		<div className={`${className} field-with-help`}>
-			<Tooltip content={props.tooltip} side="right">
-				<HelpButton label={props.tooltip} />
-			</Tooltip>
-			{control}
-		</div>
-	);
-}
-
-function HelpButton(props: { label: string }) {
-	return (
-		<Button
-			className="help-icon"
-			type="text"
-			size="small"
-			aria-label={props.label}
-			icon={<HelpCircle size={13} aria-hidden="true" />}
-		/>
-	);
 }
 
 export function FieldGroup(props: {
@@ -856,25 +1100,25 @@ export function FieldGroup(props: {
 	path?: string;
 	missing?: boolean;
 }) {
-	const field = useFieldError(props.path, props.missing);
+	const field = useFieldError<HTMLFieldSetElement>(props.path, props.missing);
 	const hint = field.error ?? props.hint;
+	const helpId = useId();
 	return (
-		<div
+		<fieldset
+			ref={field.ref}
+			aria-label={props.label}
+			aria-describedby={props.tooltip ? helpId : undefined}
 			className={['field', props.className, field.error ? 'invalid' : null]
 				.filter(Boolean)
 				.join(' ')}
 		>
 			<span className="field-label">
 				{field.required ? <span className="field-required">{props.label}</span> : props.label}
-				{props.tooltip ? (
-					<Tooltip content={props.tooltip} side="right">
-						<HelpButton label={props.tooltip} />
-					</Tooltip>
-				) : null}
+				{props.tooltip ? <FieldHelp id={helpId} text={props.tooltip} /> : null}
 			</span>
 			{props.children}
 			{hint ? <small>{hint}</small> : null}
-		</div>
+		</fieldset>
 	);
 }
 
@@ -890,6 +1134,7 @@ export function YamlBlock(props: { value: unknown }) {
 export function YamlTextBlock(props: { value: string; className?: string }) {
 	const text = props.value.replace(/\n$/, '');
 	const lines = text.split('\n');
+	const keys = contentKeys(lines);
 	return (
 		<pre
 			className={
@@ -897,13 +1142,7 @@ export function YamlTextBlock(props: { value: string; className?: string }) {
 			}
 		>
 			{lines.map((line, index) => (
-				<span
-					className="yaml-line"
-					key={`${
-						// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-						index
-					}-${line}`}
-				>
+				<span className="yaml-line" key={keys[index]}>
 					{highlightYamlLine(line)}
 					{index < lines.length - 1 ? '\n' : null}
 				</span>

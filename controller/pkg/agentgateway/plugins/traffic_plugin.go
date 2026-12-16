@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cespare/xxhash/v2"
 	"github.com/google/cel-go/cel"
@@ -50,6 +51,7 @@ const (
 	extprocPolicySuffix            = ":extproc"
 	rbacPolicySuffix               = ":rbac"
 	localRateLimitPolicySuffix     = ":rl-local"
+	concurrencyLimitPolicySuffix   = ":concurrency"
 	globalRateLimitPolicySuffix    = ":rl-global"
 	transformationPolicySuffix     = ":transformation"
 	csrfPolicySuffix               = ":csrf"
@@ -61,6 +63,7 @@ const (
 	timeoutPolicySuffix            = ":timeout"
 	delayPolicySuffix              = ":delay"
 	jwtPolicySuffix                = ":jwt"
+	oidcPolicySuffix               = ":oidc"
 	basicAuthPolicySuffix          = ":basicauth"
 	apiKeyPolicySuffix             = ":apikeyauth" //nolint:gosec
 	directResponseSuffix           = ":direct-response"
@@ -343,6 +346,12 @@ func PolicyConditionMap(err error, hasTranslatedPolicies bool) map[string]*Condi
 				Reason:  agentgateway.PolicyReasonPartiallyValid,
 				Message: err.Error(),
 			}
+			// The translated part is attached and enforced.
+			conds[agentgateway.PolicyConditionAttached] = &Condition{
+				Status:  metav1.ConditionTrue,
+				Reason:  agentgateway.PolicyReasonAttached,
+				Message: reporter.PolicyAttachedMsg,
+			}
 		} else {
 			// No policies produced and error present -> invalid
 			conds[agentgateway.PolicyConditionAccepted] = &Condition{
@@ -478,6 +487,14 @@ func ClonePoliciesForTarget(base []*api.Policy, policyTarget *api.PolicyTarget) 
 	return out
 }
 
+func logPolicyError(name string, err error) {
+	if jwks.IsMissingKeyset(err) {
+		logger.Info("waiting for JWKS", "policy", name, "error", err)
+		return
+	}
+	logger.Error("error processing policy", "policy", name, "error", err)
+}
+
 func translateTrafficPolicyToAgw(
 	ctx PolicyCtx,
 	policy *agentgateway.AgentgatewayPolicy,
@@ -499,7 +516,7 @@ func translateTrafficPolicyToAgw(
 		return func(p *api.Policy, err error) {
 			if err != nil {
 				name := fmt.Sprintf("%s %s", kind, policyName)
-				logger.Error("error processing policy", "policy", name, "error", err)
+				logPolicyError(name, err)
 				errs = append(errs, err)
 			}
 			if p != nil {
@@ -513,7 +530,7 @@ func translateTrafficPolicyToAgw(
 		return func(policies []*api.Policy, err error) {
 			if err != nil {
 				name := fmt.Sprintf("%s %s", kind, policyName)
-				logger.Error("error processing policy", "policy", name, "error", err)
+				logPolicyError(name, err)
 				errs = append(errs, err)
 			}
 			for _, p := range policies {
@@ -625,6 +642,10 @@ func translateTrafficPolicyToAgw(
 
 	if traffic.JWTAuthentication != nil {
 		appendPolicy("jwtAuthentication")(processJWTAuthenticationPolicy(ctx, traffic.JWTAuthentication, traffic.Phase, basePolicyName, policyName))
+	}
+
+	if traffic.OIDC != nil {
+		appendPolicy("oidc")(processOIDCPolicy(ctx, traffic.OIDC, traffic.Phase, basePolicyName, policyName))
 	}
 
 	if traffic.APIKeyAuthentication != nil {
@@ -750,42 +771,7 @@ func translatePolicyInheritance(strategy *agentgateway.PolicyStrategy) api.Polic
 }
 
 func processRetriesPolicy(retry *agentgateway.Retry, basePolicyName string, policy types.NamespacedName) (*api.Policy, error) {
-	translatedRetry := &api.Retry{}
-	var errs []error
-
-	if retry.Codes != nil {
-		for _, c := range retry.Codes {
-			translatedRetry.RetryStatusCodes = append(translatedRetry.RetryStatusCodes, int32(c)) //nolint:gosec // G115: HTTP status codes are always positive integers (100-599)
-		}
-	}
-
-	if retry.Backoff != nil {
-		// This SHOULD be impossible due to CEL validation
-		// In the unlikely event its not, we use no backoff
-		d, err := time.ParseDuration(string(*retry.Backoff))
-		if err != nil {
-			errs = append(errs, fmt.Errorf("failed to parse retries backoff: %w", err))
-		} else {
-			translatedRetry.Backoff = durationpb.New(d)
-		}
-	}
-
-	if a := retry.Attempts; a != nil {
-		if *a < 0 {
-			errs = append(errs, fmt.Errorf("failed to parse retry attempts should be positive int32 (%d)", *a))
-		} else {
-			// Agentgateway stores this as a u8 so has a max of 255
-			translatedRetry.Attempts = new(int32(min(*retry.Attempts, 255))) //nolint:gosec // G115: max 255 so cannot fail
-		}
-	}
-
-	if retry.Precondition != nil {
-		translatedRetry.Precondition = string(*retry.Precondition)
-	}
-
-	if retry.Condition != nil {
-		translatedRetry.Condition = string(*retry.Condition)
-	}
+	translatedRetry, err := translateRetry(retry)
 
 	retryPolicy := &api.Policy{
 		Key:  basePolicyName + retryPolicySuffix,
@@ -801,7 +787,50 @@ func processRetriesPolicy(retry *agentgateway.Retry, basePolicyName string, poli
 		"policy", basePolicyName,
 		"agentgateway_policy", retryPolicy.Name)
 
-	return retryPolicy, errors.Join(errs...)
+	return retryPolicy, err
+}
+
+func translateRetry(retry *agentgateway.Retry) (*api.Retry, error) {
+	translatedRetry := &api.Retry{}
+	var errs []error
+
+	if r := retry.HTTPRouteRetry; r != nil {
+		if r.Codes != nil {
+			for _, c := range r.Codes {
+				translatedRetry.RetryStatusCodes = append(translatedRetry.RetryStatusCodes, int32(c)) //nolint:gosec // G115: HTTP status codes are always positive integers (100-599)
+			}
+		}
+
+		if r.Backoff != nil {
+			// This SHOULD be impossible due to CEL validation
+			// In the unlikely event its not, we use no backoff
+			d, err := time.ParseDuration(string(*r.Backoff))
+			if err != nil {
+				errs = append(errs, fmt.Errorf("failed to parse retries backoff: %w", err))
+			} else {
+				translatedRetry.Backoff = durationpb.New(d)
+			}
+		}
+
+		if a := r.Attempts; a != nil {
+			if *a < 0 {
+				errs = append(errs, fmt.Errorf("failed to parse retry attempts should be positive int32 (%d)", *a))
+			} else {
+				// Agentgateway stores this as a u8 so has a max of 255
+				translatedRetry.Attempts = new(int32(min(*r.Attempts, 255))) //nolint:gosec // G115: max 255 so cannot fail
+			}
+		}
+	}
+
+	if retry.Precondition != nil {
+		translatedRetry.Precondition = string(*retry.Precondition)
+	}
+
+	if retry.Condition != nil {
+		translatedRetry.Condition = string(*retry.Condition)
+	}
+
+	return translatedRetry, errors.Join(errs...)
 }
 
 func processDirectResponseTraffic(_ PolicyCtx, directResponse *agentgateway.DirectResponse, _ types.NamespacedName) (*api.Policy_Traffic, error) {
@@ -844,6 +873,70 @@ func processDirectResponseTraffic(_ PolicyCtx, directResponse *agentgateway.Dire
 	return &api.Policy_Traffic{Traffic: tp}, errors.Join(errs...)
 }
 
+// applyOIDCDiscovery fills in the provider endpoints, JWKS, and default client authentication
+// method from the provider's persisted discovery document. On error p is left unchanged, so the
+// proxy rejects requests for the policy.
+func applyOIDCDiscovery(ctx PolicyCtx, p *api.TrafficPolicySpec_Oidc, oidc *agentgateway.OIDC, policy types.NamespacedName) error {
+	if ctx.JWKSLookup == nil {
+		return errors.New("jwks lookup is not configured")
+	}
+	issuer := oidc.Provider.Issuer
+	raw, err := ctx.JWKSLookup.InlineForOwner(ctx.Krt, jwks.PolicyOIDCDiscoveryLookupOwner(policy.Namespace, policy.Name, issuer))
+	if err != nil {
+		return fmt.Errorf("oidc discovery document for %q: %w", issuer, err)
+	}
+	document, err := jwks.ParseOIDCDiscovery([]byte(raw))
+	if err != nil {
+		return err
+	}
+	if document.Issuer != issuer {
+		return fmt.Errorf("oidc discovery issuer mismatch: expected %q, got %q", issuer, document.Issuer)
+	}
+
+	auth := p.TokenEndpointAuth
+	methods := document.TokenEndpointAuthMethodsSupported
+	if oidc.Client.PrivateKeyJWT != nil {
+		if len(methods) > 0 && !slices.Contains(methods, "private_key_jwt") {
+			return fmt.Errorf("oidc provider does not support private_key_jwt (supports %v)", methods)
+		}
+	} else if oidc.Client.Method == nil {
+		switch {
+		case len(methods) == 0 || slices.Contains(methods, "client_secret_basic"):
+		case slices.Contains(methods, "client_secret_post"):
+			auth = api.TrafficPolicySpec_Oidc_CLIENT_SECRET_POST
+		default:
+			return fmt.Errorf("oidc provider supports neither client_secret_basic nor client_secret_post (supports %v)", methods)
+		}
+	}
+	inline, err := ctx.JWKSLookup.InlineForOwner(ctx.Krt, jwks.PolicyOIDCDiscoveredJWKSLookupOwner(policy.Namespace, policy.Name, document.JwksURI))
+	if err != nil {
+		return err
+	}
+
+	p.AuthorizationEndpoint = document.AuthorizationEndpoint
+	p.TokenEndpoint = document.TokenEndpoint
+	p.TokenEndpointAuth = auth
+	p.JwksInline = inline
+	return nil
+}
+
+// validateInlineJWKS reports inline JWKS problems that make the data plane reject the key set.
+func validateInlineJWKS(inline string) []error {
+	ks, err := jwks.ParseKeySet([]byte(inline))
+	if err != nil {
+		return []error{errors.New("invalid inline JWKS")}
+	}
+	var errs []error
+	for _, k := range ks.Keys {
+		if k.KeyID == "" {
+			errs = append(errs, errors.New("inline JWKS key is missing `kid`"))
+		} else if _, symmetric := k.Key.([]byte); symmetric {
+			errs = append(errs, fmt.Errorf("inline JWKS key %q is symmetric (oct); only RSA, EC, and Ed25519 keys are supported", k.KeyID))
+		}
+	}
+	return errs
+}
+
 func processJWTAuthenticationPolicy(ctx PolicyCtx, jwt *agentgateway.JWTAuthentication, policyPhase *agentgateway.PolicyPhase, basePolicyName string, policy types.NamespacedName) (*api.Policy, error) {
 	p := &api.TrafficPolicySpec_JWT{}
 	p.AuthorizationLocation = translateAuthorizationExtractionLocation(jwt.Location)
@@ -869,17 +962,8 @@ func processJWTAuthenticationPolicy(ctx PolicyCtx, jwt *agentgateway.JWTAuthenti
 			JwtValidationOptions: translateJWTValidationOptions(pp.Validation),
 		}
 		if i := pp.JWKS.Inline; i != nil {
-			if ks, err := jwks.ParseKeySet([]byte(*i)); err != nil {
-				errs = append(errs, fmt.Errorf("provider %d (issuer %q): invalid inline JWKS", idx, pp.Issuer))
-			} else {
-				// The data plane rejects the whole provider for any of these, so surface them here.
-				for _, k := range ks.Keys {
-					if k.KeyID == "" {
-						errs = append(errs, fmt.Errorf("provider %d (issuer %q): inline JWKS key is missing `kid`", idx, pp.Issuer))
-					} else if _, symmetric := k.Key.([]byte); symmetric {
-						errs = append(errs, fmt.Errorf("provider %d (issuer %q): inline JWKS key %q is symmetric (oct); only RSA, EC, and Ed25519 keys are supported", idx, pp.Issuer, k.KeyID))
-					}
-				}
+			for _, err := range validateInlineJWKS(*i) {
+				errs = append(errs, fmt.Errorf("provider %d (issuer %q): %w", idx, pp.Issuer, err))
 			}
 			jp.JwksSource = &api.TrafficPolicySpec_JWTProvider_Inline{Inline: *i}
 			p.Providers = append(p.Providers, jp)
@@ -930,6 +1014,113 @@ func processJWTAuthenticationPolicy(ctx PolicyCtx, jwt *agentgateway.JWTAuthenti
 	return jwtPolicy, errors.Join(errs...)
 }
 
+func processOIDCPolicy(
+	ctx PolicyCtx,
+	oidc *agentgateway.OIDC,
+	policyPhase *agentgateway.PolicyPhase,
+	basePolicyName string,
+	policy types.NamespacedName,
+) (*api.Policy, error) {
+	var errs []error
+	p := &api.TrafficPolicySpec_Oidc{
+		PolicyId:            policy.String(),
+		Issuer:              oidc.Provider.Issuer,
+		ClientId:            oidc.Client.ID,
+		RedirectUri:         oidc.RedirectURI,
+		Scopes:              oidc.Scopes,
+		AuthorizationParams: oidc.AuthorizationParams,
+		SessionTtl:          durationToProto(oidc.SessionTTL),
+	}
+
+	provider := oidc.Provider
+	switch {
+	case provider.AuthorizationEndpoint != nil && provider.TokenEndpoint != nil && provider.JWKS != nil:
+		p.AuthorizationEndpoint = *provider.AuthorizationEndpoint
+		p.TokenEndpoint = *provider.TokenEndpoint
+		switch j := provider.JWKS; {
+		case j.Inline != nil:
+			for _, err := range validateInlineJWKS(*j.Inline) {
+				errs = append(errs, fmt.Errorf("oidc provider: %w", err))
+			}
+			p.JwksInline = *j.Inline
+		case j.Remote != nil:
+			// Without keys the proxy rejects every request for this policy.
+			if inline, err := resolveJWKSInlineForOwner(ctx, jwks.PolicyOIDCLookupOwner(policy.Namespace, policy.Name, *j.Remote)); err != nil {
+				errs = append(errs, err)
+			} else {
+				p.JwksInline = inline
+			}
+		}
+	case provider.AuthorizationEndpoint == nil && provider.TokenEndpoint == nil && provider.JWKS == nil:
+		if err := applyOIDCDiscovery(ctx, p, oidc, policy); err != nil {
+			errs = append(errs, err)
+		}
+	default:
+		errs = append(errs, errors.New("oidc provider: authorizationEndpoint, tokenEndpoint, and jwks must either all be set or all be omitted"))
+	}
+
+	switch client := oidc.Client; {
+	case client.PrivateKeyJWT != nil:
+		if client.SecretRef != nil || client.Method != nil {
+			errs = append(errs, errors.New("oidc client secretRef and method must be omitted when privateKeyJwt is set"))
+		}
+		privateKeyJWT, err := buildOAuthPrivateKeyJWT(ctx, client.PrivateKeyJWT, policy.Namespace, &p.TokenEndpoint)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		// client_auth replaces client_id, client_secret, and token_endpoint_auth.
+		p.ClientId = ""
+		p.TokenEndpointAuth = api.TrafficPolicySpec_Oidc_CLIENT_SECRET_BASIC
+		p.ClientAuth = &api.OAuthClientAuth{
+			ClientId:      client.ID,
+			Method:        api.OAuthClientAuth_PRIVATE_KEY_JWT,
+			PrivateKeyJwt: privateKeyJWT,
+		}
+	case client.SecretRef != nil:
+		if m := client.Method; m != nil && *m == agentgateway.OIDCClientAuthMethodClientSecretPost {
+			p.TokenEndpointAuth = api.TrafficPolicySpec_Oidc_CLIENT_SECRET_POST
+		}
+		data, key, err := ctx.ResolveCredentialKeyRef(*client.SecretRef, policy.Namespace, "clientSecret")
+		if err != nil {
+			errs = append(errs, err)
+		} else if secret, ok := data[key]; !ok {
+			errs = append(errs, fmt.Errorf("oidc client secret %v found, but doesn't contain %q key", client.SecretRef.Name, key))
+		} else if !utf8.Valid(secret) {
+			errs = append(errs, fmt.Errorf("oidc client secret %v key %q is not valid UTF-8", client.SecretRef.Name, key))
+		} else {
+			p.ClientSecret = string(secret)
+		}
+	default:
+		errs = append(errs, errors.New("oidc client requires secretRef or privateKeyJwt"))
+	}
+
+	if l := oidc.Login; l != nil {
+		p.Login = &api.TrafficPolicySpec_Oidc_Endpoint{Path: l.Path, Redirect: l.Redirect}
+	}
+	if l := oidc.Logout; l != nil {
+		p.Logout = &api.TrafficPolicySpec_Oidc_Endpoint{Path: l.Path, Redirect: l.Redirect}
+	}
+	if c := oidc.Credentials; c != nil {
+		switch *c {
+		case agentgateway.OIDCCredentialsSessionOrBearer:
+			p.Credentials = api.TrafficPolicySpec_Oidc_SESSION_OR_BEARER
+		case agentgateway.OIDCCredentialsPermissive:
+			p.Credentials = api.TrafficPolicySpec_Oidc_PERMISSIVE
+		}
+	}
+
+	return &api.Policy{
+		Key:  basePolicyName + oidcPolicySuffix,
+		Name: TypedResourceFromName(wellknown.AgentgatewayPolicyGVK.Kind, policy),
+		Kind: &api.Policy_Traffic{
+			Traffic: &api.TrafficPolicySpec{
+				Phase: phase(policyPhase),
+				Kind:  &api.TrafficPolicySpec_Oidc_{Oidc: p},
+			},
+		},
+	}, errors.Join(errs...)
+}
+
 func translateJWTValidationOptions(opts *agentgateway.JWTValidationOptions) *api.JWTValidationOptions {
 	if opts == nil {
 		return nil
@@ -972,8 +1163,11 @@ func processBasicAuthenticationPolicy(
 			d, ok := data[key]
 			if !ok {
 				errs = append(errs, fmt.Errorf("basic authentication secret %v found, but doesn't contain %q key", s.Name, key))
+			} else if !utf8.Valid(d) {
+				errs = append(errs, fmt.Errorf("basic authentication secret %v key %q is not valid UTF-8", s.Name, key))
+			} else {
+				p.HtpasswdContent = string(d)
 			}
-			p.HtpasswdContent = string(d)
 		}
 	}
 	if len(ba.Users) > 0 {
@@ -1080,6 +1274,10 @@ func processAPIKeyAuthenticationPolicy(
 			trimmed := bytes.TrimSpace(v)
 			if len(trimmed) == 0 {
 				errs = append(errs, fmt.Errorf("%s %v contains invalid key %v: empty value", s.kind, s.name, k))
+				continue
+			}
+			if !utf8.Valid(trimmed) {
+				errs = append(errs, fmt.Errorf("%s %v contains invalid key %v: not valid UTF-8", s.kind, s.name, k))
 				continue
 			}
 			var ke APIKeyEntry
@@ -1279,7 +1477,8 @@ func processHeaderModifierPolicy(headerModifier *agentgateway.HeaderModifiers, b
 	return policies
 }
 
-func processCorsPolicy(cors *agentgateway.CORS, policyPhase *agentgateway.PolicyPhase, basePolicyName string, policy types.NamespacedName) *api.Policy {
+func processCorsPolicy(c *agentgateway.CORS, policyPhase *agentgateway.PolicyPhase, basePolicyName string, policy types.NamespacedName) *api.Policy {
+	cors := ptr.OrEmpty(c.HTTPCORSFilter)
 	corsPolicy := &api.Policy{
 		Key:  basePolicyName + corsPolicySuffix,
 		Name: TypedResourceFromName(wellknown.AgentgatewayPolicyGVK.Kind, policy),
@@ -1799,11 +1998,18 @@ func processRateLimitPolicy(
 
 	var localEntries []agentgateway.ConditionalPolicyEntry[[]agentgateway.LocalRateLimit]
 	var globalEntries []agentgateway.ConditionalPolicyEntry[agentgateway.GlobalRateLimit]
+	var concurrencyEntries []agentgateway.ConditionalPolicyEntry[[]agentgateway.ConcurrencyLimit]
 	for cond := range conditional {
 		if cond.Policy.Local != nil {
 			localEntries = append(localEntries, agentgateway.ConditionalPolicyEntry[[]agentgateway.LocalRateLimit]{
 				Condition: cond.Condition,
 				Policy:    cond.Policy.Local,
+			})
+		}
+		if cond.Policy.Concurrency != nil {
+			concurrencyEntries = append(concurrencyEntries, agentgateway.ConditionalPolicyEntry[[]agentgateway.ConcurrencyLimit]{
+				Condition: cond.Condition,
+				Policy:    cond.Policy.Concurrency,
 			})
 		}
 		if cond.Policy.Global != nil {
@@ -1827,6 +2033,15 @@ func processRateLimitPolicy(
 	}
 	if len(globalEntries) > 0 {
 		pol, err := processConditionalEntries(globalEntries, processGlobalRateLimitTraffic, globalRateLimitPolicySuffix, ctx, policyPhase, basePolicyName, policy)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if pol != nil {
+			agwPolicies = append(agwPolicies, pol)
+		}
+	}
+	if len(concurrencyEntries) > 0 {
+		pol, err := processConditionalEntries(concurrencyEntries, processConcurrencyLimitTraffic, concurrencyLimitPolicySuffix, ctx, policyPhase, basePolicyName, policy)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -1864,7 +2079,42 @@ func processConcreteRateLimitPolicy(ctx PolicyCtx, rl *agentgateway.RateLimits, 
 		}
 	}
 
+	if rl.Concurrency != nil {
+		tp, err := processConcurrencyLimitTraffic(ctx, &rl.Concurrency, policy)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if tp != nil {
+			tp.Traffic.Phase = phase(policyPhase)
+			agwPolicies = append(agwPolicies, &api.Policy{
+				Key:  basePolicyName + concurrencyLimitPolicySuffix,
+				Name: TypedResourceFromName(wellknown.AgentgatewayPolicyGVK.Kind, policy),
+				Kind: tp,
+			})
+		}
+	}
+
 	return agwPolicies, errors.Join(errs...)
+}
+
+// processConcurrencyLimitTraffic translates in-flight request limits.
+func processConcurrencyLimitTraffic(_ PolicyCtx, limits *[]agentgateway.ConcurrencyLimit, _ types.NamespacedName) (*api.Policy_Traffic, error) {
+	var errs []error
+	rules := make([]*api.TrafficPolicySpec_ConcurrencyLimit_Rule, 0, len(*limits))
+	for _, limit := range *limits {
+		rule := &api.TrafficPolicySpec_ConcurrencyLimit_Rule{
+			Limit: uint32(limit.Limit), //nolint:gosec // G115: Limit is validated by kubebuilder to be >= 1
+		}
+		rule.Key = castCELPtr(limit.Key, func(expr agentgateway.CELExpression) {
+			errs = append(errs, fmt.Errorf("concurrency limit key is not a valid CEL expression: %s", expr))
+		})
+		rules = append(rules, rule)
+	}
+	return &api.Policy_Traffic{Traffic: &api.TrafficPolicySpec{
+		Kind: &api.TrafficPolicySpec_ConcurrencyLimit_{
+			ConcurrencyLimit: &api.TrafficPolicySpec_ConcurrencyLimit{Rules: rules},
+		},
+	}}, errors.Join(errs...)
 }
 
 // processLocalRateLimitPolicy processes local rate limiting configuration
@@ -2506,6 +2756,11 @@ func referencedBackendRefsFromPolicy(policy *agentgateway.AgentgatewayPolicy) []
 				}
 			}
 		}
+		if s.Traffic.OIDC != nil {
+			if jwks := s.Traffic.OIDC.Provider.JWKS; jwks != nil && jwks.Remote != nil {
+				appP(jwks.Remote.BackendRef)
+			}
+		}
 	}
 	if s.Frontend != nil {
 		if s.Frontend.Tracing != nil {
@@ -2543,6 +2798,9 @@ func BackendReferencesFromBackendPolicy(s *agentgateway.BackendFull, app func(re
 	}
 	if auth := s.Auth; auth != nil {
 		if oauth := auth.OAuthTokenExchange; oauth != nil {
+			appP(oauth.BackendRef)
+		}
+		if oauth := auth.OAuthClientCredentials; oauth != nil {
 			appP(oauth.BackendRef)
 		}
 		if cross := auth.CrossAppAccess; cross != nil {

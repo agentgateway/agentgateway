@@ -113,7 +113,7 @@ info:
           {
             "name": "get_weather",
             "description": "Get the current weather in a location",
-            "parameters": {
+            "parametersJsonSchema": {
               "type": "object",
               "properties": {
                 "location": {

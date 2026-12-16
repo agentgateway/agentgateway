@@ -76,7 +76,8 @@ fn build_test_request() -> crate::http::Request {
 		port: 54321,
 		raw_address: "127.0.0.1".parse().unwrap(),
 		raw_port: 54321,
-		tls: None,
+		tls_info: None,
+		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: http::HeaderMap::new(),
 	};
@@ -385,6 +386,22 @@ fn llm_cost_is_exposed_to_cel_as_floats() {
 }
 
 #[test]
+fn llm_cost_status_is_exposed_to_cel() {
+	let mut req = build_test_request();
+	assert!(
+		Executor::new_request(&req).eval_bool(&Expression::new_strict("!has(llm.costStatus)").unwrap())
+	);
+	req
+		.extensions_mut()
+		.get_mut::<LLMContext>()
+		.unwrap()
+		.cost_status = Some(llm::catalog::CostLookupStatus::NoCatalog);
+	let executor = Executor::new_request(&req);
+
+	assert!(executor.eval_bool(&Expression::new_strict("llm.costStatus == \"noCatalog\"").unwrap()));
+}
+
+#[test]
 fn test_route_metadata_context() {
 	let req = build_test_request();
 	let executor = Executor::new_request(&req);
@@ -655,7 +672,8 @@ fn test_extension_or_direct_serialization() {
 		port: 8080,
 		raw_address: "192.168.1.1".parse().unwrap(),
 		raw_port: 8080,
-		tls: None,
+		tls_info: None,
+		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: http::HeaderMap::new(),
 	};
@@ -694,7 +712,8 @@ fn test_source_connect_headers() {
 		port: 12345,
 		raw_address: "10.0.0.1".parse().unwrap(),
 		raw_port: 12345,
-		tls: None,
+		tls_info: None,
+		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: headers,
 	};
@@ -715,7 +734,8 @@ fn test_source_connect_headers() {
 		port: 12345,
 		raw_address: "10.0.0.1".parse().unwrap(),
 		raw_port: 12345,
-		tls: None,
+		tls_info: None,
+		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: http::HeaderMap::new(),
 	};
@@ -750,7 +770,8 @@ fn test_source_connect_headers_sensitive_redacted_in_debug() {
 		port: 12345,
 		raw_address: "10.0.0.1".parse().unwrap(),
 		raw_port: 12345,
-		tls: None,
+		tls_info: None,
+		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: headers,
 	};

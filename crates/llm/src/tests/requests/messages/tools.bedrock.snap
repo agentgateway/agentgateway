@@ -141,5 +141,11 @@ info:
         "content": "What is the weather like in San Francisco?"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "tools[1].strict",
+      "tools[2].strict"
+    ]
   }
 }

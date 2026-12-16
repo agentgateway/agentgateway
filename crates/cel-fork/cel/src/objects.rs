@@ -253,6 +253,101 @@ impl PartialEq for Value<'_> {
 	}
 }
 
+/// For `map()` / `filter()`, whose loop step is `@result + [e]` or `cond ? @result + [e] : @result`
+/// under an always-true loop condition, the optional `cond` and the `[e]` appended on each step.
+/// Users cannot name `@result`, so nothing observes the list between steps and it can be built in
+/// place instead of copied on every step.
+fn append_step(
+	comprehension: &crate::common::ast::ComprehensionExpr,
+) -> Option<(Option<&Expression>, &Expression)> {
+	let is_accu = |e: &Expression| matches!(&e.expr, Expr::Ident(n) if *n == comprehension.accu_var);
+	let always = matches!(
+		&comprehension.loop_cond.expr,
+		Expr::Literal(CelVal::Boolean(true)) | Expr::Inline(Value::Bool(true))
+	);
+	if comprehension.accu_var != "@result" || !always {
+		return None;
+	}
+	let (cond, add) = match &comprehension.loop_step.expr {
+		Expr::Call(call)
+			if call.func_name == operators::CONDITIONAL
+				&& call.args.len() == 3
+				&& is_accu(&call.args[2]) =>
+		{
+			(Some(&call.args[0]), &call.args[1])
+		},
+		_ => (None, &comprehension.loop_step),
+	};
+	let Expr::Call(add) = &add.expr else {
+		return None;
+	};
+	if add.func_name != operators::ADD
+		|| add.target.is_some()
+		|| add.args.len() != 2
+		|| !is_accu(&add.args[0])
+	{
+		return None;
+	}
+	let elems = &add.args[1];
+	match &elems.expr {
+		Expr::List(l) if l.optional_indices.is_empty() => Some((cond, elems)),
+		Expr::Inline(Value::List(_)) => Some((cond, elems)),
+		_ => None,
+	}
+}
+
+/// For `all()` / `exists()`, whose loop step is `@result && x` / `@result || x`, the step value
+/// that decides the result even if another element errored: `false` for `&&`, `true` for `||`.
+fn absorbing_value(comprehension: &crate::common::ast::ComprehensionExpr) -> Option<bool> {
+	let Expr::Call(call) = &comprehension.loop_step.expr else {
+		return None;
+	};
+	let folds_accu = call.target.is_none()
+		&& matches!(call.args.first().map(|a| &a.expr), Some(Expr::Ident(n)) if *n == comprehension.accu_var);
+	match call.func_name.as_str() {
+		operators::LOGICAL_AND if folds_accu => Some(false),
+		operators::LOGICAL_OR if folds_accu => Some(true),
+		_ => None,
+	}
+}
+
+/// Applies one comprehension loop step. As in cel-go, an error from an `all()` / `exists()` element
+/// is held as pending and only surfaces if no later element produces the absorbing value.
+fn fold_step<'a>(
+	step: ResolveResult<'a>,
+	absorbing: Option<bool>,
+	pending: &mut Option<ExecutionError>,
+	accu: &mut Value<'a>,
+) -> Result<(), ExecutionError> {
+	match (step, absorbing) {
+		(Err(err), Some(_)) => *pending = Some(err),
+		(Err(err), None) => return Err(err),
+		(Ok(v), Some(a)) if pending.is_some() && v != Value::Bool(a) => {},
+		(Ok(v), _) => {
+			*pending = None;
+			*accu = v;
+		},
+	}
+	Ok(())
+}
+
+/// Applies an ordering operator. NaN compared against any number is false.
+fn compare<'a>(left: Value<'_>, right: Value<'_>, op: fn(Ordering) -> bool) -> ResolveResult<'a> {
+	match left.partial_cmp(&right) {
+		Some(o) => Ok(Value::Bool(op(o))),
+		None
+			if matches!(left, Value::Int(_) | Value::UInt(_) | Value::Float(_))
+				&& matches!(right, Value::Int(_) | Value::UInt(_) | Value::Float(_)) =>
+		{
+			Ok(Value::Bool(false))
+		},
+		None => Err(ExecutionError::ValuesNotComparable(
+			left.as_static(),
+			right.as_static(),
+		)),
+	}
+}
+
 impl Eq for Value<'_> {}
 
 impl PartialOrd for Value<'_> {
@@ -691,58 +786,22 @@ impl<'a> Value<'a> {
 				operators::LESS => {
 					let left = resolve_materialized(&call.args[0])?;
 					let right = resolve_materialized(&call.args[1])?;
-					return Value::Bool(
-						left
-							.partial_cmp(&right)
-							.ok_or(ExecutionError::ValuesNotComparable(
-								left.as_static(),
-								right.as_static(),
-							))?
-							== Ordering::Less,
-					)
-					.into();
+					return compare(left, right, |o| o == Ordering::Less);
 				},
 				operators::LESS_EQUALS => {
 					let left = resolve_materialized(&call.args[0])?;
 					let right = resolve_materialized(&call.args[1])?;
-					return Value::Bool(
-						left
-							.partial_cmp(&right)
-							.ok_or(ExecutionError::ValuesNotComparable(
-								left.as_static(),
-								right.as_static(),
-							))?
-							!= Ordering::Greater,
-					)
-					.into();
+					return compare(left, right, |o| o != Ordering::Greater);
 				},
 				operators::GREATER => {
 					let left = resolve_materialized(&call.args[0])?;
 					let right = resolve_materialized(&call.args[1])?;
-					return Value::Bool(
-						left
-							.partial_cmp(&right)
-							.ok_or(ExecutionError::ValuesNotComparable(
-								left.as_static(),
-								right.as_static(),
-							))?
-							== Ordering::Greater,
-					)
-					.into();
+					return compare(left, right, |o| o == Ordering::Greater);
 				},
 				operators::GREATER_EQUALS => {
 					let left = resolve_materialized(&call.args[0])?;
 					let right = resolve_materialized(&call.args[1])?;
-					return Value::Bool(
-						left
-							.partial_cmp(&right)
-							.ok_or(ExecutionError::ValuesNotComparable(
-								left.as_static(),
-								right.as_static(),
-							))?
-							!= Ordering::Less,
-					)
-					.into();
+					return compare(left, right, |o| o != Ordering::Less);
 				},
 				operators::IN => {
 					let left = resolve_materialized(&call.args[0])?;
@@ -763,7 +822,7 @@ impl<'a> Value<'a> {
 							return Value::Bool(v.as_ref().contains(&any)).into();
 						},
 						(any, Value::Map(m)) => match KeyRef::try_from(&any) {
-							Ok(key) => return Value::Bool(m.contains_key(&key)).into(),
+							Ok(key) => return Value::Bool(m.get(&key).is_some()).into(),
 							Err(_) => return Value::Bool(false).into(),
 						},
 						(left, right) => Err(ExecutionError::ValuesNotComparable(
@@ -847,6 +906,16 @@ impl<'a> Value<'a> {
 								Err(ExecutionError::IndexOutOfBounds(idx.into()))
 							}
 						},
+						(Value::List(items), Value::Float(idx)) => {
+							// Whole-number doubles index like an int.
+							if idx.fract() == 0.0 && idx >= 0.0 && idx < items.len() as f64 {
+								items.as_ref()[idx as usize].clone().into()
+							} else if idx.fract() == 0.0 {
+								Err(ExecutionError::IndexOutOfBounds(idx.into()))
+							} else {
+								Err(ExecutionError::UnsupportedListIndex(idx.into()))
+							}
+						},
 						(Value::String(_), Value::Int(idx)) => {
 							Err(ExecutionError::NoSuchKey(idx.to_string().into()))
 						},
@@ -866,6 +935,14 @@ impl<'a> Value<'a> {
 							.get(&KeyRef::Uint(property))
 							.cloned()
 							.ok_or_else(|| ExecutionError::NoSuchKey(property.to_string().into())),
+						(Value::Map(map), Value::Float(property)) => {
+							let idx = Value::Float(property);
+							match KeyRef::try_from(&idx) {
+								Ok(key) => map.get(&key).cloned(),
+								Err(_) => None,
+							}
+							.ok_or_else(|| ExecutionError::NoSuchKey(property.to_string().into()))
+						},
 						(Value::Map(_), index) => Err(ExecutionError::UnsupportedMapIndex(index.as_static())),
 						(Value::List(_), index) => Err(ExecutionError::UnsupportedListIndex(index.as_static())),
 						(value, index) => Err(ExecutionError::UnsupportedIndex(
@@ -911,7 +988,14 @@ impl<'a> Value<'a> {
 				},
 				operators::NEGATE => {
 					return match resolve_materialized(&call.args[0])? {
-						Value::Int(i) => Ok(Value::Int(-i)),
+						Value::Int(i) => i
+							.checked_neg()
+							.map(Value::Int)
+							.ok_or(ExecutionError::Overflow(
+								"negate",
+								Value::Int(i),
+								Value::Null,
+							)),
 						Value::Float(f) => Ok(Value::Float(-f)),
 						value => Err(ExecutionError::UnsupportedUnaryOperator(
 							"minus",
@@ -1053,6 +1137,37 @@ impl<'a> Value<'a> {
 		let accu_init = Value::resolve(&comprehension.accu_init, ctx, resolver)?;
 		let iter = Value::resolve_materialized(&comprehension.iter_range, ctx, resolver)?;
 		let mut accu = accu_init;
+		if let Some((cond, elems)) = append_step(comprehension)
+			&& let Value::List(init) = &accu
+		{
+			let mut out = init.as_ref().to_vec();
+			let mut step = |item: Value<'vars>| -> Result<(), ExecutionError> {
+				let with_iter = SingleVarResolver::new(resolver, &comprehension.iter_var, item);
+				if let Some(cond) = cond
+					&& !Value::resolve(cond, ctx, &with_iter)?.to_bool()?
+				{
+					return Ok(());
+				}
+				match Value::resolve(elems, ctx, &with_iter)? {
+					Value::List(l) => out.extend(l.as_ref().iter().cloned()),
+					_ => return Err(ExecutionError::NoSuchOverload),
+				}
+				Ok(())
+			};
+			match iter {
+				Value::List(items) => items.as_ref().iter().try_for_each(|i| step(i.clone()))?,
+				Value::Map(map) => map.iter_keys().try_for_each(|k| step(Value::from(k)))?,
+				_ => return Err(crate::ExecutionError::NoSuchOverload),
+			}
+			let comp_resolver = SingleVarResolver::new(
+				resolver,
+				&comprehension.accu_var,
+				Value::List(ListValue::PartiallyOwned(out.into())),
+			);
+			return Value::resolve(&comprehension.result, ctx, &comp_resolver);
+		}
+		let absorbing = absorbing_value(comprehension);
+		let mut pending = None;
 		match iter {
 			Value::List(items) => {
 				for item in items.as_ref() {
@@ -1063,7 +1178,8 @@ impl<'a> Value<'a> {
 					}
 					let with_iter =
 						SingleVarResolver::new(&comp_resolver, &comprehension.iter_var, item.clone());
-					accu = Value::resolve(&comprehension.loop_step, ctx, &with_iter)?;
+					let step = Value::resolve(&comprehension.loop_step, ctx, &with_iter);
+					fold_step(step, absorbing, &mut pending, &mut accu)?;
 				}
 			},
 			Value::Map(map) => {
@@ -1075,10 +1191,14 @@ impl<'a> Value<'a> {
 					}
 					let kv = Value::from(key);
 					let with_iter = SingleVarResolver::new(&comp_resolver, &comprehension.iter_var, kv);
-					accu = Value::resolve(&comprehension.loop_step, ctx, &with_iter)?;
+					let step = Value::resolve(&comprehension.loop_step, ctx, &with_iter);
+					fold_step(step, absorbing, &mut pending, &mut accu)?;
 				}
 			},
 			_ => return Err(crate::ExecutionError::NoSuchOverload),
+		}
+		if let Some(err) = pending {
+			return Err(err);
 		}
 		let comp_resolver = SingleVarResolver::new(resolver, &comprehension.accu_var, accu);
 		Value::resolve(&comprehension.result, ctx, &comp_resolver)
@@ -1209,10 +1329,7 @@ impl<'a> ops::Add<Value<'a>> for Value<'a> {
 
 			(Value::Timestamp(l), Value::Duration(r)) => checked_op(TsOp::Add, &l, &r),
 
-			(Value::Duration(l), Value::Timestamp(r)) => r
-				.checked_add_signed(l)
-				.ok_or(ExecutionError::Overflow("add", l.into(), r.into()))
-				.map(Value::Timestamp),
+			(Value::Duration(l), Value::Timestamp(r)) => checked_op(TsOp::Add, &r, &l),
 			(left, right) => Err(ExecutionError::UnsupportedBinaryOperator(
 				"add",
 				left.as_static(),
@@ -1397,10 +1514,28 @@ mod tests {
 		let mut vars = MapResolver::new();
 		vars.add_variable_from_value("numbers", numbers);
 
-		let program = Program::compile("numbers[1]").unwrap();
 		let ctx = Context::default();
-		let value = program.execute_with(&ctx, &vars).unwrap();
-		assert_eq!(value, "one".into());
+		for expr in [
+			"numbers[1]",
+			"numbers[1.0]",
+			"{1: 'one'}[1u]",
+			"{1: 'one'}[1.0]",
+		] {
+			let program = Program::compile(expr).unwrap();
+			let value = program.execute_with(&ctx, &vars).unwrap();
+			assert_eq!(value, "one".into(), "{expr}");
+		}
+		for expr in [
+			"1 in numbers",
+			"1.0 in numbers",
+			"1u in {1: 'one'}",
+			"!(1.5 in {1: 'one'})",
+			"{1: 'one'}.contains(1u)",
+		] {
+			let program = Program::compile(expr).unwrap();
+			let value = program.execute_with(&ctx, &vars).unwrap();
+			assert_eq!(value, true.into(), "{expr}");
+		}
 	}
 
 	#[test]
@@ -1436,12 +1571,15 @@ mod tests {
 		let value = program.execute(&context).unwrap();
 		assert_eq!(value, false.into(), "NaN should not equal itself");
 
-		let program = Program::compile("1.0 > double('NaN')").unwrap();
-		let result = program.execute(&context);
-		assert!(
-			result.is_err(),
-			"NaN should not be comparable with inequality operators"
-		);
+		for expr in [
+			"1.0 > double('NaN')",
+			"double('NaN') <= 1",
+			"double('NaN') >= double('NaN')",
+		] {
+			let program = Program::compile(expr).unwrap();
+			let value = program.execute(&context).unwrap();
+			assert_eq!(value, false.into(), "{expr}");
+		}
 	}
 
 	#[test]
@@ -1562,6 +1700,56 @@ mod tests {
 		let ctx = Context::default();
 		let result = program.execute_with(&ctx, &vars);
 		assert_eq!(result, Ok(Value::Int(2.into())));
+
+		let program = Program::compile("list[1.0]").unwrap();
+		assert_eq!(program.execute_with(&ctx, &vars), Ok(Value::Int(2)));
+		let program = Program::compile("list[0.5]").unwrap();
+		assert_eq!(
+			program.execute_with(&ctx, &vars),
+			Err(ExecutionError::UnsupportedListIndex(Value::Float(0.5)))
+		);
+	}
+
+	#[test]
+	fn test_map_and_filter() {
+		let big: Vec<Value> = (0..100_000).map(Value::Int).collect();
+		let mut vars = MapResolver::new();
+		vars.add_variable_from_value("big", Value::List(ListValue::PartiallyOwned(big.into())));
+		let ctx = Context::default();
+		for expr in [
+			"[1, 2, 3].map(x, x * 2) == [2, 4, 6]",
+			"[1, 2, 3].map(x, x > 1, x) == [2, 3]",
+			"[1, 2, 3].filter(x, x != 2) == [1, 3]",
+			"[1, 2].map(x, 0) == [0, 0]",
+			"{'a': 1, 'b': 2}.map(k, k) == ['a', 'b']",
+			"[[1], [2]].map(x, x.map(y, y + 1)) == [[2], [3]]",
+			// Quadratic in the list's length if each step copies the list built so far.
+			"big.map(x, x).size() == 100000 && big.filter(x, true).size() == 100000",
+		] {
+			let program = Program::compile(expr).unwrap();
+			assert_eq!(program.execute_with(&ctx, &vars), Ok(true.into()), "{expr}");
+		}
+	}
+
+	#[test]
+	fn test_all_and_exists_absorb_element_errors() {
+		let context = Context::default();
+		let eval = |expr: &str| {
+			Program::compile(expr)
+				.unwrap()
+				.execute(&context)
+				.map(|v| v.as_static())
+		};
+		assert_eq!(eval("[1, 2, 3].all(e, 6 / (2 - e) == 6)"), Ok(false.into()));
+		assert_eq!(eval("[2, 0].exists(e, 6 / (2 - e) == 3)"), Ok(true.into()));
+		assert_eq!(
+			eval("[1, 'admin'].exists(g, g.startsWith('adm'))"),
+			Ok(true.into())
+		);
+		assert!(matches!(
+			eval("[2, 1].all(e, 6 / (2 - e) == 6)"),
+			Err(ExecutionError::DivisionByZero(_))
+		));
 	}
 
 	#[test]
@@ -1636,6 +1824,10 @@ mod tests {
 			(
 				&format!("{} % -1", i64::MIN),
 				Overflow("rem", i64::MIN.into(), (-1).into()),
+			),
+			(
+				&format!("-({})", i64::MIN),
+				Overflow("negate", i64::MIN.into(), Value::Null),
 			),
 		];
 

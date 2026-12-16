@@ -22,12 +22,7 @@ info:
     "id": "[id]",
     "type": "message",
     "role": "assistant",
-    "content": [
-      {
-        "type": "text",
-        "text": ""
-      }
-    ],
+    "content": [],
     "model": "gpt-5.6-luna",
     "stop_reason": "refusal",
     "stop_sequence": null,

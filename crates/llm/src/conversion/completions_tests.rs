@@ -369,6 +369,20 @@ mod stop_sequence_reporting {
 	}
 }
 
+#[test]
+fn chat_response_without_choices_is_rejected_for_messages() {
+	let body = bytes::Bytes::from_static(
+		br#"{"id":"chatcmpl-empty","object":"chat.completion","created":0,"model":"m","choices":[]}"#,
+	);
+	let err = super::from_messages::translate_response(&body, "input-model")
+		.err()
+		.expect("empty choices must be rejected");
+	let crate::AIError::InvalidResponse(message) = &err else {
+		panic!("expected InvalidResponse, got {err:?}");
+	};
+	assert_eq!(message.as_str(), "chat response missing choices");
+}
+
 mod stop_sequence_reporting_streaming {
 	use super::super::from_messages::stop_sequence_from_fields;
 	use crate::types::completions::typed as completions;
@@ -485,7 +499,8 @@ mod thinking_round_trip {
 		assert!(msgs[3].get("content").is_none());
 	}
 
-	/// The same rule on the response path, where the single-block case is the `thinking` golden.
+	/// The same signature rule on the response path, where the single-block case is the `thinking`
+	/// golden. The blocks are joined back to back, as a streamed reply sends them.
 	#[test]
 	fn several_thinking_blocks_are_joined_in_a_response() {
 		let body = json!({
@@ -503,7 +518,7 @@ mod thinking_round_trip {
 				.unwrap();
 		let translated: Value = serde_json::from_slice(&translated.serialize().unwrap()).unwrap();
 		let message = &translated["choices"][0]["message"];
-		assert_eq!(message["reasoning_content"], "one\n\ntwo");
+		assert_eq!(message["reasoning_content"], "onetwo");
 		assert!(message.get("reasoning_signature").is_none());
 		assert_eq!(message["content"], "answer");
 	}

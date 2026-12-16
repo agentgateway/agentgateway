@@ -9,6 +9,7 @@ use crate::{apply, schema};
 pub(crate) const GRANT_TYPE_TOKEN_EXCHANGE: &str =
 	"urn:ietf:params:oauth:grant-type:token-exchange";
 pub(crate) const GRANT_TYPE_JWT_BEARER: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+pub(crate) const GRANT_TYPE_CLIENT_CREDENTIALS: &str = "client_credentials";
 
 pub(crate) const CLIENT_ASSERTION_TYPE_JWT_BEARER: &str =
 	"urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
@@ -17,6 +18,8 @@ pub(crate) const TOKEN_TYPE_ACCESS: &str = "urn:ietf:params:oauth:token-type:acc
 pub(crate) const TOKEN_TYPE_ID: &str = "urn:ietf:params:oauth:token-type:id_token";
 pub(crate) const TOKEN_TYPE_ID_JAG: &str = "urn:ietf:params:oauth:token-type:id-jag";
 pub(crate) const TOKEN_TYPE_JWT: &str = "urn:ietf:params:oauth:token-type:jwt";
+/// Workload Authorization Grant (draft-carleton-workload-authz-grant).
+pub(crate) const TOKEN_TYPE_WAG: &str = "urn:ietf:params:oauth:token-type:wag";
 
 #[apply(schema!)]
 #[derive(Copy, Default, PartialEq, Eq, PartialOrd, Ord)]

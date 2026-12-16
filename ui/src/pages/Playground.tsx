@@ -29,24 +29,20 @@ import {
 } from '@/components/Primitives';
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { WildcardModelSelector } from '@/components/WildcardModelSelector';
-import { mcpPolicies, providerLabel } from '@/config';
+import { providerLabel } from '@/config';
+import { contentKeys } from '@/contentKeys';
 import { corsNeedsUpdate, currentOrigin, playgroundCorsPolicy, waitForLlmCors } from '@/cors';
 import { hasKeyValue, keyLabel } from '@/credentialDisplay';
-import { llmPlaygroundEndpoint, mcpPlaygroundEndpoint } from '@/gatewayUrls';
+import { isSameOriginUrl, llmGatewayOrigin, mcpPlaygroundEndpoint } from '@/gatewayUrls';
 import {
-	useLlmConfigData,
-	useMcpConfigData,
+	useConfigResourcesByKind,
+	useLlmClientData,
+	useMcpEndpoints,
+	useRuntimeInfo,
 	useStoredStringState,
 	useUpsertPolicyResource
 } from '@/hooks';
-import {
-	extractMcpTools,
-	initializeMcpSession,
-	type McpTool,
-	mcpResourceId,
-	mcpServerEndpoints,
-	nextRpcId
-} from '@/mcp';
+import { extractMcpTools, initializeMcpSession, type McpTool, nextRpcId } from '@/mcp';
 import { modelLabel, modelMatchHeaders, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import {
 	catalogProviderName,
@@ -55,6 +51,7 @@ import {
 	resolveModelName,
 	wildcardMatchesModel
 } from '@/modelResolution';
+import { formatUsd } from '@/pages/analytics/formatUsd';
 import type { CorsPolicy, LlmModel, LlmProvider, ProviderName } from '@/types';
 
 type ChatMessage = {
@@ -113,6 +110,8 @@ const storageKeys = {
 	selectedKey: 'playgroundSelectedKeyRef'
 };
 
+const maxToolRounds = 50;
+
 const legacySecretStorageKeys = [
 	'playgroundSelectedKey',
 	'playgroundSystemMessage',
@@ -122,18 +121,18 @@ const legacySecretStorageKeys = [
 
 export function PlaygroundPage() {
 	const {
-		config,
-		hybrid,
-		filePolicies,
-		policies,
 		models,
 		virtualModels,
 		providers,
 		apiKeys,
+		modelsHidden,
 		isLoading: configDataLoading,
 		error: configDataError
-	} = useLlmConfigData();
-	const mcpData = useMcpConfigData();
+	} = useLlmClientData();
+	const runtime = useRuntimeInfo();
+	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
+	const llmPolicyQuery = useConfigResourcesByKind('llm.policy');
+	const mcp = useMcpEndpoints();
 	const upsertPolicy = useUpsertPolicyResource();
 	const modelOptions = useMemo(
 		() => [
@@ -161,8 +160,12 @@ export function PlaygroundPage() {
 	const rawVirtualKeys = useMemo(() => apiKeys.filter(hasKeyValue), [apiKeys]);
 	const [storedModel, setStoredModel] = useStoredStringState(storageKeys.model, '');
 	const [model, setModel] = useState(() => queryModel() ?? storedModel);
-	const llmEndpoint = llmPlaygroundEndpoint(config.data);
-	const llmBaseUrl = llmEndpoint.baseUrl;
+	const endpoints = runtime.data?.config?.endpoints;
+	const derivedLlmBaseUrl = llmGatewayOrigin(endpoints?.llm);
+	const [baseUrlOverride, setBaseUrlOverride] = useState('');
+	const [baseUrlTouched, setBaseUrlTouched] = useState(false);
+	const llmBaseUrl = (baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl).trim();
+	const llmSameOrigin = isSameOriginUrl(llmBaseUrl);
 	const [specificModel, setSpecificModel] = useStoredStringState(storageKeys.specificModel, '');
 	const [apiKeyMode, setApiKeyMode] = useState<'saved' | 'raw'>(() => storedApiKeyMode());
 	const [selectedKeyRef, setSelectedKeyRef] = useStoredStringState(storageKeys.selectedKey, '');
@@ -175,8 +178,8 @@ export function PlaygroundPage() {
 	const [loading, setLoading] = useState(false);
 	const [runSteps, setRunSteps] = useState<RunStep[]>([]);
 	// Tools come from the first MCP endpoint: the top-level targets when there are any.
-	const firstMcpEndpoint = mcpServerEndpoints(mcpData.data?.mcp)[0];
-	const mcpEndpoint = mcpPlaygroundEndpoint(mcpData.data, firstMcpEndpoint?.path);
+	const firstMcpEndpoint = mcp.endpoints[0];
+	const mcpEndpoint = mcpPlaygroundEndpoint(endpoints?.mcp, firstMcpEndpoint?.path);
 	const derivedMcpBaseUrl = mcpEndpoint.baseUrl;
 	const [mcpEnabled, setMcpEnabled] = useState(false);
 	const [mcpSessionId, setMcpSessionId] = useState('');
@@ -214,7 +217,8 @@ export function PlaygroundPage() {
 		rawVirtualKeys[0]?.key ??
 		'';
 	const selectedKeyValue = apiKeyMode === 'saved' && rawVirtualKeys.length > 0 ? savedKey : apiKey;
-	const llmCors = policies.cors as CorsPolicy | null | undefined;
+	const llmCorsResource = llmPolicyQuery.data?.resources.find(policy => policy.id === 'cors');
+	const llmCors = llmCorsResource?.value as CorsPolicy | undefined;
 	const applyCors = useMutation({
 		mutationFn: async () => {
 			await upsertPolicy.mutateAsync({
@@ -225,25 +229,16 @@ export function PlaygroundPage() {
 			await waitForLlmCors(llmBaseUrl);
 		}
 	});
-	const fileCorsOwned = Object.hasOwn(filePolicies, 'cors');
-	// An endpoint's own CORS policy replaces the shared one.
-	const endpointMcpCors = firstMcpEndpoint?.endpoint
-		? (mcpPolicies(mcpData.data?.mcp, firstMcpEndpoint.endpoint)?.cors as CorsPolicy | undefined)
-		: undefined;
-	const mcpCorsEndpoint = endpointMcpCors ? firstMcpEndpoint?.endpoint : undefined;
-	const mcpCors = endpointMcpCors ?? mcpData.data?.mcp?.policies?.cors;
-	const fileMcpCorsPolicies = mcpPolicies(mcpData.rawConfig.data?.mcp, mcpCorsEndpoint);
-	const fileMcpCorsOwned = Boolean(
-		fileMcpCorsPolicies && Object.hasOwn(fileMcpCorsPolicies, 'cors')
-	);
+	const fileCorsOwned = llmCorsResource?.source === 'file';
+	const mcpCors = mcp.corsFor(firstMcpEndpoint);
 	const needsCors =
 		applyCors.isPending ||
 		applyCors.isError ||
-		(!configDataLoading && !configDataError && config.data && !llmEndpoint.sameOrigin
-			? corsNeedsUpdate(llmCors, 'llm')
-			: false);
+		(llmPolicyQuery.data && !llmSameOrigin ? corsNeedsUpdate(llmCors, 'llm') : false);
 	const needsMcpCors =
-		mcpEnabled && mcpData.data && !mcpEndpoint.sameOrigin ? corsNeedsUpdate(mcpCors, 'mcp') : false;
+		mcpEnabled && mcpCors && !mcpEndpoint.sameOrigin
+			? corsNeedsUpdate(mcpCors.policy, 'mcp')
+			: false;
 	const sendBlockers = sendReadinessBlockers({
 		loading,
 		displayRequestModel,
@@ -253,6 +248,7 @@ export function PlaygroundPage() {
 		apiKeyMode,
 		virtualKeysCount: rawVirtualKeys.length
 	});
+	if (!llmBaseUrl) sendBlockers.push('Enter a gateway base URL');
 	if (applyCors.isPending || applyCors.isError)
 		sendBlockers.push('Waiting for the LLM CORS policy.');
 	const corsSaving = upsertPolicy.isPending || applyCors.isPending;
@@ -263,10 +259,11 @@ export function PlaygroundPage() {
 	}
 
 	function applyMcpCors() {
+		if (!mcpCors) return;
 		upsertPolicy.mutate({
 			kind: 'mcp.policy',
-			id: mcpResourceId('cors', mcpCorsEndpoint),
-			value: playgroundCorsPolicy(mcpCors, 'mcp')
+			id: mcpCors.id,
+			value: playgroundCorsPolicy(mcpCors.policy, 'mcp')
 		});
 	}
 
@@ -369,56 +366,71 @@ export function PlaygroundPage() {
 				mcpEnabled && availableMcpTools.length > 0
 					? availableMcpTools.map(toolToOpenAiFunction)
 					: undefined;
-			setRunSteps([
-				{ label: 'Preparing request', state: 'done' },
-				...(mcpEnabled ? [{ label: 'Initializing MCP tools', state: 'done' as const }] : []),
-				{ label: 'Sending chat completion', state: 'active' },
-				{ label: 'Waiting for model response', state: 'pending' }
-			]);
-			const started = performance.now();
-			const response = await sendChatCompletion({
-				baseUrl: llmBaseUrl,
-				model: requestModel,
-				apiKey: selectedKeyValue,
-				messages: toOpenAiMessages(outboundMessages),
-				tools,
-				headers: selectedModelConfig && modelMatchHeaders(selectedModelConfig)
-			});
-			const firstLatencyMs = Math.round(performance.now() - started);
-			setRunSteps([
-				{ label: 'Preparing request', state: 'done' },
-				...(mcpEnabled ? [{ label: 'Initializing MCP tools', state: 'done' as const }] : []),
-				{ label: 'Sending chat completion', state: 'done' },
-				{ label: 'Waiting for model response', state: 'done' }
-			]);
-			const toolCalls = extractToolCalls(response);
-			if (mcpEnabled && toolCalls.length > 0) {
-				const assistantMessage: ChatMessage = {
-					role: 'assistant',
-					content: assistantContent(response),
-					tool_calls: toolCalls,
-					meta: responseMeta(
-						response,
-						requestModel,
-						selectedCatalogProvider ?? undefined,
-						firstLatencyMs
-					),
-					raw: response
-				};
-				setMessages(current => [...current, userChatMessage, assistantMessage]);
+			let conversationMessages = outboundMessages;
+			let userMessageAppended = false;
+			const appendMessages = (...added: ChatMessage[]) => {
+				if (userMessageAppended) {
+					setMessages(current => [...current, ...added]);
+					return;
+				}
+				setMessages(current => [...current, userChatMessage, ...added]);
 				setPrompt('');
+				userMessageAppended = true;
+			};
+			const baseSteps: RunStep[] = [
+				{ label: 'Preparing request', state: 'done' },
+				...(mcpEnabled ? [{ label: 'Initializing MCP tools', state: 'done' as const }] : [])
+			];
+			for (let round = 1; ; round++) {
+				const requestLabel =
+					round === 1 ? 'Sending chat completion' : `Sending tool results (round ${round})`;
 				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'done' },
-					{ label: 'Sending chat completion', state: 'done' },
+					...baseSteps,
+					{ label: requestLabel, state: 'active' },
+					{ label: 'Waiting for model response', state: 'pending' }
+				]);
+				const started = performance.now();
+				const response = await sendChatCompletion({
+					baseUrl: llmBaseUrl,
+					model: requestModel,
+					apiKey: selectedKeyValue,
+					messages: toOpenAiMessages(conversationMessages),
+					tools,
+					headers: selectedModelConfig && modelMatchHeaders(selectedModelConfig)
+				});
+				const meta = responseMeta(
+					response,
+					requestModel,
+					selectedCatalogProvider ?? undefined,
+					Math.round(performance.now() - started)
+				);
+				const responseSteps: RunStep[] = [
+					...baseSteps,
+					{ label: requestLabel, state: 'done' },
+					{ label: 'Waiting for model response', state: 'done' }
+				];
+				const toolCalls = extractToolCalls(response);
+				if (!mcpEnabled || toolCalls.length === 0 || round > maxToolRounds) {
+					setRunSteps(responseSteps);
+					appendMessages({
+						role: 'assistant',
+						content: assistantText(response),
+						meta,
+						raw: response
+					});
+					if (toolCalls.length > 0 && round > maxToolRounds) {
+						setError(`Stopped after ${maxToolRounds} consecutive MCP tool rounds.`);
+					}
+					break;
+				}
+				setRunSteps([
+					...responseSteps,
 					{
 						label: `Calling ${toolCalls.length} MCP ${toolCalls.length === 1 ? 'tool' : 'tools'}`,
 						state: 'active'
-					},
-					{ label: 'Sending tool results', state: 'pending' },
-					{ label: 'Waiting for final response', state: 'pending' }
+					}
 				]);
-				const executions = await executeToolCalls(
+				const executionResult = await executeToolCalls(
 					toolCalls,
 					availableMcpTools,
 					derivedMcpBaseUrl,
@@ -426,7 +438,15 @@ export function PlaygroundPage() {
 					selectedKeyValue,
 					setMcpSessionId
 				);
-				const toolMessages: ChatMessage[] = executions.map(execution => ({
+				activeMcpSessionId = executionResult.sessionId;
+				const assistantMessage: ChatMessage = {
+					role: 'assistant',
+					content: assistantContent(response),
+					tool_calls: toolCalls,
+					meta,
+					raw: response
+				};
+				const toolMessages: ChatMessage[] = executionResult.executions.map(execution => ({
 					role: 'tool',
 					tool_call_id: execution.call.id,
 					name: execution.tool?.functionName ?? execution.call.function?.name,
@@ -434,71 +454,8 @@ export function PlaygroundPage() {
 					arguments: execution.arguments,
 					raw: execution.result
 				}));
-				setMessages(current => [...current, ...toolMessages]);
-				const followUpMessages = [...outboundMessages, assistantMessage, ...toolMessages];
-				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'done' },
-					{ label: 'Sending chat completion', state: 'done' },
-					{
-						label: `Calling ${toolCalls.length} MCP ${toolCalls.length === 1 ? 'tool' : 'tools'}`,
-						state: 'done'
-					},
-					{ label: 'Sending tool results', state: 'active' },
-					{ label: 'Waiting for final response', state: 'pending' }
-				]);
-				const finalStarted = performance.now();
-				const finalResponse = await sendChatCompletion({
-					baseUrl: llmBaseUrl,
-					model: requestModel,
-					apiKey: selectedKeyValue,
-					messages: toOpenAiMessages(followUpMessages),
-					tools,
-					headers: selectedModelConfig && modelMatchHeaders(selectedModelConfig)
-				});
-				const finalLatencyMs = Math.round(performance.now() - finalStarted);
-				setRunSteps([
-					{ label: 'Preparing request', state: 'done' },
-					{ label: 'Initializing MCP tools', state: 'done' },
-					{ label: 'Sending chat completion', state: 'done' },
-					{
-						label: `Calling ${toolCalls.length} MCP ${toolCalls.length === 1 ? 'tool' : 'tools'}`,
-						state: 'done'
-					},
-					{ label: 'Sending tool results', state: 'done' },
-					{ label: 'Waiting for final response', state: 'done' }
-				]);
-				setMessages(current => [
-					...current,
-					{
-						role: 'assistant',
-						content: assistantText(finalResponse),
-						meta: responseMeta(
-							finalResponse,
-							requestModel,
-							selectedCatalogProvider ?? undefined,
-							finalLatencyMs
-						),
-						raw: finalResponse
-					}
-				]);
-			} else {
-				setMessages(current => [
-					...current,
-					userChatMessage,
-					{
-						role: 'assistant',
-						content: assistantText(response),
-						meta: responseMeta(
-							response,
-							requestModel,
-							selectedCatalogProvider ?? undefined,
-							firstLatencyMs
-						),
-						raw: response
-					}
-				]);
-				setPrompt('');
+				appendMessages(assistantMessage, ...toolMessages);
+				conversationMessages = [...conversationMessages, assistantMessage, ...toolMessages];
 			}
 		} catch (err) {
 			setRunSteps(current =>
@@ -510,6 +467,7 @@ export function PlaygroundPage() {
 		}
 	}
 
+	const messageKeys = contentKeys(messages.map(message => message.role));
 	return (
 		<div className="page-stack">
 			<PageHeader title="LLM Playground" description="Send test requests through the gateway." />
@@ -545,7 +503,7 @@ export function PlaygroundPage() {
 					state="warn"
 					title="MCP browser access is not allowed"
 					action={
-						hybrid && fileMcpCorsOwned ? (
+						hybrid && mcpCors?.fileOwned ? (
 							<ButtonLink to="/mcp/policies" hash="cors">
 								Configure CORS
 							</ButtonLink>
@@ -561,9 +519,15 @@ export function PlaygroundPage() {
 				</StatusBanner>
 			) : null}
 			{!configDataLoading && !configDataError && modelOptions.length === 0 ? (
-				<StatusBanner state="warn" title="No configured models">
-					Create a model before testing chat traffic.
-				</StatusBanner>
+				modelsHidden ? (
+					<StatusBanner state="info" title="Models are hidden">
+						Your access does not include viewing models.
+					</StatusBanner>
+				) : (
+					<StatusBanner state="warn" title="No configured models">
+						Create a model before testing chat traffic.
+					</StatusBanner>
+				)
 			) : null}
 			{claudeSubscriptionWarning(selectedModelConfig, providers) ? (
 				<StatusBanner state="warn" title="Claude subscription key detected">
@@ -586,6 +550,21 @@ export function PlaygroundPage() {
 						<h3>Configuration</h3>
 					</div>
 					<div className="playground-setup-bar">
+						<div className="playground-control-row">
+							<Field
+								label="Gateway base URL"
+								hint="Requests are sent to /v1/chat/completions under this URL."
+							>
+								<Input
+									value={baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl}
+									onChange={event => {
+										setBaseUrlTouched(true);
+										setBaseUrlOverride(event.target.value);
+									}}
+									placeholder={derivedLlmBaseUrl}
+								/>
+							</Field>
+						</div>
 						<div className="playground-control-row">
 							<FieldGroup label="Model">
 								<Dropdown
@@ -723,13 +702,7 @@ export function PlaygroundPage() {
 							<div className="chat-empty">No messages yet.</div>
 						) : (
 							messages.map((message, index) => (
-								<ChatMessageView
-									message={message}
-									key={`${message.role}-${
-										// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-										index
-									}`}
-								/>
+								<ChatMessageView message={message} key={messageKeys[index]} />
 							))
 						)}
 						{loading ? (
@@ -889,7 +862,7 @@ function MessageMetaChips(props: { meta: MessageMeta }) {
 		props.meta.cost !== undefined
 			? {
 					key: 'cost',
-					label: formatCost(props.meta.cost),
+					label: formatUsd(props.meta.cost),
 					icon: <Braces size={13} />
 				}
 			: null
@@ -910,16 +883,11 @@ function MessageMetaChips(props: { meta: MessageMeta }) {
 }
 
 function RunTimeline(props: { steps: RunStep[] }) {
+	const keys = contentKeys(props.steps.map(step => step.label));
 	return (
 		<div className="playground-run-timeline">
 			{props.steps.map((step, index) => (
-				<div
-					className={`run-step ${step.state}`}
-					key={`${
-						// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-						index
-					}-${step.label}`}
-				>
+				<div className={`run-step ${step.state}`} key={keys[index]}>
 					<span className="run-step-dot">
 						{step.state === 'active' ? <Loader2 className="spin" size={12} /> : null}
 					</span>
@@ -1139,7 +1107,7 @@ async function executeToolCalls(
 		}
 		executions.push({ call, tool, arguments: args, result: response.body });
 	}
-	return executions;
+	return { executions, sessionId: activeSessionId };
 }
 
 function parseToolArguments(value: string | undefined) {
@@ -1209,15 +1177,6 @@ function formatTokenMeta(meta: MessageMeta) {
 		return `${formatNumber(meta.inputTokens ?? 0)} in · ${formatNumber(meta.outputTokens ?? 0)} out`;
 	}
 	return `${formatNumber(meta.totalTokens ?? 0)} tokens`;
-}
-
-function formatCost(value: number) {
-	return new Intl.NumberFormat(undefined, {
-		style: 'currency',
-		currency: 'USD',
-		minimumFractionDigits: 2,
-		maximumFractionDigits: 2
-	}).format(value);
 }
 
 function truncateOneLine(value: string, max: number) {

@@ -2,13 +2,17 @@ package strategicpatch
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"maps"
+	"regexp"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -483,7 +487,14 @@ func deserializeToObject(data []byte, gvk schema.GroupVersionKind) (client.Objec
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(data, obj); err != nil {
+	// Overlay specs are free-form, so their quantities have not been validated by the CRD schema.
+	validateQuantity := jsonv2.UnmarshalFunc(func(raw []byte, q *resource.Quantity) error {
+		if s := strings.TrimSpace(strings.Trim(string(raw), `"`)); string(raw) != "null" && !quantityPattern.MatchString(s) {
+			return fmt.Errorf("invalid quantity %.32q", s)
+		}
+		return q.UnmarshalJSON(raw)
+	})
+	if err := jsonv2.Unmarshal(data, obj, json.DefaultOptionsV1(), jsonv2.WithUnmarshalers(validateQuantity)); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal patched object: %w", err)
 	}
 
@@ -493,6 +504,8 @@ func deserializeToObject(data []byte, gvk schema.GroupVersionKind) (client.Objec
 
 	return clientObj, nil
 }
+
+var quantityPattern = regexp.MustCompile(agentgateway.QuantityPattern)
 
 // createPodDisruptionBudget creates a PodDisruptionBudget for the selected workload
 // with a selector matching the workload.

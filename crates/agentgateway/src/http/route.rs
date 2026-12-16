@@ -78,6 +78,9 @@ fn matches_request(m: &RouteMatch, request: &Request) -> bool {
 			return false;
 		}
 	}
+	if m.query.is_empty() {
+		return true;
+	}
 	// TODO: this re-parses the query string on every call; hoist to caller if this becomes a hot path.
 	let query = request
 		.uri()
@@ -156,7 +159,7 @@ pub fn select_best_route(
 							.get_hostname(&hnm)
 							.filter(|(route, _)| route.service_port == 0 || route.service_port == dst_port)
 							.find(|(_, m)| matches_request(m, request))
-							.map(|(route, matcher)| (route, matcher.path.clone()));
+							.map(|(route, matcher)| (route.clone(), matcher.path.clone()));
 						if result.is_some() {
 							break;
 						}
@@ -229,7 +232,7 @@ pub fn select_best_route(
 					let selected = route.key.clone();
 					d.route_selection(Some(selected), get_all());
 				});
-				return Some((route, matcher.path.clone()));
+				return Some((route.clone(), matcher.path.clone()));
 			}
 		}
 		dtrace::trace(|d| {
@@ -248,7 +251,7 @@ pub fn select_best_route_group(
 		let mut candidates = rg.get_hostname(&hnm);
 		let best_match = candidates.find(|(_, m)| matches_request(m, request));
 		if let Some((route, matcher)) = best_match {
-			return Some((route, matcher.path.clone()));
+			return Some((route.clone(), matcher.path.clone()));
 		}
 	}
 	None

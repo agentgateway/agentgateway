@@ -150,13 +150,18 @@ where
 		GZIP => Box::new(GzipDecoder::new(stream_reader)),
 		DEFLATE => Box::new(ZlibDecoder::new(stream_reader)),
 		BR => Box::new(BrotliDecoder::new(stream_reader)),
-		ZSTD => Box::new(ZstdDecoder::new(stream_reader)),
+		// Caps the window at 8 MiB (RFC 9659). Brotli decoding is limited to RFC 7932 windows (at most
+		// 16 MiB) by default.
+		ZSTD => Box::new(ZstdDecoder::new_for_http(stream_reader)),
 		_ => return Err(Error::UnsupportedEncoding),
 	};
 
-	Ok(axum_core::body::Body::from_stream(ReaderStream::new(
-		decoder,
-	)))
+	// Each decoded chunk consumes cooperative budget, so consumers that discard data still yield.
+	let stream = ReaderStream::new(decoder).then(|chunk| async move {
+		tokio::task::consume_budget().await;
+		chunk
+	});
+	Ok(axum_core::body::Body::from_stream(stream))
 }
 
 /// Buffer and decompress within the attached body deadline, limiting decoded bytes.
@@ -446,6 +451,25 @@ mod tests {
 		let ce = make_content_encoding(GZIP);
 		let result = to_bytes_with_decompression(body, Some(&ce), 10).await;
 		assert!(matches!(result, Err(Error::LimitExceeded)));
+	}
+
+	#[tokio::test]
+	async fn test_oversized_window_rejected() {
+		// Empty streams declaring windows the decoder would allocate up front: Large Window Brotli
+		// with a 1 GiB window, and a zstd frame with a 16 MiB window.
+		let cases: [(&str, &[u8]); 2] = [
+			(BR, &[0x11, 0xde]),
+			(
+				ZSTD,
+				&[0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x70, 0x01, 0x00, 0x00],
+			),
+		];
+		for (enc, stream) in cases {
+			let ce = make_content_encoding(enc);
+			let result =
+				to_bytes_with_decompression(Body::from(Bytes::from_static(stream)), Some(&ce), 1024).await;
+			assert!(matches!(result, Err(Error::Body(_))), "{enc}: {result:?}");
+		}
 	}
 
 	#[tokio::test(start_paused = true)]

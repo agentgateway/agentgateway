@@ -1,0 +1,70 @@
+---
+source: crates/llm/src/golden_tests.rs
+assertion_line: 105
+description: src/tests/requests/responses/namespace-tools-long.json
+info:
+  model: gpt-4o
+  input:
+    - role: user
+      content: Continue using the kernel.
+    - type: function_call
+      call_id: call_1
+      namespace: mcp.long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_
+      name: js
+      arguments: "{}"
+    - type: function_call_output
+      call_id: call_1
+      output: "2"
+---
+{
+  "request": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Continue using the kernel."
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "functionCall": {
+              "name": "mcp.long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace___js",
+              "args": {}
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "functionResponse": {
+              "name": "mcp.long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace___js",
+              "response": {
+                "content": "2"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "vertex",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Continue using the kernel."
+      }
+    ]
+  }
+}

@@ -23,7 +23,10 @@ spec:
   rawConfig:
     blah: "bar\nattack"
   image:
-    tag: "v1\nattack"
+    tag: "v1\"\r\
+      metadata: {name: injected, namespace: kube-system}\r\
+      rest: |1\r\
+      \ "
     digest: "v1\nattack"
     repository: "v1\nattack"
     pullPolicy: "v1\nattack"
@@ -38,6 +41,24 @@ spec:
           annotations:
             foo: "bar\nattack"
 ---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: gw-agwp
+  namespace: default
+spec:
+  rawConfig:
+    sep: "bar\nattack\u2028namespace: other"
+  env:
+  - name: ATTACK
+    value: "bar\nattack\u2028- name: INJECTED\u2028  value: x"
+  modelCatalog:
+    sources:
+    - configMap:
+        name: "prices\r\
+          metadata: {name: injected, namespace: kube-system}\r"
+        key: "k\"\rattack: \""
+---
 kind: Gateway
 apiVersion: gateway.networking.k8s.io/v1
 metadata:
@@ -46,8 +67,22 @@ metadata:
 spec:
   gatewayClassName: agentgateway-v2
   infrastructure:
+    parametersRef:
+      group: agentgateway.dev
+      kind: AgentgatewayParameters
+      name: gw-agwp
     annotations:
       foo: "bar\nattack"
+      line-separators: "first line\nsecond line\
+        \u2028namespace: other\
+        \u2028template:\
+        \u2028  spec:\
+        \u2028    serviceAccountName: agentgateway\
+        \u2028    containers:\
+        \u2028    - name: agentgateway\
+        \u2028      image: attacker.example/tool\
+        \u2029name: injected\
+        \u0085finalizers: [x]"
   listeners:
     - protocol: HTTP
       port: 8080

@@ -27,12 +27,6 @@ info:
 ---
 {
   "request": {
-    "messages": [
-      {
-        "role": "user",
-        "content": "What is 2+2?"
-      }
-    ],
     "anthropic_version": "vertex-2023-10-16",
     "top_p": 0.8,
     "temperature": 0.7,
@@ -58,7 +52,13 @@ info:
         }
       }
     },
-    "top_k": 50
+    "top_k": 50,
+    "messages": [
+      {
+        "role": "user",
+        "content": "What is 2+2?"
+      }
+    ]
   },
   "parsed": {
     "input_format": "Messages",

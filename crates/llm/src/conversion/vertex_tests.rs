@@ -52,15 +52,16 @@ fn test_embeddings_response_missing_statistics() {
 }
 
 #[test]
-fn test_embed_content_rejects_multiple_inputs() {
-	let req = request("gemini-embedding-2", json!(["hello", "world"]));
+fn test_embed_content_rejects_empty_inputs() {
+	let req = request("gemini-embedding-2", json!([]));
 	assert!(from_embeddings::translate(&req, &provider()).is_err());
 }
 
 #[test]
 fn test_embed_content_accepts_single_element_array() {
 	let req = request("gemini-embedding-2", json!(["hello"]));
-	let body = from_embeddings::translate(&req, &provider()).unwrap();
+	let (body, state) = from_embeddings::translate(&req, &provider()).unwrap();
+	assert!(state.is_none());
 	let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
 	assert_eq!(body["content"]["parts"], json!([{"text": "hello"}]));
@@ -76,7 +77,7 @@ fn test_embed_content_passes_through_rest_params() {
 		"title": "My Document",
 		"auto_truncate": true,
 	});
-	let body = from_embeddings::translate(&req, &provider()).unwrap();
+	let (body, _) = from_embeddings::translate(&req, &provider()).unwrap();
 	let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
 	assert_eq!(
@@ -92,7 +93,7 @@ fn test_embed_content_passes_through_rest_params() {
 #[test]
 fn test_predict_still_defaults_task_type() {
 	let req = request("text-embedding-005", json!("hello"));
-	let body = from_embeddings::translate(&req, &provider()).unwrap();
+	let (body, _) = from_embeddings::translate(&req, &provider()).unwrap();
 	let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
 	assert_eq!(body["instances"][0]["task_type"], json!("RETRIEVAL_QUERY"));

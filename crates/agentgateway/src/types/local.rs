@@ -29,13 +29,13 @@ use crate::types::agent::{
 	A2aPolicy, Authorization, Backend, BackendKey, BackendReference, BackendTrafficPolicy,
 	BackendWithPolicies, Bind, BindMode, BindProtocol, BindSnapshot, FrontendPolicy, HeaderMatch,
 	JwtAuthentication, Listener, ListenerKey, ListenerName, ListenerProtocol, ListenerSet,
-	ListenerTarget, LocalMcpAuthentication, McpAuthentication, McpBackend, McpPrefixMode,
-	McpServerOverrides, McpTarget, McpTargetName, McpTargetSpec, OpenAPITarget, PathMatch,
-	PolicyPhase, PolicyTarget, PolicyType, ResourceName, Route, RouteBackendReference,
-	RouteBackendTarget, RouteGroupKey, RouteMatch, RouteName, ServerTLSConfig, SimpleBackend,
-	SimpleBackendReference, SimpleBackendReferenceWithPolicies, SimpleBackendWithPolicies,
-	SseTargetSpec, StreamableHTTPTargetSpec, TCPRoute, TCPRouteBackendReference, Target,
-	TargetedPolicy, TracingConfig, TrafficPolicy, TunnelProtocol, TypedResourceName,
+	ListenerTarget, LocalMcpAuthentication, McpAuthentication, McpBackend, McpListCache,
+	McpPrefixMode, McpServerOverrides, McpTarget, McpTargetName, McpTargetSpec, OpenAPITarget,
+	PathMatch, PolicyPhase, PolicyTarget, PolicyType, ResourceName, RetryableBackend, Route,
+	RouteBackendReference, RouteBackendTarget, RouteGroupKey, RouteMatch, RouteName, ServerTLSConfig,
+	SimpleBackend, SimpleBackendReference, SimpleBackendWithPolicies, SseTargetSpec,
+	StreamableHTTPTargetSpec, TCPRoute, TCPRouteBackendReference, Target, TargetedPolicy,
+	TracingConfig, TrafficPolicy, TunnelProtocol, TypedResourceName, UDPRoute,
 	validate_mcp_target_name,
 };
 use crate::types::discovery::{NamespacedHostname, Service};
@@ -287,10 +287,11 @@ fn merge_deprecated_frontend_policies(
 				));
 			}
 			frontend_policies.tracing = Some(TracingConfig {
-				target: SimpleBackendReferenceWithPolicies {
+				target: RetryableBackend {
 					target: Arc::new(SimpleBackendReference::InlineBackend(backend)),
-					policies,
+					policies: policies.into(),
 				},
+				export: None,
 				attributes: Arc::unwrap_or_clone(fields.add),
 				resources: Default::default(), // Not supported in the old config
 				filter: None,                  // Not supported in the old config
@@ -349,6 +350,8 @@ pub struct NormalizedLocalConfig {
 	pub binds: Vec<BindSnapshot>,
 	pub listener_routes: Vec<(ListenerKey, Vec<Route>)>,
 	pub listener_tcp_routes: Vec<(ListenerKey, Vec<TCPRoute>)>,
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub listener_udp_routes: Vec<(ListenerKey, Vec<UDPRoute>)>,
 	pub policies: Vec<TargetedPolicy>,
 	pub backends: Vec<BackendWithPolicies>,
 	pub route_groups: Vec<(RouteGroupKey, Vec<Route>)>,
@@ -430,9 +433,8 @@ pub struct LocalConfig {
 	/// All MCP servers listed will be served as a single virtual MCP server.
 	#[serde(default)]
 	mcp: Option<LocalSimpleMcpConfig>,
-	/// ui defines settings for how the UI and UI backend is exposed. By default, the UI is exposed only
-	/// on the admin interface (typically localhost:15000). This setting allows attaching to `gateways`
-	/// to serve externally, as well as attaching policies to UI traffic.
+	/// ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`
+	/// and optionally applying policies to UI traffic.
 	/// It is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.
 	#[serde(default)]
 	ui: Option<LocalUIConfig>,
@@ -758,23 +760,29 @@ impl<T> LocalExplicitOrConditional<T> {
 	}
 }
 
-fn configure_ext_authz_cache_store(policy: LocalExtAuthzPolicy) -> LocalExtAuthzPolicy {
-	match policy {
+fn configure_ext_authz_cache_store(
+	policy: LocalExtAuthzPolicy,
+) -> anyhow::Result<LocalExtAuthzPolicy> {
+	Ok(match policy {
 		LocalExplicitOrConditional::Explicit(policy) => {
+			policy.validate()?;
 			LocalExplicitOrConditional::Explicit(policy.with_configured_cache_store())
 		},
 		LocalExplicitOrConditional::Conditional(mut policies) => {
 			policies.conditional = policies
 				.conditional
 				.into_iter()
-				.map(|entry| LocalConditionalPolicy {
-					condition: entry.condition,
-					policy: entry.policy.with_configured_cache_store(),
+				.map(|entry| {
+					entry.policy.validate()?;
+					Ok(LocalConditionalPolicy {
+						condition: entry.condition,
+						policy: entry.policy.with_configured_cache_store(),
+					})
 				})
-				.collect();
+				.collect::<anyhow::Result<_>>()?;
 			LocalExplicitOrConditional::Conditional(policies)
 		},
-	}
+	})
 }
 
 fn validate_local_conditional_policies<T>(
@@ -815,39 +823,42 @@ impl LocalExplicitOrConditional<Transformation> {
 	}
 }
 
+/// A list of rules, given either as the list itself or as conditional entries that each carry
+/// one rule.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(untagged)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(untagged, deny_unknown_fields))]
-enum LocalRateLimitPolicy {
-	Conditional(LocalConditionalPolicies<crate::http::localratelimit::RateLimit>),
-	Explicit(Vec<crate::http::localratelimit::RateLimit>),
+#[cfg_attr(
+	feature = "schema",
+	schemars(untagged, deny_unknown_fields, rename = "LocalPolicyList_{T}")
+)]
+enum LocalPolicyList<T> {
+	Conditional(LocalConditionalPolicies<T>),
+	Explicit(Vec<T>),
 }
 
-impl LocalRateLimitPolicy {
+type LocalRateLimitPolicy = LocalPolicyList<crate::http::localratelimit::RateLimit>;
+type LocalConcurrencyLimitPolicy = LocalPolicyList<crate::http::concurrencylimit::ConcurrencyLimit>;
+
+impl<T> LocalPolicyList<T> {
 	fn is_empty(&self) -> bool {
 		match self {
-			LocalRateLimitPolicy::Conditional(policies) => policies.conditional.is_empty(),
-			LocalRateLimitPolicy::Explicit(policies) => policies.is_empty(),
+			LocalPolicyList::Conditional(policies) => policies.conditional.is_empty(),
+			LocalPolicyList::Explicit(policies) => policies.is_empty(),
 		}
 	}
 
-	fn into_request_policy(
-		self,
-	) -> anyhow::Result<RequestPolicy<crate::http::localratelimit::RateLimits>> {
+	/// The rules as a request policy, each set of them turned into the policy type by `wrap`.
+	fn into_request_policy<P>(self, wrap: impl Fn(Vec<T>) -> P) -> anyhow::Result<RequestPolicy<P>> {
 		match self {
-			LocalRateLimitPolicy::Explicit(policies) => Ok(RequestPolicy::single(
-				crate::http::localratelimit::RateLimits(policies),
-			)),
-			LocalRateLimitPolicy::Conditional(policies) => {
+			LocalPolicyList::Explicit(policies) => Ok(RequestPolicy::single(wrap(policies))),
+			LocalPolicyList::Conditional(policies) => {
 				validate_local_conditional_policies(&policies)?;
 				Ok(RequestPolicy::from_policies(
-					policies.conditional.into_iter().map(|entry| {
-						(
-							crate::http::localratelimit::RateLimits(vec![entry.policy]),
-							entry.condition,
-						)
-					}),
+					policies
+						.conditional
+						.into_iter()
+						.map(|entry| (wrap(vec![entry.policy]), entry.condition)),
 				))
 			},
 		}
@@ -984,6 +995,7 @@ pub enum LocalBuiltinModelAIProvider {
 	Bedrock,
 	Azure,
 	Copilot,
+	Databricks,
 	Custom(custom::Provider),
 }
 
@@ -1025,6 +1037,8 @@ pub struct LocalLLMParams {
 	azure_api_version: Option<Strng>,
 	/// For Azure: the Foundry project name (required for foundry resource type)
 	azure_project_name: Option<Strng>,
+	/// For Databricks: the workspace host, such as `my-workspace.cloud.databricks.com`.
+	databricks_workspace: Option<Strng>,
 	/// Base URL for the upstream provider. Expands to hostOverride, pathPrefix, and tls for https URLs.
 	/// The URL path is the upstream base path and defaults to / when omitted.
 	/// Provider-specific endpoint paths are appended to this base path.
@@ -1063,6 +1077,7 @@ impl LocalLLMModels {
 			azure_resource_type: None,
 			azure_api_version: None,
 			azure_project_name: None,
+			databricks_workspace: None,
 			base_url: None,
 			host_override: None,
 			path_override: None,
@@ -1313,6 +1328,15 @@ struct LocalBind {
 }
 
 impl LocalBind {
+	/// UDP binds open a UDP socket, so they may share a port number with a TCP bind.
+	fn is_udp(&self) -> bool {
+		matches!(self.protocol, Some(LocalBindProtocol::UDP))
+			|| self
+				.listeners
+				.iter()
+				.any(|l| matches!(l.protocol, LocalListenerProtocol::UDP))
+	}
+
 	fn key_and_port(&self) -> anyhow::Result<(Strng, u16)> {
 		// A standard bind requires a numeric port; an internal bind may omit the port to act as
 		// the wildcard fallback that serves any destination port via in-process routing.
@@ -1326,6 +1350,8 @@ impl LocalBind {
 		let is_wildcard = self.mode == BindMode::Internal && bind_port == 0;
 		let bind_name = if is_wildcard {
 			strng::literal!("bind/wildcard")
+		} else if self.is_udp() {
+			strng::format!("bind/{bind_port}/udp")
 		} else {
 			strng::format!("bind/{bind_port}")
 		};
@@ -1349,6 +1375,7 @@ enum LocalBindProtocol {
 	HTTP,
 	TLS,
 	TCP,
+	UDP,
 	/// EXPERIMENTAL: Detects TLS, plaintext HTTP, or opaque TCP from the first bytes of each
 	/// connection and chooses the appropriate listener. Use an explicit protocol whenever
 	/// possible. AUTO requires client-first opaque protocols that look like a TLS or HTTP request.
@@ -1361,6 +1388,7 @@ impl From<LocalBindProtocol> for BindProtocol {
 			LocalBindProtocol::HTTP => BindProtocol::http,
 			LocalBindProtocol::TLS => BindProtocol::tls,
 			LocalBindProtocol::TCP => BindProtocol::tcp,
+			LocalBindProtocol::UDP => BindProtocol::udp,
 			LocalBindProtocol::AUTO => BindProtocol::auto,
 		}
 	}
@@ -1383,7 +1411,7 @@ struct LocalListener {
 	name: LocalListenerName,
 	/// Can be a wildcard
 	hostname: Option<Strng>,
-	/// Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, or HBONE.
+	/// Protocol this listener accepts: HTTP, HTTPS, TCP, TLS, UDP, or HBONE.
 	#[serde(default)]
 	protocol: LocalListenerProtocol,
 	/// TLS configuration, used with the HTTPS and TLS protocols.
@@ -1392,6 +1420,8 @@ struct LocalListener {
 	routes: Option<Vec<LocalRoute>>,
 	/// TCP routes attached directly to this listener.
 	tcp_routes: Option<Vec<LocalTCPRoute>>,
+	/// UDP routes attached directly to this listener.
+	udp_routes: Option<Vec<LocalUDPRoute>>,
 	/// Gateway-level policies applied to all traffic on this listener.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	policies: Option<LocalGatewayPolicy>,
@@ -1407,6 +1437,7 @@ enum LocalListenerProtocol {
 	HTTPS,
 	TLS,
 	TCP,
+	UDP,
 	HBONE,
 }
 
@@ -1465,7 +1496,12 @@ pub enum LocalTLSServerMode {
 }
 
 #[apply(schema_de!)]
-pub struct LocalSpiffeConfig {}
+pub struct LocalSpiffeConfig {
+	/// Federated trust domains (beyond the gateway's own) whose inbound client SVIDs are accepted;
+	/// the local trust domain is always implicit.
+	#[serde(default)]
+	pub additional_trust_domains: Vec<String>,
+}
 
 #[apply(schema_de!)]
 pub struct LocalRouteName {
@@ -1648,6 +1684,7 @@ pub enum LocalBackend {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(untagged, deny_unknown_fields))]
 #[allow(clippy::large_enum_variant)] // Size is not sensitive for local config
+/// LLM backend. This backend is discouraged. Use `llm.models` for new configurations. Clients can then select a model by name on shared LLM endpoints.
 pub enum LocalAIBackend {
 	Provider(LocalNamedAIProvider),
 	Groups { groups: Vec<LocalAIProviders> },
@@ -1937,10 +1974,15 @@ impl LocalBackend {
 							})
 						},
 					};
+					if t.list_cache.as_ref().is_some_and(|lc| lc.ttl.is_zero()) {
+						anyhow::bail!("MCP target '{}': listCache ttl must be positive", t.name);
+					}
 					let t = McpTarget {
 						name: t.name.clone(),
 						condition: t.condition.clone(),
 						spec,
+						list_cache: t.list_cache.clone(),
+						list_responses: Default::default(),
 					};
 					targets.push(Arc::new(t));
 				}
@@ -2061,6 +2103,9 @@ pub struct LocalMcpTarget {
 	/// the full target set and belong on the route or `mcp.policies`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub policies: Option<SimpleLocalBackendPolicies>,
+	/// Caching for list responses that the server does not mark as cacheable for everyone.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub list_cache: Option<McpListCache>,
 }
 
 #[derive(Debug, Clone)]
@@ -2327,6 +2372,24 @@ struct LocalTCPRoute {
 }
 
 #[apply(schema_de!)]
+struct LocalUDPRoute {
+	#[serde(flatten)]
+	name: LocalRouteName,
+	/// Weighted backends this UDP route forwards traffic to.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	backends: Vec<LocalUDPRouteBackend>,
+}
+
+#[apply(schema_de!)]
+struct LocalUDPRouteBackend {
+	/// Relative weight for load balancing across UDP backends. Defaults to 1.
+	#[serde(default = "default_weight")]
+	weight: usize,
+	#[serde(flatten)]
+	backend: LocalTCPBackend,
+}
+
+#[apply(schema_de!)]
 pub struct LocalTCPRouteBackend {
 	/// Relative weight for load balancing across TCP backends. Defaults to 1.
 	#[serde(default = "default_weight")]
@@ -2495,11 +2558,19 @@ where
 				auth.validate_load().map_err(serde::de::Error::custom)?;
 				Ok(LocalBackendAuthKind::OAuthTokenExchange(auth))
 			},
+			LocalBackendAuthKind::OAuthClientCredentials(auth) => {
+				auth.validate_load().map_err(serde::de::Error::custom)?;
+				Ok(LocalBackendAuthKind::OAuthClientCredentials(auth))
+			},
 			LocalBackendAuthKind::CrossAppAccess(auth) => {
 				// The derived exchange is built on deserialize; validate here so untagged
 				// compat parsing still returns the real cross-field error.
 				auth.validate_load().map_err(serde::de::Error::custom)?;
 				Ok(LocalBackendAuthKind::CrossAppAccess(auth))
+			},
+			LocalBackendAuthKind::WorkloadAuthorizationGrant(auth) => {
+				auth.validate_load().map_err(serde::de::Error::custom)?;
+				Ok(LocalBackendAuthKind::WorkloadAuthorizationGrant(auth))
 			},
 			auth => Ok(auth),
 		}
@@ -2607,8 +2678,14 @@ impl LocalBackendAuth {
 			Some(LocalBackendAuthKind::OAuthTokenExchange(auth)) => {
 				Some(BackendAuthKind::OAuthTokenExchange(auth))
 			},
+			Some(LocalBackendAuthKind::OAuthClientCredentials(auth)) => {
+				Some(BackendAuthKind::OAuthClientCredentials(auth))
+			},
 			Some(LocalBackendAuthKind::CrossAppAccess(auth)) => {
 				Some(BackendAuthKind::CrossAppAccess(auth))
+			},
+			Some(LocalBackendAuthKind::WorkloadAuthorizationGrant(auth)) => {
+				Some(BackendAuthKind::WorkloadAuthorizationGrant(auth))
 			},
 			None => None,
 		};
@@ -2706,9 +2783,16 @@ enum LocalBackendAuthKind {
 	/// Use OAuth token exchange flows to obtain a backend access token.
 	#[serde(rename = "oauthTokenExchange")]
 	OAuthTokenExchange(Box<crate::http::auth::OAuthTokenExchangeAuth>),
+	/// Use OAuth client credentials grant (RFC 6749 §4.4) to obtain a backend access token.
+	#[serde(rename = "oauthClientCredentials")]
+	OAuthClientCredentials(Box<crate::http::auth::OAuthClientCredentialsAuth>),
 	/// Use Cross App Access (Identity Assertion / ID-JAG) to obtain a backend access token.
 	#[serde(rename = "crossAppAccess")]
 	CrossAppAccess(Box<crate::http::auth::CrossAppAccessAuth>),
+	/// Use a Workload Authorization Grant (WAG) to obtain a backend access token for the
+	/// calling workload.
+	#[serde(rename = "workloadAuthorizationGrant")]
+	WorkloadAuthorizationGrant(Box<crate::http::auth::WorkloadAuthorizationGrantAuth>),
 }
 
 #[apply(schema_de!)]
@@ -2722,6 +2806,9 @@ struct LocalLLMPolicy {
 	/// Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.
 	#[serde(default)]
 	local_rate_limit: Vec<crate::http::localratelimit::RateLimit>,
+	/// Limits on in-flight requests, counted per key on this proxy instance.
+	#[serde(default)]
+	concurrency_limit: Vec<crate::http::concurrencylimit::ConcurrencyLimit>,
 	/// Remote rate limit checks for incoming requests.
 	#[serde(default)]
 	remote_rate_limit: Option<crate::http::remoteratelimit::RemoteRateLimit>,
@@ -2920,6 +3007,8 @@ pub struct LocalBackendPolicies {
 	#[serde(default)]
 	pub ext_authz: Option<crate::http::ext_authz::ExtAuthz>,
 	/// Authorize incoming requests after this backend is selected.
+	/// Runs before backend authentication and before backend request modifications,
+	/// such as URL rewrites, header modifiers, and transformations.
 	#[serde(default)]
 	pub authorization: Option<Authorization>,
 
@@ -3072,6 +3161,7 @@ impl LocalBackendPolicies {
 			))
 		}
 		if let Some(p) = ext_authz {
+			p.validate()?;
 			pols.push(BackendTrafficPolicy::ExtAuthz(Arc::new(
 				p.with_configured_cache_store(),
 			)))
@@ -3228,6 +3318,9 @@ pub struct FilterOrPolicy {
 	/// Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.
 	#[serde(default)]
 	local_rate_limit: Option<LocalRateLimitPolicy>,
+	/// Limits on in-flight requests, counted per key on this proxy instance.
+	#[serde(default)]
+	concurrency_limit: Option<LocalConcurrencyLimitPolicy>,
 	/// Remote rate limit checks for incoming requests.
 	#[serde(default)]
 	remote_rate_limit: Option<LocalRemoteRateLimitPolicy>,
@@ -3344,6 +3437,7 @@ async fn convert(
 	let mut all_binds = vec![];
 	let mut all_listener_routes = vec![];
 	let mut all_listener_tcp_routes = vec![];
+	let mut all_listener_udp_routes = vec![];
 	let gateway_refs = Box::pin(convert_gateways(
 		resources,
 		config,
@@ -3357,9 +3451,10 @@ async fn convert(
 	.await?;
 	for b in binds {
 		let (bind_name, bind_port) = b.key_and_port()?;
+		let is_udp = b.is_udp();
 		let mut ls = ListenerSet::default();
 		for (idx, l) in b.listeners.into_iter().enumerate() {
-			let (l, routes, tcp_routes, pol, backends) = Box::pin(convert_listener(
+			let (l, routes, tcp_routes, udp_routes, pol, backends) = Box::pin(convert_listener(
 				resources,
 				config,
 				idx,
@@ -3370,9 +3465,24 @@ async fn convert(
 			.await?;
 			all_listener_routes.push((l.key.clone(), routes));
 			all_listener_tcp_routes.push((l.key.clone(), tcp_routes));
+			if !udp_routes.is_empty() {
+				all_listener_udp_routes.push((l.key.clone(), udp_routes));
+			}
 			all_policies.extend_from_slice(&pol);
 			all_backends.extend_from_slice(&backends);
+			if ls.contains(&l.key) {
+				bail!("duplicate listener name '{}'", l.name.listener_name);
+			}
 			ls.insert(l)
+		}
+		if is_udp
+			&& (!matches!(b.protocol, None | Some(LocalBindProtocol::UDP))
+				|| ls.iter().count() != 1
+				|| !ls
+					.iter()
+					.all(|l| matches!(l.protocol, ListenerProtocol::UDP)))
+		{
+			bail!("{bind_name}: a UDP bind must have exactly one listener, with protocol UDP");
 		}
 		let b = BindSnapshot {
 			bind: Arc::new(Bind {
@@ -3632,6 +3742,13 @@ async fn convert(
 		all_route_groups.push((rg_key, routes));
 	}
 
+	let mut listener_names = HashSet::new();
+	for l in all_binds.iter().flat_map(|b| b.listeners.iter()) {
+		if !listener_names.insert(&l.name) {
+			bail!("duplicate listener name '{}'", l.name.listener_name);
+		}
+	}
+
 	// Add frontend policies targeted to this listener
 	all_policies.extend_from_slice(&split_frontend_policies(gateway, frontend_policies).await?);
 	let normalized = NormalizedLocalConfig {
@@ -3642,6 +3759,7 @@ async fn convert(
 		binds: all_binds,
 		listener_routes: all_listener_routes,
 		listener_tcp_routes: all_listener_tcp_routes,
+		listener_udp_routes: all_listener_udp_routes,
 		policies: all_policies,
 		backends: all_backends.into_iter().collect(),
 		route_groups: all_route_groups,
@@ -3719,8 +3837,17 @@ fn validate_local_listener_ports(config: &LocalConfig) -> anyhow::Result<()> {
 		}
 		Ok(())
 	};
+	let mut udp_ports = HashMap::new();
 	let mut wildcard_binds = Vec::new();
 	for (idx, bind) in config.binds.iter().enumerate() {
+		if bind.is_udp() {
+			if let Some(port) = bind.port
+				&& let Some(existing) = udp_ports.insert(port, idx)
+			{
+				bail!("port {port} is configured by both binds[{existing}] and binds[{idx}] as UDP");
+			}
+			continue;
+		}
 		// An internal bind whose effective port is 0 (port omitted or explicitly `0`) is the
 		// wildcard fallback, which opens no socket (so there is no port to deconflict). There can be
 		// at most one, since lookups would otherwise resolve the wildcard ambiguously. Everything
@@ -3943,6 +4070,9 @@ async fn convert_gateways(
 				all_listener_routes.push((listener.key.clone(), Vec::new()));
 				all_listener_tcp_routes.push((listener.key.clone(), Vec::new()));
 				all_policies.extend(policies);
+				if listeners.contains(&listener.key) {
+					bail!("duplicate listener name '{}'", listener.name.listener_name);
+				}
 				listeners.insert(listener);
 			}
 			refs.insert(gateway_name, listener_keys);
@@ -4061,7 +4191,9 @@ fn gateway_route_kind(protocol: LocalGatewayProtocol) -> GatewayRouteKind {
 fn gateway_listener_route_kind(protocol: &ListenerProtocol) -> GatewayRouteKind {
 	match protocol {
 		ListenerProtocol::HTTP | ListenerProtocol::HTTPS(_) => GatewayRouteKind::Http,
-		ListenerProtocol::TCP | ListenerProtocol::TLS(_) => GatewayRouteKind::Tcp,
+		ListenerProtocol::TCP | ListenerProtocol::TLS(_) | ListenerProtocol::UDP => {
+			GatewayRouteKind::Tcp
+		},
 		ListenerProtocol::HBONE => GatewayRouteKind::Tcp,
 	}
 }
@@ -4461,7 +4593,11 @@ async fn convert_attached_ui(
 					.into_policy_inners()
 					.into_iter()
 					.map(|mut entry| {
-						let policy = Arc::make_mut(&mut entry.pol);
+						let crate::http::oidc::OidcAuthentication::Valid(policy) =
+							Arc::make_mut(&mut entry.pol)
+						else {
+							return entry;
+						};
 						// The IdP calls the public URL, but the proxy forwards it without the prefix.
 						let callback = strip_ui_base_path(policy.redirect_uri.callback_path.path(), &base_path);
 						if let Ok(callback) = callback.parse() {
@@ -4834,6 +4970,7 @@ fn ensure_ai_provider_model(provider: &mut AIProvider, model: &str) {
 		AIProvider::Vertex(p) => p.model_override = p.model_override.clone().or_else(model),
 		AIProvider::Bedrock(p) => p.model_override = p.model_override.clone().or_else(model),
 		AIProvider::Azure(p) => p.model_override = p.model_override.clone().or_else(model),
+		AIProvider::Databricks(p) => p.model_override = p.model_override.clone().or_else(model),
 	}
 }
 
@@ -4890,6 +5027,7 @@ async fn convert_llm_config(
 			gateway,
 			guardrails,
 			local_rate_limit,
+			concurrency_limit,
 			remote_rate_limit,
 			timeout,
 			retry,
@@ -4904,6 +5042,8 @@ async fn convert_llm_config(
 			FilterOrPolicy {
 				local_rate_limit: (!local_rate_limit.is_empty())
 					.then_some(LocalRateLimitPolicy::Explicit(local_rate_limit)),
+				concurrency_limit: (!concurrency_limit.is_empty())
+					.then_some(LocalConcurrencyLimitPolicy::Explicit(concurrency_limit)),
 				remote_rate_limit: remote_rate_limit.map(LocalExplicitOrConditional::Explicit),
 				timeout,
 				retry,
@@ -5056,6 +5196,14 @@ async fn convert_llm_config(
 					project_name: p.azure_project_name,
 				})
 			},
+			LocalModelAIProvider::Builtin(LocalBuiltinModelAIProvider::Databricks) => {
+				AIProvider::Databricks(crate::llm::databricks::Provider {
+					model_override: model,
+					workspace: p
+						.databricks_workspace
+						.context("databricks requires databricksWorkspace")?,
+				})
+			},
 		};
 
 		// Create backend auth policy
@@ -5165,6 +5313,7 @@ async fn convert_llm_config(
 		router_models.push(llm::model_router::ModelRoute {
 			discovery,
 			id: model_config.id.clone(),
+			route_key: None,
 			name: model_config.name.clone(),
 			created: startup_timestamp,
 			visibility: model_config.visibility,
@@ -5204,6 +5353,7 @@ async fn convert_llm_config(
 							model: target.model.clone(),
 							when: target.when.clone(),
 							invalid: false,
+							route: None,
 						})
 						.collect(),
 				)
@@ -5217,6 +5367,7 @@ async fn convert_llm_config(
 							model: target.model.clone(),
 							weight: target.weight,
 							invalid: false,
+							route: None,
 						})
 						.collect(),
 				)
@@ -5487,6 +5638,12 @@ async fn convert_mcp_config(
 fn detect_bind_protocol(listeners: &ListenerSet) -> BindProtocol {
 	if listeners
 		.iter()
+		.any(|l| matches!(l.protocol, ListenerProtocol::UDP))
+	{
+		return BindProtocol::udp;
+	}
+	if listeners
+		.iter()
 		.any(|l| matches!(l.protocol, ListenerProtocol::HTTPS(_)))
 	{
 		return BindProtocol::tls;
@@ -5517,6 +5674,7 @@ async fn convert_listener(
 	Listener,
 	Vec<Route>,
 	Vec<TCPRoute>,
+	Vec<UDPRoute>,
 	Vec<TargetedPolicy>,
 	Vec<BackendWithPolicies>,
 )> {
@@ -5528,6 +5686,7 @@ async fn convert_listener(
 		tls,
 		routes,
 		tcp_routes,
+		udp_routes,
 	} = l;
 
 	let protocol = match protocol {
@@ -5567,16 +5726,33 @@ async fn convert_listener(
 			}
 			ListenerProtocol::TCP
 		},
+		LocalListenerProtocol::UDP => {
+			if udp_routes.is_none() {
+				bail!("protocol UDP requires 'udpRoutes'")
+			}
+			ListenerProtocol::UDP
+		},
 		LocalListenerProtocol::HBONE => ListenerProtocol::HBONE,
 	};
 
-	if tcp_routes.is_some() && routes.is_some() {
-		bail!("only 'routes' or 'tcpRoutes' may be set");
+	if [routes.is_some(), tcp_routes.is_some(), udp_routes.is_some()]
+		.into_iter()
+		.filter(|set| *set)
+		.count()
+		> 1
+	{
+		bail!("only one of 'routes', 'tcpRoutes', or 'udpRoutes' may be set");
 	}
 
-	let listener_name = name
-		.name
-		.unwrap_or_else(|| strng::format!("listener{}", idx));
+	// Unnamed listeners default to `listener-<port>-<idx>` (`listener-53-udp-0`, `listener-wildcard-0`)
+	// so names stay unique across binds within the shared gateway.
+	let listener_name = name.name.unwrap_or_else(|| {
+		let bind = bind_key
+			.strip_prefix("bind/")
+			.unwrap_or(&bind_key)
+			.replace('/', "-");
+		strng::format!("listener-{bind}-{idx}")
+	});
 	let gateway_name = gateway.gateway_name.clone();
 	let gateway_namespace = gateway.gateway_namespace.clone();
 	let name = ListenerName {
@@ -5612,6 +5788,13 @@ async fn convert_listener(
 		trs.push(route)
 	}
 
+	let mut urs = Vec::new();
+	for (idx, l) in udp_routes.into_iter().flatten().enumerate() {
+		let (route, backends) = Box::pin(convert_udp_route(l, idx, key.clone(), resources)).await?;
+		all_backends.extend_from_slice(&backends);
+		urs.push(route)
+	}
+
 	if let Some(pol) = policies {
 		let listener_policy_id = strng::format!("listener/{key}");
 		let pols = split_policies(
@@ -5641,7 +5824,7 @@ async fn convert_listener(
 		protocol,
 		..Default::default()
 	};
-	Ok((l, rs, trs, all_policies, all_backends))
+	Ok((l, rs, trs, urs, all_policies, all_backends))
 }
 
 pub async fn convert_route(
@@ -5919,6 +6102,7 @@ pub(crate) async fn split_policies_for_target(
 		backend_auth,
 		authorization,
 		local_rate_limit,
+		concurrency_limit,
 		remote_rate_limit,
 		jwt_auth,
 		oidc: oidc_config,
@@ -6057,9 +6241,11 @@ pub(crate) async fn split_policies_for_target(
 			));
 		};
 		Some(TrafficPolicy::Oidc(RequestPolicy::single(
-			oidc
-				.compile(resources, oidc_policy_id, oidc_cookie_encoder)
-				.await?,
+			crate::http::oidc::OidcAuthentication::Valid(Box::new(
+				oidc
+					.compile(resources, oidc_policy_id, oidc_cookie_encoder)
+					.await?,
+			)),
 		)))
 	} else {
 		None
@@ -6103,13 +6289,13 @@ pub(crate) async fn split_policies_for_target(
 	}
 	if let Some(p) = ext_authz {
 		if backend_target {
-			let LocalExplicitOrConditional::Explicit(cfg) = configure_ext_authz_cache_store(p) else {
+			let LocalExplicitOrConditional::Explicit(cfg) = configure_ext_authz_cache_store(p)? else {
 				bail!("conditional extAuthz is not supported on backend-targeted policies");
 			};
 			backend_policies.push(BackendTrafficPolicy::ExtAuthz(Arc::new(cfg)));
 		} else {
 			route_policies.push(TrafficPolicy::ExtAuthz(
-				configure_ext_authz_cache_store(p).into_policy()?,
+				configure_ext_authz_cache_store(p)?.into_policy()?,
 			));
 		}
 	}
@@ -6125,7 +6311,16 @@ pub(crate) async fn split_policies_for_target(
 	if let Some(p) = local_rate_limit
 		&& !p.is_empty()
 	{
-		route_policies.push(TrafficPolicy::LocalRateLimit(p.into_request_policy()?))
+		route_policies.push(TrafficPolicy::LocalRateLimit(
+			p.into_request_policy(crate::http::localratelimit::RateLimits)?,
+		))
+	}
+	if let Some(p) = concurrency_limit
+		&& !p.is_empty()
+	{
+		route_policies.push(TrafficPolicy::ConcurrencyLimit(
+			p.into_request_policy(crate::http::concurrencylimit::ConcurrencyLimits)?,
+		))
 	}
 	if let Some(p) = remote_rate_limit {
 		route_policies.push(TrafficPolicy::RemoteRateLimit(p.into_policy()?))
@@ -6151,6 +6346,40 @@ pub(crate) async fn split_policies_for_target(
 		route_policies.push(oidc);
 	}
 	Ok(resolved)
+}
+
+async fn convert_udp_route(
+	lr: LocalUDPRoute,
+	idx: usize,
+	listener_key: ListenerKey,
+	resources: &crate::resource_manager::ResourceFetcher,
+) -> anyhow::Result<(UDPRoute, Vec<BackendWithPolicies>)> {
+	let LocalUDPRoute { mut name, backends } = lr;
+	name
+		.name
+		.get_or_insert_with(|| strng::format!("udproute{idx}"));
+	let tcp = LocalTCPRoute {
+		name,
+		hostnames: vec![],
+		policies: None,
+		backends: backends
+			.into_iter()
+			.map(|b| LocalTCPRouteBackend {
+				weight: b.weight,
+				backend: b.backend,
+				policies: None,
+			})
+			.collect(),
+	};
+	let (route, _, backends) = convert_tcp_route(tcp, idx, listener_key, resources).await?;
+	Ok((
+		UDPRoute {
+			key: route.key,
+			name: route.name,
+			backends: route.backends,
+		},
+		backends,
+	))
 }
 
 async fn convert_tcp_route(
@@ -6252,7 +6481,7 @@ impl LocalTLSServerConfig {
 	) -> anyhow::Result<ServerTLSConfig> {
 		// SPIFFE sources its identity from the Workload API, so it carries no cert/key/root files
 		// and is selected by the `spiffe` field rather than `mode`.
-		if self.spiffe.is_some() {
+		if let Some(spiffe) = self.spiffe.as_ref() {
 			if self.cert.is_some() || self.key.is_some() || self.root.is_some() {
 				anyhow::bail!("'spiffe' is mutually exclusive with 'cert'/'key'/'root'");
 			}
@@ -6272,10 +6501,10 @@ impl LocalTLSServerConfig {
 					"'spiffe' cannot be combined with tls cipherSuites/minTLSVersion/maxTLSVersion/keyExchangeGroups"
 				);
 			}
-			return Ok(ServerTLSConfig::spiffe(vec![
-				b"h2".to_vec(),
-				b"http/1.1".to_vec(),
-			]));
+			return Ok(ServerTLSConfig::spiffe(
+				vec![b"h2".to_vec(), b"http/1.1".to_vec()],
+				spiffe.additional_trust_domains.clone(),
+			));
 		}
 		let cert_pem = resources
 			.fetch(crate::resource_manager::ResourceRef::File(
@@ -6357,15 +6586,46 @@ where
 	D: Deserializer<'de>,
 {
 	let s = SimpleLocalBackendPolicies::deserialize(deserializer)?;
+	translate_simple_backend_policies(s).map_err(serde::de::Error::custom)
+}
+
+fn translate_simple_backend_policies(
+	simple: SimpleLocalBackendPolicies,
+) -> anyhow::Result<Vec<BackendTrafficPolicy>> {
 	// Serde hooks cannot take arguments; the fetcher comes from the enclosing parse.
 	// Not ideal but greatly simplifies the code
 	let resources = crate::resource_manager::parse_fetcher();
 	futures::executor::block_on(
 		LocalBackendPolicies {
-			simple: s,
+			simple,
 			..Default::default()
 		}
 		.translate(&resources),
 	)
-	.map_err(serde::de::Error::custom)
+}
+
+/// Backend policies for an HTTP callout that supports retries: the simple backend policies
+/// plus `retry`.
+#[apply(schema_de!)]
+#[derive(Default)]
+pub struct CalloutLocalBackendPolicies {
+	#[serde(flatten)]
+	pub simple: SimpleLocalBackendPolicies,
+	/// Retry the callout. Each attempt has its own request timeout, so a callout that keeps
+	/// timing out can take `(attempts + 1) × timeout` plus backoffs. Retries multiply with route
+	/// retries, since each route attempt re-runs its callouts.
+	#[serde(default)]
+	pub retry: Option<retry::Policy>,
+}
+
+impl<'de> Deserialize<'de> for crate::types::agent::RetryableBackendPolicies {
+	fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+	where
+		D: Deserializer<'de>,
+	{
+		let CalloutLocalBackendPolicies { simple, retry } =
+			CalloutLocalBackendPolicies::deserialize(deserializer)?;
+		let policies = translate_simple_backend_policies(simple).map_err(serde::de::Error::custom)?;
+		Ok(Self::new(policies, retry.map(Arc::new)))
+	}
 }

@@ -11,8 +11,8 @@ pub use agent_llm::{
 	AIError, CacheTokenConvention, ChatFormat, ContentScope, DetectedOperation, InputFormat, LLMInfo,
 	LLMRequest, LLMRequestParams, LLMResponse, LogContentFields, PromptCachingConfig, Provider,
 	ProviderState, RequestText, RequestType, ResponseText, ResponseType, RouteType,
-	SimpleChatCompletionMessage, TokenGapSummary, anthropic, conversion, copilot, custom, gemini,
-	logged_response_parsing, openai, types,
+	SimpleChatCompletionMessage, TokenGapSummary, anthropic, conversion, copilot, custom, databricks,
+	gemini, logged_response_parsing, openai, types,
 };
 use axum_extra::headers::authorization::Bearer;
 use headers::{ContentEncoding, HeaderMapExt};
@@ -52,20 +52,6 @@ use crate::store;
 
 pub const LOCAL_LISTENER_NAME: &str = "llm";
 pub const LOCAL_ROUTE_NAME: &str = "llm:request";
-
-fn set_default_anthropic_version(headers: &mut HeaderMap) {
-	headers
-		.entry("anthropic-version")
-		.or_insert(HeaderValue::from_static(anthropic::ANTHROPIC_VERSION));
-}
-
-#[cfg(test)]
-mod anthropic_tests;
-#[cfg(test)]
-mod gemini_tests;
-
-#[cfg(test)]
-mod tests;
 
 fn normalize_sse_response_headers(mut resp: Response) -> Response {
 	resp.headers_mut().insert(
@@ -142,6 +128,7 @@ pub enum AIProvider {
 	Bedrock(BedrockProvider),
 	Azure(AzureProvider),
 	Copilot(copilot::Provider),
+	Databricks(databricks::Provider),
 	Custom(custom::Provider),
 }
 
@@ -279,6 +266,13 @@ fn cache_convention_for(
 			InputExcludesCache
 		},
 		AIProvider::Vertex(p) if p.is_anthropic_model(request_model) => InputExcludesCache,
+		AIProvider::Databricks(_) if databricks::Provider::is_anthropic_model(request_model) => {
+			match provider_format {
+				Some(Messages | AnthropicTokenCount) => InputExcludesCache,
+				None if path.contains("/anthropic/") => InputExcludesCache,
+				_ => InputIncludesCache,
+			}
+		},
 		AIProvider::Azure(p)
 			if matches!(p.resource_type, azure::AzureResourceType::Foundry)
 				&& p.is_anthropic_model(request_model) =>
@@ -306,6 +300,8 @@ struct ChatTranslation {
 	input: InputFormat,
 	/// Upstream chat wire format used for request, response, stream, and error translation.
 	output: ChatFormat,
+	/// Whether streamed replies translate back; a streamed request skips an entry that cannot.
+	streams: bool,
 }
 
 /// Result of translating a chat request before it is sent upstream.
@@ -316,6 +312,8 @@ struct ChatTranslation {
 struct RenderedChatRequest {
 	body: Vec<u8>,
 	provider_state: Option<ProviderState>,
+	/// Adds `FAST_MODE_BETA`; `setup_request` drops it where the destination does not allow it.
+	needs_fast_mode_beta: bool,
 }
 
 // Context provider to each request translation
@@ -358,7 +356,18 @@ struct ChatStreamContext {
 /// translations before broader fallbacks.
 static CHAT_TRANSLATIONS: LazyLock<Vec<ChatTranslation>> = LazyLock::new(|| {
 	const fn chat(input: InputFormat, output: ChatFormat) -> ChatTranslation {
-		ChatTranslation { input, output }
+		ChatTranslation {
+			input,
+			output,
+			streams: true,
+		}
+	}
+	const fn buffered(input: InputFormat, output: ChatFormat) -> ChatTranslation {
+		ChatTranslation {
+			input,
+			output,
+			streams: false,
+		}
 	}
 	vec![
 		// Direct passthrough
@@ -371,6 +380,9 @@ static CHAT_TRANSLATIONS: LazyLock<Vec<ChatTranslation>> = LazyLock::new(|| {
 		chat(InputFormat::Completions, ChatFormat::VertexGemini),
 		chat(InputFormat::Completions, ChatFormat::OpenAICompletions),
 		chat(InputFormat::Messages, ChatFormat::AnthropicMessages),
+		// Streamed replies still go through the compat shim below.
+		buffered(InputFormat::Messages, ChatFormat::VertexGemini),
+		buffered(InputFormat::Responses, ChatFormat::VertexGemini),
 		// Missing: Bedrock --> Bedrock
 		//
 		// Completions
@@ -383,7 +395,7 @@ static CHAT_TRANSLATIONS: LazyLock<Vec<ChatTranslation>> = LazyLock::new(|| {
 		// Responses
 		chat(InputFormat::Responses, ChatFormat::OpenAICompletions),
 		chat(InputFormat::Responses, ChatFormat::BedrockConverse),
-		// Missing: Responses -> Messages
+		buffered(InputFormat::Responses, ChatFormat::AnthropicMessages),
 	]
 });
 
@@ -440,6 +452,7 @@ fn render_openai_completions(
 	Ok(RenderedChatRequest {
 		body,
 		provider_state,
+		needs_fast_mode_beta: false,
 	})
 }
 
@@ -495,38 +508,82 @@ fn apply_openai_moderation(
 fn render_anthropic_messages(
 	req: types::ChatRequest,
 	ctx: &ChatRequestContext<'_>,
-) -> Result<Vec<u8>, AIError> {
-	match req {
+) -> Result<RenderedChatRequest, AIError> {
+	let mut provider_state = None;
+	let (body, fast) = match req {
 		types::ChatRequest::Completions(req) => {
-			conversion::messages::from_completions::translate(&req, ctx.prompt_caching, ctx.catalog)
+			let xlated =
+				conversion::messages::from_completions::translate(&req, ctx.prompt_caching, ctx.catalog)?;
+			let fast = xlated.speed == Some(types::messages::typed::Speed::Fast);
+			(
+				serde_json::to_vec(&xlated).map_err(AIError::RequestMarshal)?,
+				fast,
+			)
 		},
 		types::ChatRequest::Messages(mut req) => {
+			let fast = req.rest.get("speed").and_then(serde_json::Value::as_str) == Some("fast");
 			if let Some(caching) = ctx.prompt_caching {
 				conversion::messages::apply_prompt_caching(&mut req, caching);
 			}
-			serde_json::to_vec(&req).map_err(AIError::RequestMarshal)
+			(
+				serde_json::to_vec(&req).map_err(AIError::RequestMarshal)?,
+				fast,
+			)
 		},
-		types::ChatRequest::Responses(_) => Err(AIError::UnsupportedConversion(strng::literal!(
-			"responses to messages"
-		))),
-		types::ChatRequest::Gemini(_) => Err(AIError::UnsupportedConversion(strng::literal!(
-			"gemini to messages"
-		))),
-	}
+		types::ChatRequest::Responses(req) => {
+			let conversion::messages::from_responses::TranslatedRequest {
+				request,
+				namespaces,
+			} = conversion::messages::from_responses::translate(&req, ctx.prompt_caching, ctx.catalog)?;
+			if !namespaces.is_empty() {
+				provider_state = Some(ProviderState::AnthropicMessages {
+					namespaces: Arc::new(namespaces),
+				});
+			}
+			let fast = request.speed == Some(types::messages::typed::Speed::Fast);
+			(
+				serde_json::to_vec(&request).map_err(AIError::RequestMarshal)?,
+				fast,
+			)
+		},
+		types::ChatRequest::Gemini(_) => {
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"gemini to messages"
+			)));
+		},
+	};
+	// Fast mode rides on a beta header; make sure it is requested even when the
+	// client format had no place to carry it (#4076).
+	Ok(RenderedChatRequest {
+		body,
+		provider_state,
+		needs_fast_mode_beta: fast,
+	})
 }
 
-fn render_vertex_gemini(req: types::ChatRequest) -> Result<Vec<u8>, AIError> {
-	match req {
-		// Native Gemini inbound is a passthrough, so unlike the completions conversion it does
-		// not depend on Vertex specifics; the Gemini API provider renders through here too.
-		types::ChatRequest::Gemini(req) => serde_json::to_vec(&req).map_err(AIError::RequestMarshal),
+fn render_vertex_gemini(req: types::ChatRequest) -> Result<RenderedChatRequest, AIError> {
+	let mut namespaces = conversion::namespace_tools::NamespaceToolMap::default();
+	let body = match req {
+		// Native Gemini inbound is a passthrough, so unlike the conversions it does not depend on
+		// Vertex specifics; the Gemini API provider renders through here too.
+		types::ChatRequest::Gemini(req) => serde_json::to_vec(&req).map_err(AIError::RequestMarshal)?,
 		types::ChatRequest::Completions(req) => {
-			conversion::vertex_gemini::from_completions::translate(&req)
+			conversion::vertex_gemini::from_completions::translate(&req)?
 		},
-		_ => Err(AIError::UnsupportedConversion(strng::literal!(
-			"vertex gemini only supports completions or native gemini input"
-		))),
-	}
+		types::ChatRequest::Messages(req) => conversion::vertex_gemini::from_messages::translate(&req)?,
+		types::ChatRequest::Responses(req) => {
+			let (body, map) = conversion::vertex_gemini::from_responses::translate(&req)?;
+			namespaces = map;
+			body
+		},
+	};
+	Ok(RenderedChatRequest {
+		body,
+		provider_state: Some(ProviderState::VertexGemini {
+			namespaces: Arc::new(namespaces),
+		}),
+		needs_fast_mode_beta: false,
+	})
 }
 
 fn render_bedrock_converse(
@@ -570,6 +627,7 @@ fn render_bedrock_converse(
 			tool_names: Arc::new(bedrock.tool_name_map),
 			namespaces: Arc::new(bedrock.namespaces),
 		}),
+		needs_fast_mode_beta: false,
 	})
 }
 
@@ -600,26 +658,34 @@ impl ChatTranslation {
 		let mut req = req;
 		if let AIProvider::Bedrock(p) = ctx.provider {
 			p.sanitize_runtime_request(&mut req, ctx.catalog);
+			if matches!(self.output, ChatFormat::AnthropicMessages)
+				&& let types::ChatRequest::Messages(r) = &mut req
+			{
+				bedrock::rewrite_native_thinking(r, ctx.catalog);
+			}
 		}
 		let body = match self.output {
 			ChatFormat::OpenAICompletions => return render_openai_completions(req, ctx),
-			ChatFormat::OpenAIResponses => render_openai_responses(req, ctx),
+			ChatFormat::OpenAIResponses => {
+				render_openai_responses(req, ctx).map(|body| RenderedChatRequest {
+					body,
+					provider_state: None,
+					needs_fast_mode_beta: false,
+				})
+			},
 			ChatFormat::AnthropicMessages if matches!(ctx.provider, AIProvider::Vertex(_)) => {
-				vertex::prepare_anthropic_message_body(render_anthropic_messages(req, ctx)?)
+				let rendered = render_anthropic_messages(req, ctx)?;
+				vertex::prepare_anthropic_message_body(rendered.body).map(|body| RenderedChatRequest {
+					body,
+					provider_state: rendered.provider_state,
+					needs_fast_mode_beta: rendered.needs_fast_mode_beta,
+				})
 			},
 			ChatFormat::AnthropicMessages => render_anthropic_messages(req, ctx),
 			ChatFormat::BedrockConverse => return render_bedrock_converse(req, ctx),
-			ChatFormat::VertexGemini => {
-				return Ok(RenderedChatRequest {
-					body: render_vertex_gemini(req)?,
-					provider_state: Some(ProviderState::VertexGemini),
-				});
-			},
+			ChatFormat::VertexGemini => return render_vertex_gemini(req),
 		}?;
-		Ok(RenderedChatRequest {
-			body,
-			provider_state: None,
-		})
+		Ok(body)
 	}
 
 	fn render_response(
@@ -665,6 +731,9 @@ impl ChatTranslation {
 				InputFormat::Completions => {
 					conversion::messages::from_completions::translate_response(bytes)
 				},
+				InputFormat::Responses => {
+					conversion::messages::from_responses::translate_response(bytes, ctx.namespaces)
+				},
 				_ => Err(AIError::UnsupportedConversion(strng::format!(
 					"from {:?} to {:?}",
 					self.output,
@@ -698,6 +767,10 @@ impl ChatTranslation {
 				InputFormat::Gemini => AIProvider::parse_response::<types::gemini::Response>(bytes),
 				InputFormat::Completions => {
 					conversion::vertex_gemini::to_completions::translate_response(bytes)
+				},
+				InputFormat::Messages => conversion::vertex_gemini::to_messages::translate_response(bytes),
+				InputFormat::Responses => {
+					conversion::vertex_gemini::to_responses::translate_response(bytes, ctx.namespaces)
 				},
 				_ => Err(AIError::UnsupportedConversion(strng::format!(
 					"from {:?} to {:?}",
@@ -896,6 +969,7 @@ impl ChatTranslation {
 					InputFormat::Completions => {
 						conversion::messages::from_completions::translate_error(bytes)
 					},
+					InputFormat::Responses => conversion::messages::from_responses::translate_error(bytes),
 					_ => unsupported(),
 				},
 				ChatErrorFormat::OpenAI => match self.input {
@@ -920,9 +994,14 @@ impl ChatTranslation {
 			},
 
 			ChatFormat::VertexGemini => match format {
-				// Native Gemini clients expect the Google error shape; pass it through unchanged.
-				ChatErrorFormat::Google if self.input == InputFormat::Gemini => Ok(bytes.clone()),
-				ChatErrorFormat::Google => conversion::completions::translate_google_error(bytes),
+				ChatErrorFormat::Google => match self.input {
+					// Native Gemini clients expect the Google error shape; pass it through unchanged.
+					InputFormat::Gemini => Ok(bytes.clone()),
+					InputFormat::Completions => conversion::completions::translate_google_error(bytes),
+					InputFormat::Messages => conversion::messages::translate_google_error(bytes),
+					InputFormat::Responses => conversion::gemini::from_responses::translate_error(bytes),
+					_ => unsupported(),
+				},
 				_ => unsupported(),
 			},
 		}
@@ -999,6 +1078,7 @@ impl AIProvider {
 			AIProvider::Bedrock(_p) => bedrock::Provider::NAME,
 			AIProvider::Azure(_p) => azure::Provider::NAME,
 			AIProvider::Copilot(_p) => copilot::Provider::NAME,
+			AIProvider::Databricks(_p) => databricks::Provider::NAME,
 			AIProvider::Custom(p) => p
 				.provider_override
 				.clone()
@@ -1023,6 +1103,7 @@ impl AIProvider {
 			AIProvider::Bedrock(p) => p.model_override.clone(),
 			AIProvider::Azure(p) => p.model_override.clone(),
 			AIProvider::Copilot(p) => p.model_override.clone(),
+			AIProvider::Databricks(p) => p.model_override.clone(),
 			AIProvider::Custom(p) => p.model_override.clone(),
 		}
 	}
@@ -1054,6 +1135,17 @@ impl AIProvider {
 					}
 				} else {
 					formats.push(Decisions);
+				}
+				formats
+			},
+			// Claude omits Completions so it is translated to native Messages; see supported_chat_formats.
+			AIProvider::Databricks(_) if databricks::Provider::is_anthropic_model(request_model) => {
+				vec![Messages, Responses, Embeddings]
+			},
+			AIProvider::Databricks(_) => {
+				let mut formats = vec![Completions, Responses, Embeddings];
+				if databricks::Provider::is_gemini_model(request_model) {
+					formats.push(GenerateContent);
 				}
 				formats
 			},
@@ -1106,6 +1198,20 @@ impl AIProvider {
 			},
 			AIProvider::Azure(_) => vec![ChatFormat::OpenAIResponses, ChatFormat::OpenAICompletions],
 
+			// Native Messages preserves Claude prompt caching, thinking and cache-token usage.
+			// Keep Responses passthrough for streaming, which the Messages converter rejects.
+			AIProvider::Databricks(_) if databricks::Provider::is_anthropic_model(request_model) => {
+				vec![ChatFormat::AnthropicMessages, ChatFormat::OpenAIResponses]
+			},
+			AIProvider::Databricks(_) if databricks::Provider::is_gemini_model(request_model) => vec![
+				ChatFormat::VertexGemini,
+				ChatFormat::OpenAIResponses,
+				ChatFormat::OpenAICompletions,
+			],
+			AIProvider::Databricks(_) => {
+				vec![ChatFormat::OpenAIResponses, ChatFormat::OpenAICompletions]
+			},
+
 			AIProvider::Gemini(_) => vec![ChatFormat::VertexGemini, ChatFormat::OpenAICompletions],
 			AIProvider::Anthropic(_) => vec![ChatFormat::AnthropicMessages],
 			AIProvider::Bedrock(p) => p.supported_chat_formats(request_model, catalog),
@@ -1155,19 +1261,26 @@ impl AIProvider {
 		&self,
 		input_format: InputFormat,
 		request_model: &str,
+		streaming: bool,
 		catalog: agent_llm::model_catalog::Catalog<'_>,
 	) -> Result<&'static ChatTranslation, AIError> {
 		let supported = self.supported_chat_formats(request_model, catalog);
-		CHAT_TRANSLATIONS
+		let mut candidates = CHAT_TRANSLATIONS
 			.iter()
-			.find(|translation| {
+			.filter(|translation| {
 				translation.input == input_format && supported.contains(&translation.output)
 			})
+			.peekable();
+		let buffered_only = candidates.peek().is_some();
+		candidates
+			.find(|translation| translation.streams || !streaming)
 			.ok_or_else(|| {
-				AIError::UnsupportedConversion(strng::format!(
-					"from {input_format:?} to provider {} (supported: {supported:?})",
-					self.provider()
-				))
+				let provider = self.provider();
+				AIError::UnsupportedConversion(if buffered_only {
+					strng::format!("streaming {input_format:?} to provider {provider}")
+				} else {
+					strng::format!("from {input_format:?} to provider {provider} (supported: {supported:?})")
+				})
 			})
 	}
 
@@ -1219,7 +1332,10 @@ impl AIProvider {
 			..Default::default()
 		};
 		Some(match self {
-			AIProvider::OpenAI(_) | AIProvider::Gemini(_) | AIProvider::Anthropic(_) => btls,
+			AIProvider::OpenAI(_)
+			| AIProvider::Gemini(_)
+			| AIProvider::Anthropic(_)
+			| AIProvider::Databricks(_) => btls,
 			AIProvider::Copilot(_) => BackendPolicies {
 				backend_auth: Some(BackendAuth::new(BackendAuthKind::Copilot)),
 				..btls
@@ -1268,6 +1384,7 @@ impl AIProvider {
 				Target::Hostname(p.get_host(route_type, endpoint), 443)
 			},
 			AIProvider::Azure(p) => Target::Hostname(p.get_host(route_type), 443),
+			AIProvider::Databricks(p) => Target::Hostname(strng::new(p.host()), 443),
 			AIProvider::Custom(_) => return None,
 		})
 	}
@@ -1345,6 +1462,18 @@ impl AIProvider {
 		bedrock_endpoint: Option<bedrock::BedrockEndpoint>,
 	) -> anyhow::Result<()> {
 		if matches!(route_type, RouteType::Passthrough | RouteType::Detect) {
+			if route_type == RouteType::Detect
+				&& let AIProvider::Custom(provider) = self
+				&& let Some(path) = provider.formats.iter().find_map(|f| {
+					let path = f.path.as_deref()?;
+					req
+						.uri()
+						.path()
+						.ends_with(f.format.detect_path()?)
+						.then_some(path)
+				}) {
+				return http::modify_req_uri(req, |uri| Self::set_path_and_query(uri, path));
+			}
 			if let Some(prefix) = path_prefix {
 				http::modify_req(req, |req| {
 					http::modify_uri(req, |uri| {
@@ -1408,7 +1537,8 @@ impl AIProvider {
 		// client's `alt` on native generation and count-token routes. Stripping it here
 		// rather than at parse time keeps `alt` intact on the paths above.
 		if route_type == RouteType::GeminiCountTokens
-			|| llm_request.is_some_and(|l| matches!(l.provider_state, Some(ProviderState::VertexGemini)))
+			|| llm_request
+				.is_some_and(|l| matches!(l.provider_state, Some(ProviderState::VertexGemini { .. })))
 		{
 			strip_alt_query(req);
 		}
@@ -1460,7 +1590,7 @@ impl AIProvider {
 				let native = llm_request
 					.filter(|l| {
 						route_type == RouteType::GeminiCountTokens
-							|| matches!(l.provider_state, Some(ProviderState::VertexGemini))
+							|| matches!(l.provider_state, Some(ProviderState::VertexGemini { .. }))
 					})
 					.map(|l| gemini::native_gemini_path(route_type, l.request_model.as_str(), l.streaming));
 				http::modify_req(req, |req| {
@@ -1482,11 +1612,17 @@ impl AIProvider {
 				let native_gemini = llm_request
 					.provider_state
 					.as_ref()
-					.is_some_and(|s| matches!(s, ProviderState::VertexGemini));
+					.is_some_and(|s| matches!(s, ProviderState::VertexGemini { .. }));
 				http::modify_req(req, |req| {
 					http::modify_uri(req, |uri| {
-						let path =
-							provider.get_path_for_model(route_type, request_model, streaming, native_gemini);
+						let path = if matches!(
+							llm_request.provider_state,
+							Some(ProviderState::VertexBatchEmbedContents)
+						) {
+							provider.embeddings_path(request_model, true)
+						} else {
+							provider.get_path_for_model(route_type, request_model, streaming, native_gemini)
+						};
 						let path = Self::with_path_prefix(&path, path_prefix);
 						Self::set_path_and_query(uri, &path)?;
 						Ok(())
@@ -1516,6 +1652,17 @@ impl AIProvider {
 				http::modify_uri(req, |uri| {
 					if let Some(l) = llm_request {
 						let path = provider.get_path_for_model(route_type, l.request_model.as_str());
+						let path = Self::with_path_prefix(&path, path_prefix);
+						Self::set_path_and_query(uri, &path)?;
+					}
+					Ok(())
+				})?;
+				Ok(())
+			}),
+			AIProvider::Databricks(provider) => http::modify_req(req, |req| {
+				http::modify_uri(req, |uri| {
+					if let Some(l) = llm_request {
+						let path = provider.path_for_route(route_type, l.request_model.as_str(), l.streaming);
 						let path = Self::with_path_prefix(&path, path_prefix);
 						Self::set_path_and_query(uri, &path)?;
 					}
@@ -1586,6 +1733,7 @@ impl AIProvider {
 			AIProvider::Gemini(_) => Authority::from_static(gemini::DEFAULT_HOST_STR),
 			AIProvider::Vertex(provider) => Authority::from_str(&provider.get_host(route_type))?,
 			AIProvider::Azure(provider) => Authority::from_str(&provider.get_host(route_type))?,
+			AIProvider::Databricks(provider) => Authority::from_str(provider.host())?,
 			AIProvider::Custom(_) => return Ok(()),
 			AIProvider::Bedrock(provider) => {
 				let endpoint = bedrock_endpoint.expect("setup_request resolves the Bedrock endpoint");
@@ -1648,7 +1796,7 @@ impl AIProvider {
 						}
 					}
 					// https://docs.anthropic.com/en/api/versioning
-					set_default_anthropic_version(&mut req.headers);
+					anthropic::set_version_header(&mut req.headers);
 					Ok(())
 				})
 			},
@@ -1662,7 +1810,7 @@ impl AIProvider {
 						RouteType::Messages | RouteType::AnthropicTokenCount
 					) {
 					http::modify_req(req, |req| {
-						set_default_anthropic_version(&mut req.headers);
+						anthropic::set_version_header(&mut req.headers);
 						Ok(())
 					})
 				} else {
@@ -1673,8 +1821,11 @@ impl AIProvider {
 				if matches!(
 					route_type,
 					RouteType::GenerateContent | RouteType::GeminiCountTokens | RouteType::Decisions
-				) || llm_request
-					.is_some_and(|l| matches!(l.provider_state, Some(ProviderState::VertexGemini))) =>
+				) || (matches!(route_type, RouteType::Detect | RouteType::Passthrough)
+					&& !req.uri().path().contains("/openai/"))
+					|| llm_request.is_some_and(|l| {
+						matches!(l.provider_state, Some(ProviderState::VertexGemini { .. }))
+					}) =>
 			{
 				http::modify_req(req, |req| {
 					if let Some(authz) = req.headers.typed_get::<headers::Authorization<Bearer>>() {
@@ -1735,7 +1886,7 @@ impl AIProvider {
 					_ => false,
 				};
 				if anthropic_native {
-					set_default_anthropic_version(&mut req.headers);
+					anthropic::set_version_header(&mut req.headers);
 					conversion::bedrock::filter_native_beta_header(&mut req.headers)?;
 				}
 				// Converse carries the guardrail in the body; the native APIs take it as headers.
@@ -1838,6 +1989,7 @@ impl AIProvider {
 				backend_info,
 				policies,
 				InputFormat::Completions,
+				req.stream.unwrap_or_default(),
 				req,
 				parts,
 				managed_body,
@@ -1868,6 +2020,7 @@ impl AIProvider {
 				backend_info,
 				policies,
 				InputFormat::Messages,
+				req.stream.unwrap_or_default(),
 				req,
 				parts,
 				managed_body,
@@ -1893,7 +2046,7 @@ impl AIProvider {
 		let streaming = req.uri().path().ends_with(":streamGenerateContent");
 		let json_stream = streaming && !query_requests_sse(req.uri());
 		let (parts, managed_body, mut req) = self
-			.read_gemini_body_and_default_model::<types::gemini::Request>(policies, req, log)
+			.read_body_and_default_model::<types::gemini::Request>(policies, req, log)
 			.await?;
 		req.streaming = streaming;
 		req.json_stream = json_stream;
@@ -1904,6 +2057,7 @@ impl AIProvider {
 				backend_info,
 				policies,
 				InputFormat::Gemini,
+				streaming,
 				req,
 				parts,
 				managed_body,
@@ -1938,7 +2092,7 @@ impl AIProvider {
 				managed_body,
 				tokenize,
 				log,
-				|provider, req, _, _| provider.render_embeddings_request(req),
+				|provider, req, _, llm| provider.render_embeddings_request(req, llm),
 			)
 			.await
 	}
@@ -2080,6 +2234,7 @@ impl AIProvider {
 				backend_info,
 				policies,
 				InputFormat::Responses,
+				req.stream.unwrap_or_default(),
 				req,
 				parts,
 				managed_body,
@@ -2108,24 +2263,18 @@ impl AIProvider {
 		// `/v1/messages/count_tokens`. For providers/models without a native
 		// count-tokens endpoint, we must still answer this route, so we fall
 		// back to local token estimation using the normalized messages payload.
-		let use_local = !self.supports_format(
-			custom::ProviderFormat::AnthropicTokenCount,
-			req
-				.model
-				.as_deref()
-				.ok_or_else(|| AIError::MissingField("model not specified".into()))?,
-		);
+		// Bedrock Runtime's CountTokens API only covers Claude 4.6 and older, so Runtime always
+		// counts locally; Mantle serves Anthropic's native count_tokens for current models.
+		let model = req
+			.model
+			.as_deref()
+			.ok_or_else(|| AIError::MissingField("model not specified".into()))?;
+		let use_local = !self.supports_format(custom::ProviderFormat::AnthropicTokenCount, model)
+			|| matches!(self, AIProvider::Bedrock(p)
+				if p.resolve_endpoint(RouteType::AnthropicTokenCount, Some(model), catalog)
+					== bedrock::BedrockEndpoint::Runtime);
 		if use_local {
-			let count = num_tokens(
-				req.model.as_deref().unwrap_or_default(),
-				&req.get_messages_v2(),
-				req
-					.rest
-					.get("tools")
-					.and_then(serde_json::Value::as_array)
-					.into_iter()
-					.flatten(),
-			);
+			let count = local_token_count(&req);
 			let body = serde_json::to_vec(&types::count_tokens::Response {
 				input_tokens: count,
 			})
@@ -2148,8 +2297,8 @@ impl AIProvider {
 				managed_body,
 				false,
 				log,
-				move |provider, req, parts, llm| {
-					provider.render_count_tokens_request(req, &parts.headers, &llm.request_model, catalog)
+				move |provider, req, _parts, llm| {
+					provider.render_count_tokens_request(req, &llm.request_model)
 				},
 			)
 			.await
@@ -2166,7 +2315,7 @@ impl AIProvider {
 		// countTokens does accept a body-level one, which stands in when the URI has none (an
 		// `endpoints/{id}:countTokens` path, say).
 		let (parts, managed_body, mut req) = self
-			.read_gemini_body_and_default_model::<types::gemini::CountTokensRequest>(policies, req, log)
+			.read_body_and_default_model::<types::gemini::CountTokensRequest>(policies, req, log)
 			.await?;
 		self.apply_model_alias(policies, &mut req);
 
@@ -2252,34 +2401,30 @@ impl AIProvider {
 		let path_model = Self::mutate_path_model(policies, &mut parts, log)?;
 
 		let mut req = if is_json {
-			// Body mutations may rewrite the model, so record the client's first. A path model takes
-			// precedence over the body's and was recorded by mutate_path_model.
-			let mut record_body_model = |value: &serde_json::Value| {
+			match cached {
+				Some(json::ParsedJson(value)) => Ok(value),
+				None => serde_json::from_slice(bytes.as_ref())
+					.map_err(|err| AIError::RequestParsing(InputFormat::Detect(None), err)),
+			}
+			.and_then(|mut value| {
+				// The provider model and body mutations may rewrite the model, so record the client's
+				// first. A path model takes precedence over the body's and was recorded by
+				// mutate_path_model.
 				if !path_model && let Some(model) = value.get("model").and_then(serde_json::Value::as_str) {
 					model_router::OriginalModel::record(&mut parts.extensions, model.to_string());
 				}
-			};
-			if let Some(json::ParsedJson(value)) = cached {
-				match policies {
-					Some(p) => {
-						record_body_model(&value);
-						p.unmarshal_request_value(value, log)
-					},
-					None => Ok(types::detect::Request::Json(value)),
+				// Replace only a model the client sent, and before body mutations so they still win.
+				if let Some(provider_model) = self.override_model()
+					&& let Some(model) = value.get_mut("model")
+				{
+					*model = provider_model.as_str().into();
 				}
-			} else if let Some(p) = policies
-				&& p.has_request_body_mutations()
-			{
-				serde_json::from_slice::<serde_json::Value>(bytes.as_ref())
-					.map_err(|err| AIError::RequestParsing(InputFormat::Detect(None), err))
-					.and_then(|value| {
-						record_body_model(&value);
-						p.unmarshal_request_value(value, log)
-					})
-			} else {
-				serde_json::from_slice(bytes.as_ref())
-					.map_err(|err| AIError::RequestParsing(InputFormat::Detect(None), err))
-			}
+				match policies {
+					Some(p) => p.apply_request_body_mutations(value, log),
+					None => Ok(value),
+				}
+			})
+			.map(types::detect::Request::Json)
 			.unwrap_or_else(|_| types::detect::Request::new_raw(bytes))
 		} else if let Some(boundary) = multipart_boundary {
 			// Multipart bodies (e.g. audio transcriptions, image edits) are forwarded as-is, but we still
@@ -2347,26 +2492,12 @@ impl AIProvider {
 	fn render_count_tokens_request(
 		&self,
 		req: &types::count_tokens::Request,
-		headers: &HeaderMap,
 		request_model: &str,
-		catalog: agent_llm::model_catalog::Catalog<'_>,
 	) -> Result<Vec<u8>, AIError> {
 		match self {
-			AIProvider::Anthropic(_) | AIProvider::Custom(_) => {
+			// Bedrock reaches here only for Mantle, which serves Anthropic's native count_tokens.
+			AIProvider::Anthropic(_) | AIProvider::Custom(_) | AIProvider::Bedrock(_) => {
 				serde_json::to_vec(req).map_err(AIError::RequestMarshal)
-			},
-			// Mantle serves Anthropic's native count_tokens (passthrough); Runtime uses the Bedrock
-			// CountTokens API. This must match the endpoint `get_path_for_route` resolves for the path.
-			AIProvider::Bedrock(p)
-				if matches!(
-					p.resolve_endpoint(RouteType::AnthropicTokenCount, Some(request_model), catalog),
-					bedrock::BedrockEndpoint::Mantle
-				) =>
-			{
-				serde_json::to_vec(req).map_err(AIError::RequestMarshal)
-			},
-			AIProvider::Bedrock(_) => {
-				conversion::bedrock::from_anthropic_token_count::translate(req, headers)
 			},
 			AIProvider::Vertex(provider) => {
 				let body = serde_json::to_vec(req).map_err(AIError::RequestMarshal)?;
@@ -2409,15 +2540,21 @@ impl AIProvider {
 	fn render_embeddings_request(
 		&self,
 		req: &types::embeddings::Request,
+		llm: &mut LLMRequest,
 	) -> Result<Vec<u8>, AIError> {
 		match self {
 			AIProvider::Custom(_)
 			| AIProvider::OpenAI(_)
 			| AIProvider::Azure(_)
+			| AIProvider::Databricks(_)
 			| AIProvider::Gemini(_)
 			| AIProvider::Anthropic(_) => serde_json::to_vec(req).map_err(AIError::RequestMarshal),
 			AIProvider::Copilot(_) => conversion::copilot::from_embeddings::translate(req),
-			AIProvider::Vertex(p) => conversion::vertex::from_embeddings::translate(req, p),
+			AIProvider::Vertex(p) => {
+				let (body, state) = conversion::vertex::from_embeddings::translate(req, p)?;
+				llm.provider_state = state;
+				Ok(body)
+			},
 			AIProvider::Bedrock(_) => conversion::bedrock::from_embeddings::translate(req),
 		}
 	}
@@ -2428,6 +2565,7 @@ impl AIProvider {
 			| AIProvider::OpenAI(_)
 			| AIProvider::Copilot(_)
 			| AIProvider::Azure(_)
+			| AIProvider::Databricks(_)
 			| AIProvider::Gemini(_)
 			| AIProvider::Anthropic(_) => serde_json::to_vec(req).map_err(AIError::RequestMarshal),
 			AIProvider::Vertex(p) => conversion::vertex::from_rerank::translate(req, p),
@@ -2544,6 +2682,7 @@ impl AIProvider {
 		backend_info: &crate::http::auth::BackendInfo,
 		policies: Option<&Policy>,
 		original_format: InputFormat,
+		streaming: bool,
 		mut req: T,
 		mut parts: Parts,
 		mut managed_body: Body,
@@ -2560,7 +2699,8 @@ impl AIProvider {
 			.model()
 			.as_deref()
 			.ok_or_else(|| AIError::MissingField("model not specified".into()))?;
-		let chat_translation = self.chat_translation(original_format, request_model, catalog)?;
+		let chat_translation =
+			self.chat_translation(original_format, request_model, streaming, catalog)?;
 		let provider_format = chat_translation.provider_format();
 		let prepared = self
 			.prepare_request(
@@ -2602,6 +2742,9 @@ impl AIProvider {
 			Some(p) => p.apply_final_transformations(rendered.body, log)?,
 			None => rendered.body,
 		};
+		if rendered.needs_fast_mode_beta {
+			anthropic::append_beta_header(&mut parts.headers, anthropic::FAST_MODE_BETA);
+		}
 		parts.headers.remove(header::CONTENT_LENGTH);
 		managed_body.replace_bytes(body.into());
 		parts.headers.remove(header::TRANSFER_ENCODING);
@@ -2857,13 +3000,21 @@ impl AIProvider {
 				response_prompt_guard_headers(&parts.headers, rate_limit.request_traceparent.as_ref());
 
 			// Apply response prompt guard
-			if req.input_format.supports_prompt_guard()
-				&& let Some(dr) = Policy::apply_response_prompt_guard(
+			if req.input_format.supports_prompt_guard() && !rate_limit.prompt_guard.is_empty() {
+				let llm = Box::new(LLMContext::from_llm_info(
+					LLMInfo::new(
+						req.clone(),
+						resp.to_llm_response(LogContentFields::default()),
+					),
+					model_catalog,
+				));
+				if let Some(dr) = Policy::apply_response_prompt_guard(
 					&client,
 					resp.as_mut(),
 					&prompt_guard_headers,
 					&rate_limit.prompt_guard,
 					req_snapshot.as_deref(),
+					&llm,
 					Some(&guardrail_log),
 				)
 				.await
@@ -2871,10 +3022,11 @@ impl AIProvider {
 					warn!("failed to apply response prompt guard: {e}");
 					AIError::PromptWebhookError
 				})? {
-				return Ok(dr.map(|replacement| {
-					managed_body.replace_content(replacement.into_boxed().into());
-					managed_body
-				}));
+					return Ok(dr.map(|replacement| {
+						managed_body.replace_content(replacement.into_boxed().into());
+						managed_body
+					}));
+				}
 			}
 
 			let mut llm_resp = resp.to_llm_response(log_content);
@@ -3260,7 +3412,8 @@ impl AIProvider {
 			));
 		}
 
-		let translation = self.chat_translation(req.input_format, &req.request_model, catalog)?;
+		let translation =
+			self.chat_translation(req.input_format, &req.request_model, req.streaming, catalog)?;
 		translation.render_response(
 			bytes,
 			&ChatResponseContext {
@@ -3290,12 +3443,14 @@ impl AIProvider {
 		let model = req.request_model.clone();
 		let input_format = req.input_format;
 		let gemini_json_stream = req.gemini_json_stream;
+		let streaming = req.streaming;
 		let bedrock_tool_name_map = bedrock_tool_name_map(&req).cloned();
 		let namespaces = namespace_tool_map(&req).cloned();
 		let chat_translation = if input_format.is_chat() {
 			Some(self.chat_translation(
 				input_format,
 				&model,
+				streaming,
 				model_catalog.as_deref().map(|c| c.as_handle()),
 			)?)
 		} else {
@@ -3374,6 +3529,7 @@ impl AIProvider {
 				&client,
 				&prompt_guard_headers,
 				req_snapshot.clone(),
+				resp.extensions().get::<LLMContext>().cloned().map(Arc::new),
 				guardrail_log,
 			)
 		} else {
@@ -3442,40 +3598,18 @@ impl AIProvider {
 		Ok(resp)
 	}
 
+	/// When the URI carries the model (Vertex `:rawPredict`, native Gemini routes), the path (or a
+	/// backend pin) outranks anything a client puts in the body: the model router authorizes and
+	/// rewrites the path model, so a body `model` would otherwise defeat `allowedModels`, per-model
+	/// authorization and virtual-model rewrites. The resolved model is still injected into the
+	/// body JSON before the operator's body mutations run, so a `transformations`/`overrides` entry
+	/// for `model` applies here exactly as it does on `/v1/chat/completions`; the Gemini request
+	/// types keep it off the wire.
 	async fn read_body_and_default_model<T: RequestType + DeserializeOwned>(
 		&self,
 		policies: Option<&Policy>,
 		hreq: Request,
 		log: &mut Option<&mut RequestLog>,
-	) -> Result<(Parts, Body, T), AIError> {
-		self
-			.read_body_resolving_model(policies, hreq, log, false)
-			.await
-	}
-
-	/// Native Gemini bodies have no `model` of their own — the URI carries it — so the path (or a
-	/// backend pin) outranks anything a client puts in the body, which would otherwise defeat
-	/// virtual-model rewrites and path-based policy. The resolved model is still injected into the
-	/// body JSON before the operator's body mutations run, so a `transformations`/`overrides` entry
-	/// for `model` applies here exactly as it does on `/v1/chat/completions`; the Gemini request
-	/// types keep it off the wire.
-	async fn read_gemini_body_and_default_model<T: RequestType + DeserializeOwned>(
-		&self,
-		policies: Option<&Policy>,
-		hreq: Request,
-		log: &mut Option<&mut RequestLog>,
-	) -> Result<(Parts, Body, T), AIError> {
-		self
-			.read_body_resolving_model(policies, hreq, log, true)
-			.await
-	}
-
-	async fn read_body_resolving_model<T: RequestType + DeserializeOwned>(
-		&self,
-		policies: Option<&Policy>,
-		hreq: Request,
-		log: &mut Option<&mut RequestLog>,
-		path_model_wins: bool,
 	) -> Result<(Parts, Body, T), AIError> {
 		let buffer = http::buffer_limit(&hreq);
 		let (mut parts, mut managed_body) = hreq.into_parts();
@@ -3526,7 +3660,7 @@ impl AIProvider {
 			None => serde_json::from_slice(&bytes)
 				.map_err(|err| AIError::RequestParsing(T::input_format(), err))?,
 		};
-		self.set_provider_request_model(&mut parts, &mut request, path_model_wins)?;
+		self.set_provider_request_model(&mut parts, &mut request)?;
 		let mut request = if let Some(p) = policies {
 			p.apply_request_body_mutations(request, log)?
 		} else {
@@ -3543,17 +3677,12 @@ impl AIProvider {
 		&self,
 		parts: &mut Parts,
 		req: &mut serde_json::Value,
-		path_model_wins: bool,
 	) -> Result<(), AIError> {
 		let Some(obj) = req.as_object_mut() else {
 			return Err(AIError::MissingField("request must be an object".into()));
 		};
+		let path_model = types::detect::extract_model_from_path(parts.uri.path());
 		let body_model = obj.get("model").and_then(serde_json::Value::as_str);
-		let path_model = if path_model_wins || body_model.is_none() {
-			types::detect::extract_model_from_path(parts.uri.path())
-		} else {
-			None
-		};
 		if let Some(client_model) = path_model.as_deref().or(body_model) {
 			model_router::OriginalModel::record(&mut parts.extensions, client_model.to_string());
 		}
@@ -3593,7 +3722,8 @@ impl AIProvider {
 		catalog: agent_llm::model_catalog::Catalog<'_>,
 	) -> Result<Bytes, AIError> {
 		if req.input_format.is_chat() {
-			let translation = self.chat_translation(req.input_format, &req.request_model, catalog)?;
+			let translation =
+				self.chat_translation(req.input_format, &req.request_model, req.streaming, catalog)?;
 			return translation.error(
 				bytes,
 				status,
@@ -3603,7 +3733,10 @@ impl AIProvider {
 		match (self, req.input_format) {
 			(AIProvider::Custom(_), InputFormat::Embeddings) => Ok(bytes.clone()),
 			(
-				AIProvider::OpenAI(_) | AIProvider::Copilot(_) | AIProvider::Azure(_),
+				AIProvider::OpenAI(_)
+				| AIProvider::Copilot(_)
+				| AIProvider::Azure(_)
+				| AIProvider::Databricks(_),
 				InputFormat::Embeddings,
 			) => {
 				// Passthrough; nothing needed
@@ -3703,7 +3836,7 @@ fn request_was_translated(
 			| ProviderState::GeminiSystemOne(_)
 			| ProviderState::GeminiDecisions(_),
 		) => return true,
-		Some(ProviderState::VertexGemini) => return request.input_format != InputFormat::Gemini,
+		Some(ProviderState::VertexGemini { .. }) => return request.input_format != InputFormat::Gemini,
 		_ => {},
 	}
 	if let (AIProvider::Bedrock(provider), Some(endpoint)) = (provider, bedrock_endpoint)
@@ -3721,10 +3854,16 @@ fn request_was_translated(
 	route_type != same_format
 }
 
-/// Remove `alt` from the request query, keeping any other parameters (e.g. `key`).
+/// Remove `alt` and its system-parameter spelling `$alt` from the request query, keeping any
+/// other parameters (e.g. `key`). `$alt` takes precedence over `alt` upstream, and
+/// `$alt=json;enum-encoding=int` selects a JSON body with numeric enums.
 fn strip_alt_query(req: &mut Request) {
 	// Removing a parameter from an already-valid URI cannot fail.
-	let _ = http::modify_query_parameters(req.uri_mut(), std::iter::empty::<(&str, &str)>(), ["alt"]);
+	let _ = http::modify_query_parameters(
+		req.uri_mut(),
+		std::iter::empty::<(&str, &str)>(),
+		["alt", "$alt"],
+	);
 }
 
 /// Whether a Bedrock chat request uses the native APIs on `endpoint`, rather than Converse. Runtime
@@ -3750,10 +3889,26 @@ fn namespace_tool_map(
 ) -> Option<&Arc<conversion::namespace_tools::NamespaceToolMap>> {
 	match &req.provider_state {
 		Some(
-			ProviderState::Bedrock { namespaces, .. } | ProviderState::OpenAICompletions { namespaces },
+			ProviderState::Bedrock { namespaces, .. }
+			| ProviderState::OpenAICompletions { namespaces }
+			| ProviderState::AnthropicMessages { namespaces }
+			| ProviderState::VertexGemini { namespaces },
 		) => Some(namespaces),
 		_ => None,
 	}
+}
+
+fn local_token_count(req: &types::count_tokens::Request) -> u64 {
+	num_tokens(
+		req.model.as_deref().unwrap_or_default(),
+		&req.get_messages_v2(),
+		req
+			.rest
+			.get("tools")
+			.and_then(serde_json::Value::as_array)
+			.into_iter()
+			.flatten(),
+	)
 }
 
 fn unsupported_encoding(headers: &::http::HeaderMap) -> AIError {
@@ -3880,3 +4035,11 @@ impl Drop for AmendOnDrop {
 		self.report_usage();
 	}
 }
+
+#[cfg(test)]
+mod anthropic_tests;
+#[cfg(test)]
+mod gemini_tests;
+
+#[cfg(test)]
+mod tests;

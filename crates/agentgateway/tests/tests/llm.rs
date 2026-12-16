@@ -207,10 +207,15 @@ fn gemini_signature_replay(api: &str, model: &str) -> (&'static str, Value) {
 }
 
 #[rstest::rstest]
-#[case::messages_to_openai("messages", false)]
-#[case::responses_to_gemini("responses", true)]
+#[case::messages_to_openai("messages", false, false)]
+#[case::responses_to_gemini("responses", true, false)]
+#[case::streamed_responses_to_gemini_compat("responses", true, true)]
 #[tokio::test]
-async fn llm_gemini_thought_signature_follows_provider(#[case] api: &str, #[case] is_gemini: bool) {
+async fn llm_gemini_thought_signature_follows_provider(
+	#[case] api: &str,
+	#[case] is_gemini: bool,
+	#[case] stream: bool,
+) {
 	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
 	let provider = if is_gemini {
 		AIProvider::Gemini(gemini::Provider {
@@ -238,7 +243,8 @@ async fn llm_gemini_thought_signature_follows_provider(#[case] api: &str, #[case
 	} else {
 		"gpt-4o"
 	};
-	let (path, body) = gemini_signature_replay(api, model);
+	let (path, mut body) = gemini_signature_replay(api, model);
+	body["stream"] = json!(stream);
 
 	let res = send_request_body(
 		io,
@@ -258,7 +264,16 @@ async fn llm_gemini_thought_signature_follows_provider(#[case] api: &str, #[case
 		!upstream_text.contains(GEMINI_SIGNATURE_CARRIER_PREFIX),
 		"carrier leaked upstream: {upstream_text}"
 	);
-	if is_gemini {
+	if is_gemini && !stream {
+		let call = upstream["contents"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.flat_map(|content| content["parts"].as_array().unwrap())
+			.find(|part| part.get("functionCall").is_some())
+			.unwrap_or_else(|| panic!("no replayed function call: {upstream_text}"));
+		assert_eq!(call["thoughtSignature"], GEMINI_SIGNATURE);
+	} else if is_gemini {
 		let tool_call = upstream["messages"]
 			.as_array()
 			.unwrap()
@@ -453,6 +468,50 @@ async fn llm_detect_mode_passthrough_without_rewrite() {
 }
 
 #[tokio::test]
+async fn llm_detect_mode_sends_provider_model() {
+	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
+	let provider = agentgateway::types::local::LocalNamedAIProvider {
+		name: "default".into(),
+		provider: AIProvider::OpenAI(openai::Provider {
+			model_override: Some(strng::new("upstream-model")),
+			moderation: None,
+		}),
+		host_override: Some(Target::Address(*mock.address())),
+		path_override: None,
+		path_prefix: None,
+		tokenize: false,
+		policies: serde_json::from_value(json!({
+			"ai": {
+				"routes": {
+					"/v1/responses/compact": "detect"
+				}
+			}
+		}))
+		.unwrap(),
+	};
+	let (mock, _bind, io) = setup_llm_named_provider_mock(mock, provider, "{}");
+
+	let res = RequestBuilder::new(Method::POST, "http://lo/v1/responses/compact")
+		.header(header::CONTENT_TYPE, "application/json")
+		.body(Body::from(
+			json!({"model": "public-alias", "input": "hello"}).to_string(),
+		))
+		.send(io)
+		.await
+		.unwrap();
+	assert_eq!(res.status(), StatusCode::OK);
+	let _ = read_body_raw(res.into_body()).await;
+
+	let request = single_upstream_request(&mock).await;
+	let upstream_body: Value =
+		serde_json::from_slice(&request.body).expect("upstream request should be JSON");
+	assert_eq!(
+		upstream_body,
+		json!({"model": "upstream-model", "input": "hello"})
+	);
+}
+
+#[tokio::test]
 async fn llm_detect_mode_respects_model_rewrite() {
 	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
 	let provider = agentgateway::types::local::LocalNamedAIProvider {
@@ -533,6 +592,7 @@ async fn setup_local_llm_config(yaml: &str) -> TestBind {
 			normalized.binds,
 			normalized.listener_routes,
 			normalized.listener_tcp_routes,
+			normalized.listener_udp_routes,
 			normalized.policies,
 			normalized.backends,
 			normalized.route_groups,
@@ -1502,6 +1562,38 @@ llm:
 	);
 	assert_eq!(request.url.query(), Some("trace=true"));
 	assert_eq!(request.body_json::<Value>().unwrap(), body);
+}
+
+#[tokio::test]
+async fn llm_model_router_provider_policy_sees_body_of_path_model_request() {
+	let mock = body_mock(llm_body!("response/bedrock/basic.json")).await;
+	let config = format!(
+		r#"
+llm:
+  port: 0
+  models:
+  - name: path-model
+    provider: bedrock
+    params:
+      awsRegion: us-east-1
+      hostOverride: "{}"
+      pathPrefix: /
+    requestTransformation:
+      set:
+        x-has-secret: string(string(request.body).contains('secret'))
+"#,
+		mock.address()
+	);
+	let t = setup_local_llm_config(&config).await;
+	let res = RequestBuilder::new(Method::POST, "http://lo/model/path-model/converse")
+		.json(&json!({"messages": [{"role": "user", "content": [{"text": "secret"}]}]}))
+		.send(t.serve_http(strng::literal!("bind/0")))
+		.await
+		.unwrap();
+	assert_eq!(res.status(), StatusCode::OK);
+
+	let request = single_upstream_request(&mock).await;
+	assert_eq!(request.headers["x-has-secret"], "true");
 }
 
 #[tokio::test]

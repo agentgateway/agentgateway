@@ -5,13 +5,17 @@ use agent_core::strng::{self, Strng};
 use agent_http::Body;
 use bytes::Bytes;
 
+use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 use crate::types::completions::typed as completions;
 use crate::types::messages::typed as messages;
 use crate::{AIError, StreamingUsageGuard, parse, types};
 
 const ANTHROPIC_MIN_THINKING_BUDGET_TOKENS: u64 = 1024;
 
-fn cap_thinking_budget_to_max_tokens(budget_tokens: u64, max_tokens: usize) -> Option<u64> {
+pub(crate) fn cap_thinking_budget_to_max_tokens(
+	budget_tokens: u64,
+	max_tokens: usize,
+) -> Option<u64> {
 	let max_tokens = u64::try_from(max_tokens).unwrap_or(u64::MAX);
 	if budget_tokens < ANTHROPIC_MIN_THINKING_BUDGET_TOKENS
 		|| max_tokens <= ANTHROPIC_MIN_THINKING_BUDGET_TOKENS
@@ -139,6 +143,235 @@ fn system_tokens(system: &types::messages::TextBlock) -> usize {
 mod tests {
 	use super::*;
 
+	#[rstest::rstest]
+	#[case::rate_limit("rate_limit_error", "rate_limit_error", Some("rate_limit_exceeded"))]
+	#[case::overloaded("overloaded_error", "server_error", Some("server_is_overloaded"))]
+	#[case::invalid_request("invalid_request_error", "invalid_request_error", None)]
+	fn translate_error_keeps_the_error_category(
+		#[case] anthropic: &str,
+		#[case] r#type: &str,
+		#[case] code: Option<&str>,
+	) {
+		let body =
+			serde_json::json!({"type": "error", "error": {"type": anthropic, "message": "try later"}});
+		let translated = from_completions::translate_error(&Bytes::from(body.to_string())).unwrap();
+		let translated: serde_json::Value = serde_json::from_slice(&translated).unwrap();
+		let mut expected = serde_json::json!({"type": r#type, "message": "try later"});
+		if let Some(code) = code {
+			expected["code"] = code.into();
+		}
+		assert_eq!(translated["error"], expected);
+	}
+
+	#[test]
+	fn responses_second_turn_replays_reply_history() {
+		let model = "claude-opus-4-6";
+		let tools = serde_json::json!([{
+			"type": "namespace",
+			"name": "kernel",
+			"description": "",
+			"tools": [{"type": "function", "name": "js", "parameters": {"type": "object"}}]
+		}]);
+		let first: types::responses::Request = serde_json::from_value(serde_json::json!({
+			"model": model,
+			"input": "Run 1 + 1.",
+			"tools": tools,
+		}))
+		.unwrap();
+		let first = from_responses::translate(&first, None, None).unwrap();
+		let reply = serde_json::json!({
+			"id": "msg_1",
+			"type": "message",
+			"role": "assistant",
+			"model": model,
+			"content": [
+				{"type": "thinking", "thinking": "Use the kernel.", "signature": "sig_1"},
+				{"type": "redacted_thinking", "data": "redacted_1"},
+				{"type": "tool_use", "id": "toolu_1", "name": "kernel__js", "input": {"code": "1 + 1"}}
+			],
+			"stop_reason": "tool_use",
+			"stop_sequence": null,
+			"usage": {"input_tokens": 10, "output_tokens": 5}
+		});
+		let reply =
+			from_responses::translate_response(&Bytes::from(reply.to_string()), Some(&first.namespaces))
+				.unwrap();
+		let reply: serde_json::Value = serde_json::from_slice(&reply.serialize().unwrap()).unwrap();
+		let mut input = vec![serde_json::json!({"role": "user", "content": "Run 1 + 1."})];
+		input.extend(reply["output"].as_array().unwrap().iter().cloned());
+		input.push(
+			serde_json::json!({"type": "function_call_output", "call_id": "toolu_1", "output": "2"}),
+		);
+		let second: types::responses::Request = serde_json::from_value(serde_json::json!({
+			"model": model,
+			"input": input,
+			"tools": tools,
+			"reasoning": {"effort": "high"},
+		}))
+		.unwrap();
+		let catalog = crate::model_catalog::TestCatalog::new([(
+			model,
+			&[crate::model_catalog::tags::ADAPTIVE_THINKING][..],
+		)]);
+		let caching = crate::PromptCachingConfig {
+			min_tokens: None,
+			..Default::default()
+		};
+		let second = from_responses::translate(&second, Some(&caching), Some(&catalog)).unwrap();
+		let body = serde_json::to_value(&second.request).unwrap();
+		assert_eq!(body["thinking"], serde_json::json!({"type": "adaptive"}));
+		assert_eq!(
+			body["messages"],
+			serde_json::json!([
+				{"role": "user", "content": [{"type": "text", "text": "Run 1 + 1."}]},
+				{"role": "assistant", "content": [
+					{"type": "thinking", "thinking": "Use the kernel.", "signature": "sig_1"},
+					{"type": "redacted_thinking", "data": "redacted_1"},
+					{
+						"type": "tool_use",
+						"id": "toolu_1",
+						"name": "kernel__js",
+						"input": {"code": "1 + 1"},
+						"cache_control": {"type": "ephemeral"}
+					}
+				]},
+				{"role": "user", "content": [
+					{"type": "tool_result", "tool_use_id": "toolu_1", "content": "2"}
+				]}
+			])
+		);
+	}
+
+	#[rstest::rstest]
+	#[case::background(
+		serde_json::json!({"background": true}),
+		"responses background cannot be represented by messages"
+	)]
+	#[case::moderation(
+		serde_json::json!({"moderation": {
+			"model": "omni-moderation-latest",
+			"policy": {"input": {"mode": "block"}, "output": {"mode": "block"}}
+		}}),
+		"responses moderation cannot be represented by messages"
+	)]
+	#[case::tool_output_word_file(
+		tool_output(serde_json::json!([{
+			"type": "input_file",
+			"filename": "notes.doc",
+			"file_data": "data:application/msword;base64,b25l"
+		}])),
+		"responses input_file in a tool output must be a base64 PDF data URL for messages"
+	)]
+	#[case::tool_output_file_id(
+		tool_output(serde_json::json!([{"type": "input_file", "file_id": "file_1"}])),
+		"responses input_file file_id cannot be resolved by messages; send file_data"
+	)]
+	#[case::word_file(
+		serde_json::json!({"input": [{"role": "user", "content": [{
+			"type": "input_file",
+			"filename": "notes.doc",
+			"file_data": "data:application/msword;base64,b25l"
+		}]}]}),
+		"file of type application/msword cannot be sent to messages; send a PDF or a text file"
+	)]
+	#[case::binary_text_file(
+		serde_json::json!({"input": [{"role": "user", "content": [{
+			"type": "input_file",
+			"filename": "notes.txt",
+			"file_data": "data:text/plain;base64,/w=="
+		}]}]}),
+		"text file is not base64-encoded UTF-8; messages cannot send it"
+	)]
+	#[case::custom_tool_history(
+		serde_json::json!({"input": [
+			{"role": "user", "content": "Rename foo to bar."},
+			{"type": "custom_tool_call", "id": "ctc_1", "call_id": "call_1", "name": "apply_patch", "input": "*** Begin Patch"},
+			{"type": "custom_tool_call_output", "id": "ctco_1", "call_id": "call_1", "output": "Done."}
+		]}),
+		"responses custom tool call history cannot be represented by messages"
+	)]
+	#[case::custom_tool_output_without_call(
+		serde_json::json!({"input": [
+			{"role": "user", "content": "Rename foo to bar."},
+			{"type": "custom_tool_call_output", "id": "ctco_1", "call_id": "call_1", "output": "Done."}
+		]}),
+		"responses custom tool call history cannot be represented by messages"
+	)]
+	#[case::required_built_in_tool(
+		serde_json::json!({"tools": [{"type": "web_search"}], "tool_choice": "required"}),
+		"tool_choice requires a tool that messages cannot send"
+	)]
+	#[case::forced_built_in_tool(
+		serde_json::json!({
+			"tools": [{"type": "file_search", "vector_store_ids": ["vs_1"]}],
+			"tool_choice": {"type": "file_search"}
+		}),
+		"responses built-in tool choice cannot be represented by messages"
+	)]
+	#[case::allowed_tools(
+		serde_json::json!({
+			"tools": [
+				{"type": "function", "name": "lookup"},
+				{"type": "function", "name": "delete"}
+			],
+			"tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "lookup"}]}
+		}),
+		"allowed_tools tool choice is unsupported when translating Responses"
+	)]
+	fn refuses_request_messages_cannot_honor(
+		#[case] fields: serde_json::Value,
+		#[case] expected: &str,
+	) {
+		let mut request = serde_json::json!({"model": "claude-sonnet-4-5", "input": "hello"});
+		for (key, value) in fields.as_object().expect("fields are an object") {
+			request[key] = value.clone();
+		}
+		let request: types::responses::Request =
+			serde_json::from_value(request).expect("failed to parse request");
+		match from_responses::translate(&request, None, None) {
+			Err(AIError::UnsupportedConversion(reason)) => assert_eq!(reason.as_str(), expected),
+			Err(other) => panic!("expected a refusal, got {other:?}"),
+			Ok(_) => panic!("expected a refusal"),
+		}
+	}
+
+	#[rstest::rstest]
+	#[case::pdf_only(
+		serde_json::json!([{"type": "input_file", "filename": "report.pdf", "file_data": "data:application/pdf;base64,UERG"}]),
+		serde_json::json!([{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "UERG"}, "title": "report.pdf"}])
+	)]
+	#[case::text_and_pdf(
+		serde_json::json!([
+			{"type": "input_text", "text": "Attached."},
+			{"type": "input_file", "file_data": "data:application/pdf;base64,UERG"}
+		]),
+		serde_json::json!([
+			{"type": "text", "text": "Attached."},
+			{"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "UERG"}}
+		])
+	)]
+	fn sends_tool_output_pdfs_as_documents(
+		#[case] output: serde_json::Value,
+		#[case] expected: serde_json::Value,
+	) {
+		let mut request = tool_output(output);
+		request["model"] = serde_json::json!("claude-sonnet-4-5");
+		request["background"] = serde_json::json!(false);
+		let request: types::responses::Request =
+			serde_json::from_value(request).expect("failed to parse request");
+		let translated = from_responses::translate(&request, None, None).expect("translates");
+		let body = serde_json::to_value(translated.request).expect("serializes");
+		assert_eq!(body["messages"][2]["content"][0]["content"], expected);
+	}
+
+	fn tool_output(output: serde_json::Value) -> serde_json::Value {
+		serde_json::json!({"input": [
+			{"role": "user", "content": "Look it up."},
+			{"type": "function_call", "call_id": "call_1", "name": "lookup", "arguments": "{}"},
+			{"type": "function_call_output", "call_id": "call_1", "output": output}
+		]})
+	}
+
 	#[test]
 	fn cap_thinking_budget_enforces_anthropic_bounds() {
 		assert_eq!(cap_thinking_budget_to_max_tokens(1, 4096), None);
@@ -188,8 +421,8 @@ mod tests {
 			"tools": [{"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object"}}}]
 		}))
 		.unwrap();
-		let completions: serde_json::Value = serde_json::from_slice(
-			&from_completions::translate(&completions, Some(&caching), None).unwrap(),
+		let completions = serde_json::to_value(
+			from_completions::translate(&completions, Some(&caching), None).unwrap(),
 		)
 		.unwrap();
 		let mark = serde_json::json!({"type": "ephemeral"});
@@ -286,6 +519,28 @@ mod tests {
 				.is_none()
 		);
 	}
+
+	#[test]
+	fn completions_reply_is_priced_at_the_tier_messages_served() {
+		let reply = serde_json::json!({
+			"id": "msg_fast",
+			"type": "message",
+			"role": "assistant",
+			"model": "claude-opus-4-6",
+			"content": [{"type": "text", "text": "Hi"}],
+			"stop_reason": "end_turn",
+			"stop_sequence": null,
+			"usage": {
+				"input_tokens": 10,
+				"output_tokens": 2,
+				"service_tier": "standard",
+				"speed": "fast"
+			}
+		});
+		let resp = from_completions::translate_response(&Bytes::from(reply.to_string())).unwrap();
+		let llm = resp.to_llm_response(crate::LogContentFields::default());
+		assert_eq!(llm.service_tier.as_deref(), Some("fast"));
+	}
 }
 
 fn anthropic_error_type(status: ::http::StatusCode) -> &'static str {
@@ -332,6 +587,142 @@ pub fn translate_google_error(bytes: &Bytes) -> Result<Bytes, AIError> {
 	))
 }
 
+fn write_request(
+	request: ir::Request,
+	prompt_caching: Option<&crate::PromptCachingConfig>,
+	catalog: crate::model_catalog::Catalog<'_>,
+	dropped: &mut ir::Drops,
+) -> Result<messages::Request, AIError> {
+	let mut xlated = messages::Request::from_ir(request, (catalog, dropped))?;
+	if let Some(caching) = prompt_caching {
+		apply_typed_prompt_caching(&mut xlated, caching);
+	}
+	Ok(xlated)
+}
+
+fn apply_typed_prompt_caching(req: &mut messages::Request, caching: &crate::PromptCachingConfig) {
+	if has_typed_cache_control(req) {
+		return;
+	}
+	let mark = || Some(messages::CacheControlEphemeral::Ephemeral { ttl: None });
+	if caching.cache_system
+		&& let Some(messages::SystemPrompt::Text(text)) = &mut req.system
+		&& caching
+			.min_tokens
+			.is_none_or(|min| crate::conversion::estimate_tokens([text.as_str()]) >= min)
+	{
+		let text = std::mem::take(text);
+		req.system = Some(messages::SystemPrompt::Blocks(vec![
+			messages::SystemContentBlock::Text {
+				text,
+				cache_control: mark(),
+			},
+		]));
+	}
+	if caching.cache_messages && req.messages.len() >= 2 {
+		let idx = (req.messages.len() - 2).saturating_sub(caching.cache_message_offset);
+		if let Some(cache_control) = req.messages[idx]
+			.content
+			.iter_mut()
+			.rev()
+			.find_map(content_cache_control)
+		{
+			*cache_control = mark();
+		}
+	}
+	if caching.cache_tools
+		&& let Some(tool) = req.tools.as_mut().and_then(|tools| tools.last_mut())
+	{
+		match tool {
+			messages::Tool::Custom(tool) => tool.cache_control = mark(),
+			messages::Tool::Server(tool) => tool.cache_control = mark(),
+		}
+	}
+}
+
+fn has_typed_cache_control(req: &mut messages::Request) -> bool {
+	let system = matches!(&req.system, Some(messages::SystemPrompt::Blocks(blocks))
+		if blocks.iter().any(|messages::SystemContentBlock::Text { cache_control, .. }| cache_control.is_some()));
+	let content = req
+		.messages
+		.iter_mut()
+		.flat_map(|message| &mut message.content)
+		.any(|block| {
+			let nested = matches!(block, messages::ContentBlock::ToolResult {
+				content: messages::ToolResultContent::Array(parts),
+				..
+			} if parts.iter().any(|part| matches!(part,
+				messages::ToolResultContentPart::Text { cache_control: Some(_), .. }
+				| messages::ToolResultContentPart::Image { cache_control: Some(_), .. }
+				| messages::ToolResultContentPart::Document { cache_control: Some(_), .. }
+				| messages::ToolResultContentPart::SearchResult { cache_control: Some(_), .. }
+				| messages::ToolResultContentPart::ToolReference { cache_control: Some(_), .. }
+			)));
+			nested || content_cache_control(block).is_some_and(|c| c.is_some())
+		});
+	let tools = req
+		.tools
+		.iter()
+		.flatten()
+		.any(|tool| tool.cache_control().is_some());
+	system || content || tools
+}
+
+fn content_cache_control(
+	block: &mut messages::ContentBlock,
+) -> Option<&mut Option<messages::CacheControlEphemeral>> {
+	match block {
+		messages::ContentBlock::Text(messages::ContentTextBlock { cache_control, .. })
+		| messages::ContentBlock::Image(messages::ContentImageBlock { cache_control, .. })
+		| messages::ContentBlock::Document(messages::ContentDocumentBlock { cache_control, .. })
+		| messages::ContentBlock::SearchResult(messages::ContentSearchResultBlock {
+			cache_control,
+			..
+		})
+		| messages::ContentBlock::ToolUse { cache_control, .. }
+		| messages::ContentBlock::ToolResult { cache_control, .. }
+		| messages::ContentBlock::ServerToolUse { cache_control, .. }
+		| messages::ContentBlock::WebSearchToolResult { cache_control, .. } => Some(cache_control),
+		messages::ContentBlock::Thinking { .. }
+		| messages::ContentBlock::RedactedThinking { .. }
+		| messages::ContentBlock::Unknown => None,
+	}
+}
+
+// Use upstream metadata for accounting across client formats.
+fn translate_reply<T>(
+	bytes: &Bytes,
+	drops: &'static str,
+	write: impl FnOnce(ir::Reply, &mut ir::Drops) -> Result<T, AIError>,
+) -> Result<super::ProviderResponse<T>, AIError> {
+	let resp = serde_json::from_slice::<messages::MessagesResponse>(bytes)
+		.map_err(crate::logged_response_parsing(bytes))?;
+	let usage = resp.usage.accounting();
+	let provider_usage = super::ProviderUsage {
+		input_tokens: usage.input_tokens,
+		total_tokens: usage.input_tokens.saturating_add(usage.output_tokens),
+		cache_creation_1h_input_tokens: usage.cache_creation_1h_input_tokens,
+		service_tier: types::messages::served_tier(
+			resp.usage.service_tier.as_deref(),
+			resp.usage.speed.as_ref(),
+		),
+		usage_lines: types::messages::usage_lines(&resp.usage.iterations),
+		..Default::default()
+	};
+	let id = strng::new(&resp.id);
+	let finish_reasons =
+		types::finish_reasons([resp.stop_reason.as_ref().and_then(types::serialize_str)]);
+	let mut dropped = ir::Drops::logged(drops);
+	let Ok(reply) = resp.into_ir(&mut dropped);
+	Ok(super::ProviderResponse {
+		response: write(reply, &mut dropped)?,
+		usage: Some(provider_usage),
+		id: Some(id),
+		finish_reasons,
+		tool_calls: super::ToolCallSource::ClientResponse,
+	})
+}
+
 pub mod from_completions {
 	use std::collections::HashMap;
 	use std::time::Instant;
@@ -340,707 +731,54 @@ pub mod from_completions {
 	use agent_http::Body;
 	use bytes::Bytes;
 
-	use crate::conversion::completions::parse_data_url;
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::types::ResponseType;
 	use crate::types::completions::typed as completions;
 	use crate::types::completions::typed::UsagePromptDetails;
 	use crate::types::messages::typed as messages;
-	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, parse, types};
+	use crate::{AIError, StreamingUsageGuard, json, parse, types};
 
-	fn cache_control(
-		breakpoint: &Option<completions::PromptCacheBreakpointParam>,
-	) -> Option<messages::CacheControlEphemeral> {
-		breakpoint
-			.as_ref()
-			.map(|_| messages::CacheControlEphemeral::Ephemeral { ttl: None })
-	}
-
-	fn user_content_to_messages(
-		content: &completions::RequestUserMessageContent,
-	) -> Result<Vec<messages::ContentBlock>, AIError> {
-		let mut out = Vec::new();
-		match content {
-			completions::RequestUserMessageContent::Text(text) => {
-				if !text.trim().is_empty() {
-					out.push(messages::ContentBlock::text(text.clone()));
-				}
-			},
-			completions::RequestUserMessageContent::Array(parts) => {
-				for part in parts {
-					match part {
-						completions::RequestUserMessageContentPart::Text(text) => {
-							if !text.text.trim().is_empty() {
-								out.push(messages::ContentBlock::Text(messages::ContentTextBlock {
-									text: text.text.clone(),
-									citations: None,
-									cache_control: cache_control(&text.prompt_cache_breakpoint),
-								}));
-							}
-						},
-						completions::RequestUserMessageContentPart::ImageUrl(image) => {
-							let source = if let Some((media_type, data)) = parse_data_url(&image.image_url.url) {
-								serde_json::json!({
-									"type": "base64",
-									"media_type": media_type,
-									"data": data
-								})
-							} else {
-								serde_json::json!({
-									"type": "url",
-									"url": image.image_url.url
-								})
-							};
-							out.push(messages::ContentBlock::Image(messages::ContentImageBlock {
-								source,
-								cache_control: cache_control(&image.prompt_cache_breakpoint),
-							}));
-						},
-						completions::RequestUserMessageContentPart::File(file) => {
-							let file_data = file.file.file_data.as_deref().unwrap_or_default();
-							let Some((media_type, data)) = parse_data_url(file_data) else {
-								if let Some(file_id) = file.file.file_id.as_deref() {
-									return Err(AIError::UnsupportedConversion(strng::new(format!(
-										"anthropic path cannot resolve OpenAI file_id ({file_id}); send file.file_data as an inline data: URI"
-									))));
-								}
-								return Err(AIError::UnsupportedConversion(strng::literal!(
-									"file content part requires file.file_data as an inline base64 data: URI"
-								)));
-							};
-							out.push(messages::ContentBlock::Document(
-								messages::ContentDocumentBlock {
-									source: serde_json::json!({
-										"type": "base64",
-										"media_type": media_type,
-										"data": data
-									}),
-									cache_control: cache_control(&file.prompt_cache_breakpoint),
-									citations: None,
-									context: None,
-									title: file.file.filename.clone(),
-								},
-							));
-						},
-						completions::RequestUserMessageContentPart::InputAudio(_) => {},
-					}
-				}
-			},
-		}
-		Ok(out)
-	}
-
-	fn assistant_content_to_messages(
-		msg: &completions::RequestAssistantMessage,
-	) -> Vec<messages::ContentBlock> {
-		let mut out = Vec::new();
-		// An earlier thinking block is replayed ahead of the turn's text and tool calls, as the
-		// provider requires, and only with the signature it was issued with: an unsigned block is
-		// rejected.
-		if let Some(signature) = msg.reasoning_signature.as_deref().filter(|s| !s.is_empty()) {
-			out.push(messages::ContentBlock::Thinking {
-				thinking: msg.reasoning_content.clone().unwrap_or_default(),
-				signature: signature.to_string(),
-			});
-		}
-		if let Some(content) = &msg.content {
-			match content {
-				completions::RequestAssistantMessageContent::Text(text) => {
-					if !text.trim().is_empty() {
-						out.push(messages::ContentBlock::text(text.clone()));
-					}
-				},
-				completions::RequestAssistantMessageContent::Array(parts) => {
-					for part in parts {
-						match part {
-							completions::RequestAssistantMessageContentPart::Text(text) => {
-								if !text.text.trim().is_empty() {
-									out.push(messages::ContentBlock::Text(messages::ContentTextBlock {
-										text: text.text.clone(),
-										citations: None,
-										cache_control: cache_control(&text.prompt_cache_breakpoint),
-									}));
-								}
-							},
-							completions::RequestAssistantMessageContentPart::Refusal(refusal) => {
-								if !refusal.refusal.trim().is_empty() {
-									out.push(messages::ContentBlock::text(refusal.refusal.clone()));
-								}
-							},
-						}
-					}
-				},
-			}
-		}
-		if let Some(refusal) = &msg.refusal
-			&& !refusal.trim().is_empty()
-		{
-			out.push(messages::ContentBlock::text(refusal.clone()));
-		}
-		if let Some(tool_calls) = &msg.tool_calls {
-			for tool_call in tool_calls {
-				match tool_call {
-					completions::MessageToolCalls::Function(call) => {
-						let input = crate::conversion::tool_arguments_to_input(&call.function.arguments);
-						out.push(messages::ContentBlock::ToolUse {
-							id: call.id.clone(),
-							name: call.function.name.clone(),
-							input,
-							cache_control: None,
-						});
-					},
-					completions::MessageToolCalls::Custom(call) => {
-						let input = crate::conversion::tool_arguments_to_input(&call.custom_tool.input);
-						out.push(messages::ContentBlock::ToolUse {
-							id: call.id.clone(),
-							name: call.custom_tool.name.clone(),
-							input,
-							cache_control: None,
-						});
-					},
-				}
-			}
-		}
-		out
-	}
-
-	fn tool_content_to_messages(
-		content: &completions::RequestToolMessageContent,
-	) -> messages::ToolResultContent {
-		match content {
-			completions::RequestToolMessageContent::Text(text) => {
-				messages::ToolResultContent::Text(text.clone())
-			},
-			completions::RequestToolMessageContent::Array(parts) => {
-				let parts = parts
-					.iter()
-					.map(|part| match part {
-						completions::RequestToolMessageContentPart::Text(text) => {
-							messages::ToolResultContentPart::Text {
-								text: text.text.clone(),
-								citations: None,
-								cache_control: cache_control(&text.prompt_cache_breakpoint),
-							}
-						},
-					})
-					.collect();
-				messages::ToolResultContent::Array(parts)
-			},
-		}
-	}
-
-	/// translate an OpenAI completions request to an anthropic messages request
+	/// Translates a Chat Completions request to a Messages request.
 	pub fn translate(
 		req: &types::completions::Request,
 		prompt_caching: Option<&crate::PromptCachingConfig>,
 		catalog: crate::model_catalog::Catalog<'_>,
-	) -> Result<Vec<u8>, AIError> {
-		let typed = json::convert::<_, completions::Request>(req)
-			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Completions, err))?;
-		let model_id = typed.model.clone().unwrap_or_default();
-		let mut xlated = translate_internal(typed, model_id, catalog)?;
-		if let Some(caching) = prompt_caching {
-			apply_prompt_caching(&mut xlated, caching);
-		}
-		serde_json::to_vec(&xlated).map_err(AIError::RequestMarshal)
-	}
-
-	fn apply_prompt_caching(req: &mut messages::Request, caching: &crate::PromptCachingConfig) {
-		if has_cache_control(req) {
-			return;
-		}
-		let mark = || Some(messages::CacheControlEphemeral::Ephemeral { ttl: None });
-		if caching.cache_system
-			&& let Some(messages::SystemPrompt::Text(text)) = &mut req.system
-			&& caching
-				.min_tokens
-				.is_none_or(|min| crate::conversion::estimate_tokens([text.as_str()]) >= min)
-		{
-			let text = std::mem::take(text);
-			req.system = Some(messages::SystemPrompt::Blocks(vec![
-				messages::SystemContentBlock::Text {
-					text,
-					cache_control: mark(),
-				},
-			]));
-		}
-		if caching.cache_messages && req.messages.len() >= 2 {
-			let idx = (req.messages.len() - 2).saturating_sub(caching.cache_message_offset);
-			if let Some(cache_control) = req.messages[idx]
-				.content
-				.iter_mut()
-				.rev()
-				.find_map(content_cache_control)
-			{
-				*cache_control = mark();
-			}
-		}
-		if caching.cache_tools
-			&& let Some(tool) = req.tools.as_mut().and_then(|tools| tools.last_mut())
-		{
-			match tool {
-				messages::Tool::Custom(tool) => tool.cache_control = mark(),
-				messages::Tool::Server(tool) => tool.cache_control = mark(),
-			}
-		}
-	}
-
-	fn has_cache_control(req: &mut messages::Request) -> bool {
-		let system = matches!(&req.system, Some(messages::SystemPrompt::Blocks(blocks))
-			if blocks.iter().any(|messages::SystemContentBlock::Text { cache_control, .. }| cache_control.is_some()));
-		let content = req
-			.messages
-			.iter_mut()
-			.flat_map(|message| &mut message.content)
-			.any(|block| {
-				// Tool results translated from Completions only hold text parts.
-				let nested = matches!(block, messages::ContentBlock::ToolResult {
-					content: messages::ToolResultContent::Array(parts),
-					..
-				} if parts.iter().any(|part| matches!(part, messages::ToolResultContentPart::Text {
-					cache_control: Some(_),
-					..
-				})));
-				nested || content_cache_control(block).is_some_and(|c| c.is_some())
-			});
-		let tools = req
-			.tools
-			.iter()
-			.flatten()
-			.any(|tool| tool.cache_control().is_some());
-		system || content || tools
-	}
-
-	fn content_cache_control(
-		block: &mut messages::ContentBlock,
-	) -> Option<&mut Option<messages::CacheControlEphemeral>> {
-		match block {
-			messages::ContentBlock::Text(messages::ContentTextBlock { cache_control, .. })
-			| messages::ContentBlock::Image(messages::ContentImageBlock { cache_control, .. })
-			| messages::ContentBlock::Document(messages::ContentDocumentBlock {
-				cache_control, ..
-			})
-			| messages::ContentBlock::SearchResult(messages::ContentSearchResultBlock {
-				cache_control,
-				..
-			})
-			| messages::ContentBlock::ToolUse { cache_control, .. }
-			| messages::ContentBlock::ToolResult { cache_control, .. }
-			| messages::ContentBlock::ServerToolUse { cache_control, .. }
-			| messages::ContentBlock::WebSearchToolResult { cache_control, .. } => Some(cache_control),
-			messages::ContentBlock::Thinking { .. }
-			| messages::ContentBlock::RedactedThinking { .. }
-			| messages::ContentBlock::Unknown => None,
-		}
-	}
-
-	fn translate_internal(
-		req: completions::Request,
-		model_id: String,
-		catalog: crate::model_catalog::Catalog<'_>,
 	) -> Result<messages::Request, AIError> {
-		let max_tokens = req.max_tokens();
-		let stop_sequences = req.stop_sequence();
-		let mut system_blocks = Vec::new();
-		for message in &req.messages {
-			match message {
-				completions::RequestMessage::System(message) => match &message.content {
-					completions::RequestSystemMessageContent::Text(text) => {
-						if !text.trim().is_empty() {
-							system_blocks.push(messages::SystemContentBlock::Text {
-								text: text.clone(),
-								cache_control: None,
-							});
-						}
-					},
-					completions::RequestSystemMessageContent::Array(parts) => {
-						for part in parts {
-							let completions::RequestSystemMessageContentPart::Text(text) = part;
-							if !text.text.trim().is_empty() {
-								system_blocks.push(messages::SystemContentBlock::Text {
-									text: text.text.clone(),
-									cache_control: cache_control(&text.prompt_cache_breakpoint),
-								});
-							}
-						}
-					},
-				},
-				completions::RequestMessage::Developer(message) => match &message.content {
-					completions::RequestDeveloperMessageContent::Text(text) => {
-						if !text.trim().is_empty() {
-							system_blocks.push(messages::SystemContentBlock::Text {
-								text: text.clone(),
-								cache_control: None,
-							});
-						}
-					},
-					completions::RequestDeveloperMessageContent::Array(parts) => {
-						for part in parts {
-							let completions::RequestDeveloperMessageContentPart::Text(text) = part;
-							if !text.text.trim().is_empty() {
-								system_blocks.push(messages::SystemContentBlock::Text {
-									text: text.text.clone(),
-									cache_control: cache_control(&text.prompt_cache_breakpoint),
-								});
-							}
-						}
-					},
-				},
-				_ => {},
-			}
-		}
-		let system = if system_blocks.is_empty() {
-			None
-		} else if system_blocks.iter().any(|block| match block {
-			messages::SystemContentBlock::Text { cache_control, .. } => cache_control.is_some(),
-		}) {
-			Some(messages::SystemPrompt::Blocks(system_blocks))
-		} else {
-			Some(messages::SystemPrompt::Text(
-				system_blocks
-					.into_iter()
-					.map(|block| match block {
-						messages::SystemContentBlock::Text { text, .. } => text,
-					})
-					.collect::<Vec<_>>()
-					.join("\n"),
-			))
-		};
-
-		// Convert messages to Anthropic format
-		let messages = req
-			.messages
-			.iter()
-			.filter_map(|msg| {
-				let (role, content) = match msg {
-					completions::RequestMessage::System(_) | completions::RequestMessage::Developer(_) => {
-						return None;
-					},
-					completions::RequestMessage::User(user) => {
-						match user_content_to_messages(&user.content) {
-							Ok(content) => (messages::Role::User, content),
-							Err(err) => return Some(Err(err)),
-						}
-					},
-					completions::RequestMessage::Assistant(assistant) => (
-						messages::Role::Assistant,
-						assistant_content_to_messages(assistant),
-					),
-					completions::RequestMessage::Tool(tool) => (
-						messages::Role::User,
-						vec![messages::ContentBlock::ToolResult {
-							tool_use_id: tool.tool_call_id.clone(),
-							content: tool_content_to_messages(&tool.content),
-							cache_control: None,
-							is_error: None,
-						}],
-					),
-					completions::RequestMessage::Function(function) => {
-						let mut blocks = Vec::new();
-						if let Some(text) = &function.content
-							&& !text.trim().is_empty()
-						{
-							blocks.push(messages::ContentBlock::text(text.clone()));
-						}
-						(messages::Role::User, blocks)
-					},
-				};
-				if content.is_empty() {
-					None
-				} else {
-					Some(Ok(messages::Message { role, content }))
-				}
-			})
-			.collect::<Result<Vec<_>, _>>()?;
-
-		let tools = if let Some(tools) = req.tools {
-			let mapped_tools: Vec<_> = tools
-				.iter()
-				.filter_map(|tool| match tool {
-					completions::Tool::Function(function_tool) => {
-						Some(messages::Tool::Custom(messages::CustomTool {
-							name: function_tool.function.name.clone(),
-							strict: None,
-							description: function_tool.function.description.clone(),
-							input_schema: function_tool
-								.function
-								.parameters
-								.clone()
-								.unwrap_or_default(),
-							cache_control: None,
-						}))
-					},
-					_ => None,
-				})
-				.collect();
-			Some(mapped_tools)
-		} else {
-			None
-		};
-		let metadata = req.user.map(|user| messages::Metadata {
-			fields: HashMap::from([("user_id".to_string(), user)]),
-		});
-
-		let disable_parallel_tool_use = req.parallel_tool_calls.map(|p| !p);
-		let has_tools = tools.as_ref().is_some_and(|tools| !tools.is_empty());
-		let tool_choice = match req.tool_choice {
-			Some(completions::ToolChoiceOption::Function(completions::NamedToolChoice { function })) => {
-				Some(messages::ToolChoice::Tool {
-					name: function.name,
-					disable_parallel_tool_use,
-				})
-			},
-			Some(completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::Auto)) => {
-				Some(messages::ToolChoice::Auto {
-					disable_parallel_tool_use,
-				})
-			},
-			Some(completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::Required)) => {
-				Some(messages::ToolChoice::Any {
-					disable_parallel_tool_use,
-				})
-			},
-			Some(completions::ToolChoiceOption::Mode(completions::ToolChoiceOptions::None)) => {
-				Some(messages::ToolChoice::None {})
-			},
-			None if disable_parallel_tool_use.is_some() && has_tools => {
-				Some(messages::ToolChoice::Auto {
-					disable_parallel_tool_use,
-				})
-			},
-			_ => None,
-		};
-		let capabilities = crate::model_catalog::anthropic_thinking_capabilities(&model_id, catalog);
-		let explicit_budget = req.vendor_extensions.thinking_budget_tokens;
-		let effort = req
-			.reasoning_effort
-			.as_ref()
-			.and_then(crate::types::anthropic_effort_for_reasoning_effort);
-		let (thinking, effort) = if let Some(budget_tokens) = explicit_budget
-			&& capabilities.legacy
-		{
-			(
-				super::cap_thinking_budget_to_max_tokens(budget_tokens, max_tokens).map(|budget_tokens| {
-					messages::ThinkingInput::Enabled {
-						budget_tokens,
-						display: None,
-					}
-				}),
-				None,
-			)
-		} else if (explicit_budget.is_some() || effort.is_some()) && capabilities.adaptive {
-			(
-				Some(messages::ThinkingInput::Adaptive { display: None }),
-				Some(effort.unwrap_or(messages::ThinkingEffort::High)),
-			)
-		} else {
-			let budget_tokens =
-				explicit_budget.or_else(|| effort.map(crate::types::thinking_budget_for_anthropic_effort));
-			(
-				budget_tokens
-					.and_then(|budget_tokens| {
-						super::cap_thinking_budget_to_max_tokens(budget_tokens, max_tokens)
-					})
-					.map(|budget_tokens| messages::ThinkingInput::Enabled {
-						budget_tokens,
-						display: None,
-					}),
-				None,
-			)
-		};
-
-		let response_format = match req.response_format {
-			Some(completions::ResponseFormat::JsonSchema { json_schema }) => {
-				Some(messages::OutputFormat::JsonSchema {
-					schema: json_schema.schema,
-				})
-			},
-			Some(completions::ResponseFormat::JsonObject) => Some(messages::OutputFormat::JsonSchema {
-				schema: serde_json::json!({
-					"type": "object",
-					"additionalProperties": true
-				}),
-			}),
-			Some(completions::ResponseFormat::Text) | None => None,
-		};
-		let output_config = if response_format.is_some() || effort.is_some() {
-			Some(messages::OutputConfig {
-				effort,
-				format: response_format,
-			})
-		} else {
-			None
-		};
-		Ok(messages::Request {
-			messages,
-			system,
-			model: model_id,
-			max_tokens,
-			stop_sequences,
-			stream: req.stream.unwrap_or(false),
-			temperature: req.temperature,
-			top_p: req.top_p,
-			top_k: None, // OpenAI doesn't have top_k
-			tools,
-			tool_choice,
-			metadata,
-			thinking,
-			output_config,
-			cache_control: None,
-		})
+		let mut dropped = ir::Drops::logged("completions request fields not sent to messages");
+		let request = req.into_ir(&mut dropped)?;
+		super::write_request(request, prompt_caching, catalog, &mut dropped)
 	}
 
 	pub fn translate_response(bytes: &Bytes) -> Result<Box<dyn ResponseType>, AIError> {
-		let resp = serde_json::from_slice::<messages::MessagesResponse>(bytes)
-			.map_err(logged_response_parsing(bytes))?;
-		let usage = resp.usage.accounting();
-		let provider_usage = Some(super::super::ProviderUsage {
-			input_tokens: usage.input_tokens,
-			total_tokens: usage.input_tokens.saturating_add(usage.output_tokens),
-			cache_creation_1h_input_tokens: usage.cache_creation_1h_input_tokens,
-			usage_lines: crate::types::messages::usage_lines(&resp.usage.iterations),
-			..Default::default()
-		});
-		let id = Some(strng::new(&resp.id));
-		let finish_reasons =
-			types::finish_reasons([resp.stop_reason.as_ref().and_then(types::serialize_str)]);
-		let openai = translate_response_internal(resp);
-		let passthrough = json::convert::<_, types::completions::Response>(&openai)
-			.map_err(AIError::ResponseParsing)?;
-		Ok(Box::new(super::super::ProviderResponse {
-			response: passthrough,
-			usage: provider_usage,
-			id,
-			finish_reasons,
-		}))
-	}
-
-	fn translate_response_internal(resp: messages::MessagesResponse) -> completions::Response {
-		let accounting = resp.usage.accounting();
-		// Convert Anthropic content blocks to OpenAI message content
-		let mut tool_calls: Vec<completions::MessageToolCalls> = Vec::new();
-		let mut content = None;
-		let mut reasoning_content: Option<String> = None;
-		let mut reasoning_signatures = Vec::new();
-		for block in resp.content {
-			match block {
-				messages::ContentBlock::Text(messages::ContentTextBlock { text, .. }) => {
-					// A message may contain multiple text blocks (e.g. text split around
-					// citations); concatenate them into the single OpenAI `content` field.
-					content.get_or_insert_with(String::new).push_str(&text)
-				},
-				messages::ContentBlock::ToolUse {
-					id, name, input, ..
-				}
-				| messages::ContentBlock::ServerToolUse {
-					id, name, input, ..
-				} => {
-					let Some(args) = serde_json::to_string(&input).ok() else {
-						continue;
-					};
-					tool_calls.push(completions::MessageToolCalls::Function(
-						completions::MessageToolCall {
-							id: id.clone(),
-							function: completions::FunctionCall {
-								name: name.clone(),
-								arguments: args,
-							},
-							..Default::default()
-						},
-					));
-				},
-				messages::ContentBlock::ToolResult { .. } => {
-					// Should be on the request path, not the response path
-					continue;
-				},
-				// Chat Completions carries one reasoning text, so several blocks are joined. The signature
-				// attests to one block and only survives a response with exactly one.
-				messages::ContentBlock::Thinking {
-					thinking,
-					signature,
-				} => {
-					match reasoning_content.as_mut() {
-						Some(text) => {
-							text.push_str("\n\n");
-							text.push_str(&thinking);
-						},
-						None => reasoning_content = Some(thinking),
-					}
-					reasoning_signatures.push(signature);
-				},
-				messages::ContentBlock::RedactedThinking { .. } => {},
-
-				// not currently supported
-				messages::ContentBlock::Image { .. } => continue,
-				messages::ContentBlock::Document(_) => continue,
-				messages::ContentBlock::SearchResult(_) => continue,
-				messages::ContentBlock::WebSearchToolResult { .. } => continue,
-				messages::ContentBlock::Unknown => continue,
-			}
-		}
-		let tool_calls = (!tool_calls.is_empty()).then_some(tool_calls);
-		let message = completions::ResponseMessage {
-			content,
-			tool_calls,
-			reasoning_content,
-			reasoning_signature: match reasoning_signatures.as_slice() {
-				[signature] if !signature.is_empty() => Some(signature.clone()),
-				_ => None,
+		let response = super::translate_reply(
+			bytes,
+			"messages reply fields not sent to completions",
+			|reply, dropped| {
+				let Ok(openai) = completions::Response::from_ir(reply, dropped);
+				json::convert::<_, types::completions::Response>(&openai).map_err(AIError::ResponseParsing)
 			},
-			..completions::ResponseMessage::assistant()
-		};
-		let finish_reason = resp.stop_reason.as_ref().map(super::translate_stop_reason);
-		// Only one choice for anthropic
-		let choice = completions::ChatChoice {
-			rest: Default::default(),
-			index: 0,
-			message,
-			finish_reason,
-			logprobs: None,
-		};
-
-		let choices = vec![choice];
-		// Convert usage from Anthropic format to OpenAI format
-		let input_tokens = accounting
-			.input_tokens
-			.saturating_add(accounting.cache_read_input_tokens.unwrap_or_default())
-			.saturating_add(accounting.cache_creation_input_tokens.unwrap_or_default());
-		let usage = completions::Usage {
-			prompt_tokens: input_tokens as u32,
-			completion_tokens: accounting.output_tokens as u32,
-			total_tokens: input_tokens.saturating_add(accounting.output_tokens) as u32,
-			cache_read_input_tokens: accounting.cache_read_input_tokens,
-			prompt_tokens_details: UsagePromptDetails::from_cache_tokens(
-				accounting.cache_read_input_tokens,
-				accounting.cache_creation_input_tokens,
-			),
-			cache_creation_input_tokens: accounting.cache_creation_input_tokens,
-			..Default::default()
-		};
-
-		completions::Response {
-			id: resp.id,
-			object: "chat.completion".to_string(),
-			// No date in anthropic response so just call it "now"
-			created: chrono::Utc::now().timestamp() as u32,
-			model: resp.model,
-			choices,
-			usage: Some(usage),
-			service_tier: resp.usage.service_tier,
-			system_fingerprint: None,
-		}
+		)?;
+		Ok(Box::new(response))
 	}
 
 	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {
-		let res = serde_json::from_slice::<messages::MessagesErrorResponse>(bytes).ok();
+		let error = match serde_json::from_slice::<messages::MessagesErrorResponse>(bytes) {
+			Ok(res) => openai_error(res.error),
+			Err(_) => async_openai::error::ApiError {
+				message: String::from_utf8_lossy(bytes).into_owned(),
+				r#type: Some("invalid_request_error".to_string()),
+				param: None,
+				code: None,
+				misalignment: None,
+			},
+		};
 		let m = completions::ChatCompletionErrorResponse {
 			event_id: None,
 			error: completions::ChatCompletionError {
-				r#type: Some("invalid_request_error".to_string()),
-				message: res
-					.map(|res| res.error.message)
-					.unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned()),
+				r#type: error.r#type,
+				message: error.message,
 				param: None,
-				code: None,
+				code: error.code.map(serde_json::Value::String),
 				event_id: None,
 			},
 		};
@@ -1051,7 +789,12 @@ pub mod from_completions {
 
 	// Same shape as OpenAI's mid-stream error, which the SDKs raise on.
 	fn stream_error(error: messages::MessagesError) -> async_openai::error::WrappedError {
-		// Anthropic error type → OpenAI type and code.
+		async_openai::error::WrappedError {
+			error: openai_error(error),
+		}
+	}
+
+	fn openai_error(error: messages::MessagesError) -> async_openai::error::ApiError {
 		let (r#type, code) = match error.r#type.as_str() {
 			"rate_limit_error" => ("rate_limit_error", Some("rate_limit_exceeded")),
 			"overloaded_error" => ("server_error", Some("server_is_overloaded")),
@@ -1059,14 +802,12 @@ pub mod from_completions {
 			"api_error" => ("server_error", None),
 			other => (other, None),
 		};
-		async_openai::error::WrappedError {
-			error: async_openai::error::ApiError {
-				message: error.message,
-				r#type: Some(r#type.to_string()),
-				param: None,
-				code: code.map(str::to_string),
-				misalignment: None,
-			},
+		async_openai::error::ApiError {
+			message: error.message,
+			r#type: Some(r#type.to_string()),
+			param: None,
+			code: code.map(str::to_string),
+			misalignment: None,
 		}
 	}
 
@@ -1137,12 +878,15 @@ pub mod from_completions {
 						messages::Role::System => completions::Role::System,
 					});
 					model = message.model.clone();
-					service_tier = message.usage.service_tier.clone();
+					service_tier = ir::completions::reply::write_service_tier(
+						ir::messages::read_served_speed(message.usage.speed.as_ref()),
+						message.usage.service_tier.clone(),
+					);
 					log.update(|r| {
 						usage_acc.apply(&mut r.response);
 						r.response.service_tier = crate::types::messages::served_tier(
 							message.usage.service_tier.as_deref(),
-							message.usage.speed.as_deref(),
+							message.usage.speed.as_ref(),
 						);
 						r.response.provider_model = Some(strng::new(&message.model));
 						r.response.response_id = message_id.as_deref().map(strng::new);
@@ -1183,6 +927,7 @@ pub mod from_completions {
 										name: Some(name),
 										arguments: None,
 									}),
+									extra_content: None,
 								},
 							]),
 						);
@@ -1228,6 +973,7 @@ pub mod from_completions {
 											name: None,
 											arguments: Some(partial_json),
 										}),
+										extra_content: None,
 									}]);
 								},
 								None => emit_chunk = false,
@@ -1310,6 +1056,7 @@ pub mod from_completions {
 											name: None,
 											arguments: Some("{}".to_string()),
 										}),
+										extra_content: None,
 									},
 								]),
 							);
@@ -1347,6 +1094,103 @@ pub mod from_completions {
 
 		// [DONE] still follows the error; clients stop at the error.
 		parse::sse::append_done_on_success(body)
+	}
+}
+
+/// Buffered translation between OpenAI Responses clients and Anthropic Messages providers.
+pub mod from_responses {
+	use agent_core::strng;
+	use bytes::Bytes;
+
+	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
+	use crate::conversion::namespace_tools::NamespaceToolMap;
+	use crate::types::ResponseType;
+	use crate::types::messages::typed as messages;
+	use crate::types::responses::typed as responses;
+	use crate::{AIError, InputFormat, json, types};
+
+	pub struct TranslatedRequest {
+		pub request: messages::Request,
+		/// Aliases used to restore tool namespaces in the reply.
+		pub namespaces: NamespaceToolMap,
+	}
+
+	pub fn translate(
+		req: &types::responses::Request,
+		prompt_caching: Option<&crate::PromptCachingConfig>,
+		catalog: crate::model_catalog::Catalog<'_>,
+	) -> Result<TranslatedRequest, AIError> {
+		if req.stream == Some(true) {
+			return Err(AIError::UnsupportedConversion(strng::literal!(
+				"streaming responses to messages"
+			)));
+		}
+		let mut typed = json::convert::<_, responses::CreateResponse>(req)
+			.map_err(|err| AIError::RequestParsing(InputFormat::Responses, err))?;
+		refuse_what_messages_cannot_honor(&typed)?;
+		let namespaces = NamespaceToolMap::rewrite_request(&mut typed)?;
+		let mut dropped = ir::Drops::logged("responses request fields not sent to messages");
+		let request = typed.into_ir(&mut dropped)?;
+		Ok(TranslatedRequest {
+			request: super::write_request(request, prompt_caching, catalog, &mut dropped)?,
+			namespaces,
+		})
+	}
+
+	pub fn translate_response(
+		bytes: &Bytes,
+		namespaces: Option<&NamespaceToolMap>,
+	) -> Result<Box<dyn ResponseType>, AIError> {
+		let response = super::translate_reply(
+			bytes,
+			"messages reply fields not sent to responses",
+			|reply, dropped| {
+				let Ok(mut response) = responses::Response::from_ir(reply, dropped);
+				if let Some(namespaces) = namespaces {
+					namespaces.restore_response(&mut response);
+				}
+				json::convert::<_, types::responses::Response>(&response).map_err(AIError::ResponseParsing)
+			},
+		)?;
+		Ok(Box::new(response))
+	}
+
+	/// Responses errors have the same body as Chat Completions errors.
+	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {
+		super::from_completions::translate_error(bytes)
+	}
+
+	fn refuse_what_messages_cannot_honor(req: &responses::CreateResponse) -> Result<(), AIError> {
+		let refused = if req.background == Some(true) {
+			"responses background cannot be represented by messages"
+		} else if req.moderation.is_some() {
+			"responses moderation cannot be represented by messages"
+		} else if let responses::InputParam::Items(items) = &req.input
+			&& items.iter().any(|item| {
+				matches!(
+					item,
+					responses::InputItem::Item(
+						responses::Item::CustomToolCall(_) | responses::Item::CustomToolCallOutput(_)
+					)
+				)
+			}) {
+			// Messages requires object inputs and a matching call for each tool result.
+			"responses custom tool call history cannot be represented by messages"
+		} else if matches!(
+			req.tool_choice,
+			Some(
+				responses::ToolChoiceParam::Mcp(_)
+					| responses::ToolChoiceParam::ProgrammaticToolCalling
+					| responses::ToolChoiceParam::ApplyPatch
+					| responses::ToolChoiceParam::Shell
+					| responses::ToolChoiceParam::BuiltIn(_)
+			)
+		) {
+			"responses built-in tool choice cannot be represented by messages"
+		} else {
+			return Ok(());
+		};
+		Err(AIError::UnsupportedConversion(strng::new(refused)))
 	}
 }
 
@@ -1478,7 +1322,7 @@ pub fn passthrough_stream(
 					usage_acc.apply(&mut r.response);
 					r.response.service_tier = crate::types::messages::served_tier(
 						message.usage.service_tier.as_deref(),
-						message.usage.speed.as_deref(),
+						message.usage.speed.as_ref(),
 					);
 					r.response.provider_model = Some(strng::new(&message.model));
 					r.response.response_id = Some(strng::new(&message.id));

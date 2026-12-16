@@ -1,25 +1,21 @@
-name: Controller toolchains
-description: Set up the Go toolchain and optional Rust toolchain and build cache
+name: Controller Go toolchain
+description: Set up Go and optionally start Kind for integration tests
 
 inputs:
-  rust:
-    description: Set up Rust and its build cache
+  integration:
+    description: Start Kind for integration tests
     required: false
     default: "false"
   go-version-file:
     description: File containing the Go toolchain version
     required: false
     default: go.mod
-  save:
-    description: Save the Rust build cache after a successful job
-    required: false
-    default: "false"
 
 runs:
   using: composite
   steps:
   - name: Check runner info
-    if: ${{ inputs.rust == 'true' }}
+    if: ${{ inputs.integration == 'true' }}
     shell: bash
     run: |
       cat /sys/fs/cgroup/cpu.stat || true
@@ -30,13 +26,6 @@ runs:
   - name: Set tools path
     shell: bash
     run: echo "$GITHUB_WORKSPACE/tools" >> "$GITHUB_PATH"
-
-  - name: Set up Rust build cache
-    if: ${{ inputs.rust == 'true' }}
-    uses: ./.github/actions/rust-build-cache
-    with:
-      cache-key: controller-e2e
-      save: ${{ inputs.save }}
 
   - name: Install Go
     uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
@@ -57,3 +46,9 @@ runs:
       path: ${{ steps.go-env.outputs.modcache }}
       # PRs reuse the default branch's modules, but only postsubmit updates them.
       commit: ${{ github.ref == 'refs/heads/main' && 'on-change' || 'false' }}
+
+  # The pinned tools/kind wrapper needs Go and the module cache.
+  - name: Start Kind cluster
+    if: ${{ inputs.integration == 'true' }}
+    shell: bash
+    run: KIND_ONLY=true timeout 180s ./controller/test/setup/setup-kind-ci.sh

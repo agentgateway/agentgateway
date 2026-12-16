@@ -22,34 +22,218 @@ pub(crate) fn estimate_tokens<'a>(texts: impl IntoIterator<Item = &'a str>) -> u
 	(word_count * 13) / 10
 }
 
-pub(crate) fn decisions_input_value(
-	input: async_openai::types::decisions::DecisionInput,
-) -> Result<serde_json::Value, crate::AIError> {
-	use async_openai::types::decisions as d;
-
-	match input {
-		d::DecisionInput::Text(text) => Ok(serde_json::Value::String(text)),
-		d::DecisionInput::Messages(items) => items
-			.into_iter()
-			.map(|d::DecisionInputItem::Message(message)| {
-				let content = match message.content {
-					d::DecisionInputContent::Text(text) => text,
-					d::DecisionInputContent::Parts(parts) => parts
-						.into_iter()
-						.map(|part| match part {
-							d::DecisionInputContentPart::InputText(text) => Ok(text.text),
-							d::DecisionInputContentPart::InputImage(_) => Err(crate::AIError::UnsupportedContent),
-						})
-						.collect::<Result<Vec<_>, _>>()?
-						.join("\n"),
+fn typed_decisions_request(
+	request: &crate::types::decisions::Request,
+) -> Result<async_openai::types::decisions::DecisionRequest, crate::AIError> {
+	let mut request = serde_json::to_value(request).map_err(crate::AIError::RequestMarshal)?;
+	if let Some(items) = request
+		.get_mut("input")
+		.and_then(serde_json::Value::as_array_mut)
+	{
+		// Older Decisions clients could omit the user role on message items.
+		for item in items
+			.iter_mut()
+			.filter_map(serde_json::Value::as_object_mut)
+		{
+			if item.get("type").is_none_or(|kind| kind == "message") {
+				item
+					.entry("role")
+					.or_insert(serde_json::Value::String("user".into()));
+			}
+			// The SDK requires a breakpoint mode that OpenAI defaults, and no translation keeps
+			// cache breakpoints, so they are removed before parsing.
+			for field in ["content", "output"] {
+				let Some(parts) = item
+					.get_mut(field)
+					.and_then(serde_json::Value::as_array_mut)
+				else {
+					continue;
 				};
-				Ok(serde_json::json!({"role": message.role, "content": content}))
+				for part in parts
+					.iter_mut()
+					.filter_map(serde_json::Value::as_object_mut)
+				{
+					part.remove("prompt_cache_breakpoint");
+				}
+			}
+		}
+	}
+	serde_json::from_value(request)
+		.map_err(|err| crate::AIError::RequestParsing(crate::InputFormat::Decisions, err))
+}
+
+/// Google and SystemOne take text-only question instructions, so JSON parts are rendered as text
+/// and image parts are rejected.
+fn decisions_text_instructions(
+	instructions: async_openai::types::decisions::QuestionParamInstructions,
+) -> Result<String, crate::AIError> {
+	use async_openai::types::decisions::{DecisionQuestionInputPart, QuestionParamInstructions};
+
+	match instructions {
+		QuestionParamInstructions::Text(text) => Ok(text),
+		QuestionParamInstructions::Items(parts) => Ok(
+			parts
+				.into_iter()
+				.map(|part| match part {
+					DecisionQuestionInputPart::InputText(text) => Ok(text.text),
+					DecisionQuestionInputPart::InputJson(json) => {
+						serde_json::to_string(&json.data).map_err(crate::AIError::RequestMarshal)
+					},
+					DecisionQuestionInputPart::InputImage(_) => Err(crate::AIError::UnsupportedContent),
+				})
+				.collect::<Result<Vec<_>, _>>()?
+				.join("\n"),
+		),
+	}
+}
+
+/// A piece of Decisions input history. Images are kept for providers that accept them.
+enum HistoryPart {
+	Text(String),
+	Image(async_openai::types::decisions::DecisionInputImage),
+}
+
+/// Google Decisions and SystemOne take no conversation history, tool calls or system instructions,
+/// and Google asks callers to serialize multi-turn context as text. Each item becomes a labelled
+/// section, with separators written into the text.
+fn decisions_history(
+	items: Vec<async_openai::types::decisions::DecisionInputItem>,
+) -> Result<Vec<HistoryPart>, crate::AIError> {
+	use async_openai::types::decisions::{
+		DecisionInputItem as Item, DecisionInputMessage as Message,
+	};
+
+	let mut history = Vec::new();
+	for (i, item) in items.into_iter().enumerate() {
+		let (label, parts) = match item {
+			Item::Message(Message::User(message)) => ("user:".to_string(), user_parts(message.content)?),
+			Item::Message(Message::Developer(message)) => {
+				("developer:".to_string(), instruction_parts(message.content))
+			},
+			Item::Message(Message::System(message)) => {
+				("system:".to_string(), instruction_parts(message.content))
+			},
+			Item::Message(Message::Assistant(message)) => {
+				("assistant:".to_string(), assistant_parts(message.content))
+			},
+			Item::FunctionCall(call) => (
+				format!(
+					"function call {} (call_id {}):",
+					tool_name(call.namespace, call.name),
+					call.call_id
+				),
+				vec![HistoryPart::Text(call.arguments)],
+			),
+			Item::FunctionCallOutput(output) => (
+				format!("function call output (call_id {}):", output.call_id),
+				tool_output_parts(output.output),
+			),
+			Item::CustomToolCall(call) => (
+				format!(
+					"custom tool call {} (call_id {}):",
+					tool_name(call.namespace, call.name),
+					call.call_id
+				),
+				vec![HistoryPart::Text(call.input)],
+			),
+			Item::CustomToolCallOutput(output) => (
+				format!("custom tool call output (call_id {}):", output.call_id),
+				tool_output_parts(output.output),
+			),
+		};
+		let separator = if i == 0 { "" } else { "\n\n" };
+		history.push(HistoryPart::Text(format!("{separator}{label}")));
+		history.extend(parts.into_iter().map(|part| match part {
+			HistoryPart::Text(text) => HistoryPart::Text(format!("\n{text}")),
+			image => image,
+		}));
+	}
+	Ok(history)
+}
+
+fn user_parts(
+	content: async_openai::types::decisions::DecisionInputContent,
+) -> Result<Vec<HistoryPart>, crate::AIError> {
+	use async_openai::types::decisions::{
+		DecisionInputContent as Content, DecisionInputContentPart as Part,
+	};
+
+	match content {
+		Content::Text(text) => Ok(vec![HistoryPart::Text(text)]),
+		Content::DecisionInputContentParts(parts) => parts
+			.into_iter()
+			.map(|part| match part {
+				Part::InputText(text) => Ok(HistoryPart::Text(text.text)),
+				Part::InputImage(image) => Ok(HistoryPart::Image(image)),
+				Part::InputJson(json) => serde_json::to_string(&json.data)
+					.map(HistoryPart::Text)
+					.map_err(crate::AIError::RequestMarshal),
 			})
 			.collect(),
 	}
 }
 
-/// Text for a JSON value: strings as-is, everything else as compact JSON.
+fn instruction_parts(
+	content: async_openai::types::decisions::DecisionInputDeveloperContent,
+) -> Vec<HistoryPart> {
+	use async_openai::types::decisions::{
+		DecisionInputDeveloperContent as Content, DecisionInputDeveloperContentPart as Part,
+	};
+
+	match content {
+		Content::Text(text) => vec![HistoryPart::Text(text)],
+		Content::DecisionInputDeveloperContentParts(parts) => parts
+			.into_iter()
+			.map(|Part::InputText(text)| HistoryPart::Text(text.text))
+			.collect(),
+	}
+}
+
+fn assistant_parts(
+	content: async_openai::types::decisions::DecisionInputAssistantContent,
+) -> Vec<HistoryPart> {
+	use async_openai::types::decisions::{
+		DecisionInputAssistantContent as Content, DecisionInputAssistantContentPart as Part,
+	};
+
+	match content {
+		Content::Text(text) => vec![HistoryPart::Text(text)],
+		Content::DecisionInputAssistantContentParts(parts) => parts
+			.into_iter()
+			.map(|part| match part {
+				Part::OutputText(text) => HistoryPart::Text(text.text),
+				Part::Refusal(refusal) => HistoryPart::Text(format!("(refusal) {}", refusal.refusal)),
+			})
+			.collect(),
+	}
+}
+
+fn tool_output_parts(
+	output: async_openai::types::decisions::DecisionInputToolOutputContent,
+) -> Vec<HistoryPart> {
+	use async_openai::types::decisions::{
+		DecisionInputToolOutputContent as Content, DecisionInputToolOutputContentPart as Part,
+	};
+
+	match output {
+		Content::Text(text) => vec![HistoryPart::Text(text)],
+		Content::DecisionInputToolOutputContentParts(parts) => parts
+			.into_iter()
+			.map(|part| match part {
+				Part::InputText(text) => HistoryPart::Text(text.text),
+				Part::InputImage(image) => HistoryPart::Image(image),
+			})
+			.collect(),
+	}
+}
+
+fn tool_name(namespace: Option<String>, name: String) -> String {
+	match namespace {
+		Some(namespace) => format!("{namespace}.{name}"),
+		None => name,
+	}
+}
+
 pub(crate) fn value_text(value: serde_json::Value) -> String {
 	match value {
 		serde_json::Value::String(s) => s,
@@ -64,6 +248,7 @@ struct ProviderUsage {
 	reasoning_tokens: Option<u64>,
 	cache_creation_1h_input_tokens: Option<u64>,
 	cache_creation_12h_input_tokens: Option<u64>,
+	service_tier: Option<Strng>,
 	usage_lines: Vec<crate::UsageLine>,
 }
 
@@ -72,7 +257,17 @@ struct ProviderResponse<T> {
 	response: T,
 	usage: Option<ProviderUsage>,
 	id: Option<Strng>,
+	tool_calls: ToolCallSource,
 	finish_reasons: Option<Vec<Strng>>,
+}
+
+enum ToolCallSource {
+	Provider {
+		tool_calls: Vec<crate::OutputMessagePart>,
+		/// The client's finish reason, even when it received none of these calls.
+		finish_reason: Option<Strng>,
+	},
+	ClientResponse,
 }
 
 impl<T: crate::types::ResponseType> crate::types::ResponseType for ProviderResponse<T> {
@@ -88,10 +283,27 @@ impl<T: crate::types::ResponseType> crate::types::ResponseType for ProviderRespo
 			response.cache_creation_12h_input_tokens = usage
 				.cache_creation_12h_input_tokens
 				.or(response.cache_creation_12h_input_tokens);
+			if usage.service_tier.is_some() {
+				response.service_tier.clone_from(&usage.service_tier);
+			}
 			response.usage_lines.clone_from(&usage.usage_lines);
 		}
 		response.response_id = self.id.clone();
 		response.finish_reasons = self.finish_reasons.clone();
+		if log_content.tool_calls
+			&& let ToolCallSource::Provider {
+				tool_calls,
+				finish_reason,
+			} = &self.tool_calls
+		{
+			response.output_messages = (!tool_calls.is_empty()).then(|| {
+				vec![crate::OutputMessage {
+					role: agent_core::strng::literal!("assistant"),
+					content: tool_calls.clone(),
+					finish_reason: finish_reason.clone(),
+				}]
+			});
+		}
 		response
 	}
 
@@ -113,6 +325,10 @@ impl<T: crate::types::ResponseType> crate::types::ResponseType for ProviderRespo
 	fn visit_text_mut(&mut self, f: &mut dyn FnMut(crate::types::ResponseText, &mut String)) {
 		self.response.visit_text_mut(f)
 	}
+
+	fn log_client_tool_calls(&mut self) {
+		self.tool_calls = ToolCallSource::ClientResponse;
+	}
 }
 
 /// Older OpenAI chat models have no reasoning support and reject any reasoning effort.
@@ -122,15 +338,22 @@ pub(crate) fn supports_reasoning_effort(model: &str) -> bool {
 		.any(|prefix| model.starts_with(prefix))
 }
 
+/// The `(major, minor)` version for a `gpt-<major>[.<minor>][-suffix]` model name, or `None`
+/// for a name outside that scheme (a bare major with no minor parses as `(major, 0)`).
+fn gpt_series_version(model: &str) -> Option<(u32, u32)> {
+	let version = model.strip_prefix("gpt-")?.split('-').next()?;
+	let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
+	Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
 pub(crate) fn supports_prompt_cache_breakpoint(model: &str) -> bool {
-	model
-		.strip_prefix("gpt-")
-		.and_then(|model| model.split('-').next())
-		.and_then(|version| {
-			let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
-			Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?))
-		})
-		.is_some_and(|version| version >= (5, 6))
+	gpt_series_version(model).is_some_and(|version| version >= (5, 6))
+}
+
+// OpenAI's Chat Completions refuses function tools beside reasoning for GPT-5 models after
+// GPT-5.2, so those models get a `reasoning_effort` of `none`. Other models are left unchanged.
+fn chat_completions_tools_require_no_reasoning(model: &str) -> bool {
+	gpt_series_version(model).is_some_and(|version| version >= (5, 3))
 }
 
 /// Translate an OpenAI `tool_calls[].function.arguments` string into an Anthropic
@@ -229,5 +452,73 @@ mod tests {
 			json!("{\"location\": \"Par")
 		);
 		assert_eq!(tool_arguments_to_input("  "), json!("  "));
+	}
+
+	#[rstest::rstest]
+	#[case::cut_off("length", true, Some("max_tokens"))]
+	#[case::call_dropped("tool_calls", true, Some("end_turn"))]
+	#[case::logging_disabled("length", false, None)]
+	fn tool_calls_are_logged_as_the_provider_sent_them(
+		#[case] finish_reason: &str,
+		#[case] tool_calls: bool,
+		#[case] logged_finish_reason: Option<&str>,
+	) {
+		let provider = json!({
+			"id": "chatcmpl-1",
+			"object": "chat.completion",
+			"created": 1,
+			"model": "gpt-x",
+			"choices": [{
+				"index": 0,
+				"message": {
+					"role": "assistant",
+					"content": null,
+					"tool_calls": [{
+						"id": "call_1",
+						"type": "function",
+						"function": {"name": "get_weather", "arguments": "{\"location\": \"Par"},
+					}],
+				},
+				"finish_reason": finish_reason,
+			}, {
+				"index": 1,
+				"message": {
+					"role": "assistant",
+					"content": null,
+					"tool_calls": [{
+						"id": "call_2",
+						"type": "function",
+						"function": {"name": "get_time", "arguments": "{}"},
+					}],
+				},
+				"finish_reason": "tool_calls",
+			}],
+		});
+		let bytes = bytes::Bytes::from(serde_json::to_vec(&provider).unwrap());
+		let response = super::completions::from_messages::translate_response(&bytes, "gpt-x").unwrap();
+
+		let logged = response.to_llm_response(crate::LogContentFields {
+			completion: false,
+			tool_calls,
+		});
+
+		let expected = logged_finish_reason.map(|finish_reason| {
+			json!([{
+				"role": "assistant",
+				"content": [{
+					"type": "tool_call",
+					"id": "call_1",
+					"name": "get_weather",
+					"arguments": "{\"location\": \"Par",
+				}],
+				"finish_reason": finish_reason,
+			}])
+		});
+		assert_eq!(
+			logged
+				.output_messages
+				.map(|m| serde_json::to_value(m).unwrap()),
+			expected
+		);
 	}
 }

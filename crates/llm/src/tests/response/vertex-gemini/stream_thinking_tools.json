@@ -1,0 +1,8 @@
+data: {"responseId":"gemini-stream-thoughts","modelVersion":"gemini-2.5-flash","candidates":[{"content":{"role":"model","parts":[{"text":"Comparing the cities by hemisphere and season.","thought":true}]}}],"usageMetadata":{"promptTokenCount":42,"totalTokenCount":42}}
+
+data: {"responseId":"gemini-stream-thoughts","modelVersion":"gemini-2.5-flash","candidates":[{"content":{"role":"model","parts":[{"text":"Lima is in summer, so it is the ","thoughtSignature":"c2lnLXRleHQ="}]}}]}
+
+data: {"responseId":"gemini-stream-thoughts","modelVersion":"gemini-2.5-flash","candidates":[{"content":{"role":"model","parts":[{"text":"warmest — café weather, 日本語 too 🚀. "}]}}]}
+
+data: {"responseId":"gemini-stream-thoughts","modelVersion":"gemini-2.5-flash","candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_weather","args":{"location":"Lima"}},"thoughtSignature":"c2lnLWNhbGwtMQ=="},{"functionCall":{"name":"get_time","args":{"location":"Lima"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":42,"candidatesTokenCount":31,"thoughtsTokenCount":18,"cachedContentTokenCount":12,"totalTokenCount":91}}
+

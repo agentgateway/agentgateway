@@ -31,6 +31,7 @@ use crate::proxy::{ProxyError, WaypointService, dtrace};
 use crate::store::{BindEvent, BindListeners, FrontendPolices};
 use crate::telemetry::metrics::{AdmissionLabels, TCPLabels};
 use crate::transport::BufferLimit;
+use crate::transport::linger::{LingeringClose, TrackBodyEof};
 use crate::transport::stream::{
 	ConnectAuthority, ConnectHeaders, Extension, LoggingMode, Socket, TCPConnectionInfo,
 	TLSConnectionInfo,
@@ -217,6 +218,13 @@ impl Gateway {
 				BindListeners::Single(listener) => {
 					let task = js.spawn(
 						Self::run_bind(self.pi.clone(), subdrain.clone(), config_rx, listener)
+							.in_current_span(),
+					);
+					active.insert(bind_key, ActiveBind::Task(task, config));
+				},
+				BindListeners::Udp(sockets) => {
+					let task = js.spawn(
+						super::udpproxy::run_bind(self.pi.clone(), subdrain.clone(), bind_key.clone(), sockets)
 							.in_current_span(),
 					);
 					active.insert(bind_key, ActiveBind::Task(task, config));
@@ -437,61 +445,80 @@ impl Gateway {
 
 			"opened",
 		);
-		match bind_protocol {
-			BindProtocol::http => {
-				let err = Self::proxy(
+		let Some(handler) = Box::pin(Self::connection_handler(
+			&bind_name,
+			bind_protocol,
+			raw_stream,
+			&inputs,
+			&policies,
+			peer_addr,
+		))
+		.await
+		else {
+			return;
+		};
+		match handler {
+			ConnectionHandler::Http {
+				listener,
+				listener_change,
+				stream,
+				warn_on_error,
+			} => {
+				let result = Box::pin(Self::proxy(
 					bind_name,
 					inputs,
-					None,
-					None,
-					raw_stream,
+					listener,
+					listener_change,
+					stream,
 					Arc::new(policies),
 					drain,
-				)
+				))
 				.await;
-				if let Err(e) = err {
+				if let Err(e) = result
+					&& warn_on_error
+				{
 					warn!(src.addr = %peer_addr, "proxy error: {e}");
 				}
 			},
-			BindProtocol::tcp => Self::proxy_tcp(bind_name, inputs, None, raw_stream, drain).await,
+			ConnectionHandler::Tcp { listener, stream } => {
+				Box::pin(Self::proxy_tcp(bind_name, inputs, listener, stream, drain)).await
+			},
+		}
+	}
+
+	async fn connection_handler(
+		bind_name: &BindKey,
+		bind_protocol: BindProtocol,
+		raw_stream: Socket,
+		inputs: &Arc<ProxyInputs>,
+		policies: &FrontendPolices,
+		peer_addr: SocketAddr,
+	) -> Option<ConnectionHandler> {
+		match bind_protocol {
+			BindProtocol::http => Some(ConnectionHandler::Http {
+				listener: None,
+				listener_change: None,
+				stream: raw_stream,
+				warn_on_error: true,
+			}),
+			BindProtocol::tcp => Some(ConnectionHandler::Tcp {
+				listener: None,
+				stream: raw_stream,
+			}),
+			BindProtocol::udp => {
+				warn!(bind=%bind_name, "stream connection cannot be served by a UDP bind");
+				None
+			},
 			BindProtocol::tls => {
-				match Self::maybe_terminate_tls(
-					inputs.clone(),
+				Self::terminated_tls_handler(
+					inputs,
 					raw_stream,
-					&policies,
-					bind_name.clone(),
-					false,
+					policies,
+					bind_name,
+					bind_protocol,
+					peer_addr,
 				)
 				.await
-				{
-					Ok((selected_listener, stream)) => match &selected_listener.protocol {
-						ListenerProtocol::HTTPS(_) => {
-							let rx = inputs.stores.read_binds().subscribe_listener_changes();
-							let _ = Self::proxy(
-								bind_name,
-								inputs,
-								Some(selected_listener),
-								Some(rx),
-								stream,
-								Arc::new(policies),
-								drain,
-							)
-							.await;
-						},
-						ListenerProtocol::TLS(_) => {
-							Self::proxy_tcp(bind_name, inputs, Some(selected_listener), stream, drain).await
-						},
-						_ => {
-							error!(
-								"invalid: TLS listener protocol is neither HTTPS nor TLS: {:?}",
-								selected_listener.protocol
-							)
-						},
-					},
-					Err(e) => {
-						log_tls_termination_error(peer_addr, &bind_protocol, &e);
-					},
-				}
 			},
 			BindProtocol::auto => {
 				// Auto-detect: peek at the first bytes to distinguish TLS, plaintext
@@ -510,9 +537,11 @@ impl Gateway {
 				match tokio::time::timeout(to, peek_auto_protocol(&mut rewind, &mut buf)).await {
 					Err(_) => {
 						debug!(bind=%bind_name, "auto protocol detection timed out");
+						None
 					},
 					Ok(Ok(0)) => {
 						debug!(bind=%bind_name, "auto protocol detection: connection closed before any bytes");
+						None
 					},
 					Ok(Ok(n)) => {
 						rewind.rewind();
@@ -520,76 +549,76 @@ impl Gateway {
 						let peeked = &buf[..n];
 						if peeked[0] == 0x16 {
 							// TLS ClientHello — dispatch as TLS
-							match Self::maybe_terminate_tls(
-								inputs.clone(),
+							Self::terminated_tls_handler(
+								inputs,
 								stream,
-								&policies,
-								bind_name.clone(),
-								false,
+								policies,
+								bind_name,
+								bind_protocol,
+								peer_addr,
 							)
 							.await
-							{
-								Ok((selected_listener, tls_stream)) => match selected_listener.protocol {
-									ListenerProtocol::HTTPS(_) => {
-										let rx = inputs.stores.read_binds().subscribe_listener_changes();
-										let _ = Self::proxy(
-											bind_name,
-											inputs,
-											Some(selected_listener),
-											Some(rx),
-											tls_stream,
-											Arc::new(policies),
-											drain,
-										)
-										.await;
-									},
-									ListenerProtocol::TLS(_) => {
-										Self::proxy_tcp(
-											bind_name,
-											inputs,
-											Some(selected_listener),
-											tls_stream,
-											drain,
-										)
-										.await
-									},
-									_ => {
-										error!(
-											"invalid: TLS listener protocol is neither HTTPS nor TLS: {:?}",
-											selected_listener.protocol
-										)
-									},
-								},
-								Err(e) => {
-									log_tls_termination_error(peer_addr, &bind_protocol, &e);
-								},
-							}
 						} else if looks_like_http(peeked) {
-							// Plaintext HTTP
-							let err = Self::proxy(
-								bind_name,
-								inputs,
-								None,
-								None,
+							Some(ConnectionHandler::Http {
+								listener: None,
+								listener_change: None,
 								stream,
-								Arc::new(policies),
-								drain,
-							)
-							.await;
-							if let Err(e) = err {
-								warn!(src.addr = %peer_addr, "proxy error: {e}");
-							}
+								warn_on_error: true,
+							})
 						} else {
 							// Neither a TLS ClientHello nor a recognizable HTTP request
 							// line -- treat as opaque TCP rather than force-feeding it to
 							// the HTTP server, where it would just fail to parse.
-							Self::proxy_tcp(bind_name, inputs, None, stream, drain).await
+							Some(ConnectionHandler::Tcp {
+								listener: None,
+								stream,
+							})
 						}
 					},
 					Ok(Err(e)) => {
 						debug!(bind=%bind_name, "auto protocol detection failed: {e}");
+						None
 					},
 				}
+			},
+		}
+	}
+
+	async fn terminated_tls_handler(
+		inputs: &Arc<ProxyInputs>,
+		stream: Socket,
+		policies: &FrontendPolices,
+		bind_name: &BindKey,
+		bind_protocol: BindProtocol,
+		peer_addr: SocketAddr,
+	) -> Option<ConnectionHandler> {
+		let (listener, stream) =
+			match Self::maybe_terminate_tls(inputs.clone(), stream, policies, bind_name.clone(), false)
+				.await
+			{
+				Ok(terminated) => terminated,
+				Err(e) => {
+					log_tls_termination_error(peer_addr, &bind_protocol, &e);
+					return None;
+				},
+			};
+		match &listener.protocol {
+			ListenerProtocol::HTTPS(_) => Some(ConnectionHandler::Http {
+				listener_change: Some(inputs.stores.read_binds().subscribe_listener_changes()),
+				listener: Some(listener),
+				stream,
+				warn_on_error: false,
+			}),
+			ListenerProtocol::TLS(_) => Some(ConnectionHandler::Tcp {
+				listener: Some(listener),
+				stream,
+			}),
+			_ => {
+				error!(
+					"invalid: TLS listener protocol is neither HTTPS nor TLS: {:?}",
+					listener.protocol
+				);
+				None
 			},
 		}
 	}
@@ -919,7 +948,9 @@ impl Gateway {
 			tls.and_then(|t| t.src_identity.clone()),
 			unverified_workload,
 		);
-		let dst = crate::cel::DestinationContext::from_tcp_connection(tcp);
+		src.tls_handshake = tls.and_then(|t| t.handshake.clone());
+		let mut dst = crate::cel::DestinationContext::from_tcp_connection(tcp);
+		dst.hostname = tls.and_then(|t| t.server_name.as_deref()).map(strng::new);
 		// Surface CONNECT tunnel headers (captured in `terminate_connect_tunnel`) on
 		// the source context so request policies can reference `source.connectHeaders`.
 		// Move the map out of the stream extension (it has no other consumer) to avoid
@@ -987,15 +1018,20 @@ impl Gateway {
 		// Set once max_connection_duration is reached, asking HTTP/1 clients to close.
 		let close_connection = Arc::new(AtomicBool::new(false));
 		let service_close_connection = close_connection.clone();
+		// Set while an HTTP/1 request body has not been read to completion.
+		let body_pending = Arc::new(AtomicBool::new(false));
+		let service_body_pending = body_pending.clone();
 
 		let serve = server.serve_connection_with_upgrades(
-			TokioIo::new(stream),
+			TokioIo::new(LingeringClose::new(stream, body_pending)),
 			hyper::service::service_fn(move |mut req| {
 				let proxy = proxy.clone();
 				let connection = connection.clone();
 				let drain_observer = drain_observer.clone();
 				let close_connection = service_close_connection.clone();
 				let is_http1 = matches!(req.version(), Version::HTTP_10 | Version::HTTP_11);
+				let pending = is_http1 && !hyper::body::Body::is_end_stream(req.body());
+				service_body_pending.store(pending, Ordering::Relaxed);
 
 				// Ensure we have capacity before we allocate the large proxy future.
 				let Some(request_permit) = request_admission.requests.try_acquire(max_requests) else {
@@ -1015,7 +1051,12 @@ impl Gateway {
 				if let Some(buffer) = buffer {
 					req.extensions_mut().insert(BufferLimit::new(buffer));
 				}
-				let req = req.map(crate::http::Body::new);
+				let req = if pending {
+					let body_pending = service_body_pending.clone();
+					req.map(|b| crate::http::Body::new(TrackBodyEof::new(b, body_pending)))
+				} else {
+					req.map(crate::http::Body::new)
+				};
 
 				Either::Right(async move {
 					let mut response = telemetry::request_scope(
@@ -1155,6 +1196,7 @@ impl Gateway {
 			},
 		};
 		let tcp = stream.tcp();
+		let tls = stream.ext::<TLSConnectionInfo>();
 		let unverified_workload = crate::cel::WorkloadContext::from_stores(
 			&inputs.stores,
 			&inputs.cfg.network,
@@ -1162,11 +1204,10 @@ impl Gateway {
 		);
 		let mut source = crate::cel::SourceContext::from_tcp_connection(
 			tcp,
-			stream
-				.ext::<TLSConnectionInfo>()
-				.and_then(|tls| tls.src_identity.clone()),
+			tls.and_then(|tls| tls.src_identity.clone()),
 			unverified_workload,
 		);
+		source.tls_handshake = tls.and_then(|tls| tls.handshake.clone());
 		if let Some(headers) = stream.ext_mut().remove::<ConnectHeaders>() {
 			source.connect_headers = headers.0;
 		} else if let Some(existing) = stream.ext::<crate::cel::SourceContext>() {
@@ -1289,9 +1330,22 @@ impl Gateway {
 					Err(e)
 				},
 				Some(Ok(cfg)) => {
+					let ch = start.client_hello();
+					let mut handshake = crate::transport::tls::TlsHandshakeInfo::offered(&ch);
+					let sni = ch.server_name().unwrap_or_default().to_owned();
 					let tokio_rustls::StartHandshake { accepted, io, .. } = start;
 					let start = tokio_rustls::StartHandshake::from_parts(accepted, Box::new(io.discard()));
-					let tls = start.into_stream(cfg).await?;
+					let tls = match start.into_stream(cfg).await {
+						Ok(tls) => tls,
+						Err(e) => {
+							// Keep the io::Error as the source: is_tls_unexpected_eof looks for it.
+							let msg = format!(
+								"TLS handshake failed: {e}; server name {sni:?}, {}",
+								handshake.offer_summary()
+							);
+							return Err(anyhow::Error::new(e).context(msg));
+						},
+					};
 					let tls_dur = tls_start.elapsed();
 					// TLS handshake duration
 					let protocol = if matches!(best.protocol, ListenerProtocol::HTTPS(_)) {
@@ -1310,6 +1364,7 @@ impl Gateway {
 						})
 						.observe(tls_dur.as_secs_f64());
 					let (_, ssl) = tls.get_ref();
+					handshake.set_negotiated(ssl);
 					// Rustls doesn't give us a way to say "The client certificate was present, but not verifier,
 					// but should be allowed, but should not be used"
 					// which is the behavior we want for insecure fallback.
@@ -1317,7 +1372,13 @@ impl Gateway {
 					let include_src_identity = best.protocol.include_src_identity_for_connection(ssl);
 					Ok((
 						best,
-						Socket::from_tls_with_identity(ext, counter, tls.into(), include_src_identity)?,
+						Socket::from_tls_with_identity(
+							ext,
+							counter,
+							tls.into(),
+							include_src_identity,
+							Some(Arc::new(handshake)),
+						)?,
 					))
 				},
 				None => {
@@ -1763,6 +1824,20 @@ const METHODS: &[&[u8]] = &[
 	b"TRACE ",
 	b"PATCH ",
 ];
+
+/// How proxy_bind serves an accepted connection once its protocol is known.
+enum ConnectionHandler {
+	Http {
+		listener: Option<Arc<Listener>>,
+		listener_change: Option<watch::Receiver<u64>>,
+		stream: Socket,
+		warn_on_error: bool,
+	},
+	Tcp {
+		listener: Option<Arc<Listener>>,
+		stream: Socket,
+	},
+}
 
 /// Recognizes the start of a plaintext HTTP/1.x request line (an uppercase
 /// method token followed by a space -- RFC 7230's `method SP request-target`)

@@ -2,71 +2,62 @@ package deployer
 
 import (
 	"embed"
+	"errors"
 	"fmt"
-	"io/fs"
-	"path/filepath"
+	"strings"
+	"text/template"
 
-	"helm.sh/helm/v4/pkg/chart/loader/archive"
-	chartv2 "helm.sh/helm/v4/pkg/chart/v2"
-	"helm.sh/helm/v4/pkg/chart/v2/loader"
+	"github.com/Masterminds/sprig/v3"
+	"sigs.k8s.io/yaml"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/version"
 )
 
-func loadChart(fs embed.FS) (*chartv2.Chart, error) {
-	c, err := loadFs(fs)
-	if err != nil {
-		return nil, err
-	}
-	// simulate what `helm package` in the Makefile does
-	if version.Version != version.UndefinedVersion {
-		c.Metadata.AppVersion = version.Version
-		c.Metadata.Version = version.Version
-	}
+//go:embed agentgateway-proxy/templates/*
+var proxyTemplateFS embed.FS
 
-	return c, nil
+func LoadAgentgatewayChart() (*template.Template, error) {
+	t := template.New("agentgateway").Option("missingkey=zero")
+	funcs := sprig.HermeticTxtFuncMap()
+	funcs["safeLabelValue"] = safeLabelValue
+	funcs["include"] = func(name string, data any) (string, error) {
+		var buf strings.Builder
+		err := t.ExecuteTemplate(&buf, name, data)
+		return buf.String(), err
+	}
+	funcs["required"] = func(message string, value any) (any, error) {
+		if value == nil || value == "" {
+			return nil, errors.New(message)
+		}
+		return value, nil
+	}
+	funcs["toYaml"] = func(value any) (string, error) {
+		data, err := yaml.Marshal(value)
+		return strings.TrimSuffix(string(data), "\n"), err
+	}
+	funcs["fromYaml"] = func(value string) (map[string]any, error) {
+		var result map[string]any
+		err := yaml.Unmarshal([]byte(value), &result)
+		return result, err
+	}
+	return t.Funcs(funcs).ParseFS(proxyTemplateFS, "agentgateway-proxy/templates/*")
 }
 
-func loadFs(filesystem fs.FS) (*chartv2.Chart, error) {
-	var bufferedFiles []*archive.BufferedFile
-	entries, err := fs.ReadDir(filesystem, ".")
-	if err != nil {
-		return nil, err
+func (d *Deployer) RenderManifest(ns, name string, vals map[string]any) ([]byte, error) {
+	data := map[string]any{"Values": vals}
+	if version.Version != version.UndefinedVersion {
+		data["Version"] = version.Version
 	}
-	if len(entries) != 1 {
-		return nil, fmt.Errorf("expected exactly one entry in the chart folder, got %v", entries)
+	// Keep the install order so dependencies exist before the workload starts.
+	var manifest, doc strings.Builder
+	for _, file := range []string{"serviceaccount.yaml", "configmap.yaml", "xds-ca-configmap.yaml", "service.yaml", "daemonset.yaml", "deployment.yaml"} {
+		doc.Reset()
+		if err := d.proxyTemplates.ExecuteTemplate(&doc, file, data); err != nil {
+			return nil, fmt.Errorf("failed to render %s for %s/%s: %w", file, ns, name, err)
+		}
+		if body := strings.TrimSpace(doc.String()); body != "" {
+			fmt.Fprintf(&manifest, "---\n# Source: agentgateway/templates/%s\n%s\n\n", file, body)
+		}
 	}
-
-	root := entries[0].Name()
-	err = fs.WalkDir(filesystem, root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-
-		data, readErr := fs.ReadFile(filesystem, path)
-		if readErr != nil {
-			return readErr
-		}
-
-		relativePath, relErr := filepath.Rel(root, path)
-		if relErr != nil {
-			return relErr
-		}
-
-		bufferedFile := &archive.BufferedFile{
-			Name: relativePath,
-			Data: data,
-		}
-
-		bufferedFiles = append(bufferedFiles, bufferedFile)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return loader.LoadFiles(bufferedFiles)
+	return []byte(manifest.String()), nil
 }

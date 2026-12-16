@@ -1,4 +1,14 @@
-# LLM API Extensions
+# LLM Support
+
+## API Support Tiers
+
+Endpoints are supported at one of three tiers:
+
+* **Detect** (`RouteType::Detect`): forwards the request and response as-is while pulling out common fields (model, usage, tokens, cost, service tier) on a best-effort basis. Model routing, provider auth, rate limiting, and JSON/multipart body mutations (`defaults`, `overrides`, `transformations`) work. Prompt guardrails, prompt enrichment, prompt/completion logging, and cross-provider translation do not. Examples: Gemini/Vertex Interactions, `/v1/images/*`, `/v1/audio/*`, `/v1/ocr`, Bedrock `/model/*/invoke`.
+* **Native (no translation)**: parsed into typed request/response structs (preserving unknown fields) and sent only to providers that speak the same API. Adds provider path/query/auth normalization, prompt/completion logging, prompt enrichment, and prompt guardrails (for chat formats), on top of everything Detect does. Clients cannot target other providers with this format. Examples: Gemini `:generateContent`, Decisions, native count-tokens.
+* **Translated**: converts requests, responses, streams, and errors between a client format and a different upstream provider format. Gets all native capabilities plus cross-provider routing and failover from a single client SDK. Provider-specific fields outside the common schema need explicit mapping (see API Extensions below). Examples: OpenAI Chat Completions / Responses <-> Anthropic Messages / Bedrock Converse / Vertex Gemini.
+
+## API Extensions
 
 Request and response fields and values agentgateway accepts beyond the official API specs, and what they do.
 

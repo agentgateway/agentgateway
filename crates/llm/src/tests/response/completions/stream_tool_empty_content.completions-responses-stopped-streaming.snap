@@ -1,0 +1,29 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: "response/completions/stream_tool_empty_content.json, stopped after 5 of 10 events"
+---
+event: event
+data: {"type":"response.created","sequence_number":1,"response":{"created_at":123,"id":"","model":"claude-opus-4-8","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.in_progress","sequence_number":2,"response":{"created_at":123,"id":"","model":"claude-opus-4-8","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.output_item.added","sequence_number":3,"output_index":0,"item":{"type":"message","content":[],"id":"","role":"assistant","status":"in_progress"}}
+
+event: event
+data: {"type":"response.output_item.added","sequence_number":4,"output_index":1,"item":{"type":"function_call","arguments":"","call_id":"call_xxx","name":"Bash","id":"","status":"in_progress"}}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":5,"item_id":"","output_index":1,"delta":"{\"com"}
+
+event: event
+data: {"type":"response.function_call_arguments.delta","sequence_number":6,"item_id":"","output_index":1,"delta":"mand\":\"pwd\"}"}
+
+
+
+{
+  "service_tier": "default",
+  "provider_model": "claude-opus-4-8",
+  "response_id": "chatcmpl-tool-empty-content"
+}

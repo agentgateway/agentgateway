@@ -19,7 +19,8 @@ async fn webhook_fail_open_emits_single_metric() {
 				target: SimpleBackendReferenceWithPolicies {
 					target: Arc::new(SimpleBackendReference::Invalid),
 					policies: vec![],
-				},
+				}
+				.into(),
 				headers: Default::default(),
 				forward_header_matches: vec![],
 				failure_mode: FailureMode::FailOpen,
@@ -95,10 +96,17 @@ async fn audit_mode_records_allow_when_nothing_matches() {
 		content: "nothing sensitive here".to_string(),
 	};
 	let headers = ::http::HeaderMap::new();
-	let (action, rejection) =
-		Policy::apply_single_response_guard(&guard, &mut resp, &headers, &client, None, None, true)
-			.await
-			.unwrap();
+	let (action, rejection) = Policy::apply_single_response_guard(
+		&guard,
+		&mut resp,
+		&headers,
+		&client,
+		webhook::EvaluationContext::response(None, None),
+		None,
+		true,
+	)
+	.await
+	.unwrap();
 	assert!(rejection.is_none(), "audit mode must never reject");
 	Policy::record_guardrail_trip(&client, GuardrailPhase::Response, action);
 
@@ -132,10 +140,17 @@ async fn audit_mode_records_audit_and_passes_through_on_match() {
 		content: original.clone(),
 	};
 	let headers = ::http::HeaderMap::new();
-	let (action, rejection) =
-		Policy::apply_single_response_guard(&guard, &mut resp, &headers, &client, None, None, true)
-			.await
-			.unwrap();
+	let (action, rejection) = Policy::apply_single_response_guard(
+		&guard,
+		&mut resp,
+		&headers,
+		&client,
+		webhook::EvaluationContext::response(None, None),
+		None,
+		true,
+	)
+	.await
+	.unwrap();
 	assert_eq!(
 		action,
 		GuardrailAction::Audit,
@@ -216,7 +231,14 @@ async fn streaming_guard_records_one_metric_per_stream() {
 	};
 	let client = crate::test_helpers::policy_client();
 	let headers = ::http::HeaderMap::new();
-	let mut evaluator = make_evaluator(&guard, client.clone(), headers, None, Default::default());
+	let mut evaluator = make_evaluator(
+		&guard,
+		client.clone(),
+		headers,
+		None,
+		None,
+		Default::default(),
+	);
 
 	let _ = evaluator.evaluate("clean window one").await.unwrap();
 	let _ = evaluator.evaluate("this window has SECRET").await.unwrap();
@@ -254,11 +276,18 @@ fn azure_blocked_records_guardrail_info_without_matched_text() {
 		]
 	}))
 	.unwrap();
-	let detail = Policy::azure_analyze_detail(&resp, 2);
+	let config = AnalyzeTextConfig {
+		severity_threshold: Some(2),
+		category_thresholds: None,
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	};
+	let detail = Policy::azure_analyze_detail(&resp, &config);
 	let assessment = &detail.assessments[0];
 	assert_eq!(
 		assessment["categoriesAnalysis"],
-		serde_json::json!([{"category": "Violence", "severity": 4}])
+		serde_json::json!([{"category": "Violence", "severity": 4, "threshold": 2}])
 	);
 	assert_eq!(
 		assessment["blocklistMatches"],
@@ -268,6 +297,280 @@ fn azure_blocked_records_guardrail_info_without_matched_text() {
 		!serde_json::to_string(assessment)
 			.unwrap()
 			.contains("secretword")
+	);
+}
+
+#[cfg(test)]
+fn azure_guard_with_analyze(at: AnalyzeTextConfig) -> AzureContentSafety {
+	AzureContentSafety {
+		failure_mode: FailureMode::FailClosed,
+		endpoint: strng::new("test.cognitiveservices.azure.com"),
+		action: RejectAuditAction::Reject,
+		policies: Default::default(),
+		cached_azure_auth: Default::default(),
+		analyze_text: Some(at),
+		detect_jailbreak: None,
+	}
+}
+
+#[cfg(test)]
+fn prompt_guard_with_azure_request(at: AnalyzeTextConfig) -> PromptGuard {
+	PromptGuard {
+		streaming: Default::default(),
+		request: vec![RequestGuard {
+			rejection: Default::default(),
+			scope: vec![],
+			kind: RequestGuardKind::AzureContentSafety(azure_guard_with_analyze(at)),
+		}],
+		response: vec![],
+	}
+}
+
+#[test]
+fn azure_category_thresholds_mutually_exclusive_with_severity_threshold() {
+	let at = AnalyzeTextConfig {
+		severity_threshold: Some(2),
+		category_thresholds: Some(CategoryThresholds {
+			hate: Some(4),
+			..Default::default()
+		}),
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	};
+	let err = prompt_guard_with_azure_request(at).validate().unwrap_err();
+	assert!(err.contains("mutually exclusive"), "{err}");
+}
+
+#[test]
+fn azure_category_thresholds_mutually_exclusive_on_response_guard() {
+	let at = AnalyzeTextConfig {
+		severity_threshold: Some(2),
+		category_thresholds: Some(CategoryThresholds::default()),
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	};
+	let pg = PromptGuard {
+		streaming: Default::default(),
+		request: vec![],
+		response: vec![ResponseGuard {
+			rejection: Default::default(),
+			scope: vec![],
+			kind: ResponseGuardKind::AzureContentSafety(azure_guard_with_analyze(at)),
+		}],
+	};
+	let err = pg.validate().unwrap_err();
+	assert!(err.contains("mutually exclusive"), "{err}");
+}
+
+#[test]
+fn azure_empty_category_thresholds_is_valid() {
+	let at = AnalyzeTextConfig {
+		severity_threshold: None,
+		category_thresholds: Some(CategoryThresholds::default()),
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	};
+	prompt_guard_with_azure_request(at).validate().unwrap();
+}
+
+#[cfg(test)]
+fn azure_analyze_defaults() -> AnalyzeTextConfig {
+	AnalyzeTextConfig {
+		severity_threshold: None,
+		category_thresholds: None,
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	}
+}
+
+// An endpoint-only guard would load and silently inspect nothing.
+#[test]
+fn azure_guard_without_a_check_is_rejected() {
+	let mut pg = prompt_guard_with_azure_request(azure_analyze_defaults());
+	let RequestGuardKind::AzureContentSafety(acs) = &mut pg.request[0].kind else {
+		unreachable!()
+	};
+	acs.analyze_text = None;
+	let err = pg.validate().unwrap_err();
+	assert!(err.contains("at least one of"), "{err}");
+
+	// detectJailbreak alone is a working request guard.
+	let RequestGuardKind::AzureContentSafety(acs) = &mut pg.request[0].kind else {
+		unreachable!()
+	};
+	acs.detect_jailbreak = Some(DetectJailbreakConfig { api_version: None });
+	pg.validate().unwrap();
+}
+
+// detectJailbreak never runs on responses, so it can't be the only (or any) response check.
+#[test]
+fn azure_response_guard_requires_analyze_text_only() {
+	let response_guard = |acs| PromptGuard {
+		streaming: Default::default(),
+		request: vec![],
+		response: vec![ResponseGuard {
+			rejection: Default::default(),
+			scope: vec![],
+			kind: ResponseGuardKind::AzureContentSafety(acs),
+		}],
+	};
+	let mut acs = azure_guard_with_analyze(azure_analyze_defaults());
+	response_guard(acs.clone()).validate().unwrap();
+
+	acs.detect_jailbreak = Some(DetectJailbreakConfig { api_version: None });
+	let err = response_guard(acs.clone()).validate().unwrap_err();
+	assert!(err.contains("only supported on request guards"), "{err}");
+
+	acs.detect_jailbreak = None;
+	acs.analyze_text = None;
+	let err = response_guard(acs).validate().unwrap_err();
+	assert!(err.contains("analyzeText must be set"), "{err}");
+}
+
+#[test]
+fn azure_category_thresholds_serde_camel_case_and_unknown_rejected() {
+	let at: AnalyzeTextConfig =
+		serde_json::from_str(r#"{"categoryThresholds":{"selfHarm":2,"violence":6}}"#).unwrap();
+	let ct = at.category_thresholds.unwrap();
+	assert_eq!(ct.self_harm, Some(2));
+	assert_eq!(ct.violence, Some(6));
+	assert_eq!(ct.hate, None);
+	assert_eq!(ct.sexual, None);
+	// deny_unknown_fields: a misspelled category must fail config load.
+	assert!(
+		serde_json::from_str::<AnalyzeTextConfig>(r#"{"categoryThresholds":{"selfharm":2}}"#).is_err()
+	);
+}
+
+#[cfg(test)]
+fn analyze_response(entries: &[(&str, i32)]) -> azure_content_safety::AnalyzeTextResponse {
+	serde_json::from_value(serde_json::json!({
+		"categoriesAnalysis": entries
+			.iter()
+			.map(|(c, s)| serde_json::json!({"category": c, "severity": s}))
+			.collect::<Vec<_>>()
+	}))
+	.unwrap()
+}
+
+#[cfg(test)]
+fn category_config(ct: CategoryThresholds) -> AnalyzeTextConfig {
+	AnalyzeTextConfig {
+		severity_threshold: None,
+		category_thresholds: Some(ct),
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	}
+}
+
+#[test]
+fn azure_per_category_thresholds_verdict() {
+	let config = category_config(CategoryThresholds {
+		hate: Some(4),
+		self_harm: Some(2),
+		sexual: None, // Off
+		violence: Some(6),
+	});
+	// Hate at 4 trips (>=4); SelfHarm at 2 trips (>=2); Sexual at 6 is Off;
+	// Violence at 4 is below 6.
+	let resp = analyze_response(&[("Hate", 4), ("SelfHarm", 2), ("Sexual", 6), ("Violence", 4)]);
+	let tripped = resp.tripped_categories(&config);
+	assert_eq!(
+		tripped
+			.iter()
+			.map(|(c, t)| (c.category.as_str(), *t))
+			.collect::<Vec<_>>(),
+		vec![("Hate", 4), ("SelfHarm", 2)]
+	);
+	assert!(resp.is_blocked(&config));
+	// Only Violence at 4: nothing trips.
+	let resp = analyze_response(&[("Hate", 0), ("SelfHarm", 0), ("Sexual", 0), ("Violence", 4)]);
+	assert!(!resp.is_blocked(&config));
+}
+
+#[test]
+fn azure_legacy_threshold_behavior_unchanged() {
+	let default_config = AnalyzeTextConfig {
+		severity_threshold: None,
+		category_thresholds: None,
+		api_version: None,
+		blocklist_names: None,
+		halt_on_blocklist_hit: None,
+	};
+	// Default threshold 2.
+	assert!(analyze_response(&[("Violence", 2)]).is_blocked(&default_config));
+	assert!(!analyze_response(&[("Violence", 0)]).is_blocked(&default_config));
+	// Explicit threshold 4.
+	let config = AnalyzeTextConfig {
+		severity_threshold: Some(4),
+		..default_config
+	};
+	assert!(!analyze_response(&[("Violence", 2)]).is_blocked(&config));
+	assert!(analyze_response(&[("Violence", 4)]).is_blocked(&config));
+}
+
+#[test]
+fn azure_all_off_blocklist_still_blocks() {
+	let config = category_config(CategoryThresholds::default()); // {} = all Off
+	let mut resp = analyze_response(&[("Sexual", 6)]);
+	assert!(!resp.is_blocked(&config));
+	resp.blocklists_match = vec![azure_content_safety::TextBlocklistMatch {
+		blocklist_name: "banned-terms".to_string(),
+		blocklist_item_id: "item-1".to_string(),
+		blocklist_item_text: "secretword".to_string(),
+	}];
+	assert!(resp.is_blocked(&config));
+}
+
+#[test]
+fn azure_request_categories_match_configured_only() {
+	let ct = CategoryThresholds {
+		hate: Some(4),
+		self_harm: Some(2),
+		..Default::default()
+	};
+	let req = azure_content_safety::AnalyzeTextRequest {
+		text: "t".to_string(),
+		categories: ct.configured_categories(),
+		blocklist_names: vec![],
+		halt_on_blocklist_hit: None,
+		output_type: None,
+	};
+	let v = serde_json::to_value(&req).unwrap();
+	assert_eq!(v["categories"], serde_json::json!(["Hate", "SelfHarm"]));
+	// Legacy (no categoryThresholds): categories stays empty and is omitted on the wire.
+	let req = azure_content_safety::AnalyzeTextRequest {
+		text: "t".to_string(),
+		categories: vec![],
+		blocklist_names: vec![],
+		halt_on_blocklist_hit: None,
+		output_type: None,
+	};
+	assert!(
+		serde_json::to_value(&req)
+			.unwrap()
+			.get("categories")
+			.is_none()
+	);
+}
+
+#[test]
+fn azure_detail_names_only_tripped_categories_with_their_thresholds() {
+	let config = category_config(CategoryThresholds {
+		self_harm: Some(2),
+		violence: Some(6),
+		..Default::default()
+	});
+	let resp = analyze_response(&[("SelfHarm", 2), ("Violence", 4), ("Hate", 6)]);
+	let detail = Policy::azure_analyze_detail(&resp, &config);
+	assert_eq!(
+		detail.assessments[0]["categoriesAnalysis"],
+		serde_json::json!([{"category": "SelfHarm", "severity": 2, "threshold": 2}])
 	);
 }
 
@@ -287,7 +590,7 @@ fn model_armor_blocked_records_guardrail_info() {
 		template_id: strng::new("templates/my-template"),
 		project_id: strng::new("proj"),
 		location: None,
-		policies: vec![],
+		policies: Default::default(),
 		action: Default::default(),
 	};
 	let (outcome, detail): (GuardrailOutcome<RequestGuardMutation>, _) =
@@ -302,6 +605,64 @@ fn model_armor_blocked_records_guardrail_info() {
 		detail.assessments[0]["matchedFilters"],
 		serde_json::json!(["raiFilterResult", "piAndJailbreakFilterResult"])
 	);
+}
+
+#[rstest::rstest]
+#[case::no_texts(&[], true)]
+#[case::empty(&[""], true)]
+#[case::whitespace(&["", " \n\t"], true)]
+#[case::has_text(&["", "hello"], false)]
+fn is_blank_detects_texts_with_nothing_to_scan(#[case] texts: &[&str], #[case] expected: bool) {
+	let texts: Vec<String> = texts.iter().map(|t| t.to_string()).collect();
+
+	assert_eq!(Policy::is_blank(&texts), expected);
+}
+
+#[tokio::test]
+async fn model_armor_response_skips_tool_call_with_empty_reasoning() {
+	let mut resp: crate::llm::types::completions::Response =
+		serde_json::from_value(serde_json::json!({
+			"model": "claude-sonnet-5",
+			"usage": null,
+			"choices": [{
+				"index": 0,
+				"finish_reason": "tool_calls",
+				"message": {
+					"role": "assistant",
+					"content": null,
+					"reasoning_content": "",
+					"tool_calls": [{
+						"id": "call_1",
+						"type": "function",
+						"function": {"name": "get_weather", "arguments": "{\"city\":\"Paris\"}"}
+					}]
+				}
+			}]
+		}))
+		.unwrap();
+	let config = GoogleModelArmor {
+		failure_mode: FailureMode::FailClosed,
+		template_id: strng::new("templates/my-template"),
+		project_id: strng::new("proj"),
+		location: None,
+		policies: Default::default(),
+		action: Default::default(),
+	};
+	let client = crate::test_helpers::policy_client();
+
+	let (outcome, detail) = Policy::evaluate_google_model_armor_response(
+		&mut resp,
+		None,
+		&client,
+		&config,
+		&RequestRejection::default(),
+		&default_response_scope(),
+	)
+	.await
+	.unwrap();
+
+	assert!(matches!(outcome, GuardrailOutcome::None));
+	assert!(detail.is_none());
 }
 
 #[test]
@@ -979,7 +1340,7 @@ fn bedrock_test_config() -> BedrockGuardrails {
 		guardrail_identifier: strng::new("gr-test"),
 		guardrail_version: strng::new("1"),
 		region: strng::new("us-west-2"),
-		policies: vec![],
+		policies: Default::default(),
 		action: Default::default(),
 	}
 }
@@ -2277,22 +2638,22 @@ fn test_bedrock_guardrails_user_credentials_take_precedence() {
 		guardrail_version: strng::new("1"),
 		region: strng::new("us-east-1"),
 		action: RejectAuditAction::Reject,
-		policies: vec![BackendTrafficPolicy::backend_auth(BackendAuthKind::Aws(
-			AwsAuth::ExplicitConfig {
+		policies: crate::types::agent::RetryableBackendPolicies::from(vec![
+			BackendTrafficPolicy::backend_auth(BackendAuthKind::Aws(AwsAuth::ExplicitConfig {
 				access_key_id: SecretString::new("AKIAIOSFODNN7EXAMPLE".into()),
 				secret_access_key: SecretString::new("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into()),
 				region: Some("us-east-1".to_string()),
 				session_token: None,
 				service_name: None,
-			},
-		))],
+			})),
+		]),
 	};
 
 	let pols = guardrails.build_request_policies();
 
 	// Resolve through the real policy resolution code (same path as call_with_explicit_policies)
 	let store = BindStore::default();
-	let resolved = store.inline_backend_policies(&pols);
+	let resolved = store.inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -2322,16 +2683,18 @@ fn test_bedrock_guardrails_api_key_auth_takes_precedence() {
 		guardrail_version: strng::new("1"),
 		region: strng::new("us-east-1"),
 		action: RejectAuditAction::Reject,
-		policies: vec![BackendTrafficPolicy::backend_auth(BackendAuthKind::Key {
-			value: SecretString::new("bedrock-api-key".into()).into(),
-			location: None,
-		})],
+		policies: crate::types::agent::RetryableBackendPolicies::from(vec![
+			BackendTrafficPolicy::backend_auth(BackendAuthKind::Key {
+				value: SecretString::new("bedrock-api-key".into()).into(),
+				location: None,
+			}),
+		]),
 	};
 
 	let pols = guardrails.build_request_policies();
 
 	let store = BindStore::default();
-	let resolved = store.inline_backend_policies(&pols);
+	let resolved = store.inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -2361,13 +2724,13 @@ fn test_bedrock_guardrails_implicit_auth_used_when_no_user_credentials() {
 		guardrail_version: strng::new("1"),
 		region: strng::new("us-west-2"),
 		action: RejectAuditAction::Reject,
-		policies: vec![],
+		policies: Default::default(),
 	};
 
 	let pols = guardrails.build_request_policies();
 
 	let store = BindStore::default();
-	let resolved = store.inline_backend_policies(&pols);
+	let resolved = store.inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -2400,16 +2763,18 @@ fn test_google_model_armor_user_credentials_take_precedence() {
 		project_id: strng::new("test-project"),
 		location: Some(strng::new("us-central1")),
 		action: RejectAuditAction::Reject,
-		policies: vec![BackendTrafficPolicy::backend_auth(BackendAuthKind::Key {
-			value: SecretString::new("user-provided-api-key".into()).into(),
-			location: None,
-		})],
+		policies: crate::types::agent::RetryableBackendPolicies::from(vec![
+			BackendTrafficPolicy::backend_auth(BackendAuthKind::Key {
+				value: SecretString::new("user-provided-api-key".into()).into(),
+				location: None,
+			}),
+		]),
 	};
 
 	let pols = model_armor.build_request_policies();
 
 	let store = BindStore::default();
-	let resolved = store.inline_backend_policies(&pols);
+	let resolved = store.inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -2439,13 +2804,13 @@ fn test_google_model_armor_implicit_auth_used_when_no_user_credentials() {
 		project_id: strng::new("test-project"),
 		location: None,
 		action: RejectAuditAction::Reject,
-		policies: vec![],
+		policies: Default::default(),
 	};
 
 	let pols = model_armor.build_request_policies();
 
 	let store = BindStore::default();
-	let resolved = store.inline_backend_policies(&pols);
+	let resolved = store.inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -2468,10 +2833,11 @@ fn azure_content_safety_with_policies(
 		failure_mode: FailureMode::FailClosed,
 		endpoint: strng::new("test.cognitiveservices.azure.com"),
 		action: RejectAuditAction::Reject,
-		policies,
+		policies: policies.into(),
 		cached_azure_auth: Default::default(),
 		analyze_text: Some(AnalyzeTextConfig {
 			severity_threshold: None,
+			category_thresholds: None,
 			api_version: None,
 			blocklist_names: None,
 			halt_on_blocklist_hit: None,
@@ -2496,7 +2862,7 @@ fn test_azure_content_safety_user_credentials_take_precedence() {
 	)]);
 
 	let pols = azure_content_safety::build_policies(&acs);
-	let resolved = BindStore::default().inline_backend_policies(&pols);
+	let resolved = BindStore::default().inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -2528,8 +2894,8 @@ fn resolved_azure_content_safety_key_location(
 			location,
 		},
 	)]);
-	let resolved =
-		BindStore::default().inline_backend_policies(&azure_content_safety::build_policies(&acs));
+	let resolved = BindStore::default()
+		.inline_backend_policies(azure_content_safety::build_policies(&acs).policies());
 	match resolved.backend_auth {
 		Some(BackendAuth {
 			kind: Some(BackendAuthKind::Key { location, .. }),
@@ -2578,7 +2944,7 @@ fn test_azure_content_safety_implicit_auth_used_when_no_user_credentials() {
 	let acs = azure_content_safety_with_policies(vec![]);
 
 	let pols = azure_content_safety::build_policies(&acs);
-	let resolved = BindStore::default().inline_backend_policies(&pols);
+	let resolved = BindStore::default().inline_backend_policies(pols.policies());
 
 	assert!(
 		matches!(
@@ -3824,6 +4190,100 @@ fn test_apply_regex_response_tool_input_scope(
 	assert_eq!(actual.pointer(pointer), Some(&masked));
 }
 
+#[rstest::rstest]
+#[case::unguarded_tool_input(
+	default_response_scope(),
+	"select 1",
+	serde_json::json!({"location": "Berlin"}),
+	serde_json::json!([
+		{"type": "tool_call", "id": "call_fn", "name": "get_weather", "arguments": {"location": "Berlin"}},
+		{"type": "tool_call", "id": "call_sql", "name": "run_sql", "arguments": ["select 1"]},
+	])
+)]
+#[case::guarded_tool_input(
+	vec![ContentScope::Messages, ContentScope::ToolInput],
+	"select 1",
+	serde_json::json!({"location": "Berlin"}),
+	serde_json::json!([
+		{"type": "tool_call", "id": "call_fn", "name": "get_weather", "arguments": {"location": "Berlin"}},
+	])
+)]
+#[case::masked_tool_input(
+	vec![ContentScope::Messages, ContentScope::ToolInput],
+	"Berlin",
+	serde_json::json!({"location": "<masked>"}),
+	serde_json::json!([
+		{"type": "tool_call", "id": "call_fn", "name": "get_weather", "arguments": {"location": "<masked>"}},
+	])
+)]
+#[tokio::test]
+async fn test_translated_tool_calls_logged_after_response_guard(
+	#[case] scope: Vec<ContentScope>,
+	#[case] pattern: &str,
+	#[case] expected_input: serde_json::Value,
+	#[case] expected_logged: serde_json::Value,
+) {
+	let provider = serde_json::json!({
+		"id": "chatcmpl-1",
+		"object": "chat.completion",
+		"created": 1,
+		"model": "gpt-5",
+		"choices": [{
+			"index": 0,
+			"message": {
+				"role": "assistant",
+				"content": null,
+				"tool_calls": [
+					{"id": "call_fn", "type": "function", "function": {"name": "get_weather", "arguments": "{\"location\":\"Berlin\"}"}},
+					{"id": "call_sql", "type": "function", "function": {"name": "run_sql", "arguments": "[\"select 1\"]"}},
+				],
+			},
+			"finish_reason": "tool_calls",
+		}],
+	});
+	let bytes = bytes::Bytes::from(serde_json::to_vec(&provider).unwrap());
+	let mut resp =
+		agent_llm::conversion::completions::from_messages::translate_response(&bytes, "gpt-5").unwrap();
+	let guard = ResponseGuard {
+		rejection: Default::default(),
+		scope,
+		kind: ResponseGuardKind::Regex(RegexRules {
+			action: Action::Mask,
+			rules: vec![RegexRule::Regex {
+				pattern: regex::Regex::new(pattern).unwrap(),
+			}],
+		}),
+	};
+
+	let rejection = Policy::apply_response_prompt_guard(
+		&crate::test_helpers::policy_client(),
+		resp.as_mut(),
+		&::http::HeaderMap::new(),
+		&vec![guard],
+		None,
+		&crate::cel::LLMContext::from_llm_info(
+			agent_llm::LLMInfo::new(Default::default(), Default::default()),
+			None,
+		),
+		None,
+	)
+	.await
+	.unwrap();
+
+	assert!(rejection.is_none());
+	let body: serde_json::Value = serde_json::from_slice(&resp.serialize().unwrap()).unwrap();
+	assert_eq!(body["content"][0]["input"], expected_input);
+	assert_eq!(body["content"].as_array().unwrap().len(), 1);
+	let logged = resp.to_llm_response(agent_llm::LogContentFields {
+		completion: false,
+		tool_calls: true,
+	});
+	assert_eq!(
+		serde_json::to_value(logged.output_messages).unwrap()[0]["content"],
+		expected_logged
+	);
+}
+
 #[cfg(test)]
 #[rstest::rstest]
 #[case::completions_reject_across_blocks(
@@ -4399,7 +4859,8 @@ mod webhook_mask {
 					*server.address(),
 				))),
 				policies: vec![],
-			},
+			}
+			.into(),
 			headers: Default::default(),
 			forward_header_matches: vec![],
 			failure_mode: FailureMode::FailClosed,

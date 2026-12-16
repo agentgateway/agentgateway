@@ -1,7 +1,7 @@
-import { Button, Input } from 'antd';
-import { Check, Clipboard, Code2, GitBranch, KeyRound, Terminal } from 'lucide-react';
-import type { ReactNode } from 'react';
-import { useMemo, useState } from 'react';
+import { Input } from 'antd';
+import { Code2, GitBranch, KeyRound, Terminal } from 'lucide-react';
+import type { ReactElement, ReactNode } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 
 import claudeIcon from '@/assets/claude-color.svg';
 import codexIcon from '@/assets/codex-color.svg';
@@ -9,11 +9,13 @@ import continueIcon from '@/assets/continue.svg';
 import curlIcon from '@/assets/curl.svg';
 import cursorIcon from '@/assets/cursor.svg';
 import gooseIcon from '@/assets/goose.svg';
+import mcpIcon from '@/assets/mcp.svg';
 import opencodeIcon from '@/assets/opencode.svg';
 import piIcon from '@/assets/pi.svg';
 import githubCopilotIcon from '@/assets/providers/copilot.svg';
 import windsurfIcon from '@/assets/windsurf.svg';
 import { claudeSubscriptionWarning } from '@/claudeSubscription';
+import { CopyButton } from '@/components/CopyButton';
 import { FreeformCombobox } from '@/components/FreeformCombobox';
 import {
 	Dropdown,
@@ -26,9 +28,10 @@ import {
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { WildcardModelSelector } from '@/components/WildcardModelSelector';
 import { providerLabel } from '@/config';
+import { contentKeys } from '@/contentKeys';
 import { hasKeyValue, keyLabel, maskKey } from '@/credentialDisplay';
 import { llmGatewayOrigin } from '@/gatewayUrls';
-import { useConfigDumpMode, useLlmConfigData } from '@/hooks';
+import { useConfigDumpMode, useLlmClientData, useRuntimeInfo } from '@/hooks';
 import { modelLabel, modelMatchHeaders, modelOptionValue, modelSubtitle } from '@/modelLabel';
 import {
 	catalogProviderName,
@@ -41,7 +44,7 @@ import {
 import { requestableDumpModelNames } from '@/pages/models/dumpModels';
 import type { LlmModel, LlmProvider, ProviderName } from '@/types';
 
-type ClientRecipe = {
+export type ClientRecipe = {
 	id: string;
 	title: string;
 	description: string;
@@ -53,11 +56,13 @@ type ClientRecipe = {
 		| 'cursor'
 		| 'copilot'
 		| 'goose'
+		| 'mcp'
 		| 'opencode'
 		| 'pi'
 		| 'windsurf';
 	provider?: ProviderName;
-	steps?: ReactNode[];
+	// Each step is a <Fragment key=...>: ClientRecipeCard keys its list items by step.key.
+	steps?: ReactElement[];
 	language: string;
 	code: string;
 };
@@ -76,15 +81,16 @@ export function ClientSetupPage() {
 	const mode = useConfigDumpMode();
 	// XDS mode has no local LLM config: models come from the config dump instead.
 	const dumpMode = mode.data?.mode === 'dump';
+	const runtime = useRuntimeInfo();
 	const {
-		config,
 		models,
 		virtualModels,
 		providers,
 		apiKeys,
+		modelsHidden,
 		isLoading: modelsLoading,
 		error: configDataError
-	} = useLlmConfigData({ enabled: !dumpMode });
+	} = useLlmClientData({ enabled: !dumpMode });
 	const dumpModelNames = useMemo(
 		() => (dumpMode ? requestableDumpModelNames(mode.data?.dump?.models ?? []) : []),
 		[dumpMode, mode.data]
@@ -113,7 +119,7 @@ export function ClientSetupPage() {
 	);
 	const rawVirtualKeys = useMemo(() => apiKeys.filter(hasKeyValue), [apiKeys]);
 	// The proxy does not know its externally reachable URL in XDS mode, so there is nothing to derive.
-	const derivedBaseUrl = dumpMode ? '' : llmGatewayOrigin(config.data);
+	const derivedBaseUrl = dumpMode ? '' : llmGatewayOrigin(runtime.data?.config?.endpoints.llm);
 	const [baseUrl, setBaseUrl] = useState(derivedBaseUrl);
 	const [baseUrlTouched, setBaseUrlTouched] = useState(false);
 	const [model, setModel] = useState('');
@@ -184,9 +190,15 @@ export function ClientSetupPage() {
 				</StatusBanner>
 			) : null}
 			{!dumpMode && modelOptions.length === 0 && !modelsLoading ? (
-				<StatusBanner state="warn" title="No models configured">
-					Create an LLM model before wiring clients to the gateway.
-				</StatusBanner>
+				modelsHidden ? (
+					<StatusBanner state="info" title="Models are hidden">
+						Your access does not include viewing models.
+					</StatusBanner>
+				) : (
+					<StatusBanner state="warn" title="No models configured">
+						Create an LLM model before wiring clients to the gateway.
+					</StatusBanner>
+				)
 			) : null}
 			{claudeSubscriptionWarning(selectedModelConfig, providers) ? (
 				<StatusBanner state="warn" title="Claude subscription key detected">
@@ -400,7 +412,7 @@ function normalizedClientSpecificModel(model: LlmModel, specificModel: string) {
 	return wildcardMatchesModel(model.name, trimmed) ? trimmed : '';
 }
 
-function ClientRecipeCard(props: {
+export function ClientRecipeCard(props: {
 	recipe: ClientRecipe;
 	recipes: ClientRecipe[];
 	selectedIntegration: string;
@@ -424,7 +436,6 @@ function ClientRecipeCard(props: {
 						searchable
 					/>
 				</FieldGroup>
-				<CopyButton value={props.recipe.code} />
 			</div>
 			<div className="client-recipe-header">
 				<ClientSetupIcon recipe={props.recipe} />
@@ -435,30 +446,18 @@ function ClientRecipeCard(props: {
 			</div>
 			{props.recipe.steps?.length ? (
 				<ol className="client-recipe-steps">
-					{props.recipe.steps.map((step, index) => (
-						// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-						<li key={index}>{step}</li>
+					{props.recipe.steps.map(step => (
+						<li key={step.key}>{step}</li>
 					))}
 				</ol>
 			) : null}
-			<HighlightedCode code={props.recipe.code} language={props.recipe.language} />
+			<div className="client-code-wrap">
+				<HighlightedCode code={props.recipe.code} language={props.recipe.language} />
+				<div className="client-code-copy">
+					<CopyButton value={props.recipe.code} />
+				</div>
+			</div>
 		</Panel>
-	);
-}
-
-function CopyButton(props: { value: string }) {
-	const [copied, setCopied] = useState(false);
-	return (
-		<Button
-			icon={copied ? <Check size={16} /> : <Clipboard size={16} />}
-			onClick={async () => {
-				await navigator.clipboard.writeText(props.value);
-				setCopied(true);
-				window.setTimeout(() => setCopied(false), 1200);
-			}}
-		>
-			{copied ? 'Copied' : 'Copy'}
-		</Button>
 	);
 }
 
@@ -528,19 +527,21 @@ claude --model ${JSON.stringify(args.model)}`
 			description: 'Connect Claude Desktop to agentgateway using third-party inference settings.',
 			icon: 'claude',
 			steps: [
-				<>
+				<Fragment key="developer-mode">
 					Open Claude Desktop and enable developer mode: <strong>Help</strong> &gt;{' '}
 					<strong>Troubleshooting</strong> &gt; <strong>Enable Developer Mode</strong>.
-				</>,
-				<>
+				</Fragment>,
+				<Fragment key="relaunch">
 					Fully quit and relaunch Claude Desktop. A new <strong>Developer</strong> menu appears in
 					the menu bar.
-				</>,
-				<>
+				</Fragment>,
+				<Fragment key="configure-gateway">
 					Open <strong>Developer</strong> &gt; <strong>Configure Third-Party Inference</strong> &gt;{' '}
 					<strong>Gateway</strong>.
-				</>,
-				<>Enter the gateway URL and virtual API key, save, then restart Claude Desktop.</>
+				</Fragment>,
+				<Fragment key="enter-key">
+					Enter the gateway URL and virtual API key, save, then restart Claude Desktop.
+				</Fragment>
 			],
 			language: 'text',
 			code: `Gateway URL: ${base}
@@ -569,12 +570,12 @@ codex --model "${args.model}" \\
 			description: 'Connect OpenCode to agentgateway.',
 			icon: 'opencode',
 			steps: [
-				<>
+				<Fragment key="create-config">
 					Create this <code>opencode.json</code> in your project root.
-				</>,
-				<>
+				</Fragment>,
+				<Fragment key="run">
 					Run <code>opencode</code> from the same directory.
-				</>
+				</Fragment>
 			],
 			language: 'bash',
 			code: `
@@ -607,14 +608,14 @@ opencode`
 			description: 'Connect Pi to agentgateway using the Responses API.',
 			icon: 'pi',
 			steps: [
-				<>
+				<Fragment key="add-config">
 					Add this configuration to <code>~/.pi/agent/models.json</code>. If the file exists, merge
 					the <code>agentgateway</code> entry into its <code>providers</code> object.
-				</>,
-				<>
+				</Fragment>,
+				<Fragment key="select-model">
 					Start <code>pi</code>, then use <code>/model</code> to select <code>{args.model}</code>{' '}
 					under <code>agentgateway</code>.
-				</>
+				</Fragment>
 			],
 			language: 'json',
 			code: JSON.stringify(
@@ -638,17 +639,17 @@ opencode`
 			description: 'Connect Goose to agentgateway using its OpenAI provider.',
 			icon: 'goose',
 			steps: [
-				<>
+				<Fragment key="configure">
 					Run <code>goose configure</code> &gt; <strong>Configure Providers</strong> &gt;{' '}
 					<strong>OpenAI</strong>, or export the variables below before starting a session.
-				</>,
-				<>
+				</Fragment>,
+				<Fragment key="persist">
 					To persist the settings, add them to <code>~/.config/goose/config.yaml</code>.
-				</>,
-				<>
+				</Fragment>,
+				<Fragment key="custom-model">
 					<code>goose configure</code> cannot enter custom model names; set <code>GOOSE_MODEL</code>{' '}
 					in <code>config.yaml</code> for models missing from the provider list.
-				</>
+				</Fragment>
 			],
 			language: 'bash',
 			code: `export GOOSE_PROVIDER=openai
@@ -666,16 +667,16 @@ goose session`
 			description: 'Connect Cursor to agentgateway using the OpenAI base URL override.',
 			icon: 'cursor',
 			steps: [
-				<>
+				<Fragment key="open-settings">
 					Open <strong>Cursor Settings</strong> &gt; <strong>Models</strong>.
-				</>,
-				<>
+				</Fragment>,
+				<Fragment key="override-url">
 					Enable <strong>Override OpenAI Base URL</strong> and set it to <code>{base}</code>.
-				</>,
-				<>
+				</Fragment>,
+				<Fragment key="add-model">
 					Add <code>{args.model}</code> as a custom model, then test from <strong>Ask</strong> or{' '}
 					<strong>Plan</strong> mode.
-				</>
+				</Fragment>
 			],
 			language: 'text',
 			code: `Override OpenAI Base URL: ${base}
@@ -688,13 +689,13 @@ Custom model: ${args.model}`
 			description: 'Connect VS Code Copilot Business or Enterprise to agentgateway.',
 			icon: 'copilot',
 			steps: [
-				<>
+				<Fragment key="open-settings">
 					Open <strong>VS Code Settings</strong> and search for <code>github.copilot</code>.
-				</>,
-				<>
+				</Fragment>,
+				<Fragment key="set-proxy">
 					Edit <code>settings.json</code> and set the advanced proxy URL.
-				</>,
-				<>Reload VS Code and test Copilot suggestions or chat.</>
+				</Fragment>,
+				<Fragment key="reload">Reload VS Code and test Copilot suggestions or chat.</Fragment>
 			],
 			language: 'json',
 			code: `{
@@ -709,13 +710,13 @@ Custom model: ${args.model}`
 			description: 'Connect Continue to agentgateway using an OpenAI-compatible model.',
 			icon: 'continue',
 			steps: [
-				<>
+				<Fragment key="add-config">
 					Add this configuration to <code>~/.continue/config.yaml</code>. If the file exists, add
 					the model to its <code>models</code> list.
-				</>,
-				<>
+				</Fragment>,
+				<Fragment key="select-model">
 					Save the file, then select <strong>agentgateway</strong> in the Continue model selector.
-				</>
+				</Fragment>
 			],
 			language: 'text',
 			code: `name: agentgateway
@@ -728,23 +729,35 @@ models:
     apiBase: ${JSON.stringify(v1)}${continueApiKey}`
 		},
 		{
-			id: 'windsurf',
-			title: 'Windsurf',
-			description: 'Connect Windsurf to agentgateway using its HTTP proxy setting.',
+			id: 'devin-desktop',
+			title: 'Devin Desktop',
+			description: 'Connect the Claude Agent in Devin Desktop (formerly Windsurf) to agentgateway.',
 			icon: 'windsurf',
 			steps: [
-				<>
-					Open <strong>Windsurf Settings</strong>.
-				</>,
-				<>
-					Search for <strong>Http: Proxy</strong>.
-				</>,
-				<>
-					Set the proxy URL to <code>{base}</code> and save.
-				</>
+				<Fragment key="open-settings">
+					Run <strong>Preferences: Open User Settings (JSON)</strong> in Devin Desktop and merge
+					this configuration into it.
+				</Fragment>,
+				<Fragment key="select-claude-agent">
+					Restart Devin Desktop, open a new agent tab, and select <strong>Claude Agent</strong>.
+					Cascade, the built-in agent, does not use these settings.
+				</Fragment>
 			],
-			language: 'text',
-			code: `Http: Proxy: ${base}`
+			language: 'json',
+			code: JSON.stringify(
+				{
+					'devin.acp.enabledAgents': { 'claude-acp': true },
+					'devin.acp.agentEnv': {
+						'claude-acp': {
+							ANTHROPIC_BASE_URL: base,
+							ANTHROPIC_AUTH_TOKEN: requiredApiKey,
+							ANTHROPIC_MODEL: args.model
+						}
+					}
+				},
+				null,
+				2
+			)
 		},
 		{
 			id: 'openai-js',
@@ -849,6 +862,13 @@ function ClientSetupIcon(props: { recipe: ClientRecipe; compact?: boolean }) {
 			</span>
 		);
 	}
+	if (props.recipe.icon === 'mcp') {
+		return (
+			<span className={className}>
+				<img src={mcpIcon} alt="" aria-hidden="true" />
+			</span>
+		);
+	}
 	if (props.recipe.icon === 'opencode') {
 		return (
 			<span className={className}>
@@ -886,14 +906,10 @@ function HighlightedCode(props: { code: string; language: string }) {
 }
 
 function highlightCode(code: string, language: string) {
-	return code.split('\n').flatMap((line, lineIndex, lines) => [
-		<span
-			className="code-line"
-			key={`line-${
-				// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-				lineIndex
-			}`}
-		>
+	const lines = code.split('\n');
+	const keys = contentKeys(lines);
+	return lines.flatMap((line, lineIndex) => [
+		<span className="code-line" key={keys[lineIndex]}>
 			{highlightLine(line, language, lineIndex)}
 		</span>,
 		lineIndex < lines.length - 1 ? '\n' : null
@@ -951,7 +967,7 @@ const bashRules: CodeRule[] = [
 	{ className: 'code-string', pattern: /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/y },
 	{
 		className: 'code-keyword',
-		pattern: /\b(?:curl|export|claude|codex|goose)\b/y
+		pattern: /\b(?:curl|export|claude|codex|goose|npx)\b/y
 	},
 	{ className: 'code-flag', pattern: /--?[A-Za-z][\w-]*/y },
 	{ className: 'code-number', pattern: /\b\d+(?:\.\d+)?\b/y }

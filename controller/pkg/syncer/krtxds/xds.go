@@ -21,10 +21,13 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/atomic"
 	"golang.org/x/time/rate"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 	"istio.io/istio/pilot/pkg/features"
 	istiogrpc "istio.io/istio/pilot/pkg/grpc"
 	"istio.io/istio/pilot/pkg/model"
@@ -146,13 +149,22 @@ func PerGatewayCollection[T IntoProto[TT], TT proto.Message](collection krt.Coll
 			if extract != nil {
 				forGateway = new(extract(i))
 			}
-			resource := protoconv.MessageToAnyDeterministic(i.IntoProto())
+			name := getKey(i)
+			msg := i.IntoProto()
+			b, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
+			if err != nil {
+				log.Error("failed to marshal xDS resource; skipping", "type", TypeName[TT](), "resource", name, "error", err)
+				return nil
+			}
 			return &DiscoveryResource{
 				Resource: &discovery.Resource{
-					Name: getKey(i),
+					Name: name,
 					// Content hashes remain stable across controller replicas.
-					Version:      strconv.FormatUint(xxhash.Sum64(resource.Value), 16),
-					Resource:     resource,
+					Version: strconv.FormatUint(xxhash.Sum64(b), 16),
+					Resource: &anypb.Any{
+						TypeUrl: "type.googleapis.com/" + string(msg.ProtoReflect().Descriptor().FullName()),
+						Value:   b,
+					},
 					Ttl:          nil,
 					CacheControl: nil,
 					Metadata:     nil,
@@ -171,7 +183,7 @@ func PerGatewayCollection[T IntoProto[TT], TT proto.Message](collection krt.Coll
 			handler := nc.RegisterBatch(func(o []krt.Event[DiscoveryResource]) {
 				un := make(sets.String, len(o))
 				for _, oo := range o {
-					un.Insert(oo.Latest().Name)
+					un.Insert(oo.Latest().ResourceName())
 				}
 				pr := PushRequest{
 					ConfigsUpdated: map[TypeUrl]sets.String{
@@ -199,20 +211,61 @@ func Collection[T IntoProto[TT], TT proto.Message](collection krt.Collection[T],
 
 var (
 	DebounceAfter = env.Register(
-		"KGW_DEBOUNCE_AFTER",
+		"AGW_DEBOUNCE_AFTER",
 		10*time.Millisecond,
 		"The delay added to config/registry events for debouncing. This will delay the push by "+
 			"at least this interval. If no change is detected within this period, the push will happen, "+
-			" otherwise we'll keep delaying until things settle, up to a max of KGW_DEBOUNCE_MAX.",
+			" otherwise we'll keep delaying until things settle, up to a max of AGW_DEBOUNCE_MAX.",
 	).Get()
 
 	DebounceMax = env.Register(
-		"KGW_DEBOUNCE_MAX",
+		"AGW_DEBOUNCE_MAX",
 		1*time.Second,
 		"The maximum amount of time to wait for events while debouncing. If events keep showing up with no breaks "+
 			"for this time, we'll trigger a push.",
 	).Get()
+
+	MaxConnectionAge = env.Register(
+		"AGW_XDS_MAX_CONNECTION_AGE",
+		time.Duration(0),
+		"The maximum time an xDS connection stays open before the server asks the client to reconnect. "+
+			"A value of zero allows connections of any age.",
+	).Get()
+
+	MaxConnectionAgeGrace = env.Register(
+		"AGW_XDS_MAX_CONNECTION_AGE_GRACE",
+		10*time.Second,
+		"The time allowed for in-flight xDS responses to finish after AGW_XDS_MAX_CONNECTION_AGE, "+
+			"before the connection is closed.",
+	).Get()
+
+	KeepaliveTime = env.Register(
+		"AGW_XDS_KEEPALIVE_TIME",
+		30*time.Second,
+		"The interval between keepalive pings the xDS server sends to detect dead clients.",
+	).Get()
+
+	KeepaliveTimeout = env.Register(
+		"AGW_XDS_KEEPALIVE_TIMEOUT",
+		10*time.Second,
+		"The time the xDS server waits for a keepalive ping ack before closing the connection.",
+	).Get()
 )
+
+// KeepaliveServerOptions configures gRPC keepalive and the optional connection age limit.
+func KeepaliveServerOptions() []grpc.ServerOption {
+	return []grpc.ServerOption{
+		grpc.KeepaliveParams(keepalive.ServerParameters{
+			Time:                  KeepaliveTime,
+			Timeout:               KeepaliveTimeout,
+			MaxConnectionAge:      MaxConnectionAge,
+			MaxConnectionAgeGrace: MaxConnectionAgeGrace,
+		}),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
+			MinTime: KeepaliveTime / 2,
+		}),
+	}
+}
 
 // NewDiscoveryServer creates a DiscoveryServer for agentgateway that sources data from KRT collections via registered generators
 func NewDiscoveryServer(debugger *krt.DebugHandler, nackPublisher *nack.Publisher, reg ...Registration) *DiscoveryServer {
@@ -231,7 +284,7 @@ func NewDiscoveryServer(debugger *krt.DebugHandler, nackPublisher *nack.Publishe
 			DebounceAfter: DebounceAfter,
 			DebounceMax:   DebounceMax,
 		},
-		Collections: make(map[string]CollectionGenerator),
+		Collections: make(map[string]Generator),
 	}
 
 	for _, r := range reg {
@@ -248,7 +301,7 @@ type DiscoveryServer struct {
 	// default generator, or the combination of Generator metadata and TypeUrl to select a
 	// different generator for a type.
 	// Normal istio clients use the default generator - will not be impacted by this.
-	Collections map[string]CollectionGenerator
+	Collections map[string]Generator
 
 	// concurrentPushLimit is a semaphore that limits the amount of concurrent XDS pushes.
 	concurrentPushLimit chan struct{}
@@ -309,9 +362,8 @@ type Proxy struct {
 type Connection struct {
 	xds.Connection
 
-	// Original node metadata, to avoid unmarshal/marshal.
-	// This is included in internal events.
-	node *envoycorev3.Node
+	// gateway is the Gateway the client requested in its node metadata (see AgentgatewayID).
+	gateway types.NamespacedName
 
 	// proxy is the client to which this connection is established.
 	proxy *Proxy
@@ -576,7 +628,7 @@ func shouldRespondDelta(con *Connection, request *discovery.DeltaDiscoveryReques
 			log.Warn("ADS: CONFIG WARNING", "type", stype, "connection", con.ID(), "message", diagnostics)
 			xdsWarningsTotal.Inc()
 			if nackPublisher != nil {
-				nackPublisher.PublishWarning(AgentgatewayID(con.node), message)
+				nackPublisher.PublishWarning(con.gateway, message)
 			}
 		}
 		if hasErrors {
@@ -592,9 +644,8 @@ func shouldRespondDelta(con *Connection, request *discovery.DeltaDiscoveryReques
 			})
 
 			if nackPublisher != nil {
-				gateway := AgentgatewayID(con.node)
 				nackEvent := nack.NackEvent{
-					Gateway:   gateway,
+					Gateway:   con.gateway,
 					TypeUrl:   request.TypeUrl,
 					ErrorMsg:  message,
 					Timestamp: time.Now(),
@@ -708,8 +759,7 @@ func (s *DiscoveryServer) pushDeltaXds(con *Connection, w *model.WatchedResource
 		return nil
 	}
 	pushVersion := req.PushVersion
-	gw := AgentgatewayID(con.node)
-	res, deletedRes, err := gen.GenerateDeltas(req, w, gw)
+	res, deletedRes, err := gen.GenerateDeltas(req, w, con.gateway)
 	if err != nil || (res == nil && deletedRes == nil) {
 		return err
 	}
@@ -891,14 +941,13 @@ func (s *DiscoveryServer) initConnection(node *envoycorev3.Node, con *Connection
 	proxy := s.initProxyMetadata(node)
 	// First request so initialize connection id and start tracking it.
 	con.SetID(connectionID(proxy.ID))
-	con.node = node
+	con.gateway = AgentgatewayID(node)
 	con.proxy = proxy
 
 	// Authorize xds clients
 	if id != nil {
-		reqId := AgentgatewayID(con.node)
-		if reqId != *id {
-			return fmt.Errorf("requested gateway %v but authenticated as %v", reqId, *id)
+		if con.gateway != *id {
+			return fmt.Errorf("requested gateway %v but authenticated as %v", con.gateway, *id)
 		}
 	}
 
@@ -1165,12 +1214,9 @@ func (s *DiscoveryServer) initProxyMetadata(node *envoycorev3.Node) *Proxy {
 	}
 }
 
-func (s *DiscoveryServer) findGenerator(url string) (CollectionGenerator, bool) {
+func (s *DiscoveryServer) findGenerator(url string) (Generator, bool) {
 	c, f := s.Collections[url]
-	if f {
-		return c, f
-	}
-	return CollectionGenerator{}, false
+	return c, f
 }
 
 var connectionNumber = int64(0)
@@ -1178,6 +1224,11 @@ var connectionNumber = int64(0)
 func connectionID(node string) string {
 	id := stdatomic.AddInt64(&connectionNumber, 1)
 	return node + "-" + strconv.FormatInt(id, 10)
+}
+
+// Generator computes the resources to send to a connection for one type.
+type Generator interface {
+	GenerateDeltas(req *PushRequest, w *model.WatchedResource, gw types.NamespacedName) (model.Resources, model.DeletedResources, error)
 }
 
 type CollectionGenerator struct {
@@ -1218,8 +1269,14 @@ func (e CollectionGenerator) GenerateDeltas(req *PushRequest, w *model.WatchedRe
 		originalKey := k
 		var keys []string
 		if e.PerGateway {
+			owner, name := splitGatewayKey(k)
+			if owner != gw && owner != (types.NamespacedName{}) {
+				// Changed for another gateway
+				continue
+			}
+			originalKey = name
 			// Lookup both unscoped and for our gateway
-			keys = []string{types.NamespacedName{}.String() + "/" + k, gw.String() + "/" + k}
+			keys = []string{types.NamespacedName{}.String() + "/" + name, gw.String() + "/" + name}
 		} else {
 			// Just lookup the key, no need to worry about gateways
 			keys = []string{k}
@@ -1249,12 +1306,19 @@ func (e CollectionGenerator) GenerateDeltas(req *PushRequest, w *model.WatchedRe
 	return res, deletes, nil
 }
 
+// splitGatewayKey splits a per-gateway collection key into its gateway and resource name.
+func splitGatewayKey(key string) (types.NamespacedName, string) {
+	ns, rest, _ := strings.Cut(key, "/")
+	gw, name, _ := strings.Cut(rest, "/")
+	return types.NamespacedName{Namespace: ns, Name: gw}, name
+}
+
 type TypeUrl string
 
 // PushRequest defines a request to push to proxies
 // It is used to send updates to the config update debouncer and pass to the PushQueue.
 type PushRequest struct {
-	// ConfigsUpdated keeps track of configs that have changed.
+	// ConfigsUpdated keeps track of configs that have changed, by collection key.
 	ConfigsUpdated map[TypeUrl]sets.String
 
 	IsFromRequest bool

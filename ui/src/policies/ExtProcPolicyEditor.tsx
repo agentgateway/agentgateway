@@ -1,34 +1,34 @@
-import { SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
 
 import { LostFieldsWarning, UnsupportedInForm, useMergedEdits } from '@/components/EditorContracts';
-import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
+import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
-import { FieldGroup } from '@/components/Primitives';
+import { FieldGroup, SegmentedControl } from '@/components/Primitives';
 import type { ExtProc, ProcessingOptions } from '@/gateway-config';
 import {
+	FailureModeField,
 	hasUnsupportedTarget,
-	KeyValueEditor,
 	OptionCheckbox,
-	TargetEditor,
+	TargetFields,
 	targetFrom
 } from '@/policies/PolicyFormControls';
-import { PolicySection } from '@/policies/PolicyLayout';
+import { PolicySteps } from '@/policies/PolicyLayout';
 import { cleanEmpty, parseYamlText, toYamlMappingText } from '@/policies/policyUtils';
+import { buildTransformation, ExpressionFields } from '@/policies/TransformationFields';
 import type { ExtProcDraft } from '@/policies/types';
 import type { DeepPath, SchemaHelp } from '@/schemaHelp';
 
 type BodyMode = 'none' | 'buffered' | 'bufferedPartial' | 'fullDuplexStreamed';
 type SendMode = 'send' | 'skip';
 
-const bodyModes: Array<EnumSelectorOption<BodyMode>> = [
+const bodyModes: Array<{ value: BodyMode; label: string }> = [
 	{ value: 'fullDuplexStreamed', label: 'Full duplex streamed' },
 	{ value: 'buffered', label: 'Buffered' },
 	{ value: 'bufferedPartial', label: 'Buffered partial' },
 	{ value: 'none', label: 'None' }
 ];
 
-const sendModes: Array<EnumSelectorOption<SendMode>> = [
+const sendModes: Array<{ value: SendMode; label: string }> = [
 	{ value: 'send', label: 'Send' },
 	{ value: 'skip', label: 'Skip' }
 ];
@@ -40,6 +40,9 @@ export function ExtProcPolicyEditor(props: {
 	saving: boolean;
 	onSave: (value: ExtProcDraft) => void;
 }) {
+	const [step, setStep] = useState<number | null>(0);
+	const [attempted, setAttempted] = useState(false);
+	const errors: string[] = [];
 	const unsupportedTarget = hasUnsupportedTarget(props.extProc);
 	const [target, setTarget] = useState(() => targetFrom(props.extProc));
 	const [failureMode, setFailureMode] = useState<'failClosed' | 'failOpen'>(
@@ -65,16 +68,18 @@ export function ExtProcPolicyEditor(props: {
 		options.responseTrailerMode ?? 'send'
 	);
 	const [allowModeOverride, setAllowModeOverride] = useState(Boolean(options.allowModeOverride));
-	const [requestAttributes, setRequestAttributes] = useState(
-		props.extProc?.requestAttributes ?? {}
+	const [requestAttributes, setRequestAttributes] = useState(() =>
+		Object.entries(props.extProc?.requestAttributes ?? {})
 	);
-	const [responseAttributes, setResponseAttributes] = useState(
-		props.extProc?.responseAttributes ?? {}
+	const [responseAttributes, setResponseAttributes] = useState(() =>
+		Object.entries(props.extProc?.responseAttributes ?? {})
 	);
 	const [metadataText, setMetadataText] = useState(
 		toYamlMappingText(props.extProc?.metadataContext)
 	);
 	const [metadataError, setMetadataError] = useState<string | null>(null);
+	const requestFields = buildTransformation(requestAttributes, 'request attributes', errors);
+	const responseFields = buildTransformation(responseAttributes, 'response attributes', errors);
 	const preview = buildExtProc();
 	const merged = useMergedEdits(props.extProc, preview);
 
@@ -101,18 +106,24 @@ export function ExtProcPolicyEditor(props: {
 				responseTrailerMode,
 				allowModeOverride: allowModeOverride ? true : undefined
 			},
-			requestAttributes: Object.keys(requestAttributes).length ? requestAttributes : undefined,
-			responseAttributes: Object.keys(responseAttributes).length ? responseAttributes : undefined,
+			requestAttributes: requestFields,
+			responseAttributes: responseFields,
 			metadataContext
 		}) as ExtProcDraft;
 	}
 
 	function save() {
+		setAttempted(true);
+		if (errors.length) {
+			setStep(2);
+			return;
+		}
 		try {
 			if (metadataText.trim()) parseYamlText(metadataText);
 			setMetadataError(null);
 			props.onSave(merged.value);
 		} catch (err) {
+			setStep(2);
 			setMetadataError(err instanceof Error ? err.message : 'Invalid metadata YAML');
 		}
 	}
@@ -127,129 +138,145 @@ export function ExtProcPolicyEditor(props: {
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<TargetEditor
-				value={target}
-				help={props.help}
-				tooltip={props.help.field<ExtProc>('ExtProc', 'host')}
-				onChange={setTarget}
+			<PolicySteps
+				active={step}
+				onChange={setStep}
+				steps={[
+					{
+						title: 'Target',
+						summary: target.host,
+						content: (
+							<TargetFields
+								value={target}
+								tooltip={props.help.field<ExtProc>('ExtProc', 'host')}
+								onChange={setTarget}
+							>
+								<FailureModeField
+									value={failureMode}
+									onChange={setFailureMode}
+									tooltip={props.help.field<ExtProc>('ExtProc', 'failureMode')}
+								/>
+							</TargetFields>
+						)
+					},
+					{
+						title: 'Processing',
+						content: (
+							<>
+								<div className="form-grid">
+									<ModeSelect
+										label="Request body"
+										help={props.help}
+										field="requestBodyMode"
+										value={requestBodyMode}
+										options={bodyModes}
+										onChange={setRequestBodyMode}
+									/>
+									<ModeSelect
+										label="Response body"
+										help={props.help}
+										field="responseBodyMode"
+										value={responseBodyMode}
+										options={bodyModes}
+										onChange={setResponseBodyMode}
+									/>
+									<ModeSelect
+										label="Request headers"
+										help={props.help}
+										field="requestHeaderMode"
+										value={requestHeaderMode}
+										segmented
+										options={sendModes}
+										onChange={setRequestHeaderMode}
+									/>
+									<ModeSelect
+										label="Response headers"
+										help={props.help}
+										field="responseHeaderMode"
+										value={responseHeaderMode}
+										segmented
+										options={sendModes}
+										onChange={setResponseHeaderMode}
+									/>
+									<ModeSelect
+										label="Request trailers"
+										help={props.help}
+										field="requestTrailerMode"
+										value={requestTrailerMode}
+										segmented
+										options={sendModes}
+										onChange={setRequestTrailerMode}
+									/>
+									<ModeSelect
+										label="Response trailers"
+										help={props.help}
+										field="responseTrailerMode"
+										value={responseTrailerMode}
+										segmented
+										options={sendModes}
+										onChange={setResponseTrailerMode}
+									/>
+								</div>
+								<OptionCheckbox
+									checked={allowModeOverride}
+									onChange={setAllowModeOverride}
+									title="Allow mode override"
+									description={props.help.field<ProcessingOptions>(
+										'ProcessingOptions',
+										'allowModeOverride'
+									)}
+								/>
+							</>
+						)
+					},
+					{
+						title: 'Attributes and metadata',
+						content: (
+							<>
+								{attempted && errors.length > 0 && <div className="field-error">{errors[0]}</div>}
+								<FieldGroup
+									label="Request attributes"
+									tooltip={props.help.field<ExtProc>('ExtProc', 'requestAttributes')}
+								>
+									<ExpressionFields
+										value={requestAttributes}
+										noun="attribute"
+										keyPlaceholder="Attribute name"
+										onChange={setRequestAttributes}
+									/>
+								</FieldGroup>
+								<FieldGroup
+									label="Response attributes"
+									tooltip={props.help.field<ExtProc>('ExtProc', 'responseAttributes')}
+								>
+									<ExpressionFields
+										value={responseAttributes}
+										noun="attribute"
+										keyPlaceholder="Attribute name"
+										onChange={setResponseAttributes}
+									/>
+								</FieldGroup>
+								<FieldGroup
+									label="Metadata context YAML"
+									tooltip={props.help.field<ExtProc>('ExtProc', 'metadataContext')}
+									className={metadataError ? 'invalid' : undefined}
+									hint={metadataError ?? undefined}
+								>
+									<MiniMonacoEditor
+										language="yaml"
+										value={metadataText}
+										onChange={value => {
+											setMetadataText(value);
+											setMetadataError(null);
+										}}
+										placeholder={'namespace:\n  key: CEL expression'}
+									/>
+								</FieldGroup>
+							</>
+						)
+					}
+				]}
 			/>
-			<PolicySection
-				icon={<SlidersHorizontal size={17} />}
-				title="Processing behavior"
-				description="Choose failure behavior and which request/response phases are sent."
-			>
-				<FieldGroup
-					label="Failure mode"
-					tooltip={props.help.field<ExtProc>('ExtProc', 'failureMode')}
-				>
-					<EnumSelector
-						ariaLabel="Failure mode"
-						value={failureMode}
-						options={[
-							{ value: 'failClosed', label: 'Fail closed' },
-							{ value: 'failOpen', label: 'Fail open' }
-						]}
-						schema={props.help.fieldNode<ExtProc>('ExtProc', 'failureMode')}
-						onChange={setFailureMode}
-					/>
-				</FieldGroup>
-				<div className="form-grid">
-					<ModeSelect
-						label="Request body"
-						help={props.help}
-						field="requestBodyMode"
-						value={requestBodyMode}
-						options={bodyModes}
-						onChange={setRequestBodyMode}
-					/>
-					<ModeSelect
-						label="Response body"
-						help={props.help}
-						field="responseBodyMode"
-						value={responseBodyMode}
-						options={bodyModes}
-						onChange={setResponseBodyMode}
-					/>
-					<ModeSelect
-						label="Request headers"
-						help={props.help}
-						field="requestHeaderMode"
-						value={requestHeaderMode}
-						options={sendModes}
-						onChange={setRequestHeaderMode}
-					/>
-					<ModeSelect
-						label="Response headers"
-						help={props.help}
-						field="responseHeaderMode"
-						value={responseHeaderMode}
-						options={sendModes}
-						onChange={setResponseHeaderMode}
-					/>
-					<ModeSelect
-						label="Request trailers"
-						help={props.help}
-						field="requestTrailerMode"
-						value={requestTrailerMode}
-						options={sendModes}
-						onChange={setRequestTrailerMode}
-					/>
-					<ModeSelect
-						label="Response trailers"
-						help={props.help}
-						field="responseTrailerMode"
-						value={responseTrailerMode}
-						options={sendModes}
-						onChange={setResponseTrailerMode}
-					/>
-				</div>
-				<OptionCheckbox
-					checked={allowModeOverride}
-					onChange={setAllowModeOverride}
-					title="Allow mode override"
-					description={props.help.field<ProcessingOptions>(
-						'ProcessingOptions',
-						'allowModeOverride'
-					)}
-				/>
-			</PolicySection>
-			<PolicySection
-				icon={<SlidersHorizontal size={17} />}
-				title="Attributes"
-				description="CEL expressions sent as attributes to the processor."
-			>
-				<KeyValueEditor
-					label="Request attributes"
-					tooltip={props.help.field<ExtProc>('ExtProc', 'requestAttributes')}
-					values={requestAttributes}
-					keyPlaceholder="key"
-					valuePlaceholder="CEL expression"
-					valueKind="cel"
-					onChange={setRequestAttributes}
-				/>
-				<KeyValueEditor
-					label="Response attributes"
-					tooltip={props.help.field<ExtProc>('ExtProc', 'responseAttributes')}
-					values={responseAttributes}
-					keyPlaceholder="key"
-					valuePlaceholder="CEL expression"
-					valueKind="cel"
-					onChange={setResponseAttributes}
-				/>
-				<FieldGroup
-					label="Metadata context YAML"
-					tooltip={props.help.field<ExtProc>('ExtProc', 'metadataContext')}
-					className={metadataError ? 'invalid' : undefined}
-					hint={metadataError ?? undefined}
-				>
-					<MiniMonacoEditor
-						language="yaml"
-						value={metadataText}
-						onChange={setMetadataText}
-						placeholder={'namespace:\n  key: CEL expression'}
-					/>
-				</FieldGroup>
-			</PolicySection>
 		</form>
 	);
 }
@@ -258,8 +285,9 @@ function ModeSelect<T extends string>(props: {
 	label: string;
 	help: SchemaHelp;
 	field: DeepPath<ProcessingOptions>;
+	segmented?: boolean;
 	value: T;
-	options: Array<EnumSelectorOption<T>>;
+	options: Array<{ value: T; label: string }>;
 	onChange: (value: T) => void;
 }) {
 	return (
@@ -267,13 +295,22 @@ function ModeSelect<T extends string>(props: {
 			label={props.label}
 			tooltip={props.help.field<ProcessingOptions>('ProcessingOptions', props.field)}
 		>
-			<EnumSelector
-				ariaLabel={props.label}
-				value={props.value}
-				options={props.options}
-				schema={props.help.fieldNode<ProcessingOptions>('ProcessingOptions', props.field)}
-				onChange={props.onChange}
-			/>
+			{props.segmented ? (
+				<SegmentedControl
+					value={props.value}
+					ariaLabel={props.label}
+					options={props.options}
+					onChange={props.onChange}
+				/>
+			) : (
+				<EnumSelector
+					ariaLabel={props.label}
+					value={props.value}
+					options={props.options}
+					schema={props.help.fieldNode<ProcessingOptions>('ProcessingOptions', props.field)}
+					onChange={props.onChange}
+				/>
+			)}
 		</FieldGroup>
 	);
 }

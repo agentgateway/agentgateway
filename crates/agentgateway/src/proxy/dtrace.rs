@@ -114,14 +114,15 @@ pub fn timed_start() -> Option<Instant> {
 
 macro_rules! pol_event {
 	($kind:expr, $severity:expr, details = $details:expr $(,)?) => {{
-		let __details: $crate::proxy::dtrace::PolicyEventDetails = ($details).into();
+		let mut __details: Option<$crate::proxy::dtrace::PolicyEventDetails> = None;
 		tracing::debug!(
 			policy_kind = $kind,
-			details = ?__details,
+			details = ?__details.insert(($details).into()),
 			"policy event"
 		);
 		$crate::proxy::dtrace::trace(|trace| {
-			trace.policy_event($severity, $kind, __details)
+			let details = __details.take().unwrap_or_else(|| ($details).into());
+			trace.policy_event($severity, $kind, details)
 		});
 	}};
 	($severity:expr, $($arg:tt)+) => {{

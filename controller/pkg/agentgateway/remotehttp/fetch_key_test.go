@@ -1,30 +1,31 @@
-package remotehttp
+package remotehttp_test
 
 import (
 	"testing"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/remotehttp"
 )
 
 func TestRequestKeyIncludesTransportSemantics(t *testing.T) {
 	t.Parallel()
 
-	strict := FetchTarget{
+	strict := remotehttp.FetchTarget{
 		URL: "https://issuer.example/jwks",
-		Transport: TransportFingerprint{
+		Transport: remotehttp.TransportFingerprint{
 			CABundleHash: "ca-a",
 		},
 	}
-	hostname := FetchTarget{
+	hostname := remotehttp.FetchTarget{
 		URL: "https://issuer.example/jwks",
-		Transport: TransportFingerprint{
+		Transport: remotehttp.TransportFingerprint{
 			Verification: agentgateway.InsecureTLSModeHostname,
 			CABundleHash: "ca-a",
 		},
 	}
-	differentCA := FetchTarget{
+	differentCA := remotehttp.FetchTarget{
 		URL: "https://issuer.example/jwks",
-		Transport: TransportFingerprint{
+		Transport: remotehttp.TransportFingerprint{
 			CABundleHash: "ca-b",
 		},
 	}
@@ -42,34 +43,34 @@ func TestRequestKeyPreservesVerificationFingerprintCompatibility(t *testing.T) {
 
 	url := "https://issuer.example/jwks"
 
-	strict := FetchTarget{
+	strict := remotehttp.FetchTarget{
 		URL: url,
-		Transport: TransportFingerprint{
+		Transport: remotehttp.TransportFingerprint{
 			CABundleHash: "ca-a",
 		},
 	}
-	hostname := FetchTarget{
+	hostname := remotehttp.FetchTarget{
 		URL: url,
-		Transport: TransportFingerprint{
+		Transport: remotehttp.TransportFingerprint{
 			Verification: agentgateway.InsecureTLSModeHostname,
 			CABundleHash: "ca-a",
 		},
 	}
-	insecure := FetchTarget{
+	insecure := remotehttp.FetchTarget{
 		URL: url,
-		Transport: TransportFingerprint{
+		Transport: remotehttp.TransportFingerprint{
 			Verification: agentgateway.InsecureTLSModeAll,
 			CABundleHash: "ca-a",
 		},
 	}
 
-	if strict.Key() != FetchKey("e3d906b06f588b422b6b382d625e070f9642c2afdb5797d1ce0f12c2b8fe8ad1") {
+	if strict.Key() != remotehttp.FetchKey("e3d906b06f588b422b6b382d625e070f9642c2afdb5797d1ce0f12c2b8fe8ad1") {
 		t.Fatalf("strict verification fingerprint changed: %s", strict.Key())
 	}
-	if hostname.Key() != FetchKey("e87ac6c445ca5765c464dace139a702f32324ff57f3a4dd1e212c087a10c5639") {
+	if hostname.Key() != remotehttp.FetchKey("e87ac6c445ca5765c464dace139a702f32324ff57f3a4dd1e212c087a10c5639") {
 		t.Fatalf("hostname verification fingerprint changed: %s", hostname.Key())
 	}
-	if insecure.Key() != FetchKey("3698988ca86642973e494bc25a7517e57294088173ba7b1e1bd2af0f91de216a") {
+	if insecure.Key() != remotehttp.FetchKey("3698988ca86642973e494bc25a7517e57294088173ba7b1e1bd2af0f91de216a") {
 		t.Fatalf("insecure verification fingerprint changed: %s", insecure.Key())
 	}
 }
@@ -77,11 +78,11 @@ func TestRequestKeyPreservesVerificationFingerprintCompatibility(t *testing.T) {
 func TestRequestKeyPreservesPlainHTTPCompatibility(t *testing.T) {
 	t.Parallel()
 
-	request := FetchTarget{
+	request := remotehttp.FetchTarget{
 		URL: "http://keycloak.default.svc.cluster.local:7080/realms/mcp/protocol/openid-connect/certs",
 	}
 
-	if request.Key() != FetchKey("8934a9b40d194d588c6a049a782dd1c45bd4821a7e8288210f373f4b89ce765a") {
+	if request.Key() != remotehttp.FetchKey("8934a9b40d194d588c6a049a782dd1c45bd4821a7e8288210f373f4b89ce765a") {
 		t.Fatalf("plain HTTP fingerprint changed: %s", request.Key())
 	}
 }
@@ -89,9 +90,9 @@ func TestRequestKeyPreservesPlainHTTPCompatibility(t *testing.T) {
 func TestRequestKeyDistinguishesByProxyURL(t *testing.T) {
 	t.Parallel()
 
-	noProxy := FetchTarget{URL: "https://issuer.example/jwks"}
-	withProxy := FetchTarget{URL: "https://issuer.example/jwks", ProxyURL: "http://proxy:8080"}
-	differentProxy := FetchTarget{URL: "https://issuer.example/jwks", ProxyURL: "http://other-proxy:3128"}
+	noProxy := remotehttp.FetchTarget{URL: "https://issuer.example/jwks"}
+	withProxy := remotehttp.FetchTarget{URL: "https://issuer.example/jwks", ProxyURL: "http://proxy:8080"}
+	differentProxy := remotehttp.FetchTarget{URL: "https://issuer.example/jwks", ProxyURL: "http://other-proxy:3128"}
 
 	if noProxy.Key() == withProxy.Key() {
 		t.Fatalf("expected proxy URL to produce a distinct request key")
@@ -104,15 +105,15 @@ func TestRequestKeyDistinguishesByProxyURL(t *testing.T) {
 func TestRequestKeyPreservesALPNOrder(t *testing.T) {
 	t.Parallel()
 
-	first := FetchTarget{
+	first := remotehttp.FetchTarget{
 		URL: "https://issuer.example/jwks",
-		Transport: TransportFingerprint{
+		Transport: remotehttp.TransportFingerprint{
 			NextProtos: []string{"h2", "http/1.1"},
 		},
 	}
-	second := FetchTarget{
+	second := remotehttp.FetchTarget{
 		URL: "https://issuer.example/jwks",
-		Transport: TransportFingerprint{
+		Transport: remotehttp.TransportFingerprint{
 			NextProtos: []string{"http/1.1", "h2"},
 		},
 	}

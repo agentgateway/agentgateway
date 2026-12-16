@@ -11,6 +11,7 @@ use tracing::warn;
 
 use super::super::jws::{JwtSigningAlg, SigningKey, signing_alg_from_proto};
 use super::super::{jwt_claim_times, unix_timestamp_now};
+use crate::http::oauth::{CLIENT_ASSERTION_TYPE_JWT_BEARER, encode_client_secret_basic};
 use crate::serdes::FileOrInline;
 use crate::types::proto::{ProtoError, agent as proto};
 use crate::{apply, schema_enum, ser_redact};
@@ -190,7 +191,7 @@ impl TryFrom<RawOAuthClientAuthConfig> for OAuthClientAuth {
 					certificate_header,
 					alg,
 					kid,
-					assertion_audience,
+					assertion_audience: Some(assertion_audience),
 				})?;
 				(
 					client_id,
@@ -239,7 +240,8 @@ pub struct PrivateKeyJwt {
 	x5c: Option<Vec<String>>,
 	#[serde(rename = "x5t#S256", skip_serializing_if = "Option::is_none")]
 	x5t_s256: Option<String>,
-	assertion_audience: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	assertion_audience: Option<String>,
 }
 
 impl fmt::Debug for PrivateKeyJwt {
@@ -277,14 +279,28 @@ pub(super) struct RawPrivateKeyJwt {
 	pub(super) alg: JwtSigningAlg,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(super) kid: Option<String>,
-	pub(super) assertion_audience: String,
+	/// Audience for the client assertion. For OIDC, defaults to the provider's token endpoint URL
+	/// when omitted.
+	#[serde(default)]
+	pub(super) assertion_audience: Option<String>,
+}
+
+impl PrivateKeyJwt {
+	#[cfg(test)]
+	pub(crate) fn assertion_audience(&self) -> Option<&str> {
+		self.assertion_audience.as_deref()
+	}
+
+	pub(crate) fn default_assertion_audience(&mut self, default: String) {
+		self.assertion_audience.get_or_insert(default);
+	}
 }
 
 impl TryFrom<RawPrivateKeyJwt> for PrivateKeyJwt {
 	type Error = String;
 
 	fn try_from(raw: RawPrivateKeyJwt) -> Result<Self, Self::Error> {
-		if raw.assertion_audience.is_empty() {
+		if raw.assertion_audience.as_deref().is_some_and(str::is_empty) {
 			return Err("oauth private_key_jwt assertion_audience must not be empty".into());
 		}
 		let signing_key_pem = raw.signing_key.expose_secret();
@@ -407,15 +423,12 @@ impl OAuthClientAuth {
 
 	pub(super) fn validate_load(&self) -> Result<(), String> {
 		if self.client_id.is_empty() {
-			return Err("oauth token exchange client_id must not be empty".into());
+			return Err("oauth client_id must not be empty".into());
 		}
 		match &self.method {
 			OAuthClientAuthMethod::ClientSecretBasic { client_secret } => {
 				if client_secret.expose_secret().is_empty() {
-					return Err(
-						"oauth token exchange client_secret is required with the client_secret_basic method"
-							.into(),
-					);
+					return Err("oauth client_secret is required with the client_secret_basic method".into());
 				}
 			},
 			OAuthClientAuthMethod::ClientSecretPost { client_secret } => {
@@ -423,11 +436,11 @@ impl OAuthClientAuth {
 					.as_ref()
 					.is_some_and(|secret| secret.expose_secret().is_empty())
 				{
-					return Err("oauth token exchange client_secret must not be empty".into());
+					return Err("oauth client_secret must not be empty".into());
 				}
 			},
 			OAuthClientAuthMethod::PrivateKeyJwt(key) => {
-				if key.assertion_audience.is_empty() {
+				if key.assertion_audience.as_deref().is_none_or(str::is_empty) {
 					return Err("oauth private_key_jwt assertion_audience must not be empty".into());
 				}
 			},
@@ -509,7 +522,7 @@ impl TryFrom<proto::o_auth_client_auth::PrivateKeyJwt> for PrivateKeyJwt {
 			alg: signing_alg_from_proto(private_key_jwt.alg)
 				.ok_or_else(|| ProtoError::EnumParse("unknown oauth private_key_jwt signing alg".into()))?,
 			kid: private_key_jwt.kid,
-			assertion_audience: private_key_jwt.assertion_audience,
+			assertion_audience: Some(private_key_jwt.assertion_audience),
 		})
 		.map_err(ProtoError::Generic)
 	}
@@ -553,12 +566,17 @@ pub(super) fn sign_client_assertion(
 		exp: u64,
 	}
 
+	let aud = private_key
+		.assertion_audience
+		.as_deref()
+		.filter(|aud| !aud.is_empty())
+		.context("oauth private_key_jwt assertion_audience must not be empty")?;
 	let now = unix_timestamp_now()?;
 	let times = jwt_claim_times(now, CLIENT_ASSERTION_LIFETIME, CLIENT_ASSERTION_CLOCK_SKEW)?;
 	let claims = ClientAssertionClaims {
 		iss: client_id,
 		sub: client_id,
-		aud: &private_key.assertion_audience,
+		aud,
 		jti: uuid::Uuid::new_v4().to_string(),
 		nbf: times.issued_at,
 		iat: times.issued_at,
@@ -572,4 +590,48 @@ pub(super) fn sign_client_assertion(
 		.signing_key
 		.encode(&header, &claims)
 		.context("failed to sign client assertion")
+}
+
+/// How a client authenticates one token endpoint request (RFC 6749 §2.3).
+pub(crate) struct TokenEndpointCredentials {
+	/// Base64 `client_id:client_secret` for an `Authorization: Basic` header.
+	pub basic_auth: Option<String>,
+	/// Parameters to add to the token request form body.
+	pub form: Vec<(&'static str, String)>,
+}
+
+impl OAuthClientAuth {
+	/// Builds the credentials for one token endpoint request. A `privateKeyJwt` assertion is
+	/// signed fresh on every call.
+	pub(crate) fn token_endpoint_credentials(&self) -> anyhow::Result<TokenEndpointCredentials> {
+		let mut credentials = TokenEndpointCredentials {
+			basic_auth: None,
+			form: Vec::new(),
+		};
+		match &self.method {
+			OAuthClientAuthMethod::ClientSecretBasic { client_secret } => {
+				credentials.basic_auth = Some(encode_client_secret_basic(&self.client_id, client_secret));
+			},
+			OAuthClientAuthMethod::ClientSecretPost { client_secret } => {
+				credentials.form.push(("client_id", self.client_id.clone()));
+				if let Some(secret) = client_secret {
+					credentials
+						.form
+						.push(("client_secret", secret.expose_secret().to_string()));
+				}
+			},
+			OAuthClientAuthMethod::PrivateKeyJwt(private_key) => {
+				let assertion = sign_client_assertion(&self.client_id, private_key)?;
+				// client_id is OPTIONAL per RFC 7521, but many providers require it
+				// alongside the assertion; include it for interop.
+				credentials.form.push(("client_id", self.client_id.clone()));
+				credentials.form.push((
+					"client_assertion_type",
+					CLIENT_ASSERTION_TYPE_JWT_BEARER.to_string(),
+				));
+				credentials.form.push(("client_assertion", assertion));
+			},
+		}
+		Ok(credentials)
+	}
 }

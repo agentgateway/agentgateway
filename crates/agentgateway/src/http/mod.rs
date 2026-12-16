@@ -5,6 +5,7 @@ pub mod timeout;
 pub mod budget;
 pub mod buffer;
 pub mod bufferbody;
+pub mod concurrencylimit;
 pub mod delay;
 pub mod jwt;
 pub mod localratelimit;
@@ -77,6 +78,14 @@ pub(crate) fn read_request_cookie<'a>(req: &'a Request, name: &str) -> Option<Co
 }
 
 pub(crate) fn strip_request_cookies_by_prefix(req: &mut Request, prefix: &str) {
+	if !req
+		.headers()
+		.get_all(header::COOKIE)
+		.iter()
+		.any(|v| v.to_str().map_or(true, |v| v.contains(prefix)))
+	{
+		return;
+	}
 	let preserved: Vec<String> = iter_request_cookies(req)
 		.filter(|cookie| !cookie.name().starts_with(prefix))
 		.map(|cookie| cookie.to_string())
@@ -437,15 +446,29 @@ impl std::fmt::Display for HeaderOrPseudo {
 	}
 }
 
-/// Extract the value for a pseudo header or header from the request
+/// Extract the value for a pseudo header or header from the request.
+/// Repeated header fields are combined into one value, separated by ", " ("; " for cookie).
 pub fn get_pseudo_or_header_value<'a>(
 	pseudo: &HeaderOrPseudo,
 	req: &'a Request,
-) -> Option<std::borrow::Cow<'a, HeaderValue>> {
+) -> Option<Cow<'a, HeaderValue>> {
 	match pseudo {
-		HeaderOrPseudo::Header(v) => req.headers().get(v).map(std::borrow::Cow::Borrowed),
+		HeaderOrPseudo::Header(name) => {
+			let mut values = req.headers().get_all(name).iter().peekable();
+			let first = values.next()?;
+			if values.peek().is_none() {
+				return Some(Cow::Borrowed(first));
+			}
+			let separator: &[u8] = if name == header::COOKIE { b"; " } else { b", " };
+			let mut joined = first.as_bytes().to_vec();
+			for v in values {
+				joined.extend_from_slice(separator);
+				joined.extend_from_slice(v.as_bytes());
+			}
+			HeaderValue::from_bytes(&joined).ok().map(Cow::Owned)
+		},
 		_ => get_pseudo_header_value(pseudo, req)
-			.and_then(|v| HeaderValue::try_from(&v).ok().map(std::borrow::Cow::Owned)),
+			.and_then(|v| HeaderValue::try_from(&v).ok().map(Cow::Owned)),
 	}
 }
 

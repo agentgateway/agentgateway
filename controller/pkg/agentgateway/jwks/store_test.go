@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-jose/go-jose/v4"
 	"github.com/stretchr/testify/assert"
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/test"
@@ -108,7 +107,7 @@ func TestStoreTracksSharedRequestCollectionLifecycle(t *testing.T) {
 		krtOpts.ToOptions("jwks/PersistedEntries")...,
 	)
 	store := NewStore(requests.AsCollection(), persisted, DefaultJwksStorePrefix)
-	store.jwksFetcher.defaultJwksClient = offlineStubJwksClient{}
+	store.jwksFetcher.defaultClient = offlineStubJwksClient{}
 	go func() {
 		_ = store.Start(ctx)
 	}()
@@ -156,7 +155,7 @@ func TestStoreDropsOldFetchStateWhenPolicyRetargets(t *testing.T) {
 		krtOpts.ToOptions("jwks/PersistedEntries")...,
 	)
 	store := NewStore(collections.SharedRequests, persisted, DefaultJwksStorePrefix)
-	store.jwksFetcher.defaultJwksClient = offlineStubJwksClient{}
+	store.jwksFetcher.defaultClient = offlineStubJwksClient{}
 	go func() {
 		_ = store.Start(ctx)
 	}()
@@ -204,7 +203,7 @@ func TestStoreLoadsPersistedKeysetsBeforeServing(t *testing.T) {
 		krtOpts.ToOptions("jwks/PersistedEntries")...,
 	)
 	store := NewStore(requests, persisted, DefaultJwksStorePrefix)
-	store.jwksFetcher.defaultJwksClient = offlineStubJwksClient{}
+	store.jwksFetcher.defaultClient = offlineStubJwksClient{}
 	go func() {
 		_ = store.Start(ctx)
 	}()
@@ -247,7 +246,7 @@ func TestStoreClearsCacheWhenLastPolicyDeleted(t *testing.T) {
 		krtOpts.ToOptions("jwks/PersistedEntries")...,
 	)
 	store := NewStore(collections.SharedRequests, persisted, DefaultJwksStorePrefix)
-	store.jwksFetcher.defaultJwksClient = offlineStubJwksClient{}
+	store.jwksFetcher.defaultClient = offlineStubJwksClient{}
 	go func() {
 		_ = store.Start(ctx)
 	}()
@@ -304,7 +303,7 @@ func TestStoreClearsCacheWhenAllSharedPoliciesDeleted(t *testing.T) {
 		krtOpts.ToOptions("jwks/PersistedEntries")...,
 	)
 	store := NewStore(collections.SharedRequests, persisted, DefaultJwksStorePrefix)
-	store.jwksFetcher.defaultJwksClient = offlineStubJwksClient{}
+	store.jwksFetcher.defaultClient = offlineStubJwksClient{}
 	go func() {
 		_ = store.Start(ctx)
 	}()
@@ -367,7 +366,7 @@ func TestStoreClearsCacheWhenPolicyDeletedAfterWarmStart(t *testing.T) {
 		krtOpts.ToOptions("jwks/PersistedEntries")...,
 	)
 	store := NewStore(collections.SharedRequests, persisted, DefaultJwksStorePrefix)
-	store.jwksFetcher.defaultJwksClient = offlineStubJwksClient{}
+	store.jwksFetcher.defaultClient = offlineStubJwksClient{}
 	go func() {
 		_ = store.Start(ctx)
 	}()
@@ -427,7 +426,7 @@ func TestStoreClearsOrphanCacheAtStartup(t *testing.T) {
 		krtOpts.ToOptions("jwks/PersistedEntries")...,
 	)
 	store := NewStore(collections.SharedRequests, persisted, DefaultJwksStorePrefix)
-	store.jwksFetcher.defaultJwksClient = offlineStubJwksClient{}
+	store.jwksFetcher.defaultClient = offlineStubJwksClient{}
 	go func() {
 		_ = store.Start(ctx)
 	}()
@@ -457,8 +456,8 @@ func TestStoreHasSyncedReflectsReadyState(t *testing.T) {
 // DNS or network resolution of the fake issuer URLs used as test fixtures.
 type offlineStubJwksClient struct{}
 
-func (offlineStubJwksClient) FetchJwks(_ context.Context, _ remotehttp.FetchTarget) (jose.JSONWebKeySet, error) {
-	return jose.JSONWebKeySet{}, errOfflineStub
+func (offlineStubJwksClient) Fetch(_ context.Context, _ remotehttp.FetchTarget) ([]byte, error) {
+	return nil, errOfflineStub
 }
 
 var errOfflineStub = fmt.Errorf("offline stub")

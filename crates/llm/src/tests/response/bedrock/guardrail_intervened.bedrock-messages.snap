@@ -1,0 +1,44 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/bedrock/guardrail_intervened.json
+info:
+  output:
+    message:
+      role: assistant
+      content:
+        - text: "Sorry, the model cannot answer this question."
+  stopReason: guardrail_intervened
+  usage:
+    inputTokens: 21
+    outputTokens: 0
+    totalTokens: 21
+---
+{
+  "response": {
+    "id": "[id]",
+    "type": "message",
+    "role": "assistant",
+    "model": "input-model",
+    "stop_reason": "refusal",
+    "stop_sequence": null,
+    "usage": {
+      "input_tokens": 21,
+      "output_tokens": 0
+    },
+    "content": [
+      {
+        "text": "Sorry, the model cannot answer this question.",
+        "type": "text"
+      }
+    ]
+  },
+  "parsed": {
+    "input_tokens": 21,
+    "output_tokens": 0,
+    "total_tokens": 21,
+    "provider_model": "input-model",
+    "finish_reasons": [
+      "guardrail_intervened"
+    ]
+  }
+}

@@ -125,6 +125,7 @@ fn tunnel_config(proxy: &Intercept) -> anyhow::Result<TunnelConfig> {
 		token: proxy.basic_auth().cloned(),
 		connect_headers: vec![],
 		connect: false,
+		dynamic_backend: false,
 	})
 }
 

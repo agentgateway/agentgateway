@@ -21,6 +21,7 @@ type ReportMap struct {
 	GRPCRoutes map[types.NamespacedName]*RouteReport
 	TCPRoutes  map[types.NamespacedName]*RouteReport
 	TLSRoutes  map[types.NamespacedName]*RouteReport
+	UDPRoutes  map[types.NamespacedName]*RouteReport
 	Models     map[types.NamespacedName]*RouteReport
 }
 
@@ -60,6 +61,7 @@ func NewReportMap() ReportMap {
 		GRPCRoutes: make(map[types.NamespacedName]*RouteReport),
 		TCPRoutes:  make(map[types.NamespacedName]*RouteReport),
 		TLSRoutes:  make(map[types.NamespacedName]*RouteReport),
+		UDPRoutes:  make(map[types.NamespacedName]*RouteReport),
 		Models:     make(map[types.NamespacedName]*RouteReport),
 	}
 }
@@ -93,6 +95,7 @@ func (r *ReportMap) newGatewayReport(gateway *gwv1.Gateway) *GatewayReport {
 // * HTTPRoute
 // * TCPRoute
 // * TLSRoute
+// * UDPRoute
 // * GRPCRoute
 // * AgentgatewayModel
 func (r *ReportMap) route(obj metav1.Object) *RouteReport {
@@ -105,6 +108,8 @@ func (r *ReportMap) route(obj metav1.Object) *RouteReport {
 		return r.TCPRoutes[key]
 	case *gwv1.TLSRoute:
 		return r.TLSRoutes[key]
+	case *gwv1.UDPRoute:
+		return r.UDPRoutes[key]
 	case *gwv1.GRPCRoute:
 		return r.GRPCRoutes[key]
 	case *agentgateway.AgentgatewayModel:
@@ -129,6 +134,8 @@ func (r *ReportMap) newRouteReport(obj metav1.Object) *RouteReport {
 		r.TCPRoutes[key] = rr
 	case *gwv1.TLSRoute:
 		r.TLSRoutes[key] = rr
+	case *gwv1.UDPRoute:
+		r.UDPRoutes[key] = rr
 	case *gwv1.GRPCRoute:
 		r.GRPCRoutes[key] = rr
 	case *agentgateway.AgentgatewayModel:
@@ -174,7 +181,7 @@ func (g *GatewayReport) SetCondition(gc reporter.GatewayCondition) {
 		Type:    string(gc.Type),
 		Status:  gc.Status,
 		Reason:  string(gc.Reason),
-		Message: gc.Message,
+		Message: BoundConditionMessage(gc.Message),
 	}
 	meta.SetStatusCondition(&g.conditions, condition)
 }
@@ -194,7 +201,7 @@ func (l *ListenerReport) SetCondition(lc reporter.ListenerCondition) {
 		Type:    string(lc.Type),
 		Status:  lc.Status,
 		Reason:  string(lc.Reason),
-		Message: lc.Message,
+		Message: BoundConditionMessage(lc.Message),
 	}
 	meta.SetStatusCondition(&l.Status.Conditions, condition)
 }
@@ -325,7 +332,7 @@ func (prr *ParentRefReport) SetCondition(rc reporter.RouteCondition) {
 		Type:    string(rc.Type),
 		Status:  rc.Status,
 		Reason:  string(rc.Reason),
-		Message: rc.Message,
+		Message: BoundConditionMessage(rc.Message),
 	}
 	meta.SetStatusCondition(&prr.Conditions, condition)
 }

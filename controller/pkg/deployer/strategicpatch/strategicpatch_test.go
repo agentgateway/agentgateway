@@ -155,6 +155,28 @@ func TestOverlayApplier_ApplyOverlays_DeploymentSpec(t *testing.T) {
 	assert.Equal(t, "512Mi", result.Spec.Template.Spec.Containers[0].Resources.Limits.Memory().String())
 }
 
+func TestOverlayApplier_ApplyOverlays_RejectsUnboundedQuantity(t *testing.T) {
+	for _, specPatch := range []string{
+		`{"template": {"spec": {"containers": [{"name": "agent-gateway", "resources": {"limits": {"cpu": "1234567890123456789e1000000000"}}}]}}}`,
+		`{"template": {"spec": {"volumes": [{"name": "tmp", "emptyDir": {"SizeLimit": "1e2147483639"}}]}}}`,
+		`{"template": {"spec": {"initContainers": [{"name": "init", "resources": {"requests": {"memory": 1e300}}}]}}}`,
+	} {
+		params := &agentgateway.AgentgatewayParameters{
+			Spec: agentgateway.AgentgatewayParametersSpec{
+				AgentgatewayParametersOverlays: agentgateway.AgentgatewayParametersOverlays{
+					Deployment: &agentgateway.KubernetesResourceOverlay{
+						Spec: &apiextensionsv1.JSON{Raw: []byte(specPatch)},
+					},
+				},
+			},
+		}
+		deployment := &appsv1.Deployment{APIVersion: "apps/v1", Kind: "Deployment", Name: "test-deployment"}
+
+		_, err := NewOverlayApplier(params).ApplyOverlays([]client.Object{deployment})
+		require.ErrorContains(t, err, "invalid quantity")
+	}
+}
+
 func TestOverlayApplier_ApplyOverlays_DaemonSetSpec(t *testing.T) {
 	specPatch := []byte(`{
 		"updateStrategy": {

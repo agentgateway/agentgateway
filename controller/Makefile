@@ -511,6 +511,8 @@ HELM_PACKAGE_ARGS ?= --version $(HELM_CHART_VERSION_NO_V) --app-version $(HELM_C
 EXTRA_HELM_TAG ?=
 HELM_CHART_DIR_AGW=install/helm/agentgateway
 HELM_CHART_DIR_AGW_CRD=install/helm/agentgateway-crds
+# Copy of the CRD chart that gets packaged, with the CRDs stored as compact JSON.
+HELM_CHART_DIR_AGW_CRD_STAGED=$(TEST_ASSET_DIR)/staged/agentgateway-crds
 HELM_CHART_DIR_AGW_STANDALONE=install/helm/agentgateway-standalone
 HELM_ADDITIONAL_VALUES ?= hack/helm/dev.yaml
 
@@ -525,8 +527,11 @@ package-agentgateway-chart: ## Package the agentgateway chart
 
 .PHONY: package-agentgateway-crd-chart
 package-agentgateway-crd-chart: ## Package the agentgateway crd chart
-	mkdir -p $(TEST_ASSET_DIR); \
-	$(HELM) package $(HELM_PACKAGE_ARGS) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_CRD); \
+	rm -rf $(HELM_CHART_DIR_AGW_CRD_STAGED); \
+	mkdir -p $(dir $(HELM_CHART_DIR_AGW_CRD_STAGED)); \
+	cp -r $(HELM_CHART_DIR_AGW_CRD) $(HELM_CHART_DIR_AGW_CRD_STAGED); \
+	go run ./hack/compactcrds $(HELM_CHART_DIR_AGW_CRD_STAGED)/files/crds; \
+	$(HELM) package $(HELM_PACKAGE_ARGS) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_CRD_STAGED); \
 	$(HELM) repo index $(TEST_ASSET_DIR);
 
 .PHONY: package-agentgateway-standalone-chart
@@ -543,7 +548,7 @@ release-charts: package-agentgateway-charts
 	$(HELM) package --version $(HELM_CHART_VERSION_V) --app-version $(HELM_CHART_VERSION_V) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW); \
 	$(HELM) repo index $(TEST_ASSET_DIR);
 	mkdir -p $(TEST_ASSET_DIR); \
-	$(HELM) package --version $(HELM_CHART_VERSION_V) --app-version $(HELM_CHART_VERSION_V) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_CRD); \
+	$(HELM) package --version $(HELM_CHART_VERSION_V) --app-version $(HELM_CHART_VERSION_V) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_CRD_STAGED); \
 	$(HELM) repo index $(TEST_ASSET_DIR);
 	mkdir -p $(TEST_ASSET_DIR); \
 	$(HELM) package --version $(HELM_CHART_VERSION_V) --app-version $(HELM_CHART_VERSION_V) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_STANDALONE); \
@@ -553,7 +558,7 @@ release-charts: package-agentgateway-charts
 		$(HELM) package --version $(EXTRA_HELM_TAG) --app-version $(VERSION) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW); \
 		$(HELM) repo index $(TEST_ASSET_DIR); \
 		mkdir -p $(TEST_ASSET_DIR); \
-		$(HELM) package --version $(EXTRA_HELM_TAG) --app-version $(VERSION) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_CRD); \
+		$(HELM) package --version $(EXTRA_HELM_TAG) --app-version $(VERSION) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_CRD_STAGED); \
 		$(HELM) repo index $(TEST_ASSET_DIR); \
 		mkdir -p $(TEST_ASSET_DIR); \
 		$(HELM) package --version $(EXTRA_HELM_TAG) --app-version $(VERSION) --destination $(TEST_ASSET_DIR) $(HELM_CHART_DIR_AGW_STANDALONE); \
@@ -624,15 +629,13 @@ endif
 endif
 
 # The version of the k8s gateway api inference extension CRDs to install.
-GIE_CRD_VERSION ?= $(shell go list -m -f '{{.Version}}' sigs.k8s.io/gateway-api-inference-extension)
+GIE_MODULE := sigs.k8s.io/gateway-api-inference-extension
+GIE_CRD_VERSION ?= $(shell go list -m -f '{{with .Replace}}{{.Version}}{{else}}{{.Version}}{{end}}' $(GIE_MODULE))
 
 .PHONY: gie-crds
 gie-crds: ## Install the Gateway API Inference Extension CRDs
-ifeq ($(shell echo $(GIE_CRD_VERSION) | grep -q '^v[0-9]' && echo yes),yes)
-	kubectl apply -f "https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/download/$(GIE_CRD_VERSION)/manifests.yaml"
-else
-	kubectl apply --kustomize "https://github.com/kubernetes-sigs/gateway-api-inference-extension/config/crd?ref=$(GIE_CRD_VERSION)"
-endif
+	@dir=$$(go mod download -json $(GIE_MODULE)@$(GIE_CRD_VERSION) | jq -er .Dir) && \
+	    kubectl apply --kustomize "$$dir/config/crd"
 
 # Source the Istio CRDs from the vendored istio.io/istio module so the CRD
 # version always matches the API version agentgateway is compiled against.
@@ -740,16 +743,19 @@ GIE_CONFORMANCE_ARGS := \
     -allow-crds-mismatch \
     $(GIE_CONFORMANCE_REPORT_ARGS)
 
-# The suite runs from an upstream checkout so it builds with its own go.mod.
 GIE_CONFORMANCE_REF ?= $(GIE_CRD_VERSION)
-GIE_CONFORMANCE_DIR := $(OUTPUT_DIR)/gie-conformance-$(GIE_CONFORMANCE_REF)
 
 .PHONY: gie-conformance
 gie-conformance: gie-crds ## Run the Gateway API Inference Extension conformance suite
 	@mkdir -p $(TEST_ASSET_DIR)/conformance
-	@[ -d $(GIE_CONFORMANCE_DIR) ] || git -c advice.detachedHead=false clone -q --depth 1 --branch $(GIE_CONFORMANCE_REF) \
-	    https://github.com/kubernetes-sigs/gateway-api-inference-extension $(GIE_CONFORMANCE_DIR)
-	cd $(GIE_CONFORMANCE_DIR)/conformance && CGO_ENABLED=0 go test \
+	# Redirect the suite's ../ replacement to the separately cached GIE module.
+	@set -e; \
+	gie=$$(go mod download -json $(GIE_MODULE)@$(GIE_CONFORMANCE_REF) | jq -er .Dir); \
+	suite=$$(go mod download -json $(GIE_MODULE)/conformance@$(GIE_CONFORMANCE_REF) | jq -er .Dir); \
+	install -m 644 "$$suite"/go.{mod,sum} $(TEST_ASSET_DIR)/conformance/; \
+	modfile=$(TEST_ASSET_DIR)/conformance/go.mod; \
+	go mod edit -replace=$(GIE_MODULE)="$$gie" "$$modfile"; \
+	cd "$$suite" && CGO_ENABLED=0 go test -modfile="$$modfile" \
 	    -timeout=25m \
 	    -v . \
 	    -args $(GIE_CONFORMANCE_ARGS)

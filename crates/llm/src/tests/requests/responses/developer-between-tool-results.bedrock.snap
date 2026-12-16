@@ -1,0 +1,170 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/developer-between-tool-results.json
+info:
+  model: gpt-4o
+  input:
+    - role: user
+      content: Check all three cities.
+    - type: function_call
+      call_id: call_1
+      name: get_weather
+      arguments: "{\"city\":\"Paris\"}"
+    - type: function_call
+      call_id: call_2
+      name: get_weather
+      arguments: "{\"city\":\"Oslo\"}"
+    - type: function_call
+      call_id: call_3
+      name: get_weather
+      arguments: "{\"city\":\"Rome\"}"
+    - role: developer
+      content: Answer in one sentence.
+    - type: function_call_output
+      call_id: call_1
+      output: sunny
+    - role: developer
+      content: Mention the temperature.
+    - type: function_call_output
+      call_id: call_2
+      output: snow
+    - type: function_call_output
+      call_id: ~
+      output: "<heartbeat>Check for updates.</heartbeat>"
+    - type: function_call_output
+      call_id: call_3
+      output: rain
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "Check all three cities."
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "toolUse": {
+              "toolUseId": "call_1",
+              "name": "get_weather",
+              "input": {
+                "city": "Paris"
+              }
+            }
+          },
+          {
+            "toolUse": {
+              "toolUseId": "call_2",
+              "name": "get_weather",
+              "input": {
+                "city": "Oslo"
+              }
+            }
+          },
+          {
+            "toolUse": {
+              "toolUseId": "call_3",
+              "name": "get_weather",
+              "input": {
+                "city": "Rome"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "toolResult": {
+              "toolUseId": "call_1",
+              "content": [
+                {
+                  "text": "sunny"
+                }
+              ],
+              "status": null
+            }
+          },
+          {
+            "toolResult": {
+              "toolUseId": "call_2",
+              "content": [
+                {
+                  "text": "snow"
+                }
+              ],
+              "status": null
+            }
+          },
+          {
+            "toolResult": {
+              "toolUseId": "call_3",
+              "content": [
+                {
+                  "text": "rain"
+                }
+              ],
+              "status": null
+            }
+          },
+          {
+            "text": "<system-reminder>\nAnswer in one sentence.\n</system-reminder>"
+          },
+          {
+            "text": "<system-reminder>\nMention the temperature.\n</system-reminder>"
+          },
+          {
+            "text": "<heartbeat>Check for updates.</heartbeat>"
+          }
+        ]
+      }
+    ],
+    "inferenceConfig": {
+      "maxTokens": 4096
+    },
+    "toolConfig": {
+      "tools": [
+        {
+          "toolSpec": {
+            "name": "agentgateway_dummy_do_not_call",
+            "description": null,
+            "inputSchema": {
+              "json": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "bedrock",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Check all three cities."
+      },
+      {
+        "role": "developer",
+        "content": "Answer in one sentence."
+      },
+      {
+        "role": "developer",
+        "content": "Mention the temperature."
+      }
+    ]
+  }
+}

@@ -11,7 +11,9 @@ import {
 } from '@/costs';
 import {
 	takeHybridFileWriteOverride,
-	useLlmConfigData,
+	useConfigResourcesByKind,
+	useRawGatewayConfig,
+	useRuntimeInfo,
 	useUpdateConfig,
 	useUpsertConfigResource
 } from '@/hooks';
@@ -45,30 +47,23 @@ type DisplayCostSource = CostCatalogSource & {
 };
 
 export function CostsPage() {
-	const {
-		hybrid,
-		rawConfig,
-		resources,
-		configResources,
-		isLoading: configDataLoading,
-		error: configDataError
-	} = useLlmConfigData();
+	const runtime = useRuntimeInfo();
+	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
+	const rawConfig = useRawGatewayConfig();
+	const catalogQuery = useConfigResourcesByKind('modelCatalog', { enabled: hybrid });
+	const configDataLoading = runtime.isLoading || rawConfig.isLoading || catalogQuery.isLoading;
+	const configDataError = runtime.error ?? rawConfig.error ?? catalogQuery.error;
+	const customCostsUnavailable =
+		configDataLoading || Boolean(configDataError) || catalogQuery.forbidden;
 	const updateConfig = useUpdateConfig();
 	const upsertResource = useUpsertConfigResource();
 	const [refreshing, setRefreshing] = useState(false);
 	const [message, setMessage] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const catalogResource = useMemo(
-		() => resources?.find(resource => resource.kind === 'modelCatalog'),
-		[resources]
-	);
 	const catalog = useMemo(
 		() =>
-			record(catalogResource?.value) as {
-				base?: unknown;
-				custom?: unknown;
-			},
-		[catalogResource]
+			catalogQuery.data?.resources.find(resource => resource.source === 'database')?.value ?? {},
+		[catalogQuery.data]
 	);
 	const sources = useMemo(
 		() => [
@@ -111,7 +106,7 @@ export function CostsPage() {
 		setMessage(null);
 		try {
 			const refreshed = await refreshBaseCostsAndConfigure(updateConfig);
-			if (hybrid) await configResources.refetch();
+			if (hybrid) await catalogQuery.refetch();
 			setMessage(
 				`Base cost catalog refreshed: ${formatNumber(refreshed.models)} models from ${formatNumber(refreshed.providers)} providers.`
 			);
@@ -144,6 +139,10 @@ export function CostsPage() {
 			) : configDataError ? (
 				<StatusBanner state="bad" title="Configuration API unavailable">
 					{configDataError.message}
+				</StatusBanner>
+			) : catalogQuery.forbidden ? (
+				<StatusBanner state="warn" title="Database catalog is hidden">
+					Your access does not include viewing the database cost catalog.
 				</StatusBanner>
 			) : null}
 			{error ? (
@@ -182,12 +181,12 @@ export function CostsPage() {
 							{ title: 'Type', key: 'type', render: (_, source) => sourceType(source) }
 						]}
 					/>
-				) : (
+				) : !customCostsUnavailable ? (
 					<EmptyState
 						title="Using the embedded cost catalog"
 						description="Agentgateway includes a built-in catalog of model pricing. Refresh the base catalog to get the latest pricing data."
 					/>
-				)}
+				) : null}
 			</Panel>
 			<Panel>
 				<div className="editor-title">
@@ -210,12 +209,19 @@ export function CostsPage() {
 								>
 									Cancel
 								</Button>
-								<Button type="primary" loading={saving} onClick={() => void saveCustomCosts()}>
+								<Button
+									type="primary"
+									loading={saving}
+									disabled={customCostsUnavailable || refreshing}
+									onClick={() => void saveCustomCosts()}
+								>
 									Save
 								</Button>
 							</>
 						) : (
-							<Button onClick={() => setEditingCustom(true)}>Edit</Button>
+							<Button disabled={customCostsUnavailable} onClick={() => setEditingCustom(true)}>
+								Edit
+							</Button>
 						)}
 					</div>
 				</div>

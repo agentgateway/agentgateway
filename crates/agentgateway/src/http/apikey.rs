@@ -459,8 +459,10 @@ pub enum LocalAPIKey {
 		key: APIKey,
 		/// Optional metadata attached to requests authenticated with this key.
 		metadata: Option<UserMetadata>,
-		/// Model patterns this key is allowed to access.
+		/// Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.
 		/// Omitted means no additional constraint; an empty list denies all models.
+		/// Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.
+		/// For a virtual model, the virtual model name is checked; the models it routes to are not.
 		/// Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.
 		#[serde(rename = "allowedModels", default)]
 		allowed_models: Option<Vec<String>>,
@@ -475,8 +477,10 @@ pub enum LocalAPIKey {
 		key_hash: APIKeyHash,
 		/// Optional metadata attached to requests authenticated with this key.
 		metadata: Option<UserMetadata>,
-		/// Model patterns this key is allowed to access.
+		/// Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.
 		/// Omitted means no additional constraint; an empty list denies all models.
+		/// Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.
+		/// For a virtual model, the virtual model name is checked; the models it routes to are not.
 		/// Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.
 		#[serde(rename = "allowedModels", default)]
 		allowed_models: Option<Vec<String>>,
@@ -554,9 +558,17 @@ impl LocalAPIKey {
 				"budget limit exceeds database integer range"
 			);
 		}
+		// Budget usage follows the server-managed key id, so regenerating the key value keeps the
+		// usage. File keys without an id fall back to the key hash.
+		let api_key_id = metadata
+			.get(crate::config_store::API_KEY_ID_METADATA)
+			.and_then(serde_json::Value::as_str)
+			.filter(|id| !id.is_empty())
+			.unwrap_or(key_hash.as_str())
+			.to_owned();
 		let budgets = (!budgets.is_empty()).then(|| MatchedBudgets {
 			api_key: api_key.expect("budget API keys have a name"),
-			api_key_id: key_hash.as_str().to_owned(),
+			api_key_id,
 			budgets,
 		});
 		Ok((
@@ -572,6 +584,30 @@ impl LocalAPIKey {
 
 impl LocalAPIKeys {
 	pub fn compile(self) -> anyhow::Result<APIKeyAuthentication> {
+		// Budget usage is stored under the key id, so two budgeted keys sharing an id would silently
+		// share their budgets.
+		let mut budget_key_ids = HashSet::new();
+		for key in &self.keys {
+			let (LocalAPIKey::Key {
+				metadata, budgets, ..
+			}
+			| LocalAPIKey::Sha256 {
+				metadata, budgets, ..
+			}) = key;
+			let Some(id) = metadata
+				.as_ref()
+				.and_then(|metadata| metadata.get(crate::config_store::API_KEY_ID_METADATA))
+				.and_then(serde_json::Value::as_str)
+				.filter(|id| !id.is_empty())
+			else {
+				continue;
+			};
+			anyhow::ensure!(
+				budgets.is_empty() || budget_key_ids.insert(id),
+				"duplicate {} {id:?} on API keys with budgets",
+				crate::config_store::API_KEY_ID_METADATA,
+			);
+		}
 		Ok(APIKeyAuthentication {
 			users: Arc::new(
 				self

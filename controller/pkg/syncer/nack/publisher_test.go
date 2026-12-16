@@ -36,6 +36,7 @@ func TestPublisher_PublishNack(t *testing.T) {
 	fakeClient := fake.NewClient(t, gw)
 
 	publisher := NewPublisher(fakeClient)
+	t.Cleanup(publisher.Shutdown)
 	fakeRecorder := record.NewFakeRecorder(10)
 	publisher.eventRecorder = fakeRecorder
 

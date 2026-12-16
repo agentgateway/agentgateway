@@ -149,10 +149,6 @@ export function lines(values: string[] | undefined) {
 	return values?.join('\n') ?? '';
 }
 
-export function toText(value: unknown) {
-	return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-}
-
 export function toYamlText(value: unknown) {
 	return dump(value, { noRefs: true, lineWidth: 100 });
 }
@@ -222,6 +218,7 @@ function backendAuthSummary(value: unknown) {
 		return target ? `OAuth token exchange to ${target}` : 'OAuth token exchange';
 	}
 	if ('crossAppAccess' in value) return 'Cross App Access';
+	if ('workloadAuthorizationGrant' in value) return 'Workload Authorization Grant';
 	if ('passthrough' in value) return 'Passthrough';
 	if ('key' in value) return 'Static key';
 	if ('gcp' in value) return 'Google Cloud';

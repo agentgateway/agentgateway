@@ -440,14 +440,16 @@ impl Session {
 				Err(mcp::Error::UpstreamError(Box::new(http::SyncResponse::new(*resp))).into())
 			},
 			Err(UpstreamError::Proxy(p)) => Err(p),
-			// Preserve backend-auth error classification, and responses from backend policies (such
-			// as an ext_authz deny), through the MCP HTTP transport.
+			// Preserve backend-auth, authorization and unknown-session classification, and responses from backend
+			// policies (such as an ext_authz deny), through the MCP HTTP transport.
 			Err(UpstreamError::Http(ClientError::Proxy(
 				p @ (ProxyError::InvalidRequest
+				| ProxyError::AuthorizationFailed
 				| ProxyError::BackendAuthenticationFailed(_)
 				| ProxyError::JwtAuthenticationFailure(_)
 				| ProxyError::McpAuthenticationFailure(_, _)
-				| ProxyError::DirectResponse { .. }),
+				| ProxyError::DirectResponse { .. }
+				| ProxyError::MCP(mcp::Error::UnknownSession)),
 			))) => Err(p),
 			Err(UpstreamError::Authorization {
 				resource_type,
@@ -468,14 +470,18 @@ impl Session {
 				}
 				.into(),
 			),
-			Err(UpstreamError::InvalidRequest(message)) if req_id.is_some() && downstream_modern => {
+			Err(UpstreamError::InvalidRequest(message)) if req_id.is_some() => {
 				Err(mcp::Error::InvalidParams(req_id, message).into())
 			},
 			Err(UpstreamError::Unavailable(message)) if req_id.is_some() && downstream_modern => {
 				Err(mcp::Error::Unavailable(req_id, message).into())
 			},
 			// TODO: this is too broad. We have a big tangle of errors to untangle though
-			Err(e) => Err(mcp::Error::SendError(req_id, e.to_string()).into()),
+			Err(e) => {
+				let retryable =
+					matches!(&e, UpstreamError::Http(ClientError::Proxy(p)) if p.is_retryable());
+				Err(mcp::Error::SendError(req_id, e.to_string(), retryable).into())
+			},
 		}
 	}
 

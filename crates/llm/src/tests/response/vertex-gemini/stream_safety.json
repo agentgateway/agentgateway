@@ -1,0 +1,4 @@
+data: {"responseId":"gemini-stream-safety","modelVersion":"gemini-2.5-flash","candidates":[{"content":{"role":"model","parts":[{"text":"Here is how to"}]}}],"usageMetadata":{"promptTokenCount":11,"totalTokenCount":11}}
+
+data: {"responseId":"gemini-stream-safety","modelVersion":"gemini-2.5-flash","candidates":[{"finishReason":"SAFETY","safetyRatings":[{"category":"HARM_CATEGORY_DANGEROUS_CONTENT","probability":"HIGH","blocked":true}]}],"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":4,"totalTokenCount":15}}
+

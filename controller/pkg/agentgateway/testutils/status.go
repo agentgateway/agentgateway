@@ -50,7 +50,7 @@ func (t *TestStatusQueue) dump() []crd.IstioKind {
 		objs = append(objs, obj)
 	}
 	slices.SortFunc(objs, func(a, b crd.IstioKind) int {
-		ord := []string{gvk.GatewayClass.Kind, gvk.Gateway.Kind, gvk.HTTPRoute.Kind, gvk.GRPCRoute.Kind, gvk.TLSRoute.Kind, gvk.TCPRoute.Kind}
+		ord := []string{gvk.GatewayClass.Kind, gvk.Gateway.Kind, gvk.HTTPRoute.Kind, gvk.GRPCRoute.Kind, gvk.TLSRoute.Kind, gvk.TCPRoute.Kind, gvk.UDPRoute.Kind}
 		if r := gocmp.Compare(slices.Index(ord, a.Kind), slices.Index(ord, b.Kind)); r != 0 {
 			return r
 		}

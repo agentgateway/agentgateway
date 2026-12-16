@@ -59,5 +59,10 @@ info:
         "content": "Give one concise insight about distributed consensus."
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "thinking.display"
+    ]
   }
 }

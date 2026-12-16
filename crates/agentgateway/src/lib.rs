@@ -204,6 +204,9 @@ pub struct RawConfig {
 	additional_trust_domains: Option<String>,
 	/// When true, skip SPIFFE trust-domain verification on inbound HBONE connections.
 	skip_validate_trust_domain: Option<bool>,
+	/// Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf
+	/// certificates. Defaults to P384.
+	ecc_curve: Option<crate::control::caclient::EccCurve>,
 	/// Kubernetes service account for this gateway, used in its SPIFFE identity.
 	service_account: Option<String>,
 	/// Identifier for the cluster this gateway runs in. Defaults to "Kubernetes".
@@ -215,6 +218,13 @@ pub struct RawConfig {
 	admin_addr: Option<String>,
 	/// Standard request log attributes populated for database-backed local runtime features.
 	standard_attributes: Option<RawStandardAttributes>,
+	/// Attribute names for request spans, OTLP access logs and the `otel` stdout access log
+	/// preset. Defaults to `legacy`.
+	///
+	/// `latest` tracks OpenTelemetry semantic conventions v1.45.0 and GenAI semantic conventions
+	/// v0.1.0. While those conventions are in Development status, `latest` follows them as they
+	/// change, so a later release can rename attributes in `latest`.
+	otel_attribute_names: Option<crate::telemetry::semconv::OtelAttributeNames>,
 	/// Stats/metrics server address in the format "ip:port", "localhost:port", "unix:/path/to/socket", or "off"
 	stats_addr: Option<String>,
 	/// Histogram representation to collect. Native histograms are exposed only through the
@@ -333,6 +343,9 @@ pub struct BackendConfig {
 	/// gateway.
 	#[serde(default)]
 	allow_dynamic_loopback: bool,
+	#[serde(skip)]
+	#[cfg_attr(feature = "schema", schemars(skip))]
+	dynamic_backend_blocked_cidrs: Vec<ipnet::IpNet>,
 }
 
 #[apply(schema!)]
@@ -364,6 +377,7 @@ pub struct DynamicCaCertCacheConfig {
 	#[serde(with = "serde_dur")]
 	pub ttl: Duration,
 	pub capacity: usize,
+	pub ecc_curve: control::caclient::EccCurve,
 }
 
 impl Default for DynamicCaCertCacheConfig {
@@ -371,6 +385,7 @@ impl Default for DynamicCaCertCacheConfig {
 		Self {
 			ttl: Duration::from_secs(300),
 			capacity: 256,
+			ecc_curve: Default::default(),
 		}
 	}
 }
@@ -385,6 +400,7 @@ impl Default for BackendConfig {
 			h2_keepalive_interval: Duration::ZERO,
 			h2_keepalive_timeout: defaults::h2_keepalive_timeout(),
 			allow_dynamic_loopback: false,
+			dynamic_backend_blocked_cidrs: defaults::dynamic_backend_blocked_cidrs(),
 		}
 	}
 }
@@ -402,6 +418,22 @@ mod defaults {
 	}
 	pub fn h2_keepalive_timeout() -> Duration {
 		Duration::from_secs(5)
+	}
+	pub fn dynamic_backend_blocked_cidrs() -> Vec<ipnet::IpNet> {
+		[
+			"0.0.0.0/8",
+			"127.0.0.0/8",
+			"169.254.0.0/16",
+			"::/128",
+			"::1/128",
+			"fe80::/10",
+			"fd20:ce::254/128",
+			"fd00:ec2::254/128",
+			"fd00:ec2::23/128",
+		]
+		.into_iter()
+		.map(|cidr| cidr.parse().expect("default CIDR is valid"))
+		.collect()
 	}
 
 	/// Semi-trusted, controller-configured gRPC services that return body mutations do not impose
@@ -588,7 +620,8 @@ pub struct RawMetrics {
 	/// Metric names to exclude from collection.
 	#[serde(default)]
 	remove: Vec<String>,
-	/// Custom fields to add to all metrics.
+	/// Custom fields to add to all metrics. Values are not bounded; each distinct value creates a
+	/// new time series.
 	fields: Option<RawMetricFields>,
 }
 
@@ -752,6 +785,7 @@ pub struct Config {
 	/// Specify the number of worker threads the Tokio Runtime will use.
 	pub num_worker_threads: usize,
 	pub admin_addr: Address,
+	pub admin_ui_enabled: bool,
 	pub stats_addr: Address,
 	pub histograms: HistogramMode,
 	pub readiness_addr: Address,
@@ -813,11 +847,13 @@ pub struct StorageConfig {
 	pub mode: ConfigStoreMode,
 }
 
-/// Outcome of standalone configuration reloads. `Config` carries this so the
-/// admin API (`/api/runtime`) can report whether the on-disk configuration
-/// was rejected during a reload, mirroring the `config_synchronized` metric.
+type ReloadWaiters = Vec<tokio::sync::oneshot::Sender<Result<(), String>>>;
+
+/// Tracks the latest standalone reload outcome for `/api/runtime` and the
+/// config writes waiting for the next local reload to complete.
 #[derive(Debug, Default)]
 pub struct ConfigReloadStatus {
+	waiters: tokio::sync::Mutex<ReloadWaiters>,
 	/// Error of the most recent failed reload, if any.
 	last_error: std::sync::RwLock<Option<String>>,
 }

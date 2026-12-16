@@ -1,0 +1,50 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/embeddings/batch-embed-contents.json
+info:
+  model: gemini-embedding-2
+  input:
+    - hello
+    - world
+  dimensions: 2
+---
+{
+  "request": {
+    "requests": [
+      {
+        "content": {
+          "parts": [
+            {
+              "text": "hello"
+            }
+          ]
+        },
+        "embedContentConfig": {
+          "outputDimensionality": 2
+        }
+      },
+      {
+        "content": {
+          "parts": [
+            {
+              "text": "world"
+            }
+          ]
+        },
+        "embedContentConfig": {
+          "outputDimensionality": 2
+        }
+      }
+    ]
+  },
+  "parsed": {
+    "input_format": "Embeddings",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gemini-embedding-2",
+    "provider": "vertex",
+    "streaming": false,
+    "params": {
+      "dimensions": 2
+    }
+  }
+}

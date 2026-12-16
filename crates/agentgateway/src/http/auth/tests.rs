@@ -1423,6 +1423,8 @@ fn jwt_sign_auth(
 			JwtSigningAlg::Es256,
 			kid,
 			claims,
+			Default::default(),
+			Default::default(),
 			ttl,
 			location,
 		)
@@ -1572,6 +1574,8 @@ fn test_jwt_sign_rejects_reserved_claims_and_allows_empty_claims() {
 		JwtSigningAlg::Es256,
 		None,
 		[("exp".to_string(), "123".into())].into_iter().collect(),
+		Default::default(),
+		Default::default(),
 		None,
 		None,
 	);
@@ -1585,6 +1589,8 @@ fn test_jwt_sign_rejects_reserved_claims_and_allows_empty_claims() {
 		JwtSigningAlg::Es256,
 		None,
 		[("nbf".to_string(), "123".into())].into_iter().collect(),
+		Default::default(),
+		Default::default(),
 		None,
 		None,
 	);
@@ -1598,6 +1604,8 @@ fn test_jwt_sign_rejects_reserved_claims_and_allows_empty_claims() {
 		JwtSigningAlg::Es256,
 		None,
 		[("iat".to_string(), "123".into())].into_iter().collect(),
+		Default::default(),
+		Default::default(),
 		None,
 		None,
 	);
@@ -1610,6 +1618,8 @@ fn test_jwt_sign_rejects_reserved_claims_and_allows_empty_claims() {
 		TEST_JWT_SIGN_EC_KEY,
 		JwtSigningAlg::Es256,
 		None,
+		Default::default(),
+		Default::default(),
 		Default::default(),
 		None,
 		None,
@@ -1627,6 +1637,8 @@ fn test_jwt_sign_rejects_zero_ttl_and_bad_key() {
 		JwtSigningAlg::Es256,
 		None,
 		claims.clone(),
+		Default::default(),
+		Default::default(),
 		Some(std::time::Duration::ZERO),
 		None,
 	);
@@ -1639,12 +1651,23 @@ fn test_jwt_sign_rejects_zero_ttl_and_bad_key() {
 		JwtSigningAlg::Es256,
 		None,
 		claims.clone(),
+		Default::default(),
+		Default::default(),
 		Some(std::time::Duration::from_millis(500)),
 		None,
 	);
 	assert!(sub_second_ttl.is_err(), "sub-second ttl must be rejected");
 
-	let bad_key = JwtSignAuth::try_new("not a pem", JwtSigningAlg::Es256, None, claims, None, None);
+	let bad_key = JwtSignAuth::try_new(
+		"not a pem",
+		JwtSigningAlg::Es256,
+		None,
+		claims,
+		Default::default(),
+		Default::default(),
+		None,
+		None,
+	);
 	assert!(bad_key.is_err(), "invalid PEM must be rejected");
 }
 
@@ -1694,7 +1717,9 @@ async fn test_jwt_sign_deserializes() {
 		"signingKey": TEST_JWT_SIGN_EC_KEY,
 		"alg": "ES256",
 		"kid": "kid-1",
-		"claims": {"iss": "acct.user", "sub": "acct.user"},
+		"claims": {"iss": "acct.user"},
+		"claimExpressions": {"sub": "request.path"},
+		"requiredClaims": ["sub"],
 		"ttl": "600s",
 		"location": {"header": {"name": "x-signed-jwt"}}
 	}))
@@ -1705,6 +1730,9 @@ async fn test_jwt_sign_deserializes() {
 		.await
 		.expect("jwtSign auth should resolve");
 	assert!(auth.location().is_some());
+	let exprs: Vec<_> = auth.cel_expressions().collect();
+	assert_eq!(exprs.len(), 1);
+	assert_eq!(exprs[0].original_expression, "request.path");
 }
 
 #[test]
@@ -1813,6 +1841,8 @@ async fn test_backend_auth_jwt_sign_rsa() {
 			]
 			.into_iter()
 			.collect(),
+			Default::default(),
+			Default::default(),
 			None,
 			None,
 		)
@@ -1883,7 +1913,8 @@ async fn test_local_jwt_sign_resolves_file_key_into_runtime_auth() {
 		.try_into(&resources)
 		.await
 		.expect("conversion should load and parse the file key");
-	auth.sign().expect("resolved runtime auth must sign");
+	let req = crate::http::Request::new(crate::http::Body::empty());
+	auth.sign(&req).expect("resolved runtime auth must sign");
 }
 
 #[test]
@@ -1897,4 +1928,327 @@ fn test_jwt_sign_rejects_unknown_field() {
 		result.is_err(),
 		"unknown fields in jwtSign config must be rejected"
 	);
+}
+
+#[test]
+fn test_jwt_sign_claim_expression_validation() {
+	use std::collections::{BTreeMap, BTreeSet};
+	let entries =
+		|pairs: &[(&str, &str)]| -> BTreeMap<String, std::sync::Arc<crate::cel::Expression>> {
+			pairs
+				.iter()
+				.map(|(name, s)| {
+					(
+						name.to_string(),
+						std::sync::Arc::new(crate::cel::Expression::new_strict(*s).unwrap()),
+					)
+				})
+				.collect()
+		};
+	let claims: BTreeMap<String, serde_json::Value> =
+		[("iss".to_string(), "gw".into())].into_iter().collect();
+
+	// Empty claim name.
+	let empty_name = JwtSignAuth::try_new(
+		TEST_JWT_SIGN_EC_KEY,
+		JwtSigningAlg::Es256,
+		None,
+		claims.clone(),
+		entries(&[("", "request.path")]),
+		BTreeSet::new(),
+		None,
+		None,
+	);
+	assert!(empty_name.unwrap_err().contains("must not be empty"));
+
+	// Reserved name in claimExpressions.
+	let reserved = JwtSignAuth::try_new(
+		TEST_JWT_SIGN_EC_KEY,
+		JwtSigningAlg::Es256,
+		None,
+		claims.clone(),
+		entries(&[("exp", "1")]),
+		BTreeSet::new(),
+		None,
+		None,
+	);
+	assert!(reserved.unwrap_err().contains("reserved"));
+
+	// Same name in claims and claimExpressions.
+	let overlap = JwtSignAuth::try_new(
+		TEST_JWT_SIGN_EC_KEY,
+		JwtSigningAlg::Es256,
+		None,
+		claims.clone(),
+		entries(&[("iss", "request.path")]),
+		BTreeSet::new(),
+		None,
+		None,
+	);
+	assert!(overlap.unwrap_err().contains("both"));
+
+	// requiredClaims naming an unconfigured claim.
+	let unknown_required = JwtSignAuth::try_new(
+		TEST_JWT_SIGN_EC_KEY,
+		JwtSigningAlg::Es256,
+		None,
+		claims.clone(),
+		BTreeMap::new(),
+		["sub".to_string()].into_iter().collect(),
+		None,
+		None,
+	);
+	assert!(unknown_required.unwrap_err().contains("required"));
+
+	// requiredClaims naming a reserved claim.
+	let reserved_required = JwtSignAuth::try_new(
+		TEST_JWT_SIGN_EC_KEY,
+		JwtSigningAlg::Es256,
+		None,
+		claims.clone(),
+		BTreeMap::new(),
+		["nbf".to_string()].into_iter().collect(),
+		None,
+		None,
+	);
+	assert!(reserved_required.is_err());
+
+	// Valid: static + expression claims, required names a configured claim.
+	let ok = JwtSignAuth::try_new(
+		TEST_JWT_SIGN_EC_KEY,
+		JwtSigningAlg::Es256,
+		None,
+		claims,
+		entries(&[("sub", "request.path")]),
+		["sub".to_string(), "iss".to_string()].into_iter().collect(),
+		None,
+		None,
+	);
+	assert!(ok.is_ok());
+}
+
+#[tokio::test]
+async fn test_backend_auth_jwt_sign_claim_expressions() {
+	let mut req = crate::http::Request::new(crate::http::Body::empty());
+	req.headers_mut().insert("user", "alice".parse().unwrap());
+	req
+		.headers_mut()
+		.insert("user-groups", "a,b".parse().unwrap());
+	let t = setup_proxy_test("{}").expect("setup proxy inputs");
+	let backend_info = BackendInfo {
+		call_target: Target::Address("0.0.0.0:80".parse().unwrap()),
+		target: BackendTarget::Backend {
+			name: Default::default(),
+			namespace: Default::default(),
+			section: None,
+			kind: None,
+		},
+		inputs: t.inputs(),
+	};
+	let expr = |s: &str| std::sync::Arc::new(crate::cel::Expression::new_strict(s).unwrap());
+	let auth = BackendAuth::new(BackendAuthKind::JwtSign(Box::new(
+		JwtSignAuth::try_new(
+			TEST_JWT_SIGN_EC_KEY,
+			JwtSigningAlg::Es256,
+			None,
+			[("iss".to_string(), "gw".into())].into_iter().collect(),
+			[
+				("sub", r#"request.headers["user"]"#),
+				("groups", r#"request.headers["user-groups"].split(",")"#),
+				("path", "request.path"),
+				("count", "42"),
+				("active", "true"),
+				("meta", r#"{"a": 1}"#),
+			]
+			.into_iter()
+			.map(|(name, s)| (name.to_string(), expr(s)))
+			.collect(),
+			["sub".to_string()].into_iter().collect(),
+			None,
+			None,
+		)
+		.expect("jwt sign auth should build"),
+	)));
+	apply_backend_auth(&backend_info, &auth, &mut req)
+		.await
+		.expect("apply backend auth");
+	let token = req
+		.headers()
+		.get(http::header::AUTHORIZATION)
+		.unwrap()
+		.to_str()
+		.unwrap()
+		.strip_prefix("Bearer ")
+		.unwrap();
+	let (_header, payload) = decode_jwt_parts(token);
+	assert_eq!(payload["iss"], "gw");
+	assert_eq!(payload["sub"], "alice");
+	assert_eq!(payload["groups"], serde_json::json!(["a", "b"]));
+	assert_eq!(payload["path"], "/");
+	assert_eq!(payload["count"], 42);
+	assert_eq!(payload["active"], true);
+	assert_eq!(payload["meta"], serde_json::json!({"a": 1}));
+}
+
+#[tokio::test]
+async fn test_backend_auth_jwt_sign_expression_failure_skips_claim() {
+	let mut req = crate::http::Request::new(crate::http::Body::empty());
+	let t = setup_proxy_test("{}").expect("setup proxy inputs");
+	let backend_info = BackendInfo {
+		call_target: Target::Address("0.0.0.0:80".parse().unwrap()),
+		target: BackendTarget::Backend {
+			name: Default::default(),
+			namespace: Default::default(),
+			section: None,
+			kind: None,
+		},
+		inputs: t.inputs(),
+	};
+	let expr = |s: &str| std::sync::Arc::new(crate::cel::Expression::new_strict(s).unwrap());
+	let auth = BackendAuth::new(BackendAuthKind::JwtSign(Box::new(
+		JwtSignAuth::try_new(
+			TEST_JWT_SIGN_EC_KEY,
+			JwtSigningAlg::Es256,
+			None,
+			Default::default(),
+			[
+				// Missing header: evaluation error.
+				("sub", r#"request.headers["missing"]"#),
+				// Explicit null.
+				("email", "null"),
+			]
+			.into_iter()
+			.map(|(name, s)| (name.to_string(), expr(s)))
+			.collect(),
+			Default::default(),
+			None,
+			None,
+		)
+		.expect("jwt sign auth should build"),
+	)));
+	apply_backend_auth(&backend_info, &auth, &mut req)
+		.await
+		.expect("failed optional claims must not reject the request");
+	let token = req
+		.headers()
+		.get(http::header::AUTHORIZATION)
+		.unwrap()
+		.to_str()
+		.unwrap()
+		.strip_prefix("Bearer ")
+		.unwrap();
+	let (_header, payload) = decode_jwt_parts(token);
+	assert!(payload.get("sub").is_none());
+	assert!(payload.get("email").is_none());
+}
+
+#[tokio::test]
+async fn test_backend_auth_jwt_sign_required_claim_rejects() {
+	let mut req = crate::http::Request::new(crate::http::Body::empty());
+	let t = setup_proxy_test("{}").expect("setup proxy inputs");
+	let backend_info = BackendInfo {
+		call_target: Target::Address("0.0.0.0:80".parse().unwrap()),
+		target: BackendTarget::Backend {
+			name: Default::default(),
+			namespace: Default::default(),
+			section: None,
+			kind: None,
+		},
+		inputs: t.inputs(),
+	};
+	let expr = |s: &str| std::sync::Arc::new(crate::cel::Expression::new_strict(s).unwrap());
+	let auth = BackendAuth::new(BackendAuthKind::JwtSign(Box::new(
+		JwtSignAuth::try_new(
+			TEST_JWT_SIGN_EC_KEY,
+			JwtSigningAlg::Es256,
+			None,
+			Default::default(),
+			[("sub".to_string(), expr(r#"request.headers["missing"]"#))]
+				.into_iter()
+				.collect(),
+			["sub".to_string()].into_iter().collect(),
+			None,
+			None,
+		)
+		.expect("jwt sign auth should build"),
+	)));
+	let err = apply_backend_auth(&backend_info, &auth, &mut req)
+		.await
+		.expect_err("a missing required claim must reject the request");
+	assert!(
+		err.to_string().contains("required"),
+		"unexpected error: {err}"
+	);
+}
+
+#[tokio::test]
+async fn test_backend_auth_jwt_sign_required_null_claim_rejects() {
+	let mut req = crate::http::Request::new(crate::http::Body::empty());
+	let t = setup_proxy_test("{}").expect("setup proxy inputs");
+	let backend_info = BackendInfo {
+		call_target: Target::Address("0.0.0.0:80".parse().unwrap()),
+		target: BackendTarget::Backend {
+			name: Default::default(),
+			namespace: Default::default(),
+			section: None,
+			kind: None,
+		},
+		inputs: t.inputs(),
+	};
+	let expr = |s: &str| std::sync::Arc::new(crate::cel::Expression::new_strict(s).unwrap());
+	let auth = BackendAuth::new(BackendAuthKind::JwtSign(Box::new(
+		JwtSignAuth::try_new(
+			TEST_JWT_SIGN_EC_KEY,
+			JwtSigningAlg::Es256,
+			None,
+			Default::default(),
+			[("sub".to_string(), expr("null"))].into_iter().collect(),
+			["sub".to_string()].into_iter().collect(),
+			None,
+			None,
+		)
+		.expect("jwt sign auth should build"),
+	)));
+	let err = apply_backend_auth(&backend_info, &auth, &mut req)
+		.await
+		.expect_err("a required claim evaluating to null must reject the request");
+	assert!(
+		err.to_string().contains("required"),
+		"unexpected error: {err}"
+	);
+}
+
+#[test]
+fn test_jwt_sign_rejects_invalid_cel_expression() {
+	let result: Result<jwt_sign::LocalJwtSignAuth, _> = serde_json::from_value(serde_json::json!({
+		"signingKey": TEST_JWT_SIGN_EC_KEY,
+		"claimExpressions": {"sub": "this is not cel"}
+	}));
+	assert!(
+		result.is_err(),
+		"invalid CEL in claimExpressions must be rejected at deserialization"
+	);
+}
+
+#[test]
+fn test_backend_auth_jwt_sign_registers_cel_expressions() {
+	let expr = |s: &str| std::sync::Arc::new(crate::cel::Expression::new_strict(s).unwrap());
+	let auth = BackendAuth::new(BackendAuthKind::JwtSign(Box::new(
+		JwtSignAuth::try_new(
+			TEST_JWT_SIGN_EC_KEY,
+			JwtSigningAlg::Es256,
+			None,
+			Default::default(),
+			[("sub".to_string(), expr("request.path"))]
+				.into_iter()
+				.collect(),
+			Default::default(),
+			None,
+			None,
+		)
+		.expect("jwt sign auth should build"),
+	)));
+	let exprs: Vec<_> = auth.cel_expressions().collect();
+	assert_eq!(exprs.len(), 1);
+	assert_eq!(exprs[0].original_expression, "request.path");
 }

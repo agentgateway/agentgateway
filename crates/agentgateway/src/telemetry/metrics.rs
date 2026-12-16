@@ -3,9 +3,9 @@ use std::fmt::Debug;
 pub use agent_core::metrics::OutboundCallSubtype;
 use agent_core::metrics::{
 	CustomField, DefaultedUnknown, EncodeArc, EncodeDebug, EncodeDisplay, MetricRegistry,
-	OptionallyEncode,
+	OptionallyEncode, Prehashed,
 };
-use agent_core::strng::RichStrng;
+use agent_core::strng::{self, RichStrng, Strng};
 use agent_core::version;
 use frozen_collections::FzHashSet;
 use prometheus_client::encoding::EncodeLabelSet;
@@ -15,7 +15,7 @@ use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::metrics::histogram::{Histogram as PromHistogram, NativeHistogramConfig};
 use prometheus_client::metrics::info::Info;
 use prometheus_client::registry::{Metric, Unit};
-use tracing::{debug, trace};
+use tracing::{debug, trace, warn};
 
 use crate::HistogramMode;
 use crate::http::substrate::ateattr::{ResumeDisposition, RouteOutcome};
@@ -26,10 +26,35 @@ use crate::types::agent::TransportProtocol;
 #[derive(Clone, Hash, Default, Debug, PartialEq, Eq, EncodeLabelSet)]
 pub struct RouteIdentifier {
 	pub bind: DefaultedUnknown<RichStrng>,
-	pub gateway: DefaultedUnknown<RichStrng>,
+	pub gateway: DefaultedUnknown<NamespacedName>,
 	pub listener: DefaultedUnknown<RichStrng>,
-	pub route: DefaultedUnknown<RichStrng>,
+	pub route: DefaultedUnknown<NamespacedName>,
 	pub route_rule: DefaultedUnknown<RichStrng>,
+}
+
+/// A `namespace/name` label value, joined only when encoded.
+#[derive(Clone, Hash, Debug, PartialEq, Eq)]
+pub struct NamespacedName {
+	pub namespace: Strng,
+	pub name: Strng,
+}
+
+impl std::fmt::Display for NamespacedName {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "{}/{}", self.namespace, self.name)
+	}
+}
+
+impl prometheus_client::encoding::EncodeLabelValue for NamespacedName {
+	fn encode(
+		&self,
+		encoder: &mut prometheus_client::encoding::LabelValueEncoder,
+	) -> Result<(), std::fmt::Error> {
+		use std::fmt::Write;
+		encoder.write_str(&self.namespace)?;
+		encoder.write_str("/")?;
+		encoder.write_str(&self.name)
+	}
 }
 
 #[derive(
@@ -199,6 +224,55 @@ pub enum MCPOutcome {
 	unknown,
 }
 
+#[derive(
+	Clone, Copy, Hash, Debug, PartialEq, Eq, prometheus_client::encoding::EncodeLabelValue,
+)]
+#[allow(non_camel_case_types)]
+pub enum TelemetrySignal {
+	logs,
+	traces,
+}
+
+#[derive(
+	Clone, Copy, Hash, Debug, PartialEq, Eq, prometheus_client::encoding::EncodeLabelValue,
+)]
+#[allow(non_camel_case_types)]
+pub enum ExportOutcome {
+	exported,
+	/// Dropped because the export queue was full.
+	queue_full,
+	/// Rejected by the receiver in a partial success response.
+	rejected,
+	/// Dropped after a non-retryable export failure.
+	non_retryable,
+	/// Dropped after the last retry failed.
+	retries_exhausted,
+	/// Dropped because the exporter was shutting down.
+	shutdown,
+}
+
+#[derive(
+	Clone, Copy, Hash, Debug, PartialEq, Eq, prometheus_client::encoding::EncodeLabelValue,
+)]
+#[allow(non_camel_case_types)]
+pub enum ExportResult {
+	ok,
+	retry,
+	fatal,
+}
+
+#[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
+pub struct ExportRecordLabels {
+	pub signal: TelemetrySignal,
+	pub outcome: ExportOutcome,
+}
+
+#[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
+pub struct ExportRequestLabels {
+	pub signal: TelemetrySignal,
+	pub result: ExportResult,
+}
+
 #[derive(Clone, Hash, Debug, PartialEq, Eq, EncodeLabelSet)]
 pub struct TCPLabels {
 	pub bind: DefaultedUnknown<RichStrng>,
@@ -267,7 +341,7 @@ pub struct OutboundCallLabels {
 	pub subtype: OutboundCallSubtype,
 }
 
-type Counter = Family<HTTPLabels, counter::Counter>;
+type Counter = Family<Prehashed<HTTPLabels>, counter::Counter>;
 type Histogram<T> = Family<T, PromHistogram, HistogramConstructor>;
 type TCPCounter = Family<TCPLabels, counter::Counter>;
 
@@ -300,20 +374,20 @@ pub struct BuildLabel {
 pub struct Metrics {
 	pub requests: Counter,
 	pub requests_active: Family<BackendLabels, Gauge>,
-	pub request_duration: Histogram<HTTPLabels>,
+	pub request_duration: Histogram<Prehashed<HTTPLabels>>,
 	pub request_processing_duration: Histogram<MinimalHTTPLabels>,
 	pub substrate_route_duration: Histogram<SubstrateRouteLabels>,
 	pub response_processing_duration: Histogram<MinimalHTTPLabels>,
-	pub response_bytes: Family<HTTPLabels, counter::Counter>,
+	pub response_bytes: Family<Prehashed<HTTPLabels>, counter::Counter>,
 
 	pub mcp_requests: Family<MCPCall, counter::Counter>,
 
 	pub gen_ai_token_usage: Histogram<GenAILabelsTokenUsage>,
-	pub gen_ai_cost: Family<GenAILabels, counter::Counter<f64>>,
+	pub gen_ai_cost: Family<EncodeArc<GenAILabels>, counter::Counter<f64>>,
 	pub gen_ai_request_duration: Histogram<GenAIRequestDurationLabels>,
-	pub gen_ai_time_per_output_token: Histogram<GenAILabels>,
-	pub gen_ai_time_to_first_token: Histogram<GenAILabels>,
-	pub gen_ai_inter_chunk_latency: Histogram<GenAILabels>,
+	pub gen_ai_time_per_output_token: Histogram<EncodeArc<GenAILabels>>,
+	pub gen_ai_time_to_first_token: Histogram<EncodeArc<GenAILabels>>,
+	pub gen_ai_inter_chunk_latency: Histogram<EncodeArc<GenAILabels>>,
 
 	pub tls_handshake_duration: Histogram<TCPLabels>,
 
@@ -335,8 +409,112 @@ pub struct Metrics {
 	// metrics for request retries
 	pub retries: Counter,
 
+	pub telemetry_export_records: Family<ExportRecordLabels, counter::Counter>,
+	pub telemetry_export_requests: Family<ExportRequestLabels, counter::Counter>,
+
 	// Number of requests currently waiting for a Substrate actor to become routable.
 	pub substrate_request_parking_active: Gauge,
+
+	pub label_limits: LabelLimits,
+}
+
+/// Label values that come from requests, each bounded by a [LabelValueLimit].
+#[derive(Debug)]
+pub struct LabelLimits {
+	pub gen_ai_request_model: LabelValueLimit,
+	pub gen_ai_response_model: LabelValueLimit,
+	pub mcp_resource: LabelValueLimit,
+}
+
+pub const DEFAULT_LABEL_VALUE_LIMIT: usize = 1000;
+
+impl LabelLimits {
+	fn new(max: usize) -> Self {
+		Self {
+			gen_ai_request_model: LabelValueLimit::new("gen_ai_request_model", max),
+			gen_ai_response_model: LabelValueLimit::new("gen_ai_response_model", max),
+			mcp_resource: LabelValueLimit::new("resource", max),
+		}
+	}
+}
+
+/// Bounds the distinct values recorded for a label. A new value is only admitted when vouched for
+/// (for example, the upstream accepted it); once admitted it is always recorded. Anything else is
+/// recorded as `_OTHER`.
+#[derive(Debug)]
+pub struct LabelValueLimit {
+	name: &'static str,
+	max: usize,
+	seen: arc_swap::ArcSwap<std::collections::HashSet<Strng>>,
+	warned: std::sync::atomic::AtomicBool,
+}
+
+impl LabelValueLimit {
+	fn new(name: &'static str, max: usize) -> Self {
+		Self {
+			name,
+			max,
+			seen: Default::default(),
+			warned: Default::default(),
+		}
+	}
+
+	pub fn limit(&self, value: Option<Strng>, admit: bool) -> Option<Strng> {
+		let value = value?;
+		{
+			let seen = self.seen.load();
+			if seen.contains(&value) {
+				return Some(value);
+			}
+			if !admit {
+				return Some(strng::literal!("_OTHER"));
+			}
+			if seen.len() >= self.max {
+				if !self.warned.swap(true, std::sync::atomic::Ordering::Relaxed) {
+					warn!(
+						"metric label {} reached its limit of {} distinct values; new values are recorded as \"_OTHER\" (set METRICS_LABEL_VALUE_LIMIT to raise it)",
+						self.name, self.max
+					);
+				}
+				return Some(strng::literal!("_OTHER"));
+			}
+		}
+		// Admissions are bounded by the limit, so copying the set on each one is cheap overall and
+		// keeps the lookup path lock-free.
+		let mut admitted = false;
+		self.seen.rcu(|seen| {
+			admitted = seen.len() < self.max || seen.contains(&value);
+			let mut seen = std::collections::HashSet::clone(seen);
+			if admitted {
+				seen.insert(value.clone());
+			}
+			seen
+		});
+		Some(if admitted {
+			value
+		} else {
+			strng::literal!("_OTHER")
+		})
+	}
+}
+
+/// Collapses extension methods to `_OTHER`, following the OpenTelemetry `http.request.method` rules.
+pub fn http_method_label(method: &http::Method) -> http::Method {
+	static OTHER: std::sync::LazyLock<http::Method> =
+		std::sync::LazyLock::new(|| http::Method::from_bytes(b"_OTHER").expect("valid method"));
+	match *method {
+		http::Method::GET
+		| http::Method::HEAD
+		| http::Method::POST
+		| http::Method::PUT
+		| http::Method::DELETE
+		| http::Method::CONNECT
+		| http::Method::OPTIONS
+		| http::Method::TRACE
+		| http::Method::PATCH => method.clone(),
+		_ if method.as_str() == "QUERY" => method.clone(),
+		_ => OTHER.clone(),
+	}
 }
 
 // FilteredRegistry is a wrapper around Registry that allows to filter out certain metrics.
@@ -407,6 +585,11 @@ impl<R: MetricRegistry> FilteredRegistry<'_, R> {
 }
 
 impl Metrics {
+	pub fn with_label_value_limit(mut self, limit: usize) -> Self {
+		self.label_limits = LabelLimits::new(limit);
+		self
+	}
+
 	pub fn new<R: MetricRegistry>(
 		registry: &mut R,
 		removes: FzHashSet<String>,
@@ -428,7 +611,7 @@ impl Metrics {
 			gen_ai_token_usage.clone(),
 		);
 
-		let gen_ai_cost = Family::<GenAILabels, _>::default();
+		let gen_ai_cost = Family::<EncodeArc<GenAILabels>, _>::default();
 		registry.register_with_unit(
 			"gen_ai_client_cost",
 			"Cumulative USD cost of generative AI requests",
@@ -465,6 +648,7 @@ impl Metrics {
 		);
 
 		Metrics {
+			label_limits: LabelLimits::new(DEFAULT_LABEL_VALUE_LIMIT),
 			substrate_request_parking_active: {
 				let m = Gauge::default();
 				registry.register(
@@ -509,7 +693,7 @@ impl Metrics {
 			downstream_connection: build(
 				&mut registry,
 				"downstream_connections",
-				"The total number of downstream connections established",
+				"The total number of downstream connections and UDP sessions established",
 			),
 			downstream_connections_shed: build(
 				&mut registry,
@@ -536,7 +720,7 @@ impl Metrics {
 			gen_ai_inter_chunk_latency,
 
 			response_bytes: {
-				let m = Family::<HTTPLabels, _>::default();
+				let m = Family::<Prehashed<HTTPLabels>, _>::default();
 				registry.register_with_unit(
 					"response",
 					"Total HTTP response bytes received",
@@ -589,7 +773,7 @@ impl Metrics {
 				let m = Family::<TCPLabels, _>::default();
 				registry.register_with_unit(
 					"downstream_received",
-					"Total TCP bytes received per connection labels",
+					"Total bytes received from downstream TCP connections and UDP sessions",
 					Unit::Bytes,
 					m.clone(),
 				);
@@ -599,7 +783,7 @@ impl Metrics {
 				let m = Family::<TCPLabels, _>::default();
 				registry.register_with_unit(
 					"downstream_sent",
-					"Total TCP bytes transmitted per connection labels",
+					"Total bytes sent to downstream TCP connections and UDP sessions",
 					Unit::Bytes,
 					m.clone(),
 				);
@@ -649,6 +833,24 @@ impl Metrics {
 				"retries",
 				"The total number of request retries",
 			),
+			telemetry_export_records: {
+				let m = Family::<ExportRecordLabels, _>::default();
+				registry.register(
+					"telemetry_export_records",
+					"Total number of OTLP log and span records by export outcome",
+					m.clone(),
+				);
+				m
+			},
+			telemetry_export_requests: {
+				let m = Family::<ExportRequestLabels, _>::default();
+				registry.register(
+					"telemetry_export_requests",
+					"Total number of OTLP export requests by result",
+					m.clone(),
+				);
+				m
+			},
 		}
 	}
 }
@@ -759,7 +961,7 @@ mod tests {
 			let metrics = Metrics::new(&mut registry, Default::default(), mode);
 			metrics
 				.request_duration
-				.get_or_create(&HTTPLabels::default())
+				.get_or_create(&Prehashed::new(HTTPLabels::default()))
 				.observe(1.0);
 
 			let families = prometheus_protobuf::encode(&registry).expect("protobuf encoding succeeds");

@@ -398,3 +398,24 @@ spec:
         host: mcp.example.com
         port: 80
       condition: 'jwt.sub == "admin"'
+---
+_err: maxEntries in body should be greater than or equal to 0
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: oauth-token-cache-negative-max-entries
+spec:
+  static:
+    host: example.com
+    port: 8888
+  policies:
+    auth:
+      oauthTokenExchange:
+        backendRef:
+          group: agentgateway.dev
+          kind: AgentgatewayBackend
+          name: token-endpoint
+        path: /token
+        cache:
+          inMemory:
+            maxEntries: -1

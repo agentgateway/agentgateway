@@ -1,0 +1,338 @@
+[
+  {
+    "span": {
+      "name": "request",
+      "kind": "server",
+      "attributes": [
+        {
+          "name": "agw.endpoint",
+          "type": "string"
+        },
+        {
+          "name": "agw.gateway",
+          "type": "string"
+        },
+        {
+          "name": "agw.inferencepool.selected_endpoint",
+          "type": "string"
+        },
+        {
+          "name": "agw.jwt.sub",
+          "type": "string"
+        },
+        {
+          "name": "agw.listener",
+          "type": "string"
+        },
+        {
+          "name": "agw.protocol",
+          "type": "string"
+        },
+        {
+          "name": "agw.reason",
+          "type": "string"
+        },
+        {
+          "name": "agw.retry.attempt",
+          "type": "int"
+        },
+        {
+          "name": "agw.route",
+          "type": "string"
+        },
+        {
+          "name": "agw.route_rule",
+          "type": "string"
+        },
+        {
+          "name": "agw.src.identity",
+          "type": "string"
+        },
+        {
+          "name": "client.address",
+          "type": "string"
+        },
+        {
+          "name": "error.type",
+          "type": "string"
+        },
+        {
+          "name": "http.request.method",
+          "type": "string"
+        },
+        {
+          "name": "http.response.status_code",
+          "type": "int"
+        },
+        {
+          "name": "network.protocol.version",
+          "type": "string"
+        },
+        {
+          "name": "rpc.status_code",
+          "type": "string"
+        },
+        {
+          "name": "rpc.system.name",
+          "type": "string"
+        },
+        {
+          "name": "server.address",
+          "type": "string"
+        },
+        {
+          "name": "server.port",
+          "type": "int"
+        },
+        {
+          "name": "url.path",
+          "type": "string"
+        },
+        {
+          "name": "url.query",
+          "type": "string"
+        },
+        {
+          "name": "url.scheme",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.guardrails",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.original_model",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.time_per_output_token",
+          "type": "double"
+        },
+        {
+          "name": "agw.ai.time_to_first_token",
+          "type": "double"
+        },
+        {
+          "name": "agw.ai.usage.audio_seconds",
+          "type": "double"
+        },
+        {
+          "name": "agw.ai.usage.cost.audio_duration",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.usage.cost.cache_read",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.usage.cost.cache_write",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.usage.cost.cache_write_details.12h",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.usage.cost.cache_write_details.1h",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.usage.cost.input",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.usage.cost.input_audio",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.usage.cost.output",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.usage.cost.output_audio",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.usage.cost.pages",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.usage.cost.reasoning",
+          "type": "string"
+        },
+        {
+          "name": "agw.ai.usage.cost.total",
+          "type": "string"
+        },
+        {
+          "name": "gen_ai.embeddings.dimension.count",
+          "type": "int"
+        },
+        {
+          "name": "gen_ai.operation.name",
+          "type": "string"
+        },
+        {
+          "name": "gen_ai.provider.name",
+          "type": "string"
+        },
+        {
+          "name": "gen_ai.request.encoding_formats",
+          "type": "string[]"
+        },
+        {
+          "name": "gen_ai.request.frequency_penalty",
+          "type": "double"
+        },
+        {
+          "name": "gen_ai.request.max_tokens",
+          "type": "int"
+        },
+        {
+          "name": "gen_ai.request.model",
+          "type": "string"
+        },
+        {
+          "name": "gen_ai.request.presence_penalty",
+          "type": "double"
+        },
+        {
+          "name": "gen_ai.request.seed",
+          "type": "int"
+        },
+        {
+          "name": "gen_ai.request.temperature",
+          "type": "double"
+        },
+        {
+          "name": "gen_ai.request.top_p",
+          "type": "double"
+        },
+        {
+          "name": "gen_ai.response.finish_reasons",
+          "type": "string[]"
+        },
+        {
+          "name": "gen_ai.response.id",
+          "type": "string"
+        },
+        {
+          "name": "gen_ai.response.model",
+          "type": "string"
+        },
+        {
+          "name": "gen_ai.usage.audio.input_tokens",
+          "type": "int"
+        },
+        {
+          "name": "gen_ai.usage.audio.output_tokens",
+          "type": "int"
+        },
+        {
+          "name": "gen_ai.usage.cache_read.input_tokens",
+          "type": "int"
+        },
+        {
+          "name": "gen_ai.usage.cache_write.input_tokens",
+          "type": "int"
+        },
+        {
+          "name": "gen_ai.usage.image.output_tokens",
+          "type": "int"
+        },
+        {
+          "name": "gen_ai.usage.input_tokens",
+          "type": "int"
+        },
+        {
+          "name": "gen_ai.usage.output_tokens",
+          "type": "int"
+        },
+        {
+          "name": "gen_ai.usage.reasoning.output_tokens",
+          "type": "int"
+        },
+        {
+          "name": "agw.mcp.error.code",
+          "type": "int"
+        },
+        {
+          "name": "agw.mcp.error.message",
+          "type": "string"
+        },
+        {
+          "name": "agw.mcp.resource.type",
+          "type": "string"
+        },
+        {
+          "name": "agw.mcp.target",
+          "type": "string"
+        },
+        {
+          "name": "gen_ai.prompt.name",
+          "type": "string"
+        },
+        {
+          "name": "gen_ai.tool.name",
+          "type": "string"
+        },
+        {
+          "name": "mcp.method.name",
+          "type": "string"
+        },
+        {
+          "name": "mcp.resource.uri",
+          "type": "string"
+        },
+        {
+          "name": "mcp.session.id",
+          "type": "string"
+        },
+        {
+          "name": "a2a.method.name",
+          "type": "string"
+        },
+        {
+          "name": "a2a.task.state",
+          "type": "string"
+        },
+        {
+          "name": "agw.a2a.response.error_code",
+          "type": "int"
+        },
+        {
+          "name": "agw.a2a.response.outcome",
+          "type": "string"
+        },
+        {
+          "name": "agw.a2a.result.kind",
+          "type": "string"
+        },
+        {
+          "name": "gen_ai.conversation.id",
+          "type": "string"
+        },
+        {
+          "name": "ate.actor.name",
+          "type": "string"
+        },
+        {
+          "name": "ate.actor.uid",
+          "type": "string"
+        },
+        {
+          "name": "ate.atespace",
+          "type": "string"
+        },
+        {
+          "name": "ate.router.resume",
+          "type": "string"
+        },
+        {
+          "name": "ate.router.route.duration",
+          "type": "double"
+        }
+      ]
+    }
+  }
+]

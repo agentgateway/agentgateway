@@ -34,6 +34,18 @@ const (
 	GatewayClassAcceptedMessage   = "GatewayClass accepted by agentgateway controller"
 )
 
+// maxConditionMessageLength is the maxLength of metav1.Condition.Message.
+const maxConditionMessageLength = 32768
+
+// BoundConditionMessage truncates msg to fit metav1.Condition.Message, keeping it valid UTF-8.
+func BoundConditionMessage(msg string) string {
+	if len(msg) <= maxConditionMessageLength {
+		return msg
+	}
+	const suffix = "... (truncated)"
+	return strings.ToValidUTF8(msg[:maxConditionMessageLength-len(suffix)], "") + suffix
+}
+
 // TODO: refactor this struct + methods to better reflect the usage now in proxy_syncer
 
 func (r *ReportMap) BuildGWStatus(ctx context.Context, gw gwv1.Gateway, attachedListeners int32) *gwv1.GatewayStatus {
@@ -268,7 +280,7 @@ func handleInvalidAddresses(report *GatewayReport, g *gwv1.Gateway) {
 // along with the newly built kgw status per ReportMap, sorted in deterministic fashion.
 // If the ReportMap does not have a RouteReport for the given route, e.g. because it did not encounter
 // the route during translation, or the object is an unsupported route kind, nil is returned.
-// Supported route types are: HTTPRoute, TCPRoute, TLSRoute, GRPCRoute
+// Supported route types are: HTTPRoute, TCPRoute, TLSRoute, UDPRoute, GRPCRoute
 func (r *ReportMap) BuildRouteStatus(
 	ctx context.Context,
 	obj client.Object,
@@ -311,6 +323,12 @@ func (r *ReportMap) BuildRouteStatusWithParentRefDefaulting(
 			parentRefs = append(parentRefs, routeReport.parentRefs()...)
 		}
 	case *gwv1.TLSRoute:
+		existingStatus = route.Status.RouteStatus
+		parentRefs = append(parentRefs, route.Spec.ParentRefs...)
+		if len(parentRefs) == 0 {
+			parentRefs = append(parentRefs, routeReport.parentRefs()...)
+		}
+	case *gwv1.UDPRoute:
 		existingStatus = route.Status.RouteStatus
 		parentRefs = append(parentRefs, route.Spec.ParentRefs...)
 		if len(parentRefs) == 0 {

@@ -84,7 +84,8 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: c8dd0eededbc1e356c9c03047ef174e0e43b23917db0164e3aa32b571a78e9fd
+        checksum/config: df9e12e1a566dfa3aa0e05688d93b82daa72f7a626904cfd04ed4e0e4932ce52
+        checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         prometheus.io/path: /metrics
         prometheus.io/port: "15020"
@@ -125,6 +126,11 @@ spec:
             secretKeyRef:
               key: key
               name: gw-session-key
+        - name: OIDC_COOKIE_SECRET
+          valueFrom:
+            secretKeyRef:
+              key: key
+              name: gw-oidc-cookie-key
         - name: XDS_ADDRESS
           value: http://xds.cluster.local:9978
         - name: NAMESPACE
@@ -166,9 +172,12 @@ spec:
           capabilities:
             drop:
             - ALL
+          privileged: false
           readOnlyRootFilesystem: true
           runAsNonRoot: true
           runAsUser: 10101
+          seccompProfile:
+            type: RuntimeDefault
         startupProbe:
           failureThreshold: 60
           httpGet:
@@ -186,6 +195,8 @@ spec:
           name: xds-token
           readOnly: true
       securityContext:
+        seccompProfile:
+          type: RuntimeDefault
         sysctls:
         - name: net.ipv4.ip_unprivileged_port_start
           value: "0"

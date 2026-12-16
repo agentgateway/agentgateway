@@ -57,7 +57,7 @@ const ready: Partial<Record<(typeof routes)[number][0], (page: Page) => Promise<
 		await expect(page.getByText('openai/*', { exact: true }).first()).toBeVisible();
 	},
 	'mcp-playground': async page => {
-		await expect(page.getByText('No MCP servers', { exact: true })).toHaveCount(0);
+		await expect(page.getByText('No MCP servers yet')).toHaveCount(0);
 	}
 };
 

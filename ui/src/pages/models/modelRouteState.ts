@@ -3,6 +3,7 @@ import type { LlmModel } from '@/types';
 
 export type ModelHash =
 	| { kind: 'edit'; modelId: string }
+	| { kind: 'provider'; name?: string }
 	| { kind: 'add'; type: 'model' | 'virtual' };
 
 export function modelHashFromUrl(): ModelHash | null {
@@ -17,6 +18,9 @@ export function modelHashFromUrl(): ModelHash | null {
 		const modelId = raw.slice('edit='.length);
 		return modelId ? { kind: 'edit', modelId } : null;
 	}
+	if (raw === 'add=provider') return { kind: 'provider' };
+	if (raw.startsWith('provider=') && raw.length > 'provider='.length)
+		return { kind: 'provider', name: raw.slice('provider='.length) };
 	if (raw === 'add=model') return { kind: 'add', type: 'model' };
 	if (raw === 'add=virtual') return { kind: 'add', type: 'virtual' };
 	if (raw.startsWith('policies=')) {
@@ -38,7 +42,11 @@ export function setModelHash(value: ModelHash | null, mode: 'push' | 'replace') 
 	const hash = value
 		? value.kind === 'edit'
 			? `#edit=${encodeURIComponent(value.modelId)}`
-			: `#add=${value.type}`
+			: value.kind === 'provider'
+				? value.name
+					? `#provider=${encodeURIComponent(value.name)}`
+					: '#add=provider'
+				: `#add=${value.type}`
 		: '';
 	const nextUrl = `${window.location.pathname}${window.location.search}${hash}`;
 	if (nextUrl === `${window.location.pathname}${window.location.search}${window.location.hash}`)

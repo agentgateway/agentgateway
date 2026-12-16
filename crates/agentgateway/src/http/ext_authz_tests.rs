@@ -19,7 +19,8 @@ impl Default for ExtAuthz {
 			target: SimpleBackendReferenceWithPolicies {
 				target: Arc::new(SimpleBackendReference::Invalid),
 				policies: Default::default(),
-			},
+			}
+			.into(),
 			failure_mode: FailureMode::default(),
 			include_request_headers: Vec::new(),
 			include_request_body: None,
@@ -45,7 +46,7 @@ fn ext_authz_https_host_defaults_port_and_tls_policy() {
 		SimpleBackendReference::InlineBackend(Target::Hostname(host, 443)) if host.as_str() == "foo.com"
 	));
 	assert!(matches!(
-		authz.target.policies.as_slice(),
+		authz.target.policies.policies(),
 		[BackendTrafficPolicy::BackendTLS(_)]
 	));
 }
@@ -602,25 +603,20 @@ fn test_multi_value_headers() {
 	let req = Request::builder()
 		.header("cookie", "session=abc")
 		.header("cookie", "user=123")
-		.header("x-forwarded-for", "10.0.0.1")
-		.header("x-forwarded-for", "10.0.0.2")
+		.header("x-tenant", "red")
+		.header("x-tenant", "blue")
+		.header("authorization", "Bearer token")
 		.body(http::Body::empty())
 		.unwrap();
 
-	// Collect all cookie values
-	let cookies: Vec<_> = req
-		.headers()
-		.get_all("cookie")
-		.iter()
-		.filter_map(|v| v.to_str().ok())
-		.collect();
-	assert_eq!(cookies.len(), 2);
-	assert_eq!(cookies[0], "session=abc");
-	assert_eq!(cookies[1], "user=123");
-
-	// Test joining with semicolon for cookies
-	let joined = cookies.join("; ");
-	assert_eq!(joined, "session=abc; user=123");
+	let value = |name: &str| {
+		crate::http::get_pseudo_or_header_value(&HeaderOrPseudo::try_from(name).unwrap(), &req)
+			.map(|v| v.to_str().unwrap().to_string())
+	};
+	assert_eq!(value("cookie").as_deref(), Some("session=abc; user=123"));
+	assert_eq!(value("x-tenant").as_deref(), Some("red, blue"));
+	assert_eq!(value("authorization").as_deref(), Some("Bearer token"));
+	assert_eq!(value("x-missing"), None);
 }
 
 #[test]

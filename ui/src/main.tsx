@@ -10,6 +10,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { routerBasePath } from '@/basePath';
+import { registerPreload } from '@/components/lazyEditor';
 import { Shell } from '@/components/Shell';
 import { CelPage } from '@/pages/Cel';
 import { ClientSetupPage } from '@/pages/ClientSetup';
@@ -21,12 +22,12 @@ import { HomePage } from '@/pages/Home';
 import { KeysPage } from '@/pages/Keys';
 import { LoginPage } from '@/pages/Login';
 import { AnalyticsPage, LogsPage } from '@/pages/Logs';
+import { McpClientSetupPage } from '@/pages/McpClientSetup';
 import { McpPlaygroundPage } from '@/pages/McpPlayground';
 import { McpServersPage } from '@/pages/McpServers';
 import { ModelsPage } from '@/pages/Models';
 import { PlaygroundPage } from '@/pages/Playground';
 import { McpPoliciesPage, PoliciesPage } from '@/pages/Policies';
-import { ProvidersPage } from '@/pages/Providers';
 import { ObservabilitySettingsPage } from '@/pages/settings/ObservabilitySettings';
 import { SettingsLayout, settingsTabs } from '@/pages/settings/Settings';
 import { UiSettingsPage } from '@/pages/settings/UiSettings';
@@ -41,8 +42,11 @@ import '@fontsource/geist-sans/latin-700.css';
 import '@/styles.css';
 import '@/styles/analytics.css';
 
+const loadRawConfigPage = () => import('@/pages/RawConfig');
+// Loading the page module registers its editor, so preloading it preloads the editor too.
+registerPreload(loadRawConfigPage);
 const LazyRawConfigPage = React.lazy(() =>
-	import('@/pages/RawConfig').then(module => ({
+	loadRawConfigPage().then(module => ({
 		default: module.RawConfigPage
 	}))
 );
@@ -89,7 +93,19 @@ const llmGetStartedRoute = createRoute({
 const providersRoute = createRoute({
 	getParentRoute: () => appRoute,
 	path: '/llm/providers',
-	component: ProvidersPage
+	beforeLoad: ({ location }) => {
+		const provider = new URLSearchParams(location.searchStr).get('provider');
+		throw redirect({
+			to: '/llm/models',
+			replace: true,
+			hash:
+				provider === 'new'
+					? 'add=provider'
+					: provider
+						? `provider=${encodeURIComponent(provider)}`
+						: ''
+		});
+	}
 });
 
 const logsRoute = createRoute({
@@ -162,6 +178,12 @@ const mcpPlaygroundRoute = createRoute({
 	getParentRoute: () => appRoute,
 	path: '/mcp/playground',
 	component: McpPlaygroundPage
+});
+
+const mcpClientSetupRoute = createRoute({
+	getParentRoute: () => appRoute,
+	path: '/mcp/client-setup',
+	component: McpClientSetupPage
 });
 
 const trafficListenersRoute = createRoute({
@@ -261,6 +283,7 @@ const router = createRouter({
 			mcpGetStartedRoute,
 			mcpServersRoute,
 			mcpPoliciesRoute,
+			mcpClientSetupRoute,
 			mcpPlaygroundRoute,
 			trafficGetStartedRoute,
 			trafficGatewaysRoute,

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,6 +9,7 @@ use super::{
 	ClientConfig, CookieSecureMode, Error, OidcPolicy, PolicyId, Provider, ProviderEndpoint,
 	RedirectUri, SameSiteMode, SessionConfig, dedupe_scopes, session,
 };
+use crate::http::auth::oauth::{OAuthClientAuthMethod, PrivateKeyJwt};
 use crate::http::oauth::{
 	TokenEndpointAuth, openid_configuration_metadata_url, parse_token_endpoint_auth_methods,
 };
@@ -24,24 +26,25 @@ struct OidcDiscoveryDocument {
 	token_endpoint_auth_methods_supported: Option<Vec<String>>,
 }
 
-struct PreparedOidcProvider {
-	issuer: String,
-	authorization_endpoint: ProviderEndpoint,
-	token_endpoint: ProviderEndpoint,
-	token_endpoint_auth: TokenEndpointAuth,
-	id_token_jwks: JwkSet,
+/// Provider metadata with every remote source already loaded.
+pub(crate) struct PreparedOidcProvider {
+	pub issuer: String,
+	pub authorization_endpoint: ProviderEndpoint,
+	pub token_endpoint: ProviderEndpoint,
+	pub id_token_jwks: JwkSet,
 }
 
-struct PreparedOidcPolicy {
-	provider: PreparedOidcProvider,
-	client_id: String,
-	client_secret: SecretString,
-	redirect_uri: RedirectUri,
-	scopes: Vec<String>,
-	session_ttl: Option<Duration>,
-	login: Option<OidcLogin>,
-	logout: Option<OidcLogout>,
-	credentials: OidcCredentials,
+/// An OIDC policy with every remote source already loaded and its endpoints validated.
+pub(crate) struct PreparedOidcPolicy {
+	pub provider: PreparedOidcProvider,
+	pub client: ClientConfig,
+	pub redirect_uri: RedirectUri,
+	pub scopes: Vec<String>,
+	pub authorization_params: BTreeMap<String, String>,
+	pub session_ttl: Option<Duration>,
+	pub login: Option<OidcLogin>,
+	pub logout: Option<OidcLogout>,
+	pub credentials: OidcCredentials,
 }
 
 /// Credentials an OIDC policy accepts.
@@ -151,9 +154,19 @@ pub struct LocalOidcConfig {
 	pub client_id: String,
 
 	/// OAuth2 client secret used for token exchange.
-	#[serde(serialize_with = "crate::serdes::ser_redact")]
-	#[cfg_attr(feature = "schema", schemars(with = "String"))]
-	pub client_secret: SecretString,
+	/// Mutually exclusive with `privateKeyJwt`.
+	#[serde(
+		default,
+		serialize_with = "crate::serdes::ser_redact",
+		skip_serializing_if = "Option::is_none"
+	)]
+	#[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
+	pub client_secret: Option<SecretString>,
+
+	/// RFC 7523 `private_key_jwt` client authentication for token exchange.
+	/// Mutually exclusive with `clientSecret`.
+	#[serde(default)]
+	pub private_key_jwt: Option<PrivateKeyJwt>,
 
 	/// Absolute callback URI handled by the gateway.
 	/// Unauthenticated document navigations are redirected back through this login flow.
@@ -165,6 +178,12 @@ pub struct LocalOidcConfig {
 	/// automatically.
 	#[serde(default)]
 	pub scopes: Vec<String>,
+
+	/// Additional query parameters for the authorization request, for example
+	/// `{access_type: offline, prompt: consent}` to get a refresh token from Google. Parameters the
+	/// gateway sets itself, such as `scope`, `state`, or `redirect_uri`, cannot be overridden.
+	#[serde(default)]
+	pub authorization_params: BTreeMap<String, String>,
 
 	/// Lifetime of the browser session cookie. Defaults to 7 days.
 	/// The effective expiry is capped at the ID token's `exp`.
@@ -189,8 +208,13 @@ pub struct LocalOidcConfig {
 struct DiscoveredProviderMetadata {
 	authorization_endpoint: ProviderEndpoint,
 	token_endpoint: ProviderEndpoint,
-	token_endpoint_auth: TokenEndpointAuth,
+	token_endpoint_auth_methods_supported: Option<Vec<String>>,
 	jwks: FileInlineOrRemote,
+}
+
+enum ClientAuthInput {
+	ClientSecret(SecretString),
+	PrivateKeyJwt(PrivateKeyJwt),
 }
 
 impl LocalOidcConfig {
@@ -203,7 +227,7 @@ impl LocalOidcConfig {
 		self
 			.resolve(resources)
 			.await?
-			.compile(policy_id, oidc_cookie_encoder)
+			.compile(policy_id, oidc_cookie_encoder, Default::default())
 	}
 
 	async fn resolve(
@@ -219,63 +243,37 @@ impl LocalOidcConfig {
 			jwks,
 			client_id,
 			client_secret,
+			private_key_jwt,
 			redirect_uri,
 			scopes,
+			authorization_params,
 			session_ttl,
 			login,
 			logout,
 			credentials,
 		} = self;
-		let redirect_uri = RedirectUri::parse(redirect_uri)?;
-		let mut endpoints = vec![redirect_uri.callback_path.as_str()];
-		let mut login_destination = None;
-		for (name, endpoint, destination) in [
-			(
-				"login",
-				login.as_ref().map(|v| &v.path),
-				login.as_ref().and_then(|v| v.redirect.as_ref()),
-			),
-			(
-				"logout",
-				logout.as_ref().map(|v| &v.path),
-				logout.as_ref().and_then(|v| v.redirect.as_ref()),
-			),
-		] {
-			if let Some(endpoint) = endpoint {
-				let parsed = endpoint.parse::<http::uri::PathAndQuery>().ok();
-				if session::normalize_original_uri(parsed.as_ref()) != *endpoint
-					|| parsed.as_ref().is_none_or(|v| v.query().is_some())
-					|| endpoint.contains('#')
-					|| endpoints.contains(&endpoint.as_str())
-				{
-					return Err(Error::Config(format!(
-						"{name}.path must be a distinct local path without a query"
-					)));
+		let client_auth = match (client_secret, private_key_jwt) {
+			(Some(secret), None) => ClientAuthInput::ClientSecret(secret),
+			(None, Some(private_key_jwt)) => {
+				if token_endpoint_auth.is_some() {
+					return Err(Error::Config(
+						"tokenEndpointAuth must be omitted when privateKeyJwt is configured".into(),
+					));
 				}
-				endpoints.push(endpoint);
-			}
-			if let Some(destination) = destination {
-				let parsed = destination.parse::<http::uri::PathAndQuery>().ok();
-				if session::normalize_original_uri(parsed.as_ref()) != *destination
-					|| destination.contains('#')
-				{
-					return Err(Error::Config(format!(
-						"{name}.redirect must be a safe local path"
-					)));
-				}
-				if name == "login" {
-					login_destination = parsed;
-				}
-			}
-		}
-		// All endpoints are now known, including logout, which is validated after login.
-		if let Some(path) = login_destination
-			&& endpoints.contains(&path.path())
-		{
-			return Err(Error::Config(
-				"login.redirect must differ from the login, logout, and callback paths".into(),
-			));
-		}
+				ClientAuthInput::PrivateKeyJwt(private_key_jwt)
+			},
+			(Some(_), Some(_)) => {
+				return Err(Error::Config(
+					"clientSecret and privateKeyJwt are mutually exclusive".into(),
+				));
+			},
+			(None, None) => {
+				return Err(Error::Config(
+					"either clientSecret or privateKeyJwt must be set".into(),
+				));
+			},
+		};
+		let redirect_uri = validate_endpoints(redirect_uri, login.as_ref(), logout.as_ref())?;
 		let explicit_field_count = usize::from(authorization_endpoint.is_some())
 			+ usize::from(token_endpoint.is_some())
 			+ usize::from(jwks.is_some());
@@ -284,7 +282,7 @@ impl LocalOidcConfig {
 				"tokenEndpointAuth must be omitted unless authorizationEndpoint, tokenEndpoint, and jwks are configured explicitly".into(),
 			));
 		}
-		let provider = match explicit_field_count {
+		let (provider, token_endpoint_auth_methods_supported) = match explicit_field_count {
 			0 => {
 				let discovery = match discovery {
 					Some(discovery) => discovery,
@@ -295,13 +293,15 @@ impl LocalOidcConfig {
 				let discovered = discover_provider_metadata(resources, &issuer, discovery).await?;
 				let id_token_jwks = load_jwks(resources, discovered.jwks, "discovered jwks source").await?;
 
-				PreparedOidcProvider {
-					issuer,
-					authorization_endpoint: discovered.authorization_endpoint,
-					token_endpoint: discovered.token_endpoint,
-					token_endpoint_auth: discovered.token_endpoint_auth,
-					id_token_jwks,
-				}
+				(
+					PreparedOidcProvider {
+						issuer,
+						authorization_endpoint: discovered.authorization_endpoint,
+						token_endpoint: discovered.token_endpoint,
+						id_token_jwks,
+					},
+					discovered.token_endpoint_auth_methods_supported,
+				)
 			},
 			3 => {
 				if discovery.is_some() {
@@ -309,15 +309,15 @@ impl LocalOidcConfig {
 						"oidc discovery must be omitted when authorizationEndpoint, tokenEndpoint, and jwks are configured explicitly".into(),
 					));
 				}
-				resolve_explicit_provider(
+				let provider = resolve_explicit_provider(
 					resources,
 					issuer,
 					authorization_endpoint.expect("checked above"),
 					token_endpoint.expect("checked above"),
-					token_endpoint_auth.unwrap_or_default(),
 					jwks.expect("checked above"),
 				)
-				.await?
+				.await?;
+				(provider, None)
 			},
 			_ => {
 				return Err(Error::Config(
@@ -327,18 +327,85 @@ impl LocalOidcConfig {
 			},
 		};
 
+		let method = resolve_client_auth_method(
+			client_auth,
+			token_endpoint_auth,
+			token_endpoint_auth_methods_supported,
+			provider.token_endpoint.as_str(),
+		)?;
+
 		Ok(PreparedOidcPolicy {
 			provider,
-			client_id,
-			client_secret,
+			client: ClientConfig { client_id, method },
 			redirect_uri,
 			scopes,
+			authorization_params,
 			session_ttl,
 			login,
 			logout,
 			credentials: credentials.unwrap_or_default(),
 		})
 	}
+}
+
+/// Parses the redirect URI and checks that the login, logout, and callback paths are distinct
+/// local paths.
+pub(crate) fn validate_endpoints(
+	redirect_uri: String,
+	login: Option<&OidcLogin>,
+	logout: Option<&OidcLogout>,
+) -> Result<RedirectUri, Error> {
+	let redirect_uri = RedirectUri::parse(redirect_uri)?;
+	let mut endpoints = vec![redirect_uri.callback_path.as_str()];
+	let mut login_destination = None;
+	for (name, endpoint, destination) in [
+		(
+			"login",
+			login.map(|v| &v.path),
+			login.and_then(|v| v.redirect.as_ref()),
+		),
+		(
+			"logout",
+			logout.map(|v| &v.path),
+			logout.and_then(|v| v.redirect.as_ref()),
+		),
+	] {
+		if let Some(endpoint) = endpoint {
+			let parsed = endpoint.parse::<http::uri::PathAndQuery>().ok();
+			if session::normalize_original_uri(parsed.as_ref()) != *endpoint
+				|| parsed.as_ref().is_none_or(|v| v.query().is_some())
+				|| endpoint.contains('#')
+				|| endpoints.contains(&endpoint.as_str())
+			{
+				return Err(Error::Config(format!(
+					"{name}.path must be a distinct local path without a query"
+				)));
+			}
+			endpoints.push(endpoint);
+		}
+		if let Some(destination) = destination {
+			let parsed = destination.parse::<http::uri::PathAndQuery>().ok();
+			if session::normalize_original_uri(parsed.as_ref()) != *destination
+				|| destination.contains('#')
+			{
+				return Err(Error::Config(format!(
+					"{name}.redirect must be a safe local path"
+				)));
+			}
+			if name == "login" {
+				login_destination = parsed;
+			}
+		}
+	}
+	// All endpoints are now known, including logout, which is validated after login.
+	if let Some(path) = login_destination
+		&& endpoints.contains(&path.path())
+	{
+		return Err(Error::Config(
+			"login.redirect must differ from the login, logout, and callback paths".into(),
+		));
+	}
+	Ok(redirect_uri)
 }
 
 async fn discover_provider_metadata(
@@ -365,9 +432,6 @@ async fn discover_provider_metadata(
 		)));
 	}
 
-	let token_endpoint_auth =
-		parse_token_endpoint_auth_methods(document.token_endpoint_auth_methods_supported)
-			.map_err(Error::Config)?;
 	let jwks = FileInlineOrRemote::Remote {
 		url: document
 			.jwks_uri
@@ -383,7 +447,7 @@ async fn discover_provider_metadata(
 			.token_endpoint
 			.parse()
 			.map_err(|e| Error::Config(format!("invalid token endpoint: {e}")))?,
-		token_endpoint_auth,
+		token_endpoint_auth_methods_supported: document.token_endpoint_auth_methods_supported,
 		jwks,
 	})
 }
@@ -393,7 +457,6 @@ async fn resolve_explicit_provider(
 	issuer: String,
 	authorization_endpoint: ProviderEndpoint,
 	token_endpoint: ProviderEndpoint,
-	token_endpoint_auth: TokenEndpointAuth,
 	jwks: FileInlineOrRemote,
 ) -> Result<PreparedOidcProvider, Error> {
 	let id_token_jwks = load_jwks(resources, jwks, "explicit jwks source").await?;
@@ -402,9 +465,57 @@ async fn resolve_explicit_provider(
 		issuer,
 		authorization_endpoint,
 		token_endpoint,
-		token_endpoint_auth,
 		id_token_jwks,
 	})
+}
+
+/// Picks the token endpoint client authentication. An explicit `tokenEndpointAuth` wins;
+/// otherwise the provider's advertised methods decide, defaulting to `client_secret_basic`
+/// when none are advertised (OIDC Discovery 1.0 section 3). An empty list counts as not
+/// advertised, matching the Kubernetes controller.
+fn resolve_client_auth_method(
+	client_auth: ClientAuthInput,
+	token_endpoint_auth: Option<TokenEndpointAuth>,
+	supported: Option<Vec<String>>,
+	token_endpoint: &str,
+) -> Result<OAuthClientAuthMethod, Error> {
+	let supported = supported.filter(|methods| !methods.is_empty());
+	match client_auth {
+		ClientAuthInput::PrivateKeyJwt(mut private_key_jwt) => {
+			if let Some(methods) = supported
+				&& !methods.iter().any(|method| method == "private_key_jwt")
+			{
+				return Err(Error::Config(
+					"oidc discovery token_endpoint_auth_methods_supported does not include private_key_jwt"
+						.into(),
+				));
+			}
+			private_key_jwt.default_assertion_audience(token_endpoint.to_string());
+			Ok(OAuthClientAuthMethod::PrivateKeyJwt(private_key_jwt))
+		},
+		ClientAuthInput::ClientSecret(client_secret) => {
+			let token_endpoint_auth = match token_endpoint_auth {
+				Some(token_endpoint_auth) => token_endpoint_auth,
+				None => parse_token_endpoint_auth_methods(supported).map_err(Error::Config)?,
+			};
+			Ok(client_secret_method(client_secret, token_endpoint_auth))
+		},
+	}
+}
+
+/// Client secret authentication sent the way `token_endpoint_auth` selects.
+pub(crate) fn client_secret_method(
+	client_secret: SecretString,
+	token_endpoint_auth: TokenEndpointAuth,
+) -> OAuthClientAuthMethod {
+	match token_endpoint_auth {
+		TokenEndpointAuth::ClientSecretBasic => {
+			OAuthClientAuthMethod::ClientSecretBasic { client_secret }
+		},
+		TokenEndpointAuth::ClientSecretPost => OAuthClientAuthMethod::ClientSecretPost {
+			client_secret: Some(client_secret),
+		},
+	}
 }
 
 fn default_discovery_url(issuer: &str) -> Result<http::Uri, Error> {
@@ -457,37 +568,42 @@ impl PreparedOidcProvider {
 }
 
 impl PreparedOidcPolicy {
-	fn compile(
+	pub(crate) fn compile(
 		self,
 		policy_id: PolicyId,
 		oidc_cookie_encoder: &crate::http::sessionpersistence::Encoder,
+		refresh_cache: super::RefreshCache,
 	) -> Result<OidcPolicy, Error> {
 		let (cookie_name, refresh_cookie_name, transaction_cookie_prefix) =
 			session::derive_cookie_names(&policy_id);
 		let PreparedOidcPolicy {
 			provider,
-			client_id,
-			client_secret,
+			client,
 			redirect_uri,
 			scopes,
+			authorization_params,
 			session_ttl,
 			login,
 			logout,
 			credentials,
 		} = self;
+		if let Some(param) = authorization_params.keys().find(|k| {
+			RESERVED_AUTHORIZATION_PARAMS
+				.iter()
+				.any(|reserved| k.eq_ignore_ascii_case(reserved))
+		}) {
+			return Err(Error::Config(format!(
+				"authorizationParams may not set {param}, which the gateway sets itself"
+			)));
+		}
 		let scopes = dedupe_scopes(scopes);
-		let token_endpoint_auth = provider.token_endpoint_auth;
-		let provider = Arc::new(provider.compile(client_id.clone())?);
+		let provider = Arc::new(provider.compile(client.client_id.clone())?);
 
 		Ok(OidcPolicy {
-			refresh_cache: Default::default(),
+			refresh_cache,
 			policy_id,
 			provider,
-			client: ClientConfig {
-				client_id,
-				client_secret,
-				token_endpoint_auth,
-			},
+			client,
 			redirect_uri,
 			session: SessionConfig {
 				cookie_name,
@@ -500,12 +616,24 @@ impl PreparedOidcPolicy {
 				encoder: oidc_cookie_encoder.clone(),
 			},
 			scopes,
+			authorization_params,
 			login,
 			logout,
 			credentials,
 		})
 	}
 }
+
+const RESERVED_AUTHORIZATION_PARAMS: &[&str] = &[
+	"response_type",
+	"client_id",
+	"redirect_uri",
+	"scope",
+	"state",
+	"nonce",
+	"code_challenge",
+	"code_challenge_method",
+];
 
 fn describe_file_inline_or_remote(source: &FileInlineOrRemote) -> String {
 	match source {

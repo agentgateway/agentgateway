@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -152,7 +153,7 @@ func translateBackendPolicyToAgw(
 		return func(p *api.Policy, err error) {
 			if err != nil {
 				name := fmt.Sprintf("%s %s", kind, policyName)
-				logger.Error("error processing policy", "policy", name, "error", err)
+				logPolicyError(name, err)
 				errs = append(errs, err)
 			}
 			if p != nil {
@@ -768,7 +769,6 @@ func translateMCPAuthenticationSpec(
 	}
 	translatedInlineJwks, err := resolveJWKSInlineForOwner(ctx, *owner)
 	if err != nil {
-		logger.Error("failed resolving jwks", "error", err)
 		errs = append(errs, err)
 	}
 
@@ -1074,6 +1074,12 @@ func translateBackendAuth(ctx PolicyCtx, policy *agentgateway.AgentgatewayPolicy
 		if err != nil {
 			errs = append(errs, err)
 		}
+	} else if auth.OAuthClientCredentials != nil {
+		oauthAuth, err := buildOAuthClientCredentialsPolicy(ctx, auth.OAuthClientCredentials, policy.Namespace)
+		translatedAuth = oauthAuth
+		if err != nil {
+			errs = append(errs, err)
+		}
 	} else if auth.CrossAppAccess != nil {
 		crossAppAccessAuth, err := buildCrossAppAccessPolicy(ctx, auth.CrossAppAccess, policy.Namespace)
 		translatedAuth = crossAppAccessAuth
@@ -1161,6 +1167,69 @@ func buildOAuthTokenExchangePolicy(ctx PolicyCtx, auth *agentgateway.OAuthTokenE
 			OauthTokenExchange: oauth,
 		},
 	}, err
+}
+
+func buildOAuthClientCredentialsPolicy(ctx PolicyCtx, auth *agentgateway.OAuthClientCredentials, namespace string) (*api.BackendAuthPolicy, error) {
+	oauth, err := BuildOAuthClientCredentials(ctx, auth, namespace)
+	if err != nil {
+		oauth = &api.OAuthClientCredentials{TranslationError: new(err.Error())}
+	}
+	return &api.BackendAuthPolicy{
+		Kind: &api.BackendAuthPolicy_OauthClientCredentials{
+			OauthClientCredentials: oauth,
+		},
+	}, err
+}
+
+// BuildOAuthClientCredentials lowers an OAuth client credentials policy into its xDS representation.
+func BuildOAuthClientCredentials(ctx PolicyCtx, auth *agentgateway.OAuthClientCredentials, namespace string) (*api.OAuthClientCredentials, error) {
+	if auth == nil {
+		return nil, errors.New("oauthClientCredentials must not be nil")
+	}
+
+	var errs []error
+	tokenEndpointPath := auth.Path
+
+	tokenEndpoint, inlinePolicies, parsedURL, err := buildPolicyBackendEndpoint(ctx, auth.PolicyBackendEndpoint, namespace)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if tokenEndpointPath == nil && parsedURL != nil && parsedURL.EscapedPath() != "" {
+		path := parsedURL.EscapedPath()
+		tokenEndpointPath = &path
+	}
+
+	additionalParams := castCELMap(auth.AdditionalParams, func(key string, expr agentgateway.CELExpression) {
+		errs = append(errs, fmt.Errorf("oauth additionalParams %q is not a valid CEL expression: %s", key, expr))
+	})
+	for key := range maps.SeqStable(auth.AdditionalParams) {
+		if isOAuthReservedAdditionalParam(key) {
+			errs = append(errs, fmt.Errorf("oauth additionalParams %q overrides a reserved OAuth parameter", key))
+		}
+	}
+
+	clientAuth, err := buildOAuthClientAuth(ctx, &auth.ClientAuth, namespace)
+	if err != nil {
+		errs = append(errs, err)
+	} else if auth.ClientAuth.SecretRef == nil && auth.ClientAuth.PrivateKeyJWT == nil {
+		errs = append(errs, errors.New("oauthClientCredentials clientAuth requires secretRef or privateKeyJwt"))
+	}
+	if tokenEndpointPath != nil && !strings.HasPrefix(*tokenEndpointPath, "/") {
+		errs = append(errs, fmt.Errorf("oauthClientCredentials.path %q must start with /", *tokenEndpointPath))
+	}
+
+	return &api.OAuthClientCredentials{
+		TokenEndpoint:         tokenEndpoint,
+		TokenEndpointPath:     tokenEndpointPath,
+		InlinePolicies:        inlinePolicies,
+		ClientAuth:            clientAuth,
+		Audiences:             auth.Audiences,
+		Scopes:                auth.Scopes,
+		Resources:             auth.Resources,
+		AdditionalParams:      additionalParams,
+		AuthorizationLocation: translateAuthorizationLocation(auth.Location),
+		Cache:                 translateOAuthTokenCache(auth.Cache),
+	}, errors.Join(errs...)
 }
 
 func BuildCrossAppAccess(ctx PolicyCtx, auth *agentgateway.CrossAppAccessAuth, namespace string) (*api.CrossAppAccessAuth, error) {
@@ -1420,7 +1489,7 @@ func buildOAuthClientAuth(ctx PolicyCtx, auth *agentgateway.OAuthClientAuth, nam
 		if auth.Method == nil || *auth.Method != agentgateway.OAuthClientAuthMethodPrivateKeyJWT {
 			errs = append(errs, errors.New("oauth clientAuth privateKeyJwt requires method PrivateKeyJwt"))
 		}
-		privateKeyJWT, err := buildOAuthPrivateKeyJWT(ctx, auth.PrivateKeyJWT, namespace)
+		privateKeyJWT, err := buildOAuthPrivateKeyJWT(ctx, auth.PrivateKeyJWT, namespace, nil)
 		res.PrivateKeyJwt = privateKeyJWT
 		if err != nil {
 			errs = append(errs, err)
@@ -1449,20 +1518,25 @@ func buildOAuthClientAuth(ctx PolicyCtx, auth *agentgateway.OAuthClientAuth, nam
 	return res, errors.Join(errs...)
 }
 
-func buildOAuthPrivateKeyJWT(ctx PolicyCtx, auth *agentgateway.OAuthPrivateKeyJWT, namespace string) (*api.OAuthClientAuth_PrivateKeyJwt, error) {
+func buildOAuthPrivateKeyJWT(ctx PolicyCtx, auth *agentgateway.OAuthPrivateKeyJWT, namespace string, defaultAssertionAudience *string) (*api.OAuthClientAuth_PrivateKeyJwt, error) {
 	if auth == nil {
 		return nil, nil
+	}
+
+	assertionAudience := ptr.OrEmpty(auth.AssertionAudience)
+	if assertionAudience == "" && defaultAssertionAudience != nil {
+		assertionAudience = *defaultAssertionAudience
 	}
 
 	var errs []error
 	res := &api.OAuthClientAuth_PrivateKeyJwt{
 		Alg:               translateJWTSigningAlg(auth.Alg),
 		Kid:               auth.KeyID,
-		AssertionAudience: auth.AssertionAudience,
+		AssertionAudience: assertionAudience,
 		CertificateHeader: translateOAuthPrivateKeyJWTCertificateHeader(auth.CertificateHeader),
 	}
 
-	if auth.AssertionAudience == "" {
+	if assertionAudience == "" && defaultAssertionAudience == nil {
 		errs = append(errs, errors.New("oauth clientAuth privateKeyJwt assertionAudience must not be empty"))
 	}
 	if (auth.CertificateRef == nil) != (auth.CertificateHeader == nil) {
@@ -1907,6 +1981,8 @@ func buildGcp(ctx PolicyCtx, auth *agentgateway.GcpAuth, namespace string) (*api
 			errs = append(errs, err)
 		} else if value, exists := kubeutils.GetSecretDataValue(data, key); !exists {
 			errs = append(errs, fmt.Errorf("secret %s/%s missing %s value", namespace, auth.SecretRef.Name, key))
+		} else if err := validateGcpSecretCredential(value); err != nil {
+			errs = append(errs, fmt.Errorf("secret %s/%s: %w", namespace, auth.SecretRef.Name, err))
 		} else {
 			credential = &value
 		}
@@ -1929,14 +2005,63 @@ func buildGcp(ctx PolicyCtx, auth *agentgateway.GcpAuth, namespace string) (*api
 	return gcp, errors.Join(errs...)
 }
 
+// validateGcpSecretCredential rejects credential sources that read local files or run commands on
+// the gateway. Secret credentials are controlled by the policy's namespace, not the gateway owner;
+// owner-provided credentials use ambient credentials such as GOOGLE_APPLICATION_CREDENTIALS.
+func validateGcpSecretCredential(raw string) error {
+	var cred map[string]any
+	if err := json.Unmarshal([]byte(raw), &cred); err != nil {
+		// Malformed credentials are reported by the proxy.
+		return nil
+	}
+	for cred != nil {
+		if source, ok := cred["credential_source"].(map[string]any); ok {
+			for _, field := range []string{"file", "executable"} {
+				if _, ok := source[field]; ok {
+					return fmt.Errorf("GCP credential_source.%s is not supported in Secret credentials", field)
+				}
+			}
+		}
+		cred, _ = cred["source_credentials"].(map[string]any)
+	}
+	return nil
+}
+
 func buildJwtSignAuthPolicy(ctx PolicyCtx, auth *agentgateway.JwtSignAuth, namespace string) (*api.BackendAuthPolicy, error) {
 	alg := translateJwtSignSigningAlg(auth.Alg)
 	var errs []error
-	// CEL admission validation cannot inspect map[string]JSON fields, so the
-	// signer-reserved claims are enforced here instead.
+	// CEL admission validation cannot inspect map[string]JSON fields, so
+	// reserved claims, cross-map overlap, and requiredClaims membership are
+	// enforced here instead.
 	for _, reserved := range []string{"iat", "exp", "nbf"} {
 		if _, ok := auth.Claims[reserved]; ok {
 			return nil, fmt.Errorf("jwtSign claim %q is reserved for the signer and cannot be configured", reserved)
+		}
+	}
+	claimExpressions := castCELMap(auth.ClaimExpressions, func(key string, expr agentgateway.CELExpression) {
+		errs = append(errs, fmt.Errorf("jwtSign claimExpression %q is not a valid CEL expression: %s", key, expr))
+	})
+	for key := range maps.SeqStable(auth.ClaimExpressions) {
+		switch key {
+		case "iat", "exp", "nbf":
+			return nil, fmt.Errorf("jwtSign claimExpression %q is reserved for the signer and cannot be configured", key)
+		}
+		if key == "" {
+			return nil, fmt.Errorf("jwtSign claimExpressions name must not be empty")
+		}
+		if _, ok := auth.Claims[key]; ok {
+			return nil, fmt.Errorf("jwtSign claim %q is set in both claims and claimExpressions", key)
+		}
+	}
+	for _, required := range auth.RequiredClaims {
+		switch required {
+		case "iat", "exp", "nbf":
+			return nil, fmt.Errorf("jwtSign required claim %q is reserved for the signer and cannot be required", required)
+		}
+		_, inClaims := auth.Claims[required]
+		_, inExpressions := auth.ClaimExpressions[required]
+		if !inClaims && !inExpressions {
+			return nil, fmt.Errorf("jwtSign required claim %q is not configured in claims or claimExpressions", required)
 		}
 	}
 	claims, err := translateJSONValueMap("jwtSign claim", auth.Claims)
@@ -1966,6 +2091,8 @@ func buildJwtSignAuthPolicy(ctx PolicyCtx, auth *agentgateway.JwtSignAuth, names
 		Alg:                   alg,
 		Kid:                   auth.KeyID,
 		Claims:                claims,
+		ClaimExpressions:      claimExpressions,
+		RequiredClaims:        auth.RequiredClaims,
 		AuthorizationLocation: translateAuthorizationLocation(auth.Location),
 	}
 

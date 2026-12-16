@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +46,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
 	_ "github.com/agentgateway/agentgateway/controller/pkg/schemes"
 	"github.com/agentgateway/agentgateway/controller/pkg/syncer"
+	"github.com/agentgateway/agentgateway/controller/pkg/syncer/krtxds"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/kubeutils"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/namespaces"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
@@ -78,6 +80,9 @@ type Options struct {
 	CredentialResolverFactory agwplugins.CredentialResolverFactory
 
 	AgentGatewaySyncerOptions []syncer.AgentgatewaySyncerOption
+
+	// ExtraXDSRegistrations are registered with the xDS server after the syncer's own.
+	ExtraXDSRegistrations []krtxds.Registration
 
 	// PersistedJWKS overrides the default JWKS persistence layer.
 	// When set, setup uses this instance instead of creating one with DefaultJwksStorePrefix.
@@ -186,6 +191,7 @@ func (s *setup) Start(ctx context.Context) error {
 	mgrOpts := s.CtrlMgrOptions(ctx)
 
 	metrics.SetRegistry(s.GlobalSettings.EnableBuiltinDefaultMetrics, nil)
+	metrics.RegisterRESTClientMetrics()
 	metrics.SetActive(!(mgrOpts.Metrics.BindAddress == "" || mgrOpts.Metrics.BindAddress == "0"))
 
 	mgr, err := ctrl.NewManager(s.RestConfig, *mgrOpts)
@@ -236,11 +242,12 @@ func (s *setup) Start(ctx context.Context) error {
 
 	policySelector := policyselection.NewSelector(agwCollections.AgentgatewayPolicies, agwCollections.BackendTLSPolicies)
 	resolver := remotehttp.NewResolver(remotehttp.Inputs{
-		ConfigMaps:     agwCollections.ConfigMaps,
-		Secrets:        agwCollections.Secrets,
-		Services:       agwCollections.Services,
-		Backends:       agwCollections.Backends,
-		PolicySelector: policySelector,
+		ConfigMaps:          agwCollections.ConfigMaps,
+		ClusterTrustBundles: agwCollections.ClusterTrustBundles,
+		Secrets:             agwCollections.Secrets,
+		Services:            agwCollections.Services,
+		Backends:            agwCollections.Backends,
+		PolicySelector:      policySelector,
 	})
 	persistedJWKS := s.PersistedJWKS
 	if persistedJWKS == nil {
@@ -257,6 +264,7 @@ func (s *setup) Start(ctx context.Context) error {
 	jwksCollections := jwks.NewCollections(jwks.CollectionInputs{
 		AgentgatewayPolicies: agwCollections.AgentgatewayPolicies,
 		Backends:             agwCollections.Backends,
+		Persisted:            persistedJWKS,
 		Resolver:             jwksResolver,
 		KrtOpts:              agwCollections.KrtOpts,
 	})
@@ -296,12 +304,13 @@ func (s *setup) Start(ctx context.Context) error {
 	}
 
 	if s.XDSListener != nil && agw != nil {
+		registrations := slices.Concat(agw.Registrations, s.ExtraXDSRegistrations)
 		if s.GlobalSettings.XdsMode == apisettings.XdsModeEither {
 			xdsMux := cmux.New(s.XDSListener)
 			tlsListener := xdsMux.Match(cmux.TLS())
 			plaintextListener := xdsMux.Match(cmux.Any())
-			runXDSServer(ctx, tlsListener, authenticators, s.GlobalSettings.XdsAuth, certWatcher, agw.NackPublisher, agw.Registrations...)
-			runXDSServer(ctx, plaintextListener, authenticators, s.GlobalSettings.XdsAuth, nil, agw.NackPublisher, agw.Registrations...)
+			runXDSServer(ctx, tlsListener, authenticators, s.GlobalSettings.XdsAuth, certWatcher, agw.NackPublisher, registrations...)
+			runXDSServer(ctx, plaintextListener, authenticators, s.GlobalSettings.XdsAuth, nil, agw.NackPublisher, registrations...)
 			context.AfterFunc(ctx, xdsMux.Close)
 			go func() {
 				if err := xdsMux.Serve(); err != nil && err != cmux.ErrListenerClosed && err != cmux.ErrServerClosed {
@@ -309,9 +318,9 @@ func (s *setup) Start(ctx context.Context) error {
 				}
 			}()
 		} else if s.GlobalSettings.IsXdsTLSEnabled() {
-			runXDSServer(ctx, s.XDSListener, authenticators, s.GlobalSettings.XdsAuth, certWatcher, agw.NackPublisher, agw.Registrations...)
+			runXDSServer(ctx, s.XDSListener, authenticators, s.GlobalSettings.XdsAuth, certWatcher, agw.NackPublisher, registrations...)
 		} else if s.GlobalSettings.IsXdsPlaintextEnabled() {
-			runXDSServer(ctx, s.XDSListener, authenticators, s.GlobalSettings.XdsAuth, nil, agw.NackPublisher, agw.Registrations...)
+			runXDSServer(ctx, s.XDSListener, authenticators, s.GlobalSettings.XdsAuth, nil, agw.NackPublisher, registrations...)
 		}
 	}
 

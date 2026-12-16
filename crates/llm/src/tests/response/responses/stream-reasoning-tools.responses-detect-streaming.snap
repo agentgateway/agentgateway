@@ -1,0 +1,109 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/responses/stream-reasoning-tools.json
+---
+event: response.created
+data: {"type":"response.created","response":{"id":"","object":"response","created_at":123,"status":"in_progress","access_programs":null,"background":false,"completed_at":null,"error":null,"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"incomplete_details":null,"input_transformations":[],"instructions":null,"max_output_tokens":null,"max_tool_calls":null,"model":"gpt-5-mini-2025-08-07","moderation":null,"output":[],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":"in_memory","reasoning":{"context":"current_turn","effort":"medium","mode":"standard","summary":"detailed"},"safety_identifier":null,"service_tier":"auto","store":false,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":"auto","tool_usage":{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"output_tokens_details":{"image_tokens":0,"text_tokens":0},"total_tokens":0},"web_search":{"num_requests":0}},"tools":[{"type":"function","description":"Weather for a city","name":"get_weather","output_schema":null,"parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"],"additionalProperties":false},"strict":true},{"type":"function","description":"Local time for a city","name":"get_time","output_schema":null,"parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"],"additionalProperties":false},"strict":true}],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":null,"user":null,"metadata":{}},"sequence_number":0}
+
+event: response.in_progress
+data: {"type":"response.in_progress","response":{"id":"","object":"response","created_at":123,"status":"in_progress","access_programs":null,"background":false,"completed_at":null,"error":null,"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"incomplete_details":null,"input_transformations":[],"instructions":null,"max_output_tokens":null,"max_tool_calls":null,"model":"gpt-5-mini-2025-08-07","moderation":null,"output":[],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":"in_memory","reasoning":{"context":"current_turn","effort":"medium","mode":"standard","summary":"detailed"},"safety_identifier":null,"service_tier":"auto","store":false,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":"auto","tool_usage":{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"output_tokens_details":{"image_tokens":0,"text_tokens":0},"total_tokens":0},"web_search":{"num_requests":0}},"tools":[{"type":"function","description":"Weather for a city","name":"get_weather","output_schema":null,"parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"],"additionalProperties":false},"strict":true},{"type":"function","description":"Local time for a city","name":"get_time","output_schema":null,"parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"],"additionalProperties":false},"strict":true}],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":null,"user":null,"metadata":{}},"sequence_number":1}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","item":{"id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","type":"reasoning","content":[],"encrypted_content":"gAAAAABrD63zagu-ybVuurd5zcEdAWvJKF1lzg_g","summary":[]},"output_index":0,"sequence_number":2}
+
+event: response.reasoning_summary_part.added
+data: {"type":"response.reasoning_summary_part.added","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","output_index":0,"part":{"type":"summary_text","text":""},"sequence_number":3,"summary_index":0}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","delta":"**Analyzing seasonal weather**\n\nI","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","obfuscation":"2iYYWKO62NMLtuU","output_index":0,"sequence_number":4,"summary_index":0}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","delta":" need","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","obfuscation":"ZazxXKDrLyR","output_index":0,"sequence_number":5,"summary_index":0}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","delta":" to","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","obfuscation":"0neUsFG6TVgp2","output_index":0,"sequence_number":6,"summary_index":0}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","delta":" consider","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","obfuscation":"ijcueP3","output_index":0,"sequence_number":7,"summary_index":0}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","delta":" December","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","obfuscation":"FQXcpVx","output_index":0,"sequence_number":8,"summary_index":0}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","delta":"'s","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","obfuscation":"zlvsZmVNR574dR","output_index":0,"sequence_number":9,"summary_index":0}
+
+event: response.reasoning_summary_text.done
+data: {"type":"response.reasoning_summary_text.done","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","output_index":0,"sequence_number":10,"summary_index":0,"text":"**Analyzing seasonal weather**\n\nI need to consider December's"}
+
+event: response.reasoning_summary_part.done
+data: {"type":"response.reasoning_summary_part.done","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","output_index":0,"part":{"type":"summary_text","text":"**Analyzing seasonal weather**\n\nI need to consider December's"},"sequence_number":11,"summary_index":0}
+
+event: response.reasoning_summary_part.added
+data: {"type":"response.reasoning_summary_part.added","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","output_index":0,"part":{"type":"summary_text","text":""},"sequence_number":12,"summary_index":1}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","delta":"**Preparing to call tools**\n\nSince","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","obfuscation":"Sw37LLmFnqpFSE","output_index":0,"sequence_number":13,"summary_index":1}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","delta":" Tokyo","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","obfuscation":"O2HUJJC911","output_index":0,"sequence_number":14,"summary_index":1}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","delta":"'s","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","obfuscation":"kAfSOc9uPWbLEO","output_index":0,"sequence_number":15,"summary_index":1}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","delta":" temperature","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","obfuscation":"APit","output_index":0,"sequence_number":16,"summary_index":1}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","delta":" is","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","obfuscation":"BTmfhtBzVxxPA","output_index":0,"sequence_number":17,"summary_index":1}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","delta":" around","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","obfuscation":"4mpzVlnpL","output_index":0,"sequence_number":18,"summary_index":1}
+
+event: response.reasoning_summary_text.done
+data: {"type":"response.reasoning_summary_text.done","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","output_index":0,"sequence_number":19,"summary_index":1,"text":"**Preparing to call tools**\n\nSince Tokyo's temperature is around"}
+
+event: response.reasoning_summary_part.done
+data: {"type":"response.reasoning_summary_part.done","item_id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","output_index":0,"part":{"type":"summary_text","text":"**Preparing to call tools**\n\nSince Tokyo's temperature is around"},"sequence_number":20,"summary_index":1}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","type":"reasoning","content":[],"encrypted_content":"gAAAAABrD6380nEegXpnYoOW2Dw5-W8J72W9yQJi","summary":[{"type":"summary_text","text":"**Analyzing seasonal weather**\n\nI need to consider December's"},{"type":"summary_text","text":"**Preparing to call tools**\n\nSince Tokyo's temperature is around"}]},"output_index":0,"sequence_number":21}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","item":{"id":"fc_04514a3fdc7656c3016b0fadfc1d5087d2bef4d6cf48dcd9c8","type":"function_call","status":"in_progress","arguments":"","call_id":"call_0m5XTkq6comyj3r4SONpBTXZ","name":"get_weather"},"output_index":1,"sequence_number":22}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"{\"location\":\"Lima\"}","item_id":"fc_04514a3fdc7656c3016b0fadfc1d5087d2bef4d6cf48dcd9c8","obfuscation":"JWxhX3f4CrSkd","output_index":1,"sequence_number":23}
+
+event: response.function_call_arguments.done
+data: {"type":"response.function_call_arguments.done","arguments":"{\"location\":\"Lima\"}","item_id":"fc_04514a3fdc7656c3016b0fadfc1d5087d2bef4d6cf48dcd9c8","output_index":1,"sequence_number":24}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"id":"fc_04514a3fdc7656c3016b0fadfc1d5087d2bef4d6cf48dcd9c8","type":"function_call","status":"completed","arguments":"{\"location\":\"Lima\"}","call_id":"call_0m5XTkq6comyj3r4SONpBTXZ","name":"get_weather"},"output_index":1,"sequence_number":25}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","item":{"id":"fc_04514a3fdc7656c3016b0fadfc1d6087d2ad968fd20ffd6096","type":"function_call","status":"in_progress","arguments":"","call_id":"call_EhD84f4ZTehLjOmF8AP5r0ph","name":"get_time"},"output_index":2,"sequence_number":26}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","delta":"{\"location\":\"Lima\"}","item_id":"fc_04514a3fdc7656c3016b0fadfc1d6087d2ad968fd20ffd6096","obfuscation":"hg04LiXpczilb","output_index":2,"sequence_number":27}
+
+event: response.function_call_arguments.done
+data: {"type":"response.function_call_arguments.done","arguments":"{\"location\":\"Lima\"}","item_id":"fc_04514a3fdc7656c3016b0fadfc1d6087d2ad968fd20ffd6096","output_index":2,"sequence_number":28}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"id":"fc_04514a3fdc7656c3016b0fadfc1d6087d2ad968fd20ffd6096","type":"function_call","status":"completed","arguments":"{\"location\":\"Lima\"}","call_id":"call_EhD84f4ZTehLjOmF8AP5r0ph","name":"get_time"},"output_index":2,"sequence_number":29}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"","object":"response","created_at":123,"status":"completed","access_programs":null,"background":false,"completed_at":1796189692,"error":null,"frequency_penalty":0.0,"image":{"context_compression":"disabled"},"incomplete_details":null,"input_transformations":[],"instructions":null,"max_output_tokens":null,"max_tool_calls":null,"model":"gpt-5-mini-2025-08-07","moderation":null,"output":[{"id":"rs_04514a3fdc7656c3016b0fadf3546887d296774e16149915d8","type":"reasoning","content":[],"encrypted_content":"gAAAAABrD6383kSXhrBtRbUneIAvqhTXttF7tia_","summary":[{"type":"summary_text","text":"**Analyzing seasonal weather**\n\nI need to consider December's"},{"type":"summary_text","text":"**Preparing to call tools**\n\nSince Tokyo's temperature is around"}]},{"id":"fc_04514a3fdc7656c3016b0fadfc1d5087d2bef4d6cf48dcd9c8","type":"function_call","status":"completed","arguments":"{\"location\":\"Lima\"}","call_id":"call_0m5XTkq6comyj3r4SONpBTXZ","name":"get_weather"},{"id":"fc_04514a3fdc7656c3016b0fadfc1d6087d2ad968fd20ffd6096","type":"function_call","status":"completed","arguments":"{\"location\":\"Lima\"}","call_id":"call_EhD84f4ZTehLjOmF8AP5r0ph","name":"get_time"}],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":"in_memory","reasoning":{"context":"current_turn","effort":"medium","mode":"standard","summary":"detailed"},"safety_identifier":null,"service_tier":"default","store":false,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":"medium"},"tool_choice":"auto","tool_usage":{"image_gen":{"input_tokens":0,"input_tokens_details":{"image_tokens":0,"text_tokens":0},"output_tokens":0,"output_tokens_details":{"image_tokens":0,"text_tokens":0},"total_tokens":0},"web_search":{"num_requests":0}},"tools":[{"type":"function","description":"Weather for a city","name":"get_weather","output_schema":null,"parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"],"additionalProperties":false},"strict":true},{"type":"function","description":"Local time for a city","name":"get_time","output_schema":null,"parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"],"additionalProperties":false},"strict":true}],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":{"input_tokens":108,"input_tokens_details":{"cache_write_tokens":0,"cache_write_tokens_details":{"ttl_12h_tokens":0,"ttl_30m_tokens":0},"cached_tokens":0},"output_tokens":390,"output_tokens_details":{"reasoning_tokens":320},"total_tokens":498},"user":null,"metadata":{}},"sequence_number":30}
+
+
+
+{
+  "input_tokens": 108,
+  "output_tokens": 390,
+  "total_tokens": 498,
+  "reasoning_tokens": 320,
+  "cache_creation_input_tokens": 0,
+  "cache_creation_12h_input_tokens": 0,
+  "cached_input_tokens": 0,
+  "service_tier": "default"
+}

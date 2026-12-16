@@ -379,13 +379,53 @@ export function xdsDump(models: DumpModel[] = xdsDumpModels()): StoresDump {
 	};
 }
 
+async function mockAnalyticsSummary(route: Route) {
+	const now = new Date('2025-01-01T00:00:00.000Z');
+	await json(route, {
+		timeRange: {
+			from: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
+			to: now.toISOString()
+		},
+		bucketSeconds: 900,
+		buckets: [
+			{
+				start: new Date(now.getTime() - 15 * 60 * 1000).toISOString(),
+				group: { requestModel: 'resilient' },
+				errors: 0,
+				durationMs: 3500,
+				inputTokens: 120,
+				outputTokens: 220,
+				totalTokens: 340,
+				cost: 0.0042,
+				requests: 7
+			}
+		],
+		groups: [
+			{
+				group: { requestModel: 'resilient' },
+				errors: 0,
+				durationMs: 3500,
+				inputTokens: 120,
+				outputTokens: 220,
+				totalTokens: 340,
+				cost: 0.0042,
+				requests: 7
+			}
+		]
+	});
+}
+
 export async function mockXdsGateway(page: Page, dump: StoresDump = xdsDump()) {
 	const writeRequests: string[] = [];
 	page.on('request', request => {
+		const path = new URL(request.url()).pathname;
+		if (request.method() === 'POST' && path === '/api/logs/analytics/summary') return;
 		if (request.method() !== 'GET' && request.method() !== 'HEAD') {
-			writeRequests.push(`${request.method()} ${new URL(request.url()).pathname}`);
+			writeRequests.push(`${request.method()} ${path}`);
 		}
 	});
+
+	await page.route('**/api/logs/analytics/summary', mockAnalyticsSummary);
 
 	await page.route('**/api/runtime', async route => {
 		await json(route, {
@@ -461,8 +501,60 @@ export function fileResources(config: TestConfig, filter?: string) {
 		source: 'file',
 		value
 	}));
-	const resources = [...lists, ...mcpResources, ...gateways];
+	// As the gateway does, the API key policy lists its keys as resources of their own.
+	const llmPolicies = Object.entries(record(llm.policies)).map(([id, value]) => {
+		const { keys: _keys, ...policy } = record(value);
+		return { kind: 'llm.policy', id, source: 'file', value: id === 'apiKey' ? policy : value };
+	});
+	const apiKeys = array(record(record(llm.policies).apiKey).keys).map((value, index) => ({
+		kind: 'llm.apiKey',
+		id: stringValue(record(record(value).metadata)['agentgateway.dev/id']) || `@index:${index}`,
+		source: 'file',
+		value
+	}));
+	const frontendPolicies = Object.entries(record(config.frontendPolicies)).map(([id, value]) => ({
+		kind: 'frontend.policy',
+		id,
+		source: 'file',
+		value
+	}));
+	const resources = [
+		...lists,
+		...llmPolicies,
+		...apiKeys,
+		...mcpResources,
+		...gateways,
+		...frontendPolicies
+	];
 	return resources.filter(resource => !filter || resource.kind === filter);
+}
+
+/** Where the browser reaches the LLM and MCP surfaces, as the gateway reports it in the runtime. */
+export function runtimeEndpoints(config: TestConfig) {
+	const ui = record(config.ui);
+	const gateways = record(config.gateways);
+	const refs = (surface: Record<string, unknown>, implicitDefault: boolean) => {
+		const listed = [surface.gateways].flat().filter(ref => typeof ref === 'string');
+		return listed.length || !implicitDefault ? listed : ['default'];
+	};
+	const bound = (names: string[]) => names.filter(name => name.split('/')[0] in gateways);
+	const uiGateways = config.ui ? bound(refs(ui, true)) : [];
+	const endpoint = (section: string, defaultPort: number) => {
+		if (!config[section]) return undefined;
+		const surface = record(config[section]);
+		const tls = Boolean(surface.tls);
+		const own = bound(refs(surface, surface.port == null && !tls));
+		if (own.some(name => uiGateways.includes(name))) {
+			return { kind: 'sameOrigin', basePath: stringValue(ui.basePath) };
+		}
+		const gateway = record(gateways[own[0]?.split('/')[0]]);
+		return {
+			kind: 'listener',
+			port: gateway.port ?? surface.port ?? defaultPort,
+			scheme: (own.length ? gateway.tls : tls) ? 'https' : 'http'
+		};
+	};
+	return { llm: endpoint('llm', 4000), mcp: endpoint('mcp', 3000) };
 }
 
 export async function mockGateway(page: Page, initialConfig: TestConfig = populatedConfig()) {
@@ -475,6 +567,7 @@ export async function mockGateway(page: Page, initialConfig: TestConfig = popula
 	const mcpRequests: Array<Record<string, unknown>> = [];
 	const mcpUrls: string[] = [];
 	const mcpHeaders: Array<Record<string, string>> = [];
+	let configStoreMode: 'file' | 'hybrid' = 'file';
 
 	await page.route('**/api/runtime', async route => {
 		await json(route, {
@@ -485,21 +578,20 @@ export async function mockGateway(page: Page, initialConfig: TestConfig = popula
 				buildProfile: 'test',
 				buildTarget: 'test'
 			},
-			ui: { gatewayMode: 'standalone', configStoreMode: 'file' },
+			ui: { gatewayMode: 'standalone', configStoreMode },
 			config: {
 				llm: Boolean(config.llm),
 				mcp: Boolean(config.mcp),
+				ui: 'ui' in config,
 				traffic:
 					array(config.binds).length > 0 ||
 					['gateways', 'routes', 'tcpRoutes'].some(key => key in config),
-				binds: array(config.binds).length > 0
+				binds: array(config.binds).length > 0,
+				database: Boolean(record(config.config).database),
+				endpoints: runtimeEndpoints(config)
 			},
 			configReload: { synchronized: true, lastError: null }
 		});
-	});
-
-	await page.route('**/api/config/effective', async route => {
-		await json(route, config);
 	});
 
 	await page.route('**/config', async route => {
@@ -689,37 +781,7 @@ ${Array.from({ length: 24 }, (_, index) => `/workspace/path-${index + 1}`).join(
 		});
 	});
 
-	await page.route('**/api/logs/analytics/summary', async route => {
-		const now = new Date('2025-01-01T00:00:00.000Z');
-		await json(route, {
-			timeRange: {
-				from: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
-				to: now.toISOString()
-			},
-			bucketSeconds: 900,
-			buckets: [
-				{
-					start: new Date(now.getTime() - 15 * 60 * 1000).toISOString(),
-					group: { requestModel: 'resilient' },
-					inputTokens: 120,
-					outputTokens: 220,
-					totalTokens: 340,
-					cost: 0.0042,
-					requests: 7
-				}
-			],
-			groups: [
-				{
-					group: { requestModel: 'resilient' },
-					inputTokens: 120,
-					outputTokens: 220,
-					totalTokens: 340,
-					cost: 0.0042,
-					requests: 7
-				}
-			]
-		});
-	});
+	await page.route('**/api/logs/analytics/summary', mockAnalyticsSummary);
 
 	await page.route('**/api/logs/analytics/token-usage', async route => {
 		await json(route, {
@@ -810,6 +872,10 @@ ${Array.from({ length: 24 }, (_, index) => `/workspace/path-${index + 1}`).join(
 	});
 
 	return {
+		/** Reports hybrid storage in /api/runtime; the config flags still follow the mocked config. */
+		useHybridStore() {
+			configStoreMode = 'hybrid';
+		},
 		postedConfigs,
 		postedRawConfigs,
 		chatRequests,

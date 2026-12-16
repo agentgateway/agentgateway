@@ -184,18 +184,16 @@ func (s *Test) deleteManifests(manifests ...string) {
 		istioassert.NoError(s, err)
 		contents = append(contents, string(data))
 	}
-	nf := stripNamespaceResources(s, contents...)
-	fp := filepath.Join(s.TestInstallation.GeneratedFiles.TempDir, "delete_manifests.yaml")
-	istioassert.NoError(s, os.WriteFile(fp, []byte(nf), 0o644)) //nolint:gosec // G306: Golden test file can be readable
-
-	err := s.TestInstallation.ClusterContext.Client.DeleteYAMLFiles("", fp)
-	istioassert.NoError(s, err)
+	s.deleteYAML(contents...)
 }
 
 func (s *Test) deleteYAML(contents ...string) {
 	nf := stripNamespaceResources(s, contents...)
-	fp := filepath.Join(s.TestInstallation.GeneratedFiles.TempDir, "delete_manifests.yaml")
-	istioassert.NoError(s, os.WriteFile(fp, []byte(nf), 0o644)) //nolint:gosec // G306: Golden test file can be readable
+	if nf == "" {
+		return
+	}
+	fp := filepath.Join(s.TempDir(), "delete_manifests.yaml")
+	istioassert.NoError(s, os.WriteFile(fp, []byte(nf), 0o600))
 
 	err := s.TestInstallation.ClusterContext.Client.DeleteYAMLFiles("", fp)
 	istioassert.NoError(s, err)

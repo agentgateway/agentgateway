@@ -23,8 +23,7 @@ mcp:
         policies:
           backendAuth:
             oauthTokenExchange:
-              host: localhost:7080
-              path: /realms/mcp/protocol/openid-connect/token
+              host: http://localhost:7080/realms/mcp/protocol/openid-connect/token
               subjectToken:
                 source:
                   header:

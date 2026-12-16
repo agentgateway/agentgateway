@@ -5,7 +5,7 @@ use frozen_collections::{FzHashSet, Len};
 use serde::{Deserialize, Serialize};
 
 use crate::telemetry::log::OrderedStringMap;
-use crate::types::agent::SimpleBackendReferenceWithPolicies;
+use crate::types::agent::RetryableBackend;
 use crate::{apply, defaults, *};
 
 fn empty_string_set(set: &Arc<FzHashSet<String>>) -> bool {
@@ -399,7 +399,7 @@ impl LoggingPolicy {
 pub struct OtlpLoggingConfig {
 	/// Backend that receives OTLP logs and policies used when connecting to it.
 	#[serde(flatten)]
-	pub(super) target: SimpleBackendReferenceWithPolicies,
+	pub(super) target: RetryableBackend,
 	/// CEL expression that decides whether a request is exported over OTLP.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub filter: Option<Arc<cel::Expression>>,
@@ -415,6 +415,9 @@ pub struct OtlpLoggingConfig {
 		skip_serializing_if = "is_default_logs_path"
 	)]
 	pub path: String,
+	/// Batching and queueing of exported logs.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub export: Option<crate::telemetry::otlp::OtlpExport>,
 }
 
 fn default_logs_path() -> String {

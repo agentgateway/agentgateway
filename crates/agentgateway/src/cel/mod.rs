@@ -126,6 +126,7 @@ impl ContextBuilder {
 			|| self.any_has(Attributes::BasicAuth)
 			|| self.any_has(Attributes::Extauthz)
 			|| self.any_has(Attributes::Extproc)
+			|| self.any_has(Attributes::McpGuardrails)
 			|| self.any_has(Attributes::Metadata)
 		{
 			// TODO: support partial snapshots based on what is requested
@@ -134,18 +135,24 @@ impl ContextBuilder {
 			None
 		}
 	}
-	pub async fn maybe_buffer_request_body(&self, req: &mut crate::http::Request) {
+	pub async fn maybe_buffer_request_body(
+		&self,
+		req: &mut crate::http::Request,
+	) -> Result<(), crate::proxy::ProxyError> {
 		if self.before_log_has(Attributes::RequestBody) {
 			req.body_mut().require_inspection();
-			let _ = crate::http::inspect_body(req).await;
+			if let Err(e) = crate::http::inspect_body(req).await {
+				return Err(crate::proxy::ProxyError::RequestBodyReadFailed(e));
+			}
 		} else if self.log_only_has(Attributes::RequestBody) {
 			if req.body().known_bytes().is_some() {
 				// Already fully buffered, no need to record
-				return;
+				return Ok(());
 			}
 			let limit = crate::http::buffer_limit(req);
 			req.body_mut().record(limit);
 		}
+		Ok(())
 	}
 	pub async fn maybe_buffer_response_body(&self, resp: &mut crate::http::Response) {
 		if self.before_log_has(Attributes::ResponseBody) {

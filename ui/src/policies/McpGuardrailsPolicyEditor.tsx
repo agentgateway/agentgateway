@@ -1,69 +1,120 @@
-import { Button, Input, Tag } from 'antd';
-import { Braces, Plus, Server, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { Button, Input } from 'antd';
+import {
+	ChevronDown,
+	ChevronRight,
+	GripVertical,
+	Plus,
+	SlidersHorizontal,
+	Trash2
+} from 'lucide-react';
+import { useRef, useState } from 'react';
 
 import { LostFieldsWarning, UnsupportedInForm, useMergedEdits } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
-import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
-import { EmptyState, Field, FieldGroup, StatusBanner } from '@/components/Primitives';
-import type { Processor } from '@/gateway-config';
-import { KeyValueEditor } from '@/policies/PolicyFormControls';
-import { cleanEmpty } from '@/policies/policyUtils';
+import { FreeformCombobox } from '@/components/FreeformCombobox';
+import { Field, FieldGroup, RevealFields, SegmentedControl } from '@/components/Primitives';
+import type { Phase, Processor } from '@/gateway-config';
+import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
+import { AuthPairs, authPairs } from '@/policies/backendAuth/AuthFields';
+import { InlineRows } from '@/policies/InlineRows';
+import { FailureModeField } from '@/policies/PolicyFormControls';
+import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
+import { celInput, type TransformationRow } from '@/policies/TransformationFields';
 import type { McpGuardrailsDraft } from '@/policies/types';
 import type { SchemaHelp } from '@/schemaHelp';
 
-type Phase = 'off' | 'request' | 'response' | 'full';
-type FailureMode = 'failOpen' | 'failClosed';
-type Kind = 'remote' | 'expression';
-type Action = 'reject' | 'transform';
-
+type Method = [name: string, phase: Phase];
 type ProcessorDraft = {
-	kind: Kind;
-	methods: Record<string, Phase>;
+	id: number;
+	kind: Processor['kind'];
+	methods: Method[];
 	host: string;
-	failureMode: FailureMode;
-	metadata: Record<string, string>;
+	failureMode: 'failOpen' | 'failClosed';
+	metadata: TransformationRow[];
+	policies?: Record<string, unknown> | null;
 	condition: string;
-	action: Action;
+	action: 'reject' | 'transform';
 	reject: string;
 	transform: string;
-	// Fields of a loaded processor the form does not show (e.g. requestHeaders),
-	// written back only while it keeps its loaded kind.
-	loaded?: { kind: Kind; unmodeled: Record<string, unknown> };
+	original?: Processor;
 };
 
-const modeledFields = new Set([
-	'kind',
-	'methods',
-	'host',
-	'failureMode',
-	'metadata',
-	'condition',
-	'reject',
-	'transform'
-]);
-
-const kindOptions = [
-	{ value: 'remote', label: 'Remote', description: 'External MCP policy service' },
-	{ value: 'expression', label: 'Expression', description: 'In-process CEL' }
+const methodSuggestions = [
+	'tools/call',
+	'tools/list',
+	'resources/read',
+	'resources/list',
+	'prompts/get',
+	'prompts/list',
+	'tools/*',
+	'resources/*',
+	'prompts/*',
+	'*'
 ];
-
-const actionOptions = [
-	{ value: 'reject', label: 'Reject', description: 'Deny matching requests' },
-	{ value: 'transform', label: 'Transform', description: 'Rewrite params or result' }
-];
-
-const phaseOptions = [
-	{ value: 'off', label: 'Off' },
+const phases: Array<{ value: Phase; label: string }> = [
 	{ value: 'request', label: 'Request' },
 	{ value: 'response', label: 'Response' },
-	{ value: 'full', label: 'Full' }
+	{ value: 'full', label: 'Both' },
+	{ value: 'off', label: 'Off' }
 ];
 
-const failureOptions = [
-	{ value: 'failClosed', label: 'Fail closed' },
-	{ value: 'failOpen', label: 'Fail open' }
-];
+function processorDraft(id: number, original?: Processor): ProcessorDraft {
+	const remote = original?.kind === 'remote' ? original : undefined;
+	const expression = original?.kind === 'expression' ? original : undefined;
+	return {
+		id,
+		original,
+		kind: original?.kind ?? 'remote',
+		methods: original ? Object.entries(original.methods ?? {}) : [['tools/call', 'request']],
+		host: typeof remote?.host === 'string' ? remote.host : '',
+		failureMode: remote?.failureMode ?? 'failClosed',
+		metadata: Object.entries(remote?.metadata ?? {}),
+		policies: remote?.policies ? { ...remote.policies } : undefined,
+		condition: expression?.condition ?? '',
+		action: typeof expression?.transform === 'string' ? 'transform' : 'reject',
+		reject: typeof expression?.reject === 'string' ? expression.reject : '',
+		transform: typeof expression?.transform === 'string' ? expression.transform : ''
+	};
+}
+
+function methodEntries(rows: Method[]) {
+	return rows.map(([name, phase]): Method => [name.trim(), phase]).filter(([name]) => name);
+}
+
+function buildProcessor(draft: ProcessorDraft): Processor {
+	const original = draft.original?.kind === draft.kind ? draft.original : undefined;
+	const methods = Object.fromEntries(methodEntries(draft.methods));
+	if (draft.kind === 'remote') {
+		const metadata = authPairs(draft.metadata);
+		const result: Processor = {
+			...original,
+			kind: 'remote',
+			host: draft.host.trim(),
+			failureMode: draft.failureMode,
+			methods
+		};
+		if (metadata.length) result.metadata = Object.fromEntries(metadata);
+		else delete result.metadata;
+		if (draft.policies) result.policies = draft.policies;
+		else delete result.policies;
+		return result;
+	}
+	const { reject, transform, condition, ...other } = original ?? {};
+	return {
+		...other,
+		kind: 'expression',
+		methods,
+		...(draft.condition.trim() ? { condition: draft.condition.trim() } : {}),
+		...(draft.action === 'reject'
+			? { reject: draft.reject }
+			: { transform: draft.transform.trim() })
+	};
+}
+
+function processorLabel(draft: ProcessorDraft) {
+	if (draft.kind === 'remote') return draft.host.trim() || 'Remote service';
+	return draft.action === 'reject' ? 'Reject with CEL' : 'Transform with CEL';
+}
 
 export function McpGuardrailsPolicyEditor(props: {
 	formId?: string;
@@ -72,463 +123,316 @@ export function McpGuardrailsPolicyEditor(props: {
 	saving: boolean;
 	onSave: (guardrails: McpGuardrailsDraft) => void;
 }) {
-	const [initial] = useState(() => initialProcessors(props.guardrails));
-	const [processors, setProcessors] = useState<ProcessorDraft[]>(initial ?? []);
-	const [errors, setErrors] = useState<Record<number, string>>({});
-	const [error, setError] = useState<string | null>(null);
-	const preview = buildGuardrails(processors);
-	const merged = useMergedEdits(props.guardrails, preview);
-
-	if (!initial) {
+	const initial = props.guardrails?.processors ?? [];
+	const [items, setItems] = useState(() =>
+		initial.length ? initial.map((item, index) => processorDraft(index, item)) : [processorDraft(0)]
+	);
+	const nextId = useRef(items.length);
+	const [active, setActive] = useState<number | null>(initial.length > 1 ? null : 0);
+	const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
+	const [announcement, setAnnouncement] = useState('');
+	function move(from: number, to: number) {
+		if (from === to || to < 0 || to >= items.length) return;
+		const next = [...items];
+		const [moved] = next.splice(from, 1);
+		next.splice(to, 0, moved);
+		setItems(next);
+		setAnnouncement(`${processorLabel(moved)} moved to position ${to + 1} of ${items.length}`);
+	}
+	const merged = useMergedEdits(props.guardrails, { processors: items.map(buildProcessor) });
+	if (initial.some(item => item.kind === 'remote' && typeof item.host !== 'string')) {
 		return (
 			<UnsupportedInForm supports="expression processors and remote processors with a host target" />
 		);
 	}
 
-	function addProcessor() {
-		setProcessors(current => [...current, newProcessor()]);
-		setError(null);
-	}
-
-	function updateProcessor(index: number, patch: Partial<ProcessorDraft>) {
-		setProcessors(current =>
-			current.map((processor, processorIndex) =>
-				processorIndex === index ? { ...processor, ...patch } : processor
-			)
-		);
-		setErrors(current => {
-			if (!current[index]) return current;
-			const next = { ...current };
-			delete next[index];
-			return next;
-		});
-		setError(null);
-	}
-
-	function removeProcessor(index: number) {
-		setProcessors(current => current.filter((_, processorIndex) => processorIndex !== index));
-		setErrors({});
-		setError(null);
-	}
-
-	function save() {
-		const nextErrors: Record<number, string> = {};
-		if (!processors.length) nextErrors[0] = 'At least one processor is required.';
-		processors.forEach((processor, index) => {
-			const problem = processorProblem(processor);
-			if (problem) nextErrors[index] = problem;
-			if (!Object.keys(processor.methods).length)
-				nextErrors[index] = 'Add at least one MCP method match.';
-		});
-		setErrors(nextErrors);
-		if (Object.keys(nextErrors).length) {
-			setError('Fix the highlighted processors before saving.');
-			return;
-		}
-		setError(null);
-		props.onSave(merged.value);
-	}
-
 	return (
 		<form
 			id={props.formId}
-			className="policy-editor-stack"
+			className="mcp-processor-list"
+			onDragOver={event => {
+				if (!drag) return;
+				event.preventDefault();
+				event.dataTransfer.dropEffect = 'move';
+				const headers = event.currentTarget.querySelectorAll<HTMLElement>(
+					':scope > .mcp-processor-card > .guard-row'
+				);
+				let to = 0;
+				headers.forEach((header, index) => {
+					if (index === drag.from) return;
+					const rect = header.getBoundingClientRect();
+					// Dropping on another handle moves the processor into that slot in either direction.
+					const threshold = index < drag.from ? rect.bottom : rect.top;
+					if (event.clientY > threshold) to++;
+				});
+				if (to !== drag.to) setDrag({ ...drag, to });
+			}}
+			onDrop={event => {
+				if (!drag) return;
+				event.preventDefault();
+				move(drag.from, drag.to);
+				setDrag(null);
+			}}
 			onSubmit={event => {
 				event.preventDefault();
-				save();
+				props.onSave(merged.value);
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<div className="authz-rule-toolbar">
-				<div>
-					<strong>
-						{processors.length} {processors.length === 1 ? 'processor' : 'processors'}
-					</strong>
-					<small>Processors run in order; the first rejection stops the request.</small>
-				</div>
-				<Button icon={<Plus size={16} />} onClick={addProcessor}>
-					Add processor
-				</Button>
-			</div>
-
-			{processors.length === 0 ? (
-				<EmptyState
-					title="No MCP guardrail processors"
-					description="Add a remote policy service or CEL expression to inspect MCP requests and responses."
-					action={
-						<Button type="primary" icon={<Plus size={16} />} onClick={addProcessor}>
-							Add processor
-						</Button>
-					}
-				/>
-			) : (
-				<div className="mcp-processor-list">
-					{processors.map((processor, index) => (
-						<section
-							className={errors[index] ? 'mcp-processor-card invalid' : 'mcp-processor-card'}
-							// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-							key={index}
-						>
-							<div className="mcp-processor-header">
-								<span className="policy-form-section-icon compact">
-									{processor.kind === 'remote' ? <Server size={16} /> : <Braces size={16} />}
-								</span>
-								<div className="mcp-processor-title">
-									<strong>Processor {index + 1}</strong>
-									<code>{processorSummary(processor)}</code>
-								</div>
-								{processor.kind === 'remote' ? (
-									<Tag color={processor.failureMode === 'failOpen' ? 'warning' : undefined}>
-										{processor.failureMode === 'failOpen' ? 'Fail open' : 'Fail closed'}
-									</Tag>
-								) : (
-									<Tag color={processor.action === 'reject' ? 'warning' : undefined}>
-										{processor.action === 'reject' ? 'Reject' : 'Transform'}
-									</Tag>
-								)}
-								<Button
-									className="table-action danger"
-									size="small"
-									icon={<Trash2 size={14} />}
-									onClick={() => removeProcessor(index)}
+			<span className="visually-hidden" role="status">
+				{announcement}
+			</span>
+			{items.map((item, index) => {
+				const open = items.length === 1 || active === item.id;
+				const label = processorLabel(item);
+				const methods = methodEntries(item.methods);
+				const others = items.filter(other => other.id !== item.id);
+				return (
+					<section
+						className={others.length ? 'mcp-processor-card' : undefined}
+						key={item.id}
+						data-dragging={drag?.from === index || undefined}
+						data-drop={
+							drag?.to === index && drag.from !== index
+								? drag.from < index
+									? 'after'
+									: 'before'
+								: undefined
+						}
+					>
+						{others.length > 0 && (
+							<div className="guard-row">
+								<button
+									type="button"
+									className="processor-handle"
+									draggable
+									aria-label={`Reorder processor ${index + 1}, ${label}. Use up and down arrow keys.`}
+									title="Drag to reorder or use the up and down arrow keys"
+									onDragStart={event => {
+										event.dataTransfer.effectAllowed = 'move';
+										event.dataTransfer.setData('application/x-mcp-processor', String(item.id));
+										const header = event.currentTarget.parentElement;
+										if (header)
+											event.dataTransfer.setDragImage(header, 16, header.offsetHeight / 2);
+										setDrag({ from: index, to: index });
+									}}
+									onDragEnd={() => setDrag(null)}
+									onKeyDown={event => {
+										if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+										event.preventDefault();
+										const handle = event.currentTarget;
+										move(index, index + (event.key === 'ArrowUp' ? -1 : 1));
+										requestAnimationFrame(() => handle.focus());
+									}}
 								>
-									Delete
-								</Button>
+									<GripVertical size={18} />
+								</button>
+								<button
+									type="button"
+									className="guard-edit"
+									aria-expanded={open}
+									onClick={() => setActive(open ? null : item.id)}
+								>
+									<span>
+										<strong>
+											{index + 1}. {label}
+										</strong>
+										{!open && (
+											<small>
+												{methods
+													.map(
+														([name, phase]) =>
+															`${name} · ${phases.find(option => option.value === phase)?.label}`
+													)
+													.join(', ')}
+											</small>
+										)}
+									</span>
+									{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+								</button>
+								<Button
+									type="text"
+									danger
+									aria-label={`Remove processor ${index + 1}`}
+									icon={<Trash2 size={15} />}
+									onClick={() => {
+										setItems(others);
+										if (open) setActive(others[Math.min(index, others.length - 1)].id);
+									}}
+								/>
 							</div>
-
-							<FieldGroup label="Type" tooltip={props.help.field<Processor>('Processor', 'kind')}>
-								<EnumSelector
-									ariaLabel={`Processor ${index + 1} type`}
-									value={processor.kind}
-									options={kindOptions}
-									schema={props.help.fieldNode<Processor>('Processor', 'kind')}
-									onChange={value => updateProcessor(index, { kind: value as Kind })}
-								/>
-							</FieldGroup>
-
-							{processor.kind === 'remote' ? (
-								<div className="mcp-processor-controls">
-									<Field label="Host" tooltip={props.help.field<Processor>('Processor', 'host')}>
-										<Input
-											value={processor.host}
-											onChange={event => updateProcessor(index, { host: event.target.value })}
-											placeholder="guardrails.example.com:9000"
-										/>
-									</Field>
-									<FieldGroup
-										label="Failure mode"
-										tooltip={props.help.field<Processor>('Processor', 'failureMode')}
-									>
-										<EnumSelector
-											ariaLabel={`Processor ${index + 1} failure mode`}
-											value={processor.failureMode}
-											options={failureOptions}
-											schema={props.help.fieldNode<Processor>('Processor', 'failureMode')}
-											onChange={value =>
-												updateProcessor(index, {
-													failureMode: value as FailureMode
-												})
-											}
-										/>
-									</FieldGroup>
-								</div>
-							) : (
-								<ExpressionControls
-									index={index}
-									processor={processor}
+						)}
+						<div hidden={!open} className="mcp-processor-fields">
+							<RevealFields onReveal={() => setActive(item.id)}>
+								<ProcessorFields
+									item={item}
 									help={props.help}
-									onChange={patch => updateProcessor(index, patch)}
+									onChange={patch =>
+										setItems(current =>
+											current.map(row => (row.id === item.id ? { ...row, ...patch } : row))
+										)
+									}
 								/>
-							)}
-
-							<MethodPhaseEditor
-								methods={processor.methods}
-								help={props.help}
-								onChange={methods => updateProcessor(index, { methods })}
-							/>
-
-							{processor.kind === 'remote' ? (
-								<KeyValueEditor
-									label="Metadata"
-									tooltip={props.help.field<Processor>('Processor', 'metadata')}
-									values={processor.metadata}
-									keyPlaceholder="metadata key"
-									valuePlaceholder="CEL expression"
-									valueKind="cel"
-									onChange={metadata => updateProcessor(index, { metadata })}
-								/>
-							) : null}
-
-							{errors[index] ? <small className="field-error">{errors[index]}</small> : null}
-						</section>
-					))}
-				</div>
-			)}
-
-			{error ? (
-				<StatusBanner state="bad" title="Invalid MCP guardrails policy">
-					{error}
-				</StatusBanner>
-			) : null}
+							</RevealFields>{' '}
+						</div>
+					</section>
+				);
+			})}
+			<Button
+				type="link"
+				size="small"
+				icon={<Plus size={15} />}
+				onClick={() => {
+					const item = processorDraft(nextId.current++);
+					setItems([...items, item]);
+					setActive(item.id);
+				}}
+			>
+				Add processor
+			</Button>
 		</form>
 	);
 }
 
-function MethodPhaseEditor(props: {
-	methods: Record<string, Phase>;
-	help: SchemaHelp;
-	onChange: (methods: Record<string, Phase>) => void;
-}) {
-	const [method, setMethod] = useState('');
-	const [phase, setPhase] = useState<Phase>('request');
-	const entries = Object.entries(props.methods);
-
-	function add() {
-		const key = method.trim();
-		if (!key) return;
-		props.onChange({ ...props.methods, [key]: phase });
-		setMethod('');
-	}
-
-	return (
-		<FieldGroup label="Method phases" tooltip={props.help.field<Processor>('Processor', 'methods')}>
-			<div className="mcp-method-editor">
-				{entries.length ? (
-					<div className="mcp-method-list">
-						{entries.map(([key, value]) => (
-							<div className="mcp-method-row" key={key}>
-								<code>{key}</code>
-								<Tag className={`mcp-phase ${value}`} color={phaseColor[value]}>
-									{phaseLabel(value)}
-								</Tag>
-								<Button
-									className="table-action danger"
-									size="small"
-									onClick={() => {
-										const next = { ...props.methods };
-										delete next[key];
-										props.onChange(next);
-									}}
-								>
-									Remove
-								</Button>
-							</div>
-						))}
-					</div>
-				) : (
-					<div className="empty-inline">No MCP methods configured.</div>
-				)}
-				<div className="mcp-method-add-row">
-					<Input
-						value={method}
-						onChange={event => setMethod(event.target.value)}
-						placeholder="tools/call, prompts/*, or *"
-					/>
-					<EnumSelector
-						ariaLabel="Phase"
-						value={phase}
-						options={phaseOptions}
-						schema={props.help.node(['$defs', 'Phase'])}
-						onChange={value => setPhase(value as Phase)}
-					/>
-					<Button onClick={add}>Add</Button>
-				</div>
-			</div>
-		</FieldGroup>
-	);
-}
-
-function ExpressionControls(props: {
-	index: number;
-	processor: ProcessorDraft;
+function ProcessorFields(props: {
+	item: ProcessorDraft;
 	help: SchemaHelp;
 	onChange: (patch: Partial<ProcessorDraft>) => void;
 }) {
-	const { processor } = props;
+	const { item, help, onChange } = props;
+	const tip = (field: string) => help.propertyDescription('Processor', [field]);
+	const methods = methodEntries(item.methods);
+	const duplicate = new Set(methods.map(([name]) => name)).size !== methods.length;
 	return (
-		<div className="policy-editor-stack">
+		<>
+			<SegmentedControl<Processor['kind']>
+				ariaLabel="Processor type"
+				value={item.kind}
+				options={[
+					{ value: 'remote', label: 'Remote service' },
+					{ value: 'expression', label: 'CEL expression' }
+				]}
+				onChange={kind => onChange({ kind })}
+			/>
 			<FieldGroup
-				label="Condition"
-				hint="Optional. When empty, the action applies to every matched method."
-				tooltip={props.help.propertyDescription('Processor', ['condition'])}
+				label="MCP methods"
+				tooltip={tip('methods')}
+				missing={!methods.length || duplicate}
+				hint={duplicate ? 'Choose one phase per method.' : undefined}
 			>
-				<MiniMonacoEditor
-					className="micro"
-					language="cel"
-					value={processor.condition}
-					onChange={condition => props.onChange({ condition })}
-					placeholder={'mcp.tool.name == "delete_repo"'}
-				/>
-			</FieldGroup>
-			<FieldGroup label="Action">
-				<EnumSelector
-					ariaLabel={`Processor ${props.index + 1} action`}
-					value={processor.action}
-					options={actionOptions}
-					schema={props.help.node(['$defs', 'Processor', 'oneOf', 1])}
-					onChange={value => props.onChange({ action: value as Action })}
-				/>
-			</FieldGroup>
-			{processor.action === 'reject' ? (
-				<Field
-					label="Reject message"
-					tooltip={props.help.propertyDescription('Processor', ['reject'])}
+				<InlineRows<Method>
+					value={item.methods}
+					empty={['', 'request']}
+					addLabel="Add method"
+					deleteLabel="Remove method"
+					rowClass={() => 'policy-field-row modify'}
+					onChange={methods => onChange({ methods })}
 				>
-					<Input
-						value={processor.reject}
-						onChange={event => props.onChange({ reject: event.target.value })}
-						placeholder="This tool is not allowed"
+					{([name, phase], update) => (
+						<>
+							<FreeformCombobox
+								ariaLabel="MCP method"
+								value={name}
+								placeholder="tools/call, prompts/*, or *"
+								options={methodSuggestions.filter(
+									option => option === name || !methods.some(([key]) => key === option)
+								)}
+								onChange={value => update([value, phase])}
+							/>
+							<EnumSelector<Phase>
+								ariaLabel="Phase"
+								value={phase}
+								options={phases}
+								onChange={value => update([name, value])}
+							/>
+						</>
+					)}
+				</InlineRows>
+			</FieldGroup>
+			{item.kind === 'remote' ? (
+				<>
+					<Field label="Host" tooltip={tip('host')} missing={!item.host.trim()}>
+						<Input
+							value={item.host}
+							placeholder="guardrails.example.com:9000"
+							onChange={event => onChange({ host: event.target.value })}
+						/>
+					</Field>
+					<FailureModeField
+						value={item.failureMode}
+						tooltip={tip('failureMode')}
+						onChange={failureMode => onChange({ failureMode })}
 					/>
-				</Field>
+					<CollapsiblePolicySection
+						className="advanced-settings"
+						title="Advanced"
+						icon={<SlidersHorizontal size={16} />}
+						defaultOpen={!!(item.metadata.length || item.policies)}
+						keepMounted
+					>
+						<AuthPairs
+							label="Metadata"
+							noun="entry"
+							value={item.metadata}
+							tooltip={tip('metadata')}
+							onChange={metadata => onChange({ metadata })}
+						/>
+						<TrafficPolicySection
+							title="Backend policies"
+							schemaRoot="SimpleLocalBackendPolicies"
+							policies={item.policies}
+							onChange={policies => onChange({ policies })}
+						/>
+					</CollapsiblePolicySection>
+				</>
 			) : (
-				<FieldGroup
-					label="Transform"
-					tooltip={props.help.propertyDescription('Processor', ['transform'])}
-				>
-					<MiniMonacoEditor
-						language="cel"
-						value={processor.transform}
-						onChange={transform => props.onChange({ transform })}
-						placeholder={'merge(mcp.params, {"arguments": {...}})'}
-					/>
-				</FieldGroup>
+				<>
+					<Field
+						label="Condition"
+						tooltip={tip('condition')}
+						hint={
+							item.condition.trim() ? undefined : 'Leave blank to apply to every matched method.'
+						}
+					>
+						<Input.TextArea
+							{...celInput}
+							aria-label="Condition"
+							placeholder={'mcp.tool.name == "delete_repo"'}
+							value={item.condition}
+							onChange={event => onChange({ condition: event.target.value })}
+						/>
+					</Field>
+					<FieldGroup label="Action">
+						<SegmentedControl<'reject' | 'transform'>
+							ariaLabel="Action"
+							value={item.action}
+							options={[
+								{ value: 'reject', label: 'Reject' },
+								{ value: 'transform', label: 'Transform' }
+							]}
+							onChange={action => onChange({ action })}
+						/>
+					</FieldGroup>
+					{item.action === 'reject' ? (
+						<Field label="Reject message" tooltip={tip('reject')} missing={!item.reject.trim()}>
+							<Input
+								value={item.reject}
+								placeholder="This tool is not allowed"
+								onChange={event => onChange({ reject: event.target.value })}
+							/>
+						</Field>
+					) : (
+						<Field label="Transform" tooltip={tip('transform')} missing={!item.transform.trim()}>
+							<Input.TextArea
+								{...celInput}
+								aria-label="Transform"
+								value={item.transform}
+								onChange={event => onChange({ transform: event.target.value })}
+							/>
+						</Field>
+					)}
+				</>
 			)}
-		</div>
+		</>
 	);
-}
-
-function processorProblem(processor: ProcessorDraft): string | undefined {
-	if (processor.kind === 'remote')
-		return processor.host.trim() ? undefined : 'Processor host is required.';
-	if (processor.action === 'reject')
-		return processor.reject.trim() ? undefined : 'Reject message is required.';
-	return processor.transform.trim() ? undefined : 'Transform expression is required.';
-}
-
-function processorSummary(processor: ProcessorDraft) {
-	if (processor.kind === 'remote') return processor.host || 'No host configured';
-	return processor.condition.trim() || 'Always';
-}
-
-// The form edits expression processors and remote processors with a host; any
-// other processor makes the whole policy unsupported (undefined).
-function initialProcessors(
-	guardrails: McpGuardrailsDraft | null | undefined
-): ProcessorDraft[] | undefined {
-	const processors = Array.isArray(guardrails?.processors) ? guardrails.processors : [];
-	const drafts = processors.map((processor: unknown) => {
-		if (!isRecord(processor)) return undefined;
-		const base = {
-			...newProcessor(),
-			methods: phaseMap(processor.methods),
-			loaded: {
-				kind: processor.kind === 'expression' ? 'expression' : 'remote',
-				unmodeled: Object.fromEntries(
-					Object.entries(processor).filter(([key]) => !modeledFields.has(key))
-				)
-			}
-		} satisfies ProcessorDraft;
-		if (processor.kind === 'remote' && typeof processor.host === 'string') {
-			return {
-				...base,
-				host: processor.host,
-				failureMode: processor.failureMode === 'failOpen' ? 'failOpen' : 'failClosed',
-				metadata: stringMap(processor.metadata)
-			} satisfies ProcessorDraft;
-		}
-		if (processor.kind === 'expression') {
-			const condition = typeof processor.condition === 'string' ? processor.condition : '';
-			if (typeof processor.reject === 'string')
-				return {
-					...base,
-					kind: 'expression',
-					condition,
-					reject: processor.reject
-				} satisfies ProcessorDraft;
-			if (typeof processor.transform === 'string')
-				return {
-					...base,
-					kind: 'expression',
-					condition,
-					action: 'transform',
-					transform: processor.transform
-				} satisfies ProcessorDraft;
-		}
-		return undefined;
-	});
-	return drafts.every(Boolean) ? (drafts as ProcessorDraft[]) : undefined;
-}
-
-function newProcessor(): ProcessorDraft {
-	return {
-		kind: 'remote',
-		methods: { 'tools/call': 'request' },
-		host: '',
-		failureMode: 'failClosed',
-		metadata: {},
-		condition: '',
-		action: 'reject',
-		reject: '',
-		transform: ''
-	};
-}
-
-function buildGuardrails(processors: ProcessorDraft[]): McpGuardrailsDraft {
-	return {
-		processors: processors.map(processor => {
-			const unmodeled = processor.loaded?.kind === processor.kind ? processor.loaded.unmodeled : {};
-			return processor.kind === 'remote'
-				? cleanEmpty({
-						...unmodeled,
-						kind: 'remote',
-						host: processor.host.trim(),
-						failureMode: processor.failureMode,
-						methods: processor.methods,
-						metadata: Object.keys(processor.metadata).length ? processor.metadata : undefined
-					})
-				: cleanEmpty({
-						...unmodeled,
-						kind: 'expression',
-						methods: processor.methods,
-						condition: processor.condition.trim() || undefined,
-						...(processor.action === 'reject'
-							? { reject: processor.reject }
-							: { transform: processor.transform.trim() })
-					});
-		})
-	} as McpGuardrailsDraft;
-}
-
-function phaseMap(value: unknown): Record<string, Phase> {
-	if (!isRecord(value)) return {};
-	const next: Record<string, Phase> = {};
-	Object.entries(value).forEach(([key, phase]) => {
-		if (phase === 'off' || phase === 'request' || phase === 'response' || phase === 'full')
-			next[key] = phase;
-	});
-	return next;
-}
-
-function stringMap(value: unknown): Record<string, string> {
-	if (!isRecord(value)) return {};
-	const next: Record<string, string> = {};
-	Object.entries(value).forEach(([key, item]) => {
-		if (typeof item === 'string') next[key] = item;
-	});
-	return next;
-}
-
-const phaseColor: Record<Phase, string | undefined> = {
-	off: undefined,
-	request: undefined,
-	response: 'success',
-	full: 'warning'
-};
-
-function phaseLabel(value: Phase) {
-	return phaseOptions.find(option => option.value === value)?.label ?? value;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }

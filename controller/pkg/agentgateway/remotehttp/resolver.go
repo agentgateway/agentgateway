@@ -9,6 +9,7 @@ import (
 
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/ptr"
+	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -33,12 +34,13 @@ type ResolvedBackend struct {
 type BackendResolver func(krt.HandlerContext, types.NamespacedName) (*ResolvedBackend, bool, error)
 
 type Inputs struct {
-	ConfigMaps       krt.Collection[*corev1.ConfigMap]
-	Secrets          krt.Collection[*corev1.Secret]
-	Services         krt.Collection[*corev1.Service]
-	Backends         krt.Collection[*agentgateway.AgentgatewayBackend]
-	PolicySelector   policyselection.Selector
-	BackendResolvers map[schema.GroupKind]BackendResolver
+	ConfigMaps          krt.Collection[*corev1.ConfigMap]
+	ClusterTrustBundles krt.Collection[*certificatesv1.ClusterTrustBundle]
+	Secrets             krt.Collection[*corev1.Secret]
+	Services            krt.Collection[*corev1.Service]
+	Backends            krt.Collection[*agentgateway.AgentgatewayBackend]
+	PolicySelector      policyselection.Selector
+	BackendResolvers    map[schema.GroupKind]BackendResolver
 }
 
 type ResolveInput struct {
@@ -56,11 +58,12 @@ type Resolver interface {
 }
 
 type defaultResolver struct {
-	cfgmaps          krt.Collection[*corev1.ConfigMap]
-	secrets          krt.Collection[*corev1.Secret]
-	services         krt.Collection[*corev1.Service]
-	backendResolvers map[schema.GroupKind]BackendResolver
-	policySelector   policyselection.Selector
+	cfgmaps             krt.Collection[*corev1.ConfigMap]
+	clusterTrustBundles krt.Collection[*certificatesv1.ClusterTrustBundle]
+	secrets             krt.Collection[*corev1.Secret]
+	services            krt.Collection[*corev1.Service]
+	backendResolvers    map[schema.GroupKind]BackendResolver
+	policySelector      policyselection.Selector
 }
 
 // ParseHTTPURL validates a policy backend URL and resolves its effective port.
@@ -110,11 +113,12 @@ func NewResolver(inputs Inputs) Resolver {
 		}
 	}
 	return &defaultResolver{
-		cfgmaps:          inputs.ConfigMaps,
-		secrets:          inputs.Secrets,
-		services:         inputs.Services,
-		backendResolvers: backendResolvers,
-		policySelector:   inputs.PolicySelector,
+		cfgmaps:             inputs.ConfigMaps,
+		clusterTrustBundles: inputs.ClusterTrustBundles,
+		secrets:             inputs.Secrets,
+		services:            inputs.Services,
+		backendResolvers:    backendResolvers,
+		policySelector:      inputs.PolicySelector,
 	}
 }
 

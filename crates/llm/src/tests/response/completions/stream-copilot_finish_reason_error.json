@@ -1,0 +1,6 @@
+data: {"id":"copilot-error","model":"gemini-4-neon","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}
+
+data: {"id":"copilot-error","model":"gemini-4-neon","choices":[{"index":0,"delta":{},"finish_reason":"error"}]}
+
+data: [DONE]
+

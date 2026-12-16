@@ -16,7 +16,7 @@
 
 /* Leaves room for the "+n" tag, so a long first value is cut off rather than hidden. */
 .multi-check
-.ant-select-content-item:not(.ant-select-content-item-rest, .ant-select-content-item-suffix) {
+	.ant-select-content-item:not(.ant-select-content-item-rest, .ant-select-content-item-suffix) {
 	max-width: calc(100% - 40px);
 }
 

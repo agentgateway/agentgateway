@@ -1,0 +1,65 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/bedrock/model_context_window_exceeded.json
+info:
+  output:
+    message:
+      role: assistant
+      content:
+        - text: The summary so far covers the first
+  stopReason: model_context_window_exceeded
+  usage:
+    inputTokens: 199990
+    outputTokens: 10
+    totalTokens: 200000
+---
+{
+  "response": {
+    "id": "[id]",
+    "status": "incomplete",
+    "output": [
+      {
+        "type": "message",
+        "content": [
+          {
+            "type": "output_text",
+            "annotations": [],
+            "logprobs": null,
+            "text": "The summary so far covers the first"
+          }
+        ],
+        "id": "[id]",
+        "role": "assistant",
+        "status": "incomplete"
+      }
+    ],
+    "model": "input-model",
+    "usage": {
+      "input_tokens": 199990,
+      "output_tokens": 10,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 200000
+    },
+    "created_at": "[date]",
+    "incomplete_details": {
+      "reason": "max_tokens"
+    },
+    "object": "response"
+  },
+  "parsed": {
+    "input_tokens": 199990,
+    "output_tokens": 10,
+    "total_tokens": 200000,
+    "reasoning_tokens": 0,
+    "cached_input_tokens": 0,
+    "provider_model": "input-model",
+    "finish_reasons": [
+      "model_context_window_exceeded"
+    ]
+  }
+}

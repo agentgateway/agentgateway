@@ -1,20 +1,53 @@
-import { Button, Input } from 'antd';
-import { Eye, EyeOff } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Button, Dropdown, Input } from 'antd';
+import { ExternalLink, FileText, KeyRound, Variable } from 'lucide-react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import { CloudRegionCombobox } from '@/components/CloudRegionCombobox';
 import { UnsupportedInForm } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
-import { Dropdown, Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
-import { ProviderIcon } from '@/components/ProviderIcon';
 import {
+	Field,
+	FieldGroup,
+	SegmentedControl,
+	useResetDrawerValidation
+} from '@/components/Primitives';
+import { ProviderIcon } from '@/components/ProviderIcon';
+import { SecretInput } from '@/components/SecretInput';
+import { SourcedInput, type SourceOption } from '@/components/SourcedInput';
+import {
+	invalidProviderApiKey,
 	providerDisplayName,
 	providerLabel,
 	providerReferenceName,
 	visibleProviderNames
 } from '@/config';
+import type { AwsAssumeRole } from '@/gateway-config';
 import { CustomFormats } from '@/pages/models/CustomFormats';
+import {
+	type AuthKind,
+	type BackendAuthDraft,
+	BackendAuthFields,
+	backendAuthDraft,
+	backendAuthDraftValue,
+	backendAuthKind,
+	backendAuthOptions
+} from '@/policies/backendAuth';
+import { AssumeRoleSetting } from '@/policies/backendAuth/AssumeRoleSetting';
+import {
+	type AzureDraft,
+	AzureIdentityFields,
+	azureDraftFrom,
+	azureDraftToValue
+} from '@/policies/backendAuth/azure';
+import { SecretField, secretFrom, secretToValue } from '@/policies/backendAuth/common';
+import { endpointFits } from '@/policies/backendAuth/oauth';
+import {
+	PassthroughFields,
+	passthroughDraftFromValue,
+	passthroughDraftToValue
+} from '@/policies/backendAuth/passthrough';
 import { cleanEmpty, isRecord } from '@/policies/policyUtils';
+import { canonicalProviderName } from '@/providerName';
 import type { SchemaHelp } from '@/schemaHelp';
 import type {
 	CanonicalProviderAuth,
@@ -28,6 +61,34 @@ import type {
 	SecretFromFile
 } from '@/types';
 
+function incompleteOAuthClientCredentials(auth: LlmModel['auth']) {
+	if (typeof auth !== 'object' || !auth || !('oauthClientCredentials' in auth)) return false;
+	const cc = auth.oauthClientCredentials;
+	const clientAuth: Record<string, unknown> =
+		isRecord(cc) && isRecord(cc.clientAuth) ? cc.clientAuth : {};
+	const secret =
+		clientAuth.method === 'privateKeyJwt' ? clientAuth.signingKey : clientAuth.clientSecret;
+	return (
+		typeof clientAuth.clientId !== 'string' ||
+		!clientAuth.clientId.trim() ||
+		!(typeof secret === 'string' ? secret.trim() : isRecord(secret) && secret.file)
+	);
+}
+
+export function connectionErrors(connection: Pick<LlmModel, 'provider' | 'auth' | 'params'>) {
+	const apiKeyError = incompleteOAuthClientCredentials(connection.auth)
+		? 'Enter a client ID and client secret.'
+		: invalidProviderApiKey(connection.params?.apiKey)
+			? 'Enter an API key, or choose No API key.'
+			: null;
+	const workspaceError =
+		canonicalProviderName(providerLabel(connection.provider)) === 'databricks' &&
+		!connection.params?.databricksWorkspace?.trim()
+			? 'Enter a Databricks workspace.'
+			: null;
+	return { apiKeyError, workspaceError };
+}
+
 export function ProviderConfigEditor(props: {
 	provider: ModelProvider | null;
 	params?: LlmParams;
@@ -35,23 +96,36 @@ export function ProviderConfigEditor(props: {
 	providers?: LlmProvider[];
 	help: SchemaHelp;
 	apiKeyError?: string | null;
+	workspaceError?: string | null;
+	// Shows only the provider picker or only its credentials and settings.
+	section: 'provider' | 'credentials';
+	onProviderReselect?: () => void;
 	onProviderChange: (provider: ModelProvider, params: LlmParams) => void;
 	onParamsChange: (params: LlmParams) => void;
-	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
+	onAuthChange?: (auth: ProviderAuth | null) => void;
 }) {
 	const providerReference = providerReferenceName(props.provider);
-	const provider = providerLabel(props.provider) as ProviderName;
-	const providerChoices = visibleProviderNames(true);
+	// Canonical, so `openAI` in the config selects the OpenAI option.
+	const provider = canonicalProviderName(providerLabel(props.provider)) as ProviderName;
+	const providerChoices = [
+		...visibleProviderNames(true).filter(name => name !== 'custom'),
+		'custom' as const
+	];
 	const selectedProviderValue = providerReference
 		? `provider:${providerReference}`
 		: provider
 			? `builtin:${provider}`
 			: '';
 	const azureResourceType = props.params?.azureResourceType ?? 'openAI';
+	// Every provider honours a base URL; outside Ollama it is shown only once set.
+	const [hadBaseUrl] = useState(() => Boolean(props.params?.baseUrl));
+	const showBaseUrl =
+		provider === 'ollama' ||
+		(provider !== 'custom' && (hadBaseUrl || Boolean(props.params?.baseUrl)));
 	const options = [
 		...(props.providers ?? []).map(item => {
 			const itemProvider = providerLabel(item.provider) as ProviderName;
-			const displayName = providerDisplayName(itemProvider);
+
 			return {
 				value: `provider:${item.name}`,
 				label: (
@@ -59,15 +133,13 @@ export function ProviderConfigEditor(props: {
 						{item.name} <small className="muted">configured</small>
 					</>
 				),
-				icon: <ProviderIcon provider={itemProvider} />,
-				searchText: `${item.name} ${displayName}`
+				icon: <ProviderIcon provider={itemProvider} />
 			};
 		}),
 		...providerChoices.map(name => ({
 			value: `builtin:${name}`,
 			label: providerDisplayName(name),
-			icon: <ProviderIcon provider={name} />,
-			searchText: providerDisplayName(name)
+			icon: <ProviderIcon provider={name} />
 		}))
 	];
 
@@ -81,17 +153,21 @@ export function ProviderConfigEditor(props: {
 			nextProvider === 'custom' ? { custom: { formats: [{ type: 'completions' }] } } : nextProvider,
 			{
 				...(props.params ?? {}),
-				apiKey: null,
+				apiKey: providersWithoutApiKey.has(nextProvider) ? null : '',
 				...(nextProvider === 'azure' ? { azureResourceType: 'openAI' } : {})
 			}
 		);
 	}
 
 	useEffect(() => {
-		if (provider === 'azure' && !props.params?.azureResourceType) {
+		if (
+			props.section === 'credentials' &&
+			provider === 'azure' &&
+			!props.params?.azureResourceType
+		) {
 			props.onParamsChange({ ...(props.params ?? {}), azureResourceType: 'openAI' });
 		}
-	}, [props.onParamsChange, props.params, provider]);
+	}, [props.onParamsChange, props.params, provider, props.section]);
 
 	function setProviderChoice(value: string) {
 		if (value.startsWith('provider:')) {
@@ -108,49 +184,86 @@ export function ProviderConfigEditor(props: {
 
 	return (
 		<>
-			<FieldGroup
-				label="Provider"
-				path="provider"
-				tooltip={props.help.field<LlmModel>('LocalLLMModels', 'provider')}
-			>
-				<Dropdown
-					ariaLabel="Provider"
-					value={selectedProviderValue}
-					searchable
-					options={options}
-					placeholder="Select provider"
-					allowEmpty
-					onChange={setProviderChoice}
-				/>
-			</FieldGroup>
+			{props.section === 'credentials' ? null : (
+				<FieldGroup
+					label="Provider"
+					path="provider"
+					tooltip={props.help.field<LlmModel>('LocalLLMModels', 'provider')}
+				>
+					<div className="provider-tiles">
+						{options.map(option => (
+							<button
+								key={option.value}
+								type="button"
+								className={
+									option.value === selectedProviderValue
+										? 'provider-tile selected'
+										: 'provider-tile'
+								}
+								aria-pressed={option.value === selectedProviderValue}
+								onClick={() => {
+									if (option.value === selectedProviderValue) props.onProviderReselect?.();
+									else setProviderChoice(option.value);
+								}}
+							>
+								{option.icon}
+								<span>{option.label}</span>
+							</button>
+						))}
+					</div>
+				</FieldGroup>
+			)}
 
-			{props.provider && !providerReference ? (
-				<>
-					{provider === 'bedrock' ? (
-						<AwsCredentials value={props.auth} onChange={props.onAuthChange} />
-					) : provider === 'vertex' ? (
-						<GcpCredentials value={props.auth} onChange={props.onAuthChange} />
-					) : provider === 'azure' ? (
-						<AzureCredentials
-							auth={props.auth}
-							apiKey={props.params?.apiKey}
-							onAuthChange={props.onAuthChange}
-							onApiKeyChange={apiKey => patchParams({ apiKey })}
-						/>
-					) : (
-						<FieldGroup
-							label="Provider API key"
-							tooltip={props.help.field<LlmParams>('LocalLLMParams', 'apiKey')}
-							className={props.apiKeyError ? 'invalid' : undefined}
-							hint={props.apiKeyError ?? undefined}
-						>
-							<ApiKeyInput
-								value={props.params?.apiKey}
-								onChange={apiKey => patchParams({ apiKey })}
+			{props.section !== 'provider' && props.provider && !providerReference ? (
+				<div className="provider-connection">
+					<ProviderAuthentication
+						workspace={props.params?.databricksWorkspace ?? undefined}
+						key={provider}
+						provider={provider}
+						auth={props.auth}
+						apiKey={props.params?.apiKey}
+						help={props.help}
+						onChange={(auth, apiKey) => {
+							patchParams({ apiKey });
+							props.onAuthChange?.(auth);
+						}}
+					>
+						{provider === 'bedrock' ? (
+							<AwsCredentials value={props.auth} help={props.help} onChange={props.onAuthChange} />
+						) : provider === 'vertex' ? (
+							<GcpCredentials value={props.auth} onChange={props.onAuthChange} />
+						) : provider === 'databricks' ? (
+							<DatabricksCredentials
+								auth={props.auth}
+								workspace={props.params?.databricksWorkspace ?? ''}
+								apiKey={props.params?.apiKey}
+								apiKeyError={props.apiKeyError}
+								help={props.help}
+								onAuthChange={props.onAuthChange}
+								onApiKeyChange={apiKey => patchParams({ apiKey })}
 							/>
-						</FieldGroup>
-					)}
-
+						) : provider === 'azure' ? (
+							<AzureCredentials
+								auth={props.auth}
+								help={props.help}
+								apiKey={props.params?.apiKey}
+								apiKeyError={props.apiKeyError}
+								onAuthChange={props.onAuthChange}
+								onApiKeyChange={apiKey => patchParams({ apiKey })}
+							/>
+						) : (
+							<KeyOrPassthroughCredentials
+								key={provider}
+								provider={provider}
+								auth={props.auth}
+								apiKey={props.params?.apiKey}
+								apiKeyError={props.apiKeyError}
+								help={props.help}
+								onAuthChange={props.onAuthChange}
+								onApiKeyChange={apiKey => patchParams({ apiKey })}
+							/>
+						)}
+					</ProviderAuthentication>
 					{provider === 'vertex' ? (
 						<div className="form-grid">
 							<Field
@@ -225,20 +338,50 @@ export function ProviderConfigEditor(props: {
 							/>
 						</FieldGroup>
 					) : null}
-					{provider === 'ollama' ? (
+					{showBaseUrl ? (
 						<Field
 							label="Base URL"
 							tooltip={props.help.field<LlmParams>(
 								'LocalLLMParams',
 								'baseUrl',
-								'Override when Ollama is hosted somewhere other than the local default.'
+								"Override the provider's default endpoint."
 							)}
-							hint="Optional. Defaults to http://localhost:11434/v1."
+							hint={
+								provider === 'ollama'
+									? 'Optional. Defaults to http://localhost:11434/v1.'
+									: "Optional. Clear to use the provider's default endpoint."
+							}
 						>
 							<Input
 								value={props.params?.baseUrl ?? ''}
 								onChange={event => patchParams({ baseUrl: event.target.value || null })}
-								placeholder="http://localhost:11434/v1"
+								placeholder={provider === 'ollama' ? 'http://localhost:11434/v1' : undefined}
+							/>
+						</Field>
+					) : null}
+					{provider === 'databricks' ? (
+						<Field
+							label="Workspace"
+							tooltip={props.help.field<LlmParams>('LocalLLMParams', 'databricksWorkspace')}
+							className={props.workspaceError ? 'invalid' : undefined}
+							hint={props.workspaceError ?? 'The host from your workspace URL.'}
+						>
+							<Input
+								value={props.params?.databricksWorkspace ?? ''}
+								onChange={event => {
+									const workspace = event.target.value;
+									patchParams({ databricksWorkspace: workspace || null });
+									const auth = canonicalAuth(props.auth, 'oauthClientCredentials');
+									if (
+										auth &&
+										databricksFormFits(auth.oauthClientCredentials) &&
+										auth.oauthClientCredentials.host ===
+											databricksTokenUrl(props.params?.databricksWorkspace ?? '')
+									) {
+										props.onAuthChange?.(databricksAuth(auth, workspace));
+									}
+								}}
+								placeholder="my-workspace.cloud.databricks.com"
 							/>
 						</Field>
 					) : null}
@@ -318,7 +461,7 @@ export function ProviderConfigEditor(props: {
 							onParamsChange={props.onParamsChange}
 						/>
 					) : null}
-				</>
+				</div>
 			) : null}
 		</>
 	);
@@ -387,11 +530,140 @@ function CustomProviderSettings(props: {
 	);
 }
 
-type AwsCredentialMode = 'ambient' | 'static';
-type GcpCredentialMode = 'ambient' | 'file';
-type AzureCredentialMode = 'default' | 'managedIdentity' | 'apiKey';
+// Providers whose credentials come from cloud auth or that commonly run without a key.
+const providersWithoutApiKey = new Set<ProviderName>([
+	'copilot',
+	'bedrock',
+	'vertex',
+	'azure',
+	'ollama',
+	'custom'
+]);
 
-type ProviderAuthKey = 'aws' | 'gcp' | 'azure';
+const providersWithPassthrough = new Set<ProviderName>(['azure', 'databricks', 'custom', 'ollama']);
+
+function standardAuth(
+	provider: ProviderName,
+	auth: ProviderAuth | null | undefined,
+	workspace?: string
+) {
+	if (auth == null) return true;
+	switch (backendAuthKind(auth)) {
+		case 'aws':
+			return provider === 'bedrock';
+		case 'azure':
+			return provider === 'azure';
+		case 'gcp':
+			return provider === 'vertex';
+		case 'copilot':
+			return provider === 'copilot';
+		case 'passthrough':
+			return providersWithPassthrough.has(provider);
+		case 'oauthClientCredentials': {
+			const cc = canonicalAuth(auth, 'oauthClientCredentials')?.oauthClientCredentials;
+			return (
+				provider === 'databricks' &&
+				cc &&
+				databricksFormFits(cc) &&
+				cc.host === databricksTokenUrl(workspace ?? '')
+			);
+		}
+		default:
+			return false;
+	}
+}
+
+function ProviderAuthentication(props: {
+	workspace?: string;
+	provider: ProviderName;
+	auth?: ProviderAuth | null;
+	apiKey?: LlmParams['apiKey'];
+	help: SchemaHelp;
+	children: ReactNode;
+	onChange: (auth: ProviderAuth | null, apiKey: LlmParams['apiKey']) => void;
+}) {
+	const { provider, auth, apiKey } = props;
+	const [draft, setDraft] = useState(() =>
+		backendAuthDraft(standardAuth(provider, auth, props.workspace) ? null : auth, true)
+	);
+
+	const [standard, setStandard] = useState<{
+		auth?: ProviderAuth | null;
+		apiKey?: LlmParams['apiKey'];
+	}>({ auth: null, apiKey: providersWithoutApiKey.has(provider) ? null : '' });
+	const reset = useResetDrawerValidation();
+	if (draft.kind === 'raw')
+		return <UnsupportedInForm supports="a single authentication method with a host target" />;
+	const methods: AuthKind[] = [
+		'none',
+		'oauthTokenExchange',
+		'oauthClientCredentials',
+		'crossAppAccess',
+		'jwtSign',
+		'key'
+	];
+	if (!providersWithPassthrough.has(provider)) methods.push('passthrough');
+	if (provider !== 'bedrock') methods.push('aws');
+	if (provider !== 'vertex') methods.push('gcp');
+	if (provider !== 'azure') methods.push('azure');
+	if (provider === 'custom') methods.push('copilot');
+	function change(next: BackendAuthDraft) {
+		if (draft.kind === 'none') reset();
+		setDraft(next);
+		if (next.kind === 'none') {
+			props.onChange(standard.auth ?? null, standard.apiKey);
+			return;
+		}
+		if (draft.kind === 'none') setStandard({ auth, apiKey });
+		const value = backendAuthDraftValue(next);
+		props.onChange(value as CanonicalProviderAuth, null);
+	}
+	return (
+		<div className="provider-auth">
+			{draft.kind !== 'none' ? (
+				<BackendAuthFields
+					draft={draft}
+					standardLabel="Standard authentication"
+					methods={methods}
+					help={props.help}
+					onChange={change}
+				/>
+			) : (
+				<>
+					{props.children}
+					<Dropdown
+						trigger={['click']}
+						menu={{
+							items: methods.flatMap(method => {
+								const option = backendAuthOptions.find(option => option.value === method);
+								return option
+									? [
+											{
+												key: method,
+												icon: option.icon,
+												label: option.label,
+												onClick: () => change({ ...draft, kind: method })
+											}
+										]
+									: [];
+							})
+						}}
+					>
+						<Button type="link" size="small" className="provider-auth-toggle">
+							Advanced authentication
+						</Button>
+					</Dropdown>
+				</>
+			)}
+		</div>
+	);
+}
+
+type AwsCredentialMode = 'ambient' | 'static';
+
+type AzureCredentialMode = AzureDraft['mode'] | 'apiKey' | 'passthrough';
+
+type ProviderAuthKey = 'aws' | 'gcp' | 'azure' | 'oauthClientCredentials';
 type ProviderAuthVariant<K extends ProviderAuthKey> = Extract<
 	CanonicalProviderAuth,
 	Record<K, unknown>
@@ -408,6 +680,7 @@ function canonicalAuth<K extends ProviderAuthKey>(
 
 function AwsCredentials(props: {
 	value?: ProviderAuth | null;
+	help: SchemaHelp;
 	onChange?: (auth: CanonicalProviderAuth | null) => void;
 }) {
 	const aws = canonicalAuth(props.value, 'aws')?.aws ?? null;
@@ -416,23 +689,27 @@ function AwsCredentials(props: {
 	const [accessKeyId, setAccessKeyId] = useState(staticAws?.accessKeyId ?? '');
 	const [secretAccessKey, setSecretAccessKey] = useState(staticAws?.secretAccessKey ?? '');
 	const [sessionToken, setSessionToken] = useState(staticAws?.sessionToken ?? '');
-	const [showSecret, setShowSecret] = useState(false);
+	// Static keys can't assume a role; hold it so switching back to Ambient restores it.
+	const [droppedRole, setDroppedRole] = useState<AwsAssumeRole | null>(null);
+	const assumeRole = aws && 'assumeRole' in aws ? (aws.assumeRole ?? null) : null;
+
+	function saveAmbient(role: AwsAssumeRole | null) {
+		// Ambient credentials keep the region, service, and assumed role.
+		const implicit = cleanEmpty({ region: aws?.region, serviceName: aws?.serviceName });
+		const next = { ...(isRecord(implicit) ? implicit : {}), ...(role ? { assumeRole: role } : {}) };
+		const credentials =
+			isRecord(props.value) && 'credentials' in props.value ? props.value.credentials : undefined;
+		props.onChange?.(
+			Object.keys(next).length || credentials
+				? ({ aws: next, ...(credentials ? { credentials } : {}) } as CanonicalProviderAuth)
+				: null
+		);
+	}
 
 	function setAmbient() {
 		setMode('ambient');
-		// Ambient credentials keep the region, service, and assumed role.
-		const implicit = aws
-			? cleanEmpty({
-					region: aws.region,
-					serviceName: aws.serviceName,
-					assumeRole: 'assumeRole' in aws ? aws.assumeRole : undefined
-				})
-			: undefined;
-		props.onChange?.(
-			isRecord(implicit) && Object.keys(implicit).length
-				? ({ aws: implicit } as CanonicalProviderAuth)
-				: null
-		);
+		saveAmbient(assumeRole ?? droppedRole);
+		setDroppedRole(null);
 	}
 
 	function saveStatic(next: {
@@ -479,6 +756,7 @@ function AwsCredentials(props: {
 							return;
 						}
 						setMode('static');
+						if (assumeRole) setDroppedRole(assumeRole);
 						saveStatic({});
 					}}
 				/>
@@ -489,25 +767,10 @@ function AwsCredentials(props: {
 							onChange={event => saveStatic({ accessKeyId: event.target.value })}
 							placeholder="AWS access key ID"
 						/>
-						<Input
+						<SecretInput
 							value={secretAccessKey}
-							type="text"
-							className={showSecret ? undefined : 'masked-secret-input'}
 							onChange={event => saveStatic({ secretAccessKey: event.target.value })}
 							placeholder="AWS secret access key"
-							autoComplete="off"
-							autoCorrect="off"
-							autoCapitalize="none"
-							data-1p-ignore="true"
-							data-lpignore="true"
-							data-form-type="other"
-							name="agw-aws-secret-access-key"
-							suffix={
-								<VisibilityButton
-									visible={showSecret}
-									onClick={() => setShowSecret(current => !current)}
-								/>
-							}
 						/>
 						<Input
 							value={sessionToken}
@@ -517,6 +780,14 @@ function AwsCredentials(props: {
 					</div>
 				) : null}
 			</div>
+			{mode === 'ambient' ? (
+				<AssumeRoleSetting value={assumeRole} help={props.help} onChange={saveAmbient} />
+			) : droppedRole ? (
+				<small>
+					Static keys can't assume an IAM role, so the role is removed. Switch back to Ambient to
+					restore it.
+				</small>
+			) : null}
 		</FieldGroup>
 	);
 }
@@ -526,229 +797,447 @@ function GcpCredentials(props: {
 	onChange?: (auth: CanonicalProviderAuth | null) => void;
 }) {
 	const gcp = canonicalAuth(props.value, 'gcp')?.gcp ?? null;
-	const file =
-		gcp &&
-		'credential' in gcp &&
-		typeof gcp.credential === 'object' &&
-		gcp.credential &&
-		'file' in gcp.credential
-			? gcp.credential.file
-			: '';
-	const [mode, setMode] = useState<GcpCredentialMode>(file ? 'file' : 'ambient');
-	if (gcp?.credential && !file) {
-		return <UnsupportedInForm supports="Google credentials from ADC or a file" />;
-	}
-
-	// Keeps the token type and audience, which the form does not show.
-	function setCredential(credential: { file: string } | null) {
-		const next = cleanEmpty({ ...gcp, credential });
-		props.onChange?.(
-			isRecord(next) && Object.keys(next).length ? ({ gcp: next } as CanonicalProviderAuth) : null
-		);
-	}
-
-	function setFile(path: string) {
-		setCredential(path.trim() ? { file: path } : null);
-	}
-
+	const [credential, setCredential] = useState(() => secretFrom(gcp?.credential, 'default'));
 	return (
-		<FieldGroup
+		<SecretField
 			label="Google credentials"
-			tooltip="Use Application Default Credentials or a service account JSON file for Vertex."
-		>
-			<div className="credential-row">
-				<SegmentedControl<GcpCredentialMode>
-					ariaLabel="Google credentials"
-					value={mode}
-					options={[
-						{ value: 'ambient', label: 'ADC' },
-						{ value: 'file', label: 'File' }
-					]}
-					onChange={next => {
-						setMode(next);
-						if (next === 'ambient') setCredential(null);
-						else setFile(file);
-					}}
-				/>
-				{mode === 'file' ? (
-					<Input
-						value={file}
-						onChange={event => setFile(event.target.value)}
-						placeholder="$HOME/.secrets/gcp-sa.json"
-					/>
-				) : null}
-			</div>
-		</FieldGroup>
+			defaultLabel="Application Default Credentials"
+			multiline
+			value={credential}
+			placeholder={'{\n  "type": "service_account",\n  ...\n}'}
+			filePlaceholder="$HOME/.secrets/gcp-sa.json"
+			missing={credential.mode === 'default' ? undefined : !credential.value.trim()}
+			onChange={next => {
+				setCredential(next);
+				const config = cleanEmpty({ ...gcp, credential: secretToValue(next) });
+				props.onChange?.(
+					isRecord(config) && Object.keys(config).length
+						? ({ gcp: config } as CanonicalProviderAuth)
+						: null
+				);
+			}}
+		/>
 	);
 }
 
 function AzureCredentials(props: {
+	apiKeyError?: string | null;
 	auth?: ProviderAuth | null;
+	help: SchemaHelp;
 	apiKey?: SecretFromFile | string | null;
 	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
 	onApiKeyChange: (apiKey: SecretFromFile | string | null) => void;
 }) {
 	const azure = canonicalAuth(props.auth, 'azure')?.azure ?? null;
-	const managed =
-		azure &&
-		'explicitConfig' in azure &&
-		typeof azure.explicitConfig === 'object' &&
-		azure.explicitConfig !== null &&
-		'managedIdentity' in azure.explicitConfig
-			? azure.explicitConfig.managedIdentity
-			: null;
+	const [draft, setDraft] = useState(() => azureDraftFrom(azure));
+	const [key, setKey] = useState(props.apiKey ?? '');
+	const [forward, setForward] = useState(isPassthroughAuth(props.auth) ? props.auth : null);
 	const [mode, setMode] = useState<AzureCredentialMode>(
-		props.apiKey ? 'apiKey' : managed ? 'managedIdentity' : 'default'
+		isPassthroughAuth(props.auth) ? 'passthrough' : props.apiKey != null ? 'apiKey' : draft.mode
 	);
-	const [clientId, setClientId] = useState(azureManagedIdentityClientId(managed));
-	if (azure && ('developerImplicit' in azure || ('explicitConfig' in azure && !managed))) {
-		return (
-			<UnsupportedInForm supports="default, managed identity, and API key Azure credentials" />
+	function update(next: AzureDraft) {
+		setDraft(next);
+		props.onAuthChange?.(
+			next.mode === 'implicit' && !next.scopes.length
+				? null
+				: ({ azure: azureDraftToValue(next) } as CanonicalProviderAuth)
+		);
+	}
+	const resetValidation = useResetDrawerValidation();
+	function choose(next: AzureCredentialMode) {
+		resetValidation();
+		if (mode === 'apiKey') setKey(props.apiKey ?? '');
+		if (mode === 'passthrough') setForward(isPassthroughAuth(props.auth) ? props.auth : null);
+		setMode(next);
+		props.onApiKeyChange(next === 'apiKey' ? key : null);
+		if (next === 'apiKey') props.onAuthChange?.(null);
+		else if (next === 'passthrough') props.onAuthChange?.(forward ?? { passthrough: {} });
+		else update({ ...draft, mode: next });
+	}
+	return (
+		<>
+			<FieldGroup
+				label="Azure credentials"
+				className={props.apiKeyError ? 'invalid' : undefined}
+				hint={props.apiKeyError ?? undefined}
+			>
+				<EnumSelector<AzureCredentialMode>
+					ariaLabel="Azure credentials"
+					value={mode}
+					options={[
+						{ value: 'implicit', label: 'Default' },
+						{ value: 'managedIdentity', label: 'Managed identity' },
+						{ value: 'apiKey', label: 'API key' },
+						{ value: 'passthrough', label: 'Forward JWT', description: passthroughHelp },
+						{ value: 'clientSecret', label: 'Service principal' },
+						{ value: 'workloadIdentity', label: 'Workload identity' },
+						{ value: 'developerImplicit', label: 'Developer tools' }
+					]}
+					onChange={choose}
+				/>
+			</FieldGroup>
+			{mode === 'apiKey' ? (
+				<ApiKeyInput allowUnset={false} value={props.apiKey} onChange={props.onApiKeyChange} />
+			) : mode === 'passthrough' ? (
+				<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
+			) : (
+				<AzureIdentityFields value={draft} help={props.help} onChange={update} />
+			)}
+		</>
+	);
+}
+
+type DatabricksCredentialMode = 'token' | 'servicePrincipal' | 'passthrough';
+
+// Databricks OAuth M2M: a service principal's client ID and secret, exchanged at the workspace.
+function databricksTokenUrl(workspace: string) {
+	const host = workspace
+		.trim()
+		.replace(/^https?:\/\//, '')
+		.replace(/\/+$/, '');
+	return `https://${host}/oidc/v1/token`;
+}
+
+// The form edits a token endpoint given as a URL, with a client secret.
+function databricksFormFits(cc: unknown) {
+	return (
+		endpointFits(cc) &&
+		!(isRecord(cc) && isRecord(cc.clientAuth) && cc.clientAuth.method === 'privateKeyJwt')
+	);
+}
+
+// Points the token endpoint at the workspace, keeping the rest of the auth, such as credentials.
+function databricksAuth(
+	auth: ProviderAuthVariant<'oauthClientCredentials'> | null,
+	workspace: string,
+	clientAuth?: Record<string, unknown>
+): CanonicalProviderAuth {
+	return {
+		...auth,
+		oauthClientCredentials: {
+			...(auth?.oauthClientCredentials ?? { scopes: ['ai-gateway'] }),
+			host: databricksTokenUrl(workspace),
+			path: undefined,
+			...(clientAuth ? { clientAuth } : {})
+		}
+	} as CanonicalProviderAuth;
+}
+
+function DatabricksCredentials(props: {
+	auth?: ProviderAuth | null;
+	workspace: string;
+	apiKey?: SecretFromFile | string | null;
+	apiKeyError?: string | null;
+	help: SchemaHelp;
+	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
+	onApiKeyChange: (apiKey: SecretFromFile | string | null) => void;
+}) {
+	const auth = canonicalAuth(props.auth, 'oauthClientCredentials');
+	const cc = auth?.oauthClientCredentials ?? null;
+	const clientAuth: Record<string, unknown> = isRecord(cc?.clientAuth) ? cc.clientAuth : {};
+	const clientId = typeof clientAuth.clientId === 'string' ? clientAuth.clientId : '';
+	const [clientSecret, setClientSecret] = useState(() => secretFrom(clientAuth.clientSecret));
+	const [mode, setMode] = useState<DatabricksCredentialMode>(
+		isPassthroughAuth(props.auth) ? 'passthrough' : cc ? 'servicePrincipal' : 'token'
+	);
+	const [token, setToken] = useState(props.apiKey ?? '');
+	const [principal, setPrincipal] = useState(auth);
+	const [forward, setForward] = useState(isPassthroughAuth(props.auth) ? props.auth : null);
+
+	function setServicePrincipal(next: { clientId?: string; clientSecret?: typeof clientSecret }) {
+		const secret = next.clientSecret ?? clientSecret;
+		setMode('servicePrincipal');
+		setClientSecret(secret);
+		props.onApiKeyChange(null);
+		props.onAuthChange?.(
+			databricksAuth(auth, props.workspace, {
+				method: clientAuth.method === 'clientSecretPost' ? 'clientSecretPost' : 'clientSecretBasic',
+				clientId: (next.clientId ?? clientId).trim(),
+				clientSecret: secretToValue(secret) ?? ''
+			})
 		);
 	}
 
-	function setDefault() {
-		setMode('default');
-		props.onApiKeyChange(null);
-		props.onAuthChange?.(null);
-	}
-
-	function setManaged(nextClientId = clientId) {
-		setMode('managedIdentity');
-		setClientId(nextClientId);
-		props.onApiKeyChange(null);
-		props.onAuthChange?.({
-			azure: {
-				explicitConfig: {
-					managedIdentity: {
-						userAssignedIdentity: nextClientId.trim() ? { clientId: nextClientId.trim() } : null
-					}
-				}
-			}
-		});
-	}
-
-	function setApiKeyMode() {
-		setMode('apiKey');
-		props.onAuthChange?.(null);
+	const resetValidation = useResetDrawerValidation();
+	function choose(next: DatabricksCredentialMode) {
+		resetValidation();
+		if (next === mode) return;
+		if (mode === 'token') setToken(props.apiKey ?? '');
+		if (mode === 'servicePrincipal') setPrincipal(auth);
+		if (mode === 'passthrough') setForward(isPassthroughAuth(props.auth) ? props.auth : null);
+		if (next === 'passthrough') {
+			setMode(next);
+			props.onApiKeyChange(null);
+			props.onAuthChange?.(forward ?? { passthrough: {} });
+		} else if (next === 'servicePrincipal') {
+			if (principal) {
+				setMode(next);
+				props.onApiKeyChange(null);
+				props.onAuthChange?.(databricksAuth(principal, props.workspace));
+			} else setServicePrincipal({});
+		} else {
+			setMode('token');
+			props.onAuthChange?.(null);
+			props.onApiKeyChange(token);
+		}
 	}
 
 	return (
 		<FieldGroup
-			label="Azure credentials"
-			tooltip="Use Azure default credentials, managed identity, or an Azure API key."
+			label="Databricks credentials"
+			tooltip="Use a personal access token, a service principal, or the caller’s validated JWT."
+			className={props.apiKeyError ? 'invalid' : undefined}
+			hint={props.apiKeyError ?? undefined}
 		>
 			<div className="credential-row">
-				<SegmentedControl<AzureCredentialMode>
-					ariaLabel="Azure credentials"
-					value={mode}
-					options={[
-						{ value: 'default', label: 'Default' },
-						{ value: 'managedIdentity', label: 'Managed' },
-						{ value: 'apiKey', label: 'API key' }
-					]}
-					onChange={next =>
-						next === 'default' ? setDefault() : next === 'apiKey' ? setApiKeyMode() : setManaged()
-					}
-				/>
-				{mode === 'managedIdentity' ? (
-					<Input
-						value={clientId}
-						onChange={event => setManaged(event.target.value)}
-						placeholder="Client ID (optional)"
+				{props.onAuthChange ? (
+					<SegmentedControl<DatabricksCredentialMode>
+						ariaLabel="Databricks credentials"
+						value={mode}
+						options={[
+							{ value: 'token', label: 'Access token' },
+							{ value: 'servicePrincipal', label: 'Service principal' },
+							{ value: 'passthrough', label: 'Forward JWT' }
+						]}
+						onChange={choose}
 					/>
-				) : mode === 'apiKey' ? (
+				) : null}
+				{mode === 'passthrough' ? (
+					<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
+				) : mode === 'token' ? (
 					<ApiKeyInput value={props.apiKey} onChange={props.onApiKeyChange} />
+				) : (
+					<div className="policy-editor-stack compact">
+						<Button
+							type="link"
+							size="small"
+							className="docs-link"
+							href="https://docs.databricks.com/aws/en/dev-tools/auth/oauth-m2m"
+							target="_blank"
+							rel="noreferrer"
+							icon={<ExternalLink size={14} />}
+							iconPosition="end"
+						>
+							How to set up a Databricks service principal
+						</Button>
+						<Field
+							label="Client ID"
+							missing={!clientId.trim()}
+							tooltip={props.help.field('RawDefaultClientSecretBasicAuth', 'clientId')}
+							hint="The service principal's application ID, a UUID."
+						>
+							<Input
+								value={clientId}
+								onChange={event => setServicePrincipal({ clientId: event.target.value })}
+								placeholder="00000000-0000-0000-0000-000000000000"
+								autoComplete="off"
+							/>
+						</Field>
+						<SecretField
+							label="Client secret"
+							tooltip={props.help.field('RawDefaultClientSecretBasicAuth', 'clientSecret')}
+							hint="An OAuth secret generated for the service principal."
+							value={clientSecret}
+							missing={!clientSecret.value.trim()}
+							filePlaceholder="/etc/agentgateway/databricks-secret"
+							onChange={secret => setServicePrincipal({ clientSecret: secret })}
+						/>
+					</div>
+				)}
+			</div>
+		</FieldGroup>
+	);
+}
+
+type KeyCredentialMode = 'apiKey' | 'passthrough' | 'none' | 'copilot';
+
+const passthroughHelp =
+	"When a JWT policy validates the client's JWT at the Gateway, passes that JWT on to the provider instead of removing it.";
+
+function KeyOrPassthroughCredentials(props: {
+	provider: ProviderName;
+	auth?: ProviderAuth | null;
+	apiKey?: SecretFromFile | string | null;
+	apiKeyError?: string | null;
+	help: SchemaHelp;
+	onAuthChange?: (auth: CanonicalProviderAuth | null) => void;
+	onApiKeyChange: (apiKey: SecretFromFile | string | null) => void;
+}) {
+	const copilot = props.provider === 'copilot';
+	const ollama = props.provider === 'ollama';
+	const [mode, setMode] = useState<KeyCredentialMode>(() =>
+		isPassthroughAuth(props.auth)
+			? 'passthrough'
+			: props.apiKey != null
+				? 'apiKey'
+				: copilot
+					? 'copilot'
+					: ollama
+						? 'none'
+						: 'apiKey'
+	);
+	const [key, setKey] = useState(props.apiKey ?? '');
+	const [forward, setForward] = useState(isPassthroughAuth(props.auth) ? props.auth : null);
+	const options: Array<{ value: KeyCredentialMode; label: string }> = [];
+	if (ollama) options.push({ value: 'none', label: 'No authentication' });
+	if (copilot) options.push({ value: 'copilot', label: 'Built-in Copilot' });
+	options.push({ value: 'apiKey', label: 'API key' });
+	if (providersWithPassthrough.has(props.provider))
+		options.push({ value: 'passthrough', label: 'Forward JWT' });
+	const resetValidation = useResetDrawerValidation();
+	function choose(next: KeyCredentialMode) {
+		resetValidation();
+		if (mode === 'apiKey') setKey(props.apiKey ?? '');
+		if (mode === 'passthrough') setForward(isPassthroughAuth(props.auth) ? props.auth : null);
+		setMode(next);
+		props.onApiKeyChange(next === 'apiKey' ? key : null);
+		props.onAuthChange?.(next === 'passthrough' ? (forward ?? { passthrough: {} }) : null);
+	}
+	return (
+		<FieldGroup
+			label="Credentials"
+			tooltip={
+				mode === 'passthrough'
+					? passthroughHelp
+					: props.help.field<LlmParams>('LocalLLMParams', 'apiKey')
+			}
+			className={props.apiKeyError ? 'invalid' : undefined}
+			hint={props.apiKeyError ?? undefined}
+		>
+			<div className="credential-row">
+				{props.onAuthChange && options.length > 1 ? (
+					<SegmentedControl<KeyCredentialMode>
+						ariaLabel="Credentials"
+						value={mode}
+						options={options}
+						onChange={choose}
+					/>
+				) : null}
+				{mode === 'passthrough' ? (
+					<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
+				) : mode === 'apiKey' ? (
+					<ApiKeyInput
+						allowUnset={!ollama && !copilot}
+						value={props.apiKey}
+						onChange={props.onApiKeyChange}
+					/>
 				) : null}
 			</div>
 		</FieldGroup>
 	);
 }
 
+export function PassthroughSettings(props: {
+	auth?: ProviderAuth | null;
+	help: SchemaHelp;
+	onChange?: (auth: CanonicalProviderAuth | null) => void;
+}) {
+	const value =
+		isPassthroughAuth(props.auth) && isRecord(props.auth.passthrough) ? props.auth.passthrough : {};
+	const valueKey = JSON.stringify(value);
+	const [draft, setDraft] = useState(() => passthroughDraftFromValue(value));
+	const [seenKey, setSeenKey] = useState(valueKey);
+	// Resync on external edits; skip when the value is just our own draft echoed back.
+	if (valueKey !== seenKey) {
+		setSeenKey(valueKey);
+		if (valueKey !== JSON.stringify(passthroughDraftToValue(draft))) {
+			setDraft(passthroughDraftFromValue(value));
+		}
+	}
+	return (
+		<PassthroughFields
+			value={draft}
+			help={props.help}
+			onChange={next => {
+				setDraft(next);
+				// Keep sibling fields like `credentials`.
+				props.onChange?.({
+					...(isPassthroughAuth(props.auth) ? props.auth : {}),
+					passthrough: passthroughDraftToValue(next)
+				} as CanonicalProviderAuth);
+			}}
+		/>
+	);
+}
+
+export function isPassthroughAuth(
+	auth: ProviderAuth | null | undefined
+): auth is Extract<CanonicalProviderAuth, { passthrough: unknown }> {
+	return typeof auth === 'object' && auth !== null && 'passthrough' in auth;
+}
+
 type ApiKeyMode = 'unset' | 'env' | 'key' | 'file';
 
+const apiKeySources: SourceOption<Exclude<ApiKeyMode, 'unset'>>[] = [
+	{
+		value: 'key',
+		label: 'Value',
+		description: 'Enter the key',
+		icon: <KeyRound size={14} />,
+		placeholder: 'sk-...',
+		secret: true
+	},
+	{
+		value: 'env',
+		label: 'Env',
+		description: 'Read from an environment variable',
+		icon: <Variable size={14} />,
+		placeholder: 'OPENAI_API_KEY'
+	},
+	{
+		value: 'file',
+		label: 'File',
+		description: 'Read from a file',
+		icon: <FileText size={14} />,
+		placeholder: '$HOME/.secrets/provider'
+	}
+];
+
 function ApiKeyInput(props: {
+	allowUnset?: boolean;
 	value: string | SecretFromFile | null | undefined;
 	onChange: (value: string | SecretFromFile | null) => void;
 }) {
 	const [mode, setMode] = useState<ApiKeyMode>(() => apiKeyMode(props.value));
-	const [showKey, setShowKey] = useState(false);
 
 	useEffect(() => {
 		setMode(apiKeyMode(props.value));
 	}, [props.value]);
 
-	const inputValue = apiKeyInputValue(props.value, mode);
+	function choose(next: ApiKeyMode) {
+		setMode(next);
+		props.onChange(next === 'unset' ? null : apiKeyFromInput('', next));
+	}
 
-	function setNextMode(nextMode: ApiKeyMode) {
-		setMode(nextMode);
-		setShowKey(false);
-		if (nextMode === 'unset') {
-			props.onChange(null);
-			return;
-		}
-		props.onChange(apiKeyFromInput(inputValue, nextMode));
+	if (mode === 'unset') {
+		return (
+			<div className="api-key-input-simple">
+				<span className="api-key-unset-copy">No API key is sent to the provider.</span>
+				<Button type="link" size="small" onClick={() => choose('key')}>
+					Add an API key
+				</Button>
+			</div>
+		);
 	}
 
 	return (
-		<div className="api-key-input-row">
-			<SegmentedControl<ApiKeyMode>
-				ariaLabel="API key source"
-				value={mode}
-				options={[
-					{ value: 'unset', label: 'Unset' },
-					{ value: 'env', label: 'Env var' },
-					{ value: 'key', label: 'API key' },
-					{ value: 'file', label: 'File' }
-				]}
-				onChange={setNextMode}
+		<div className="api-key-input-simple">
+			<SourcedInput
+				ariaLabel="API key"
+				source={mode}
+				options={apiKeySources}
+				value={apiKeyInputValue(props.value, mode)}
+				onSourceChange={choose}
+				onChange={value => props.onChange(apiKeyFromInput(value, mode))}
 			/>
-			{mode === 'unset' ? (
-				<span className="api-key-unset-copy">No provider credential configured.</span>
-			) : (
-				<Input
-					value={inputValue}
-					type="text"
-					className={mode === 'key' && !showKey ? 'masked-secret-input' : undefined}
-					autoComplete="off"
-					autoCorrect="off"
-					autoCapitalize="none"
-					data-1p-ignore="true"
-					data-lpignore="true"
-					data-form-type="other"
-					name={`agw-provider-${mode}`}
-					spellCheck={false}
-					onChange={event => props.onChange(apiKeyFromInput(event.target.value, mode))}
-					placeholder={
-						mode === 'env' ? 'ENV_VAR_NAME' : mode === 'file' ? '$HOME/.secrets/provider' : 'sk-...'
-					}
-					suffix={
-						mode === 'key' ? (
-							<VisibilityButton visible={showKey} onClick={() => setShowKey(current => !current)} />
-						) : undefined
-					}
-				/>
+			{props.allowUnset !== false && (
+				<div className="api-key-links">
+					<Button type="link" size="small" onClick={() => choose('unset')}>
+						No API key
+					</Button>
+				</div>
 			)}
 		</div>
-	);
-}
-
-function azureManagedIdentityClientId(value: unknown) {
-	if (!value || typeof value !== 'object' || !('userAssignedIdentity' in value)) return '';
-	const identity = value.userAssignedIdentity;
-	if (!identity || typeof identity !== 'object' || !('clientId' in identity)) return '';
-	return typeof identity.clientId === 'string' ? identity.clientId : '';
-}
-
-function VisibilityButton(props: { visible: boolean; onClick: () => void }) {
-	return (
-		<Button
-			type="text"
-			size="small"
-			aria-label={props.visible ? 'Hide secret' : 'Show secret'}
-			icon={props.visible ? <EyeOff size={16} /> : <Eye size={16} />}
-			onClick={props.onClick}
-		/>
 	);
 }
 

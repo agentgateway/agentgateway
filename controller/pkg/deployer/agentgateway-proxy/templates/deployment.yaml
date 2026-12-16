@@ -1,0 +1,19 @@
+{{- $gateway := .Values.agentgateway }}
+{{- if eq (($gateway.workload).kind | default "Deployment") "Deployment" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ safeLabelValue $gateway.name }}
+  {{- with $gateway.gatewayAnnotations }}
+  annotations:
+    {{- toJson . | nindent 4 }}
+  {{- end }}
+  labels:
+    {{- include "kgateway.gateway.allLabels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "kgateway.gateway.selectorLabels" . | nindent 6 }}
+  template:
+    {{- include "kgateway.gateway.podTemplate" . | nindent 4 }}
+{{- end }}

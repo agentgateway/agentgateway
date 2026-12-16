@@ -24,6 +24,7 @@ export function FreeformCombobox(props: {
 		<AutoComplete
 			className="freeform-combobox"
 			classNames={{ popup: { root: 'freeform-combobox-menu' } }}
+			popupMatchSelectWidth={false}
 			// The old menu capped at 260px including its padding and border.
 			listHeight={248}
 			transitionName=""

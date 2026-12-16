@@ -7,6 +7,7 @@ use std::{cmp, env};
 use agent_core::durfmt;
 use agent_core::env::ENV;
 use agent_core::prelude::*;
+use ipnet::IpNet;
 use secrecy::ExposeSecret;
 
 use crate::control::caclient;
@@ -22,6 +23,7 @@ use crate::{
 
 const DEFAULT_UI_USER_ATTRIBUTE: &str = r#"coalesce(jwt.email, jwt.sub, apiKey["agentgateway.dev/owner"], apiKey.user, apiKey.owner, basicAuth.username, source.identity.namespace + "/" + source.identity.serviceAccount, source.subjectCn, null)"#;
 const DEFAULT_UI_GROUP_ATTRIBUTE: &str = r#"coalesce(apiKey.group, jwt.groups[0], null)"#;
+const DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV: &str = "AGENTGATEWAY_DYNAMIC_BACKEND_BLOCKED_CIDRS";
 
 #[derive(Default)]
 struct TracingEnvOverrides {
@@ -79,7 +81,8 @@ pub fn parse_config(
 	let contents = contents.replace("# yaml-language-server: $schema", "#");
 	let contents = shellexpand::full(&contents)?;
 	let nested: NestedRawConfig = serdes::yaml::from_str(&contents).ctx("invalid config")?;
-	let raw = nested.config.unwrap_or_default();
+	let mut raw = nested.config.unwrap_or_default();
+	raw.backend.dynamic_backend_blocked_cidrs = parse_dynamic_backend_blocked_cidrs()?;
 	cel::register_custom_functions(&raw.custom_functions).ctx("invalid config.customFunctions")?;
 	let sensitive_headers = raw
 		.sensitive_headers
@@ -204,6 +207,7 @@ pub fn parse_config(
 	} else {
 		None
 	};
+	let ecc_curve = parse("ECC_CURVE")?.or(raw.ecc_curve).unwrap_or_default();
 	let ca_address = validate_uri(empty_to_none(parse("CA_ADDRESS")?).or(raw.ca_address))
 		.ctx("invalid CA_ADDRESS/config.caAddress")?;
 	let ca = if let Some(addr) = ca_address {
@@ -267,7 +271,7 @@ pub fn parse_config(
 			.unwrap_or(false);
 		Some(caclient::Config {
 			address: addr,
-			secret_ttl: Duration::from_secs(86400),
+			secret_ttl: parse_duration("SECRET_TTL")?.unwrap_or(Duration::from_secs(86400)),
 			identity: Identity::Spiffe {
 				trust_domain: td.into(),
 				namespace: ns.into(),
@@ -278,15 +282,17 @@ pub fn parse_config(
 			ca_headers: ca_headers.ctx("invalid CA_HEADER_*")?,
 			allowed_trust_domains: allowed_trust_domains.into(),
 			skip_validate_trust_domain,
+			ecc_curve,
 		})
 	} else {
 		None
 	};
 
-	let spiffe = raw
-		.spiffe
-		.and_then(|cfg| cfg.endpoint)
-		.map(|endpoint| crate::control::spiffe::Config { endpoint });
+	let spiffe = raw.spiffe.and_then(|cfg| {
+		cfg
+			.endpoint
+			.map(|endpoint| crate::control::spiffe::Config { endpoint })
+	});
 
 	let network = parse("NETWORK")?.or(raw.network).unwrap_or_default();
 
@@ -394,6 +400,7 @@ pub fn parse_config(
 		.transpose()
 		.ctx("invalid ADMIN_ADDR/config.adminAddr")?
 		.unwrap_or(Address::Localhost(ipv6_localhost_enabled, 15000));
+	let admin_ui_enabled = parse::<bool>("ADMIN_UI_ENABLED")?.unwrap_or(xds.address.is_some());
 	// Parse stats_addr from environment variable or config file
 	let stats_addr = parse::<String>("STATS_ADDR")?
 		.or(raw.stats_addr)
@@ -445,7 +452,7 @@ pub fn parse_config(
 		})
 		.transpose()?;
 	let dynamic_ca_cert_cache =
-		parse_dynamic_ca_cert_cache_config().ctx("invalid dynamic CA cert cache config")?;
+		parse_dynamic_ca_cert_cache_config(ecc_curve).ctx("invalid dynamic CA cert cache config")?;
 
 	let model_catalog_sources = raw.model_catalog.unwrap_or_default();
 	let database = raw
@@ -481,6 +488,7 @@ pub fn parse_config(
 		network: network.clone().into(),
 		self_identity,
 		admin_addr,
+		admin_ui_enabled,
 		stats_addr,
 		readiness_addr,
 		self_addr,
@@ -561,6 +569,10 @@ pub fn parse_config(
 			.transpose()
 			.ctx("invalid config.tracing")?,
 		metrics: telemetry::log::MetricsConfig {
+			label_value_limit: parse_default(
+				"METRICS_LABEL_VALUE_LIMIT",
+				crate::telemetry::metrics::DEFAULT_LABEL_VALUE_LIMIT,
+			)?,
 			excluded_metrics: raw
 				.metrics
 				.as_ref()
@@ -615,6 +627,7 @@ pub fn parse_config(
 				.and_then(|l| l.format.clone())
 				.unwrap_or_default(),
 			database: logging_database.clone(),
+			otel_attribute_names: raw.otel_attribute_names.unwrap_or_default(),
 				fields: logging_fields(raw.logging.as_ref().and_then(|f| f.fields.clone()))
 					.ctx("invalid config.logging.fields")?,
 				standard_attributes: Arc::new(arc_swap::ArcSwap::from_pointee(
@@ -837,14 +850,39 @@ fn parse_duration(env: &str) -> anyhow::Result<Option<Duration>> {
 		.transpose()
 }
 
-fn parse_dynamic_ca_cert_cache_config() -> anyhow::Result<crate::DynamicCaCertCacheConfig> {
+fn parse_dynamic_ca_cert_cache_config(
+	ecc_curve: crate::control::caclient::EccCurve,
+) -> anyhow::Result<crate::DynamicCaCertCacheConfig> {
 	let defaults = crate::DynamicCaCertCacheConfig::default();
 	let ttl = parse_duration("DYNAMIC_CA_CERT_CACHE_TTL")?.unwrap_or(defaults.ttl);
 	let capacity = parse::<usize>("DYNAMIC_CA_CERT_CACHE_CAPACITY")?.unwrap_or(defaults.capacity);
 	if capacity == 0 {
 		anyhow::bail!("invalid env var DYNAMIC_CA_CERT_CACHE_CAPACITY=0 (must be greater than 0)");
 	}
-	Ok(crate::DynamicCaCertCacheConfig { ttl, capacity })
+	Ok(crate::DynamicCaCertCacheConfig {
+		ttl,
+		capacity,
+		ecc_curve,
+	})
+}
+
+fn parse_dynamic_backend_blocked_cidrs() -> anyhow::Result<Vec<IpNet>> {
+	let mut cidrs = crate::defaults::dynamic_backend_blocked_cidrs();
+	let Some(value) = parse::<String>(DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV)? else {
+		return Ok(cidrs);
+	};
+	for cidr in value
+		.split(',')
+		.map(str::trim)
+		.filter(|cidr| !cidr.is_empty())
+	{
+		cidrs.push(cidr.parse().map_err(|error| {
+			anyhow::anyhow!(
+				"invalid env var {DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV}={value} ({cidr}: {error})"
+			)
+		})?);
+	}
+	Ok(cidrs)
 }
 
 pub fn empty_to_none<A: AsRef<str>>(inp: Option<A>) -> Option<A> {
@@ -1517,6 +1555,25 @@ config:
 	}
 
 	#[test]
+	fn otel_attribute_names_defaults_to_legacy() {
+		let _env_lock = lock_env();
+		let config = parse_config("{}".to_string(), None).expect("config should parse");
+		assert_eq!(
+			config.logging.otel_attribute_names,
+			crate::telemetry::semconv::OtelAttributeNames::Legacy
+		);
+
+		let config = parse_config("config:\n  otelAttributeNames: latest\n".to_string(), None)
+			.expect("config should parse");
+		assert_eq!(
+			config.logging.otel_attribute_names,
+			crate::telemetry::semconv::OtelAttributeNames::Latest
+		);
+
+		assert!(parse_config("config:\n  otelAttributeNames: Latest\n".to_string(), None).is_err());
+	}
+
+	#[test]
 	fn storage_defaults_to_file_mode() {
 		let _env_lock = lock_env();
 		let config = parse_config("{}".to_string(), None).expect("config should parse");
@@ -1857,6 +1914,32 @@ config:
 				.to_string()
 				.contains("invalid env var DYNAMIC_CA_CERT_CACHE_CAPACITY=0 (must be greater than 0)"),
 			"unexpected error: {err}"
+		);
+	}
+
+	#[test]
+	fn dynamic_backend_blocked_cidrs_use_defaults_and_env_additions() {
+		{
+			let _env = TestEnv::set(&[(DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV, "10.0.0.0/8, fd42::/16")]);
+			let config = parse_config("{}".to_string(), None).expect("config should parse");
+			for ip in ["127.0.0.1", "fd00:ec2::254", "10.1.2.3", "fd42::123"] {
+				let ip = ip.parse::<std::net::IpAddr>().unwrap();
+				assert!(
+					config
+						.backend
+						.dynamic_backend_blocked_cidrs
+						.iter()
+						.any(|cidr| cidr.contains(&ip))
+				);
+			}
+		}
+
+		let _env = TestEnv::set(&[(DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV, "not-a-cidr")]);
+		let error = parse_config("{}".to_string(), None).expect_err("invalid CIDR should fail");
+		assert!(
+			error
+				.to_string()
+				.contains(DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV)
 		);
 	}
 
