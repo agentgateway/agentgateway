@@ -63,7 +63,19 @@ test('release build shows its version and links to its release notes', async ({ 
 
 	await expect(chip(page)).toHaveText('1.8.1');
 	await expect(chip(page)).toHaveAccessibleName('Version 1.8.1');
-	await expect(page.getByRole('link', { name: 'GitHub' })).toHaveCount(0);
+	const links = page.locator('.sidebar-links');
+	await expect(links.getByRole('link', { name: 'GitHub' })).toHaveAttribute(
+		'href',
+		'https://github.com/agentgateway/agentgateway'
+	);
+	await expect(links.getByRole('link', { name: 'Documentation' })).toHaveAttribute(
+		'href',
+		'https://agentgateway.dev/docs/standalone/latest/'
+	);
+	await expect(links.getByRole('link', { name: 'Feedback' })).toHaveAttribute(
+		'href',
+		/^https:\/\/github\.com\/agentgateway\/agentgateway\/issues\/new\?title=UI%20feedback/
+	);
 	await expect(page.locator('.brand')).not.toContainText('1.8.1');
 	await chip(page).hover();
 	// Hover text colour first, so the no-tooltip check runs after the hover lands.
