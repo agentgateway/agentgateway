@@ -195,7 +195,7 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 						{
 							ref: apiKeyRef(row),
 							key: row.value.key,
-							label: keyLabel(row.value) + (row.kind === 'llm.apiKey' ? ' (LLM only)' : ''),
+							label: keyLabel(row.value),
 							kind: row.kind
 						}
 					]
@@ -256,6 +256,44 @@ export function useMcpEndpoints() {
 		targetsError: targetQuery.error,
 		corsFor
 	};
+}
+
+export function useMcpPlaygroundAuth(endpoint: McpServerEndpoint | undefined) {
+	const policies = useConfigResourcesByKind('mcp.policy');
+	const settings = useConfigResourcesByKind('mcp.settings');
+	const gateways = useConfigResourcesByKind('traffic.gateway');
+	const listeners =
+		settings.data && gateways.data
+			? featureGatewayListeners(
+					settingsBySource(settings.data.resources).merged,
+					gateways.data.resources
+				)
+			: [];
+	function policy(key: string) {
+		const rows = policies.data?.resources;
+		return (
+			rows?.find(row => row.id === mcpResourceId(key, endpoint?.path)) ??
+			rows?.find(row => row.id === key)
+		)?.value;
+	}
+	const required = policy('requireAuthentication');
+	const strict = (key: 'apiKey' | 'basicAuth' | 'jwtAuth') =>
+		blocksAnonymous(key, policy(key)) ||
+		(listeners.length > 0 && listeners.every(listener => blocksAnonymous(key, listener?.[key])));
+	const requiresToken =
+		blocksAnonymous('mcpAuthentication', policy('mcpAuthentication')) ||
+		strict('jwtAuth') ||
+		strict('basicAuth');
+	const acceptsSession =
+		Array.isArray(required) && required.includes('oidc') && !requiresToken && !strict('apiKey');
+	const acceptsKeys =
+		policies.isSuccess &&
+		!requiresToken &&
+		(!Array.isArray(required) || !required.length || required.includes('apiKey')) &&
+		Boolean(
+			policy('apiKey') || (listeners.length && listeners.every(listener => listener?.apiKey))
+		);
+	return { acceptsSession, acceptsKeys };
 }
 
 export function useBudgetStatus(options?: { enabled?: boolean }) {

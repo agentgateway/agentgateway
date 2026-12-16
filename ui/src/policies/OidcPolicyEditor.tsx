@@ -80,6 +80,7 @@ const credentialOptions: Array<{
 export function OidcPolicyEditor(props: {
 	formId?: string;
 	oidc: OidcDraft | null | undefined;
+	defaultCredentials: OidcCredentials;
 	help: SchemaHelp;
 	saving: boolean;
 	onSave: (oidc: OidcDraft) => void;
@@ -103,7 +104,7 @@ export function OidcPolicyEditor(props: {
 	const [clientSecret, setClientSecret] = useState(props.oidc?.clientSecret ?? '');
 	const [redirectURI, setRedirectURI] = useState(props.oidc?.redirectURI ?? '');
 	const [credentials, setCredentials] = useState<OidcCredentials>(
-		props.oidc?.credentials ?? 'session'
+		props.oidc?.credentials ?? props.defaultCredentials
 	);
 	const [scopes, setScopes] = useState(props.oidc?.scopes ?? []);
 	const discoveryUrl = issuer.trim()
@@ -142,7 +143,10 @@ export function OidcPolicyEditor(props: {
 			privateKeyJwt: !useSecret && privateKey.signingKey ? privateKey : undefined,
 			redirectURI,
 			scopes: selectedScopes,
-			credentials: props.oidc?.credentials || credentials !== 'session' ? credentials : undefined
+			credentials:
+				props.oidc?.credentials || credentials !== props.defaultCredentials
+					? credentials
+					: undefined
 		}) as OidcDraft;
 	}
 

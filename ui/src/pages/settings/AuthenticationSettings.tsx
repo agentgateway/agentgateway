@@ -4,6 +4,7 @@ import { FileKey2, Fingerprint, KeyRound, ShieldUser, UserLock } from 'lucide-re
 import type { ComponentType } from 'react';
 import { useEffect, useState } from 'react';
 
+import type { ConfigResource } from '@/api/configResourcesApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
 import {
@@ -114,7 +115,17 @@ type ConfirmState =
 	| { kind: 'mcpOnly'; only: boolean };
 
 export function AuthenticationSettingsPage() {
-	const { runtime, targets, features, loading, uiPolicies, config } = useAuthentication();
+	const {
+		runtime,
+		targets,
+		features,
+		loading,
+		unavailable,
+		uiPolicies,
+		gatewayRows,
+		mcpPolicies,
+		config
+	} = useAuthentication();
 	const [editingUi, setEditingUi] = useState<SignInKey>();
 	const uiRow = useLoadedRow(uiPolicies, 'ui.policy', editingUi);
 	const help = useSchemaHelp();
@@ -122,8 +133,15 @@ export function AuthenticationSettingsPage() {
 	const upsertGateway = useUpsertConfigResource();
 	const upsertPolicy = useUpsertPolicyResource();
 	const deleteResource = useDeleteConfigResource();
-	const [editing, setEditing] = useState<{ gateway: string; key: SignInKey } | null>(null);
-	const [draft, setDraft] = useState<Partial<Record<FeatureKey, AuthCredential[]>>>({});
+	const [editing, setEditing] = useState<{
+		gateway: string;
+		key: SignInKey;
+		row?: ConfigResource;
+	} | null>(null);
+	const mcpRow = mcpPolicies.find(row => row.id === 'mcpAuthentication');
+	const [draft, setDraft] = useState<
+		Partial<Record<FeatureKey, { values: AuthCredential[]; row?: ConfigResource }>>
+	>({});
 	const [confirm, setConfirm] = useState<ConfirmState | null>(null);
 	const [applying, setApplying] = useState(false);
 	const [focused] = useState(() => decodeURIComponent(window.location.hash.slice(1)));
@@ -142,7 +160,7 @@ export function AuthenticationSettingsPage() {
 		}
 		return policy.issuer?.replace(/^https?:\/\//, '') ?? 'Set up';
 	}
-	const accepts = (feature: Feature) => draft[feature.key] ?? feature.saved;
+	const accepts = (feature: Feature) => draft[feature.key]?.values ?? feature.saved;
 	const changed = features.filter(feature => !sameSet(accepts(feature), feature.saved));
 	const dirty = changed.length > 0 && !applying;
 	const blocker = useBlocker({
@@ -163,7 +181,15 @@ export function AuthenticationSettingsPage() {
 	function toggle(feature: Feature, credential: AuthCredential, checked: boolean) {
 		let next = accepts(feature).filter(value => value !== credential);
 		if (checked) next = [...next, credential];
-		setDraft(current => ({ ...current, [feature.key]: ordered(next) }));
+		setDraft(current => ({
+			...current,
+			[feature.key]: sameSet(next, feature.saved)
+				? undefined
+				: {
+						values: ordered(next),
+						row: current[feature.key]?.row ?? feature.requirement
+					}
+		}));
 	}
 
 	function requestSave() {
@@ -186,14 +212,20 @@ export function AuthenticationSettingsPage() {
 		try {
 			for (const feature of changed) {
 				const next = accepts(feature);
+				const row = draft[feature.key]?.row;
 				if (next.length) {
 					await upsertPolicy.mutateAsync({
 						kind: feature.kind,
 						id: 'requireAuthentication',
-						value: next
+						value: next,
+						row
 					});
 				} else if (feature.policies.requireAuthentication !== undefined) {
-					await deleteResource.mutateAsync({ kind: feature.kind, id: 'requireAuthentication' });
+					await deleteResource.mutateAsync({
+						kind: feature.kind,
+						id: 'requireAuthentication',
+						row
+					});
 				}
 			}
 			setDraft({});
@@ -219,7 +251,8 @@ export function AuthenticationSettingsPage() {
 				name,
 				...Object.fromEntries(Object.entries(next).filter(([, value]) => value != null))
 			},
-			previousId: name
+			previousId: name,
+			row: editing?.row ?? gatewayRows?.find(row => row.id === name)
 		};
 	}
 
@@ -253,9 +286,15 @@ export function AuthenticationSettingsPage() {
 	function saveMcpAuthentication(value: unknown) {
 		const done = { onSuccess: () => setEditing(null) };
 		if (value === undefined) {
-			deleteResource.mutate({ kind: 'mcp.policy', id: 'mcpAuthentication' }, done);
+			deleteResource.mutate(
+				{ kind: 'mcp.policy', id: 'mcpAuthentication', row: editing?.row },
+				done
+			);
 		} else {
-			upsertPolicy.mutate({ kind: 'mcp.policy', id: 'mcpAuthentication', value }, done);
+			upsertPolicy.mutate(
+				{ kind: 'mcp.policy', id: 'mcpAuthentication', value, row: editing?.row },
+				done
+			);
 		}
 	}
 
@@ -325,17 +364,16 @@ export function AuthenticationSettingsPage() {
 		}
 	}
 
-	// What switching a method to per-feature does: open features that can keep requiring it get it
-	// ticked, and the rest become open.
 	function switchPlan(gatewayName: string, key: SignInKey) {
 		const method = signInMethods.find(item => item.key === key) as SignInMethod;
+		const blocking = blocksAnonymous(key, methodValue(gatewayName, key));
 		const affected = features.filter(
 			feature =>
 				feature.listenerRefs.includes(gatewayName) &&
 				(key !== 'mcpAuthentication' || feature.key === 'mcp') &&
 				feature.saved.length === 0
 		);
-		return { method, protect: affected };
+		return { method, blocking, protect: blocking ? affected : [] };
 	}
 
 	async function applySwitch(gatewayName: string, key: SignInKey) {
@@ -365,6 +403,19 @@ export function AuthenticationSettingsPage() {
 		}
 	}
 
+	if (loading || unavailable)
+		return (
+			<div className="page-stack">
+				<PageHeader title="Authentication" />
+				{loading ? (
+					<StatusBanner state="loading" title="Loading authentication settings" />
+				) : (
+					<StatusBanner state="bad" title="Could not load authentication settings">
+						Reload the page to try again. Editing is disabled until all policies are available.
+					</StatusBanner>
+				)}
+			</div>
+		);
 	const editingMethod = signInMethods.find(method => method.key === editing?.key);
 	const editingGateway = editing ? targets[editing.gateway]?.listener : undefined;
 	const editingPolicies =
@@ -384,14 +435,14 @@ export function AuthenticationSettingsPage() {
 					<p>Your authentication changes will be lost.</p>
 				</ConfirmDialog>
 			)}
-			{loading ? <StatusBanner state="loading" title="Loading authentication settings" /> : null}
+
 			{saveError && !editing && !editingUi ? (
 				<StatusBanner state="bad" title="Save failed">
 					{saveError}
 				</StatusBanner>
 			) : null}
 
-			{!loading && shownGateways.length === 0 ? (
+			{shownGateways.length === 0 ? (
 				<Panel>
 					<p className="muted-copy">Add a traffic gateway before setting up sign-in.</p>
 				</Panel>
@@ -466,7 +517,15 @@ export function AuthenticationSettingsPage() {
 												type={on ? 'default' : 'primary'}
 												ghost={!on}
 												disabled={saving || changed.length > 0 || !targets[name]}
-												onClick={() => setEditing({ gateway: name, key: method.key })}
+												onClick={() =>
+													setEditing({
+														gateway: name,
+														key: method.key,
+														row: mcpOnly
+															? mcpRow
+															: gatewayRows?.find(row => row.id === targets[name].name)
+													})
+												}
 											>
 												{on ? 'Edit' : 'Set up'}
 											</Button>
@@ -691,7 +750,9 @@ export function AuthenticationSettingsPage() {
 						}
 						saving={saving}
 						saveError={saveError}
-						databaseBacked
+						databaseBacked={
+							runtime.data?.ui.configStoreMode !== 'hybrid' || editing.row?.source !== 'file'
+						}
 						onClose={() => setEditing(null)}
 						onSave={value => {
 							const saved = withMode(
@@ -800,6 +861,11 @@ export function AuthenticationSettingsPage() {
 			{confirm?.kind === 'switch'
 				? (() => {
 						const plan = switchPlan(confirm.gateway, confirm.key);
+						const warnings = [];
+						if (mcpFeature?.listenerRefs.includes(confirm.gateway))
+							for (const { id, value } of mcpPolicies)
+								if (id.endsWith(':requireAuthentication') && Array.isArray(value) && !value.length)
+									warnings.push(` ${id.slice(0, id.lastIndexOf(':'))} may become public.`);
 						const label = (list: Feature[]) =>
 							list.map(feature => featureInfo[feature.key].label).join(' and ');
 						return (
@@ -810,18 +876,19 @@ export function AuthenticationSettingsPage() {
 								onConfirm={() => void applySwitch(confirm.gateway, confirm.key)}
 							>
 								<p>
-									{plan.method.title} will stop blocking requests by itself. Each feature will
-									accept any one of the methods selected for it.
+									{plan.blocking
+										? `${plan.method.title} will no longer be required across this gateway.`
+										: `The gateway will ignore invalid credentials for ${plan.method.title}. No new sign-in requirements will be added.`}
 								</p>
 								{plan.protect.length ? (
 									<p>
-										To keep them protected, {label(plan.protect)} will require {plan.method.title}.
+										{label(plan.protect)} will require {plan.method.title} by default.
 									</p>
 								) : null}
-								{confirm.key === 'mcpAuthentication' ? null : (
+								{!plan.blocking || confirm.key === 'mcpAuthentication' ? null : (
 									<p>
 										Other routes on this gateway will no longer require {plan.method.title} unless
-										they set their own "Require authentication" policy.
+										they set their own "Require authentication" policy.{warnings}
 									</p>
 								)}
 							</ConfirmDialog>

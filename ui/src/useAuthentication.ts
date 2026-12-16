@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 
-import { settingsBySource } from '@/api/configResourcesApi';
+import { type ConfigResource, settingsBySource } from '@/api/configResourcesApi';
 import { blocksAnonymous, httpListeners } from '@/credentialDisplay';
 import type { AuthCredential } from '@/gateway-config';
 import { useConfigResourcesByKind, useRawGatewayConfig, useRuntimeInfo } from '@/hooks';
@@ -13,6 +13,7 @@ export type Feature = {
 	listenerRefs: string[];
 	listeners: ReturnType<typeof httpListeners>;
 	saved: AuthCredential[];
+	requirement?: ConfigResource;
 	// The feature's own policies, which can also identify callers (for example LLM virtual keys).
 	policies: Record<string, unknown>;
 };
@@ -54,13 +55,14 @@ export function useAuthentication() {
 			key: FeatureKey,
 			kind: Feature['kind'],
 			gatewayRefs: string | string[] | undefined,
-			resources: Array<{ id: string; value: unknown }> | undefined,
+			resources: ConfigResource[] | undefined,
 			implicit = true
 		) => {
 			const policies = Object.fromEntries(
 				(resources ?? []).map(resource => [resource.id, resource.value])
 			);
-			const saved = policies.requireAuthentication;
+			const requirement = resources?.find(row => row.id === 'requireAuthentication');
+			const saved = requirement?.value;
 			let refs = typeof gatewayRefs === 'string' ? [gatewayRefs] : (gatewayRefs ?? []);
 			if (!refs.length && implicit && gateways.default) refs = ['default'];
 			const listenerRefs = Object.keys(targets).filter(
@@ -71,6 +73,7 @@ export function useAuthentication() {
 				kind,
 				listenerRefs,
 				listeners: listenerRefs.map(ref => targets[ref].listener),
+				requirement,
 				saved: Array.isArray(saved) ? (saved as AuthCredential[]) : [],
 				policies
 			});
@@ -123,6 +126,8 @@ export function useAuthentication() {
 	return {
 		runtime,
 		uiPolicies: uiPolicyQuery.data?.resources,
+		gatewayRows: gatewayQuery.data?.resources,
+		mcpPolicies: mcpPolicyQuery.data?.resources ?? [],
 		config: rawConfig.data,
 		targets,
 		features,

@@ -315,7 +315,7 @@ export function ClientSetupPage() {
 							options={[
 								...apiKeys.map(item => ({
 									value: item.ref,
-									label: item.label,
+									label: item.label + (item.kind === 'llm.apiKey' ? ' (LLM only)' : ''),
 									icon: <KeyRound size={16} />
 								})),
 								{

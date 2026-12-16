@@ -1,8 +1,18 @@
 import { Button, Checkbox, Input, InputNumber, Tag } from 'antd';
-import { Cable, CheckCircle2, ChevronDown, Play, RotateCcw, Server } from 'lucide-react';
+import {
+	Cable,
+	CheckCircle2,
+	ChevronDown,
+	KeyRound,
+	Play,
+	RotateCcw,
+	Server,
+	TextCursorInput,
+	UserRound
+} from 'lucide-react';
 import { type KeyboardEvent, useEffect, useState } from 'react';
 
-import { sendMcpJsonRpc } from '@/api/playgroundApi';
+import { type McpAuth, sendMcpJsonRpc } from '@/api/playgroundApi';
 import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import {
@@ -18,9 +28,12 @@ import {
 } from '@/components/Primitives';
 import { contentKeys } from '@/contentKeys';
 import { corsNeedsUpdate, currentOrigin, playgroundCorsPolicy } from '@/cors';
+import { apiKeyRef, hasKeyValue, keyLabel } from '@/credentialDisplay';
 import { isSameOriginUrl, mcpGatewayUrl } from '@/gatewayUrls';
 import {
+	useConfigResourcesByKind,
 	useMcpEndpoints,
+	useMcpPlaygroundAuth,
 	useRuntimeInfo,
 	useStoredStringState,
 	useUpsertPolicyResource
@@ -71,6 +84,30 @@ export function McpPlaygroundPage() {
 	const [argumentValues, setArgumentValues] = useState<Record<string, unknown>>({});
 	const [argumentsJson, setArgumentsJson] = useState('{}');
 	const [bearerToken, setBearerToken] = useState('');
+	const [choice, setChoice] = useState<string | null>(null);
+	const { acceptsSession, acceptsKeys } = useMcpPlaygroundAuth(selectedEndpoint);
+	const configuredUrl = baseUrl === derivedBaseUrl;
+	const canUseSession = Boolean(
+		configuredUrl && runtime.data?.user && isSameOriginUrl(baseUrl) && acceptsSession
+	);
+	const email = runtime.data?.user?.email?.trim();
+	const showKeys = configuredUrl && acceptsKeys;
+	const globalKeys = useConfigResourcesByKind('identity.apiKey', { enabled: showKeys });
+	const keys = showKeys
+		? (globalKeys.data?.resources ?? []).flatMap(row =>
+				hasKeyValue(row.value)
+					? [{ value: apiKeyRef(row), label: keyLabel(row.value), token: row.value.key }]
+					: []
+			)
+		: [];
+	const selectedKey = keys.find(key => key.value === choice);
+	const usingSession = canUseSession && (choice === null || choice === 'session');
+	const selection = usingSession
+		? 'session'
+		: (selectedKey?.value ?? (choice === 'raw' ? 'raw' : 'none'));
+	const token = selectedKey?.token ?? (selection === 'raw' ? bearerToken : '');
+	const auth: McpAuth = usingSession ? 'session' : token ? { bearerToken: token } : 'none';
+
 	const [result, setResult] = useState<McpResponse | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [loading, setLoading] = useState<'initialize' | 'call' | null>(null);
@@ -98,6 +135,15 @@ export function McpPlaygroundPage() {
 		setResult(null);
 		setError(null);
 	}
+	const [connection, setConnection] = useState({ baseUrl, selection, token });
+	if (
+		connection.baseUrl !== baseUrl ||
+		connection.selection !== selection ||
+		connection.token !== token
+	) {
+		setConnection({ baseUrl, selection, token });
+		resetSession();
+	}
 
 	async function initialize() {
 		setLoading('initialize');
@@ -105,7 +151,7 @@ export function McpPlaygroundPage() {
 		try {
 			const response = await sendMcpJsonRpc({
 				baseUrl,
-				bearerToken,
+				auth,
 				body: {
 					jsonrpc: '2.0',
 					id: nextRpcId(),
@@ -123,11 +169,11 @@ export function McpPlaygroundPage() {
 			checkDiscoveryResponse(response);
 			const nextSessionId = response.sessionId ?? sessionId;
 			if (response.sessionId) setSessionId(response.sessionId);
-			await sendInitializedNotification(baseUrl, nextSessionId, bearerToken);
+			await sendInitializedNotification(baseUrl, nextSessionId, auth);
 			const toolsResponse = await sendMcpJsonRpc({
 				baseUrl,
 				sessionId: nextSessionId,
-				bearerToken,
+				auth,
 				body: {
 					jsonrpc: '2.0',
 					id: nextRpcId(),
@@ -163,7 +209,7 @@ export function McpPlaygroundPage() {
 			const response = await sendMcpJsonRpc({
 				baseUrl,
 				sessionId,
-				bearerToken,
+				auth,
 				body: {
 					jsonrpc: '2.0',
 					id: nextRpcId(),
@@ -304,39 +350,71 @@ export function McpPlaygroundPage() {
 												setEndpointPath(value);
 												setBaseUrlTouched(false);
 												setBaseUrlOverride('');
+												setChoice(null);
+												setBearerToken('');
 												resetSession();
 											}}
 										/>
 									</FieldGroup>
 								) : null}
 
-								<Field label="Bearer token">
-									<Input
-										value={bearerToken}
-										className="masked-secret-input"
-										autoComplete="off"
-										autoCorrect="off"
-										autoCapitalize="none"
-										data-1p-ignore="true"
-										data-lpignore="true"
-										data-form-type="other"
-										name="agw-mcp-playground-bearer-token"
-										spellCheck={false}
+								<FieldGroup label="Authentication">
+									<Dropdown
+										ariaLabel="Authentication"
+										value={selection}
 										disabled={loading !== null}
-										onChange={event => {
-											setBearerToken(event.target.value);
-											resetSession();
+										options={[
+											...(canUseSession
+												? [
+														{
+															value: 'session',
+															label: email ? `Signed-in session (${email})` : 'Signed-in session',
+															icon: <UserRound size={16} />
+														}
+													]
+												: []),
+											...keys.map(({ value, label }) => ({
+												value,
+												label,
+												icon: <KeyRound size={16} />
+											})),
+											{ value: 'raw', label: 'Bearer token', icon: <TextCursorInput size={16} /> },
+											{ value: 'none', label: 'No authentication' }
+										]}
+										onChange={value => {
+											setChoice(value);
+											setBearerToken('');
 										}}
-										placeholder="Optional"
 									/>
-								</Field>
+								</FieldGroup>
+								{selection === 'raw' && (
+									<Field label="Bearer token">
+										<Input
+											value={bearerToken}
+											className="masked-secret-input"
+											autoComplete="off"
+											autoCorrect="off"
+											autoCapitalize="none"
+											data-1p-ignore="true"
+											data-lpignore="true"
+											data-form-type="other"
+											name="agw-mcp-playground-bearer-token"
+											spellCheck={false}
+											disabled={loading !== null}
+											onChange={event => {
+												setBearerToken(event.target.value);
+											}}
+											placeholder="Enter a token"
+										/>
+									</Field>
+								)}
 
 								{!discovery && (
 									<Button
 										type="primary"
 										icon={<Cable size={16} />}
 										loading={loading === 'initialize'}
-										disabled={!!loading || !baseUrl}
+										disabled={!!loading || !baseUrl || (selection === 'raw' && !token.trim())}
 										onClick={initialize}
 									>
 										Initialize
@@ -355,7 +433,8 @@ export function McpPlaygroundPage() {
 										onChange={event => {
 											setBaseUrlTouched(true);
 											setBaseUrlOverride(event.target.value);
-											resetSession();
+											setChoice(null);
+											setBearerToken('');
 										}}
 										placeholder={derivedBaseUrl}
 									/>

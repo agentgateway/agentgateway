@@ -416,6 +416,7 @@ function CustomPolicyEditor(
 					/>
 				) : props.customEditor === 'oidc' ? (
 					<OidcPolicyEditor
+						defaultCredentials={schemaRoot === 'LocalUIPolicy' ? 'sessionOrBearer' : 'session'}
 						formId={props.formId}
 						oidc={props.policyValue as OidcDraft | null | undefined}
 						help={props.help}

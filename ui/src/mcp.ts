@@ -1,4 +1,4 @@
-import { sendMcpJsonRpc } from '@/api/playgroundApi';
+import { type McpAuth, sendMcpJsonRpc } from '@/api/playgroundApi';
 import type { McpConfig, McpTarget } from '@/types';
 
 export type McpTool = {
@@ -20,13 +20,13 @@ export function extractMcpTools(body: unknown): McpTool[] {
 export async function initializeMcpSession(
 	baseUrl: string,
 	clientName: string,
-	existingSessionId?: string,
-	bearerToken?: string
+	existingSessionId: string,
+	auth: McpAuth
 ) {
 	if (existingSessionId) return existingSessionId;
 	const response = await sendMcpJsonRpc({
 		baseUrl,
-		bearerToken,
+		auth,
 		body: {
 			jsonrpc: '2.0',
 			id: nextRpcId(),
@@ -42,20 +42,20 @@ export async function initializeMcpSession(
 		}
 	});
 	const sessionId = response.sessionId ?? '';
-	await sendInitializedNotification(baseUrl, sessionId, bearerToken);
+	await sendInitializedNotification(baseUrl, sessionId, auth);
 	return sessionId;
 }
 
 export async function sendInitializedNotification(
 	baseUrl: string,
-	sessionId?: string | null,
-	bearerToken?: string
+	sessionId: string | null,
+	auth: McpAuth
 ) {
 	if (!sessionId) return;
 	await sendMcpJsonRpc({
 		baseUrl,
 		sessionId,
-		bearerToken,
+		auth,
 		body: {
 			jsonrpc: '2.0',
 			method: 'notifications/initialized',

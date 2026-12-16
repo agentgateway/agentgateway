@@ -7,6 +7,7 @@ import {
 	mockGateway,
 	mockXdsGateway,
 	populatedConfig,
+	runtimeEndpoints,
 	sameOriginGatewayConfig,
 	xdsDump,
 	xdsDumpModels,
@@ -1623,6 +1624,7 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 	await page.goto('/access/authentication');
 	await page.getByRole('button', { name: 'Edit UI sign-in' }).click();
 	await expect(page.locator('.drawer')).toContainText('UI sign-in · OIDC');
+	await expect(page.getByRole('radio', { name: 'Session or bearer' })).toBeChecked();
 	await page.goto('/settings/ui');
 	await expect(page.getByRole('button', { name: 'Edit UI sign-in' })).toHaveCount(0);
 	await page.getByText('CORS', { exact: true }).click();
@@ -1646,6 +1648,11 @@ test('hybrid pages surface configuration database errors', async ({ page }) => {
 
 	await page.goto('/');
 	await expect(page.getByText('Configuration API unavailable', { exact: true })).toBeVisible();
+
+	await page.goto('/access/authentication');
+	await expect(page.getByText('Could not load authentication settings')).toBeVisible();
+	await expect(page.getByText('Open to anyone')).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Set up' })).toHaveCount(0);
 
 	await page.goto('/llm/playground');
 	await expect(page.getByText('Configuration API unavailable', { exact: true })).toBeVisible();
@@ -1849,6 +1856,9 @@ test('MCP playground initializes, lists tools, and calls a tool', async ({ page 
 	const gateway = await mockGateway(page);
 	await page.goto('/mcp/playground');
 
+	await expect(page.getByRole('textbox', { name: 'Bearer token' })).toHaveCount(0);
+	await page.getByRole('combobox', { name: 'Authentication' }).click();
+	await page.getByRole('option', { name: 'Bearer token' }).click();
 	await page.getByRole('textbox', { name: 'Bearer token' }).fill('mcp-secret');
 
 	await page.getByRole('button', { name: 'Initialize', exact: true }).click();
@@ -1938,9 +1948,23 @@ test('MCP playground displays empty tool execution errors', async ({ page }) => 
 });
 
 test('MCP playground uses relative requests when UI shares the gateway', async ({ page }) => {
-	await mockGateway(page, sameOriginGatewayConfig());
+	const config = sameOriginGatewayConfig();
+	config.mcp = { ...(config.mcp as object), policies: { requireAuthentication: ['oidc'] } };
+	await mockGateway(page, config);
+	await page.route('**/api/runtime', route =>
+		route.fulfill({
+			json: {
+				build: {},
+				ui: { gatewayMode: 'standalone', configStoreMode: 'file' },
+				config: { mcp: true, endpoints: runtimeEndpoints(config) },
+				user: { subject: 'user-1', email: 'alex@example.com', canLogout: true }
+			}
+		})
+	);
 	await page.goto('/mcp/playground');
-
+	await expect(
+		page.getByText('Signed-in session (alex@example.com)', { exact: true })
+	).toBeVisible();
 	await expect(page.getByText('Browser access is not allowed')).toHaveCount(0);
 	const mcpRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/mcp');
 	await page.getByRole('button', { name: 'Initialize', exact: true }).click();
@@ -1949,6 +1973,10 @@ test('MCP playground uses relative requests when UI shares the gateway', async (
 	const requestUrl = new URL((await mcpRequest).url());
 	expect(requestUrl.origin).toBe(pageOrigin);
 	expect(requestUrl.pathname).toBe('/mcp');
+	await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible();
+	await page.getByRole('combobox', { name: 'Authentication' }).click();
+	await page.getByRole('option', { name: 'No authentication' }).click();
+	await expect(page.getByRole('button', { name: 'Initialize', exact: true })).toBeVisible();
 });
 
 test('MCP playground without servers keeps the endpoint URL field', async ({ page }) => {
