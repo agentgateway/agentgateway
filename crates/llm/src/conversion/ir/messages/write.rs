@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 
-use crate::conversion::GeminiThoughtSignature;
-use crate::conversion::ir::{self, Drops, ReplyPart, StopReason, WriteFromIr};
+use crate::conversion::ir::{
+	self, Drops, GeminiThoughtSignature, ReplyPart, StopReason, WriteFromIr,
+};
 use crate::types::messages::typed as messages;
 
 #[derive(Debug, Clone, Copy, Default)]

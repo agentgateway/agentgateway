@@ -1,8 +1,9 @@
 use rand::RngExt;
 
 use super::ReasoningCarrier;
-use crate::conversion::GeminiThoughtSignature;
-use crate::conversion::ir::{self, Drops, ReplyPart, Speed, StopReason, Usage, WriteFromIr};
+use crate::conversion::ir::{
+	self, Drops, GeminiThoughtSignature, ReplyPart, Speed, StopReason, Usage, WriteFromIr,
+};
 use crate::types;
 use crate::types::responses::typed as responses;
 

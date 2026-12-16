@@ -3,8 +3,7 @@ use std::fmt;
 
 use serde_json::Value;
 
-use super::Drops;
-use crate::conversion::GeminiThoughtSignature;
+use super::{Drops, GeminiThoughtSignature};
 
 /// A chat request, as the client asked for it.
 #[derive(Debug, Clone, PartialEq, Default)]

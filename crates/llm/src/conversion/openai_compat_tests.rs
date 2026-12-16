@@ -188,7 +188,7 @@ fn reasoning_signature_round_trips_through_responses_reasoning_item(
 
 #[test]
 fn gemini_thought_signature_pairs_with_the_next_call_when_call_ids_repeat() {
-	let carrier = |sig: &str| crate::conversion::GeminiThoughtSignature::encode("call_dup", sig);
+	let carrier = |sig: &str| crate::conversion::ir::GeminiThoughtSignature::encode("call_dup", sig);
 	let turn = |sig: &str| {
 		vec![
 			json!({"type":"reasoning","id":"rs","summary":[],"encrypted_content": carrier(sig)}),
@@ -219,7 +219,7 @@ fn gemini_thought_signature_pairs_with_the_next_call_when_call_ids_repeat() {
 
 #[test]
 fn gemini_thought_signature_reaches_its_call_across_an_assistant_message() {
-	let carrier = crate::conversion::GeminiThoughtSignature::encode("call_a", "sig_a");
+	let carrier = crate::conversion::ir::GeminiThoughtSignature::encode("call_a", "sig_a");
 	let request: crate::types::responses::Request = serde_json::from_value(json!({
 		"model": "gemini-3.8-flash",
 		"input": [

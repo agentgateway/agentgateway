@@ -10,28 +10,6 @@ use crate::{AIError, logged_response_parsing, types};
 #[path = "generate_content_tests.rs"]
 mod tests;
 
-/// Vertex rejects an `id` on functionCall/functionResponse parts and Gemini 3 hard-400s if a functionCall's signature is
-/// not echoed back, but OpenAI clients drop unknown fields while reliably echoing `tool_call_id`.
-/// So the signature rides inside the id as `<base-id>__thought__<signature>`, recovered before the
-/// outbound Vertex request. Split on the first separator: the synthesized base id never contains it.
-const THOUGHT_SIGNATURE_SEPARATOR: &str = "__thought__";
-
-fn split_tool_call_id(raw: &str) -> (&str, Option<&str>) {
-	match raw.split_once(THOUGHT_SIGNATURE_SEPARATOR) {
-		Some((base, sig)) if !sig.is_empty() => (base, Some(sig)),
-		_ => (raw, None),
-	}
-}
-
-/// Embed an optional thoughtSignature into a tool_call id for the client to echo back. A call with
-/// no signature keeps a plain id (no trailing separator), matching faithful passthrough.
-fn join_tool_call_id(base: String, signature: Option<&str>) -> String {
-	match signature {
-		Some(sig) if !sig.is_empty() => format!("{base}{THOUGHT_SIGNATURE_SEPARATOR}{sig}"),
-		_ => base,
-	}
-}
-
 /// Passthrough for native Gemini inbound: forward the `:streamGenerateContent?alt=sse` SSE
 /// bytes untouched while extracting usage for telemetry. Gemini attaches cumulative
 /// `usageMetadata` to chunks with the full totals on the final event, so updating on every
@@ -399,14 +377,14 @@ pub mod from_completions {
 					thought_signature,
 					..
 				} => {
-					let (base, signature) = split_tool_call_id(id);
+					let (base, signature) = ir::split_tool_call_id(id);
 					if let Some(signature) = signature {
 						*thought_signature = Some((item.location, signature.to_string()));
 					}
 					call_ids.insert(base.to_string(), id.clone());
 				},
 				ir::ItemKind::ToolResult { call_id, .. } => {
-					if let Some(id) = call_ids.get(split_tool_call_id(call_id).0) {
+					if let Some(id) = call_ids.get(ir::split_tool_call_id(call_id).0) {
 						*call_id = id.clone();
 					}
 				},
@@ -535,7 +513,7 @@ pub mod to_completions {
 			} = part
 				&& let Some(signature) = thought_signature.take()
 			{
-				*id = join_tool_call_id(std::mem::take(id), Some(&signature));
+				*id = ir::join_tool_call_id(std::mem::take(id), Some(&signature));
 			}
 		}
 	}
@@ -685,7 +663,7 @@ pub mod to_completions {
 				self.tool_index += 1;
 				tool_calls.push(completions::ChatCompletionMessageToolCallChunk {
 					index: idx,
-					id: Some(join_tool_call_id(
+					id: Some(ir::join_tool_call_id(
 						tool_call_id(call.id, &id, idx),
 						call.thought_signature,
 					)),

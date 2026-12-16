@@ -5,11 +5,10 @@ use serde_json::Value;
 
 use super::ReasoningCarrier;
 use crate::AIError;
-use crate::conversion::GeminiThoughtSignature;
 use crate::conversion::ir::{
-	self, CacheMark, Document, Drops, File, Instructions, Item, ItemKind, Location, OutputFormat,
-	Part, ReadIntoIr, Reasoning, ReasoningMode, RequestField, Role, Source, TextPart, Tool,
-	ToolChoice, ToolResultContent, ToolResultPart,
+	self, CacheMark, Document, Drops, File, GeminiThoughtSignature, Instructions, Item, ItemKind,
+	Location, OutputFormat, Part, ReadIntoIr, Reasoning, ReasoningMode, RequestField, Role, Source,
+	TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart,
 };
 use crate::types::responses::typed as responses;
 

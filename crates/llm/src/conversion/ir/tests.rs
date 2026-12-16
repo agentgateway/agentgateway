@@ -85,7 +85,8 @@ fn records_messages_to_completions_request_drops() {
 
 #[test]
 fn records_unmatched_gemini_signature() {
-	let signature = crate::conversion::GeminiThoughtSignature::encode("missing_call", "signature");
+	let signature =
+		crate::conversion::ir::GeminiThoughtSignature::encode("missing_call", "signature");
 	let request = serde_json::from_value(json!({
 		"model": "gemini-3.8-flash",
 		"max_tokens": 64,

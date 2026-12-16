@@ -3,10 +3,12 @@
 mod drops;
 mod reply;
 mod request;
+mod thought_signature;
 
 pub use drops::*;
 pub use reply::*;
 pub use request::*;
+pub use thought_signature::*;
 
 pub mod bedrock;
 pub mod completions;

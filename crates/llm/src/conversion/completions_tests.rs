@@ -181,7 +181,7 @@ fn gemini_thought_signature_round_trips_through_messages_thinking_block() {
 	let signature = "CqUBAbc123def456GHI789jklMNOpqrSTUvwxYZ0123456789+/aBcDeFgHiJkLmNoPqRsTuVwXyZ==";
 	let second_signature = "sequential-step-signature";
 	let second_carrier =
-		crate::conversion::GeminiThoughtSignature::encode("call_step_2", second_signature);
+		crate::conversion::ir::GeminiThoughtSignature::encode("call_step_2", second_signature);
 	let mut upstream: Value = serde_json::from_slice(include_bytes!(
 		"../tests/response/completions/tool_call.json"
 	))
