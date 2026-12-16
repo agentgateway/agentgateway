@@ -4784,7 +4784,7 @@ fn convert_regex_rules(
 		Some(ActionKind::Reject) => llm::policy::Action::Reject,
 		Some(ActionKind::Audit) => llm::policy::Action::Audit,
 	};
-	let rules = rr
+	let rules: Vec<llm::policy::RegexRule> = rr
 		.rules
 		.iter()
 		.filter_map(|r| match &r.kind {
@@ -4832,7 +4832,10 @@ fn convert_regex_rules(
 			None => None,
 		})
 		.collect();
-	llm::policy::RegexRules { action, rules }
+	llm::policy::RegexRules {
+		action,
+		rules: rules.into(),
+	}
 }
 
 fn resolve_reference(target: Option<&proto::agent::BackendReference>) -> BackendReference {

@@ -4804,6 +4804,10 @@ mod tests {
 			routes,
 			..Default::default()
 		}));
+		let rules: Arc<Vec<RegexRule>> = vec![RegexRule::Regex {
+			pattern: regex::Regex::new("secret").unwrap(),
+		}]
+		.into();
 		let prompt_guard_policy = BackendTrafficPolicy::AI(Arc::new(llm::Policy {
 			prompt_guard: Some(PromptGuard {
 				streaming: Default::default(),
@@ -4812,9 +4816,7 @@ mod tests {
 					scope: default_content_scope(),
 					kind: RequestGuardKind::Regex(RegexRules {
 						action: Default::default(),
-						rules: vec![RegexRule::Regex {
-							pattern: regex::Regex::new("secret").unwrap(),
-						}],
+						rules: rules.clone(),
 					}),
 				}],
 				response: vec![],
@@ -4839,6 +4841,11 @@ mod tests {
 			policy.prompt_guard.is_some(),
 			"prompt guard config should be preserved"
 		);
+		let RequestGuardKind::Regex(merged) = &policy.prompt_guard.as_ref().unwrap().request[0].kind
+		else {
+			panic!("expected a regex guard");
+		};
+		assert!(Arc::ptr_eq(&merged.rules, &rules));
 		assert_eq!(policy.resolve_route("/v1/messages"), RouteType::Messages);
 		assert_eq!(policy.resolve_route("/v1/models"), RouteType::Passthrough);
 	}
@@ -4863,7 +4870,8 @@ mod tests {
 							action: Default::default(),
 							rules: vec![RegexRule::Regex {
 								pattern: regex::Regex::new("blocked-word").unwrap(),
-							}],
+							}]
+							.into(),
 						}),
 					}],
 					response: vec![],

@@ -88,7 +88,8 @@ async fn audit_mode_records_allow_when_nothing_matches() {
 			action: Action::Audit,
 			rules: vec![RegexRule::Regex {
 				pattern: regex::Regex::new("SECRET").unwrap(),
-			}],
+			}]
+			.into(),
 		}),
 	};
 	let client = crate::test_helpers::policy_client();
@@ -131,7 +132,8 @@ async fn audit_mode_records_audit_and_passes_through_on_match() {
 			action: Action::Audit,
 			rules: vec![RegexRule::Regex {
 				pattern: regex::Regex::new("SECRET").unwrap(),
-			}],
+			}]
+			.into(),
 		}),
 	};
 	let client = crate::test_helpers::policy_client();
@@ -226,7 +228,8 @@ async fn streaming_guard_records_one_metric_per_stream() {
 			action: Action::Audit,
 			rules: vec![RegexRule::Regex {
 				pattern: regex::Regex::new("SECRET").unwrap(),
-			}],
+			}]
+			.into(),
 		}),
 	};
 	let client = crate::test_helpers::policy_client();
@@ -3024,7 +3027,7 @@ async fn regex_reject_records_guardrail_info() {
 		scope: default_content_scope(),
 		kind: RequestGuardKind::Regex(RegexRules {
 			action: Action::Reject,
-			rules: ssn_only(),
+			rules: ssn_only().into(),
 		}),
 	};
 	let client = crate::test_helpers::policy_client();
@@ -3058,7 +3061,7 @@ fn regex_evaluation_does_not_mutate_until_enforced() {
 	let before = serde_json::to_value(&req).unwrap();
 	let rules = RegexRules {
 		action: Action::Mask,
-		rules: ssn_only(),
+		rules: ssn_only().into(),
 	};
 
 	let rejection = RequestRejection::default();
@@ -3092,7 +3095,10 @@ fn run_apply_regex_scoped(
 	scope: Vec<ContentScope>,
 	input: serde_json::Value,
 ) -> (GuardrailAction, serde_json::Value) {
-	let rules = RegexRules { action, rules };
+	let rules = RegexRules {
+		action,
+		rules: rules.into(),
+	};
 	let rejection = RequestRejection::default();
 	match fmt {
 		ChatFmt::Anthropic => {
@@ -3127,7 +3133,10 @@ fn run_apply_regex_response(
 	scope: Vec<ContentScope>,
 	input: serde_json::Value,
 ) -> (GuardrailAction, serde_json::Value) {
-	let rules = RegexRules { action, rules };
+	let rules = RegexRules {
+		action,
+		rules: rules.into(),
+	};
 	let rejection = RequestRejection::default();
 	match fmt {
 		ChatFmt::Anthropic => {
@@ -4251,7 +4260,8 @@ async fn test_translated_tool_calls_logged_after_response_guard(
 			action: Action::Mask,
 			rules: vec![RegexRule::Regex {
 				pattern: regex::Regex::new(pattern).unwrap(),
-			}],
+			}]
+			.into(),
 		}),
 	};
 
