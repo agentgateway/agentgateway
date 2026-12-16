@@ -115,12 +115,12 @@ impl ReadIntoIr<ir::Request> for responses::CreateResponse {
 			responses::InputParam::Items(items) => reader.read_items(items)?,
 		};
 		let tools = reader.read_tools(tools.unwrap_or_default())?;
-		let (output_format, verbosity) = text
-			.map(|text| (read_output_format(text.format), text.verbosity))
-			.unzip();
-		if verbosity.flatten().is_some() {
-			reader.dropped.unread("text.verbosity");
-		}
+		let output_format = text.and_then(|text| {
+			if text.verbosity.is_some() {
+				reader.dropped.unread("text.verbosity");
+			}
+			read_output_format(text.format)
+		});
 
 		Ok(ir::Request {
 			model,
@@ -133,7 +133,7 @@ impl ReadIntoIr<ir::Request> for responses::CreateResponse {
 			stop_sequences: Vec::new(),
 			stream: stream.unwrap_or_default(),
 			reasoning: reasoning.map_or_default(|reasoning| reader.read_reasoning(reasoning)),
-			output_format: output_format.flatten(),
+			output_format,
 			user_id: safety_identifier,
 			metadata: metadata.map_or_default(BTreeMap::from_iter),
 			tool_choice: tool_choice.and_then(|choice| reader.read_tool_choice(choice)),
@@ -162,8 +162,7 @@ impl Reader<'_> {
 				member: None,
 			};
 			if let responses::InputItem::Item(responses::Item::Reasoning(reasoning)) = item {
-				let kinds = self.read_reasoning_item(reasoning, location);
-				history.extend(kinds.into_iter().map(|kind| Item { location, kind }));
+				self.read_reasoning_item(reasoning, location, &mut history);
 				continue;
 			}
 			if let Some(kind) = self.read_item(item, location)? {
@@ -178,40 +177,42 @@ impl Reader<'_> {
 		&mut self,
 		reasoning: responses::ReasoningItem,
 		location: Location,
-	) -> Vec<ItemKind> {
-		let encrypted = reasoning.encrypted_content;
-		if let Some(encrypted) = encrypted
-			.as_ref()
-			.filter(|encrypted| GeminiThoughtSignature::decode(encrypted).is_some())
+		history: &mut Vec<Item>,
+	) {
+		let mut encrypted = reasoning.encrypted_content;
+		if let Some(signature) =
+			encrypted.take_if(|encrypted| GeminiThoughtSignature::decode(encrypted).is_some())
 		{
-			return vec![ItemKind::Reasoning {
-				text: String::new(),
-				signature: encrypted.clone(),
-			}];
+			history.push(Item {
+				location,
+				kind: ItemKind::Reasoning {
+					text: String::new(),
+					signature,
+				},
+			});
+			return;
 		}
 		// Signed reasoning replays from `encrypted_content` alone, as clients may drop `content`.
 		// Reasoning a provider did not sign replays from its text.
 		let Some(blocks) = encrypted.as_deref().and_then(ReasoningCarrier::decode) else {
-			let unsigned: Vec<_> = reasoning
-				.content
-				.unwrap_or_default()
-				.into_iter()
-				.map(|content| {
-					let responses::ReasoningItemContent::ReasoningText(content) = content;
-					ItemKind::Reasoning {
-						text: content.text,
-						signature: String::new(),
-					}
-				})
-				.collect();
-			if unsigned.is_empty() {
+			let content = reasoning.content.unwrap_or_default();
+			if content.is_empty() {
 				self.dropped.unread(|| location.to_string());
 			}
-			return unsigned;
+			history.extend(content.into_iter().map(|content| {
+				let responses::ReasoningItemContent::ReasoningText(content) = content;
+				Item {
+					location,
+					kind: ItemKind::Reasoning {
+						text: content.text,
+						signature: String::new(),
+					},
+				}
+			}));
+			return;
 		};
-		blocks
-			.into_iter()
-			.map(|block| match block {
+		history.extend(blocks.into_iter().map(|block| {
+			let kind = match block {
 				ReasoningCarrier::Thinking {
 					thinking,
 					signature,
@@ -220,8 +221,9 @@ impl Reader<'_> {
 					signature,
 				},
 				ReasoningCarrier::RedactedThinking { data } => ItemKind::RedactedReasoning { data },
-			})
-			.collect()
+			};
+			Item { location, kind }
+		}));
 	}
 
 	fn read_item(

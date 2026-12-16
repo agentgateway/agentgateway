@@ -1,6 +1,7 @@
 //! OpenAI Responses: reads and writes requests and replies.
 
 use agent_core::strng;
+use rand::RngExt;
 
 use crate::AIError;
 use crate::conversion::ir::Speed;
@@ -15,19 +16,21 @@ pub use decode::read_incomplete_reason;
 pub use write::mark_incomplete;
 
 /// Clients may omit `content` on replay, so `encrypted_content` carries the complete
-/// signed or redacted Anthropic thinking blocks.
+/// signed or redacted Anthropic thinking blocks. Owned once decoded.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum ReasoningCarrier {
-	Thinking { thinking: String, signature: String },
-	RedactedThinking { data: String },
+pub enum ReasoningCarrier<S = String> {
+	Thinking { thinking: S, signature: S },
+	RedactedThinking { data: S },
 }
 
-impl ReasoningCarrier {
+impl<S: serde::Serialize> ReasoningCarrier<S> {
 	pub fn encode(self) -> String {
 		serde_json::to_string(&[self]).expect("serializing strings cannot fail")
 	}
+}
 
+impl ReasoningCarrier {
 	pub fn decode(carrier: &str) -> Option<Vec<Self>> {
 		serde_json::from_str(carrier).ok()
 	}
@@ -53,6 +56,10 @@ const fn read_speed(tier: &responses::ServiceTierResponses) -> Option<Speed> {
 		| responses::ServiceTierResponses::Flex
 		| responses::ServiceTierResponses::Scale => None,
 	}
+}
+
+fn item_id(prefix: &str) -> String {
+	format!("{prefix}_{:016x}", rand::rng().random::<u64>())
 }
 
 fn unsupported<T>(reason: &'static str) -> Result<T, AIError> {

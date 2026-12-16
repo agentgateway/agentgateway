@@ -1883,8 +1883,8 @@ pub mod from_responses {
 						let (content, encrypted_content) = if redacted_content.is_empty() {
 							let encrypted_content = (!signature.is_empty()).then(|| {
 								ReasoningCarrier::Thinking {
-									thinking: reasoning_text.clone(),
-									signature,
+									thinking: reasoning_text.as_str(),
+									signature: signature.as_str(),
 								}
 								.encode()
 							});

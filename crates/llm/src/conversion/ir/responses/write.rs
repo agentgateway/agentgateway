@@ -1,6 +1,4 @@
-use rand::RngExt;
-
-use super::ReasoningCarrier;
+use super::{ReasoningCarrier, item_id};
 use crate::conversion::ir::{
 	self, Drops, GeminiThoughtSignature, ReplyPart, Speed, StopReason, Usage, WriteFromIr,
 };
@@ -31,12 +29,12 @@ impl WriteFromIr<ir::Reply> for responses::Response {
 			writer.part(part);
 		}
 		writer.end_message();
-		let (status, incomplete_details, error) = writer.status(&stop_reason);
+		let (status, incomplete_details) = writer.status(&stop_reason);
 		let usage = usage.map(|usage| writer.usage(usage));
 		let service_tier = writer.service_tier(speed, service_tier);
 
 		let builder = types::responses::ResponseBuilder::new(id, model);
-		let mut response = builder.response(status, usage, error, incomplete_details);
+		let mut response = builder.response(status, usage, None, incomplete_details);
 		response.output = writer.output;
 		if matches!(response.status, responses::Status::Incomplete)
 			&& let Some(item) = response.output.last_mut()
@@ -76,17 +74,13 @@ impl Writer<'_> {
 				responses::RefusalContent { refusal },
 			)),
 			ReplyPart::Reasoning { text, signature } => {
-				let encrypted_content = if signature.is_empty() {
-					None
-				} else {
-					Some(
-						ReasoningCarrier::Thinking {
-							thinking: text.clone(),
-							signature,
-						}
-						.encode(),
-					)
-				};
+				let encrypted_content = (!signature.is_empty()).then(|| {
+					ReasoningCarrier::Thinking {
+						thinking: text.as_str(),
+						signature: signature.as_str(),
+					}
+					.encode()
+				});
 				if text.is_empty() && encrypted_content.is_none() {
 					return;
 				}
@@ -159,11 +153,7 @@ impl Writer<'_> {
 	fn status(
 		&mut self,
 		reason: &StopReason,
-	) -> (
-		responses::Status,
-		Option<responses::IncompleteDetails>,
-		Option<responses::ResponseError>,
-	) {
+	) -> (responses::Status, Option<responses::IncompleteDetails>) {
 		let incomplete_reason = match reason {
 			StopReason::Completed | StopReason::ToolUse | StopReason::StopSequence(None) => None,
 			StopReason::StopSequence(Some(_)) => {
@@ -174,13 +164,12 @@ impl Writer<'_> {
 			StopReason::ContentFilter => Some("content_filter"),
 		};
 		match incomplete_reason {
-			None => (responses::Status::Completed, None, None),
+			None => (responses::Status::Completed, None),
 			Some(reason) => (
 				responses::Status::Incomplete,
 				Some(responses::IncompleteDetails {
 					reason: reason.to_string(),
 				}),
-				None,
 			),
 		}
 	}
@@ -239,10 +228,6 @@ pub fn mark_incomplete(item: &mut responses::OutputItem) {
 		responses::OutputItem::FunctionCall(call) => call.status = Some(incomplete),
 		_ => unreachable!("the reply writer writes only messages, reasoning and function calls"),
 	}
-}
-
-fn item_id(prefix: &str) -> String {
-	format!("{prefix}_{:016x}", rand::rng().random::<u64>())
 }
 
 fn token_count(tokens: u64) -> u32 {

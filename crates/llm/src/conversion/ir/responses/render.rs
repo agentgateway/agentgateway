@@ -1,8 +1,7 @@
 use agent_core::strng;
-use rand::RngExt;
 use serde_json::{Map, Value, json};
 
-use super::unsupported;
+use super::{item_id, unsupported};
 use crate::AIError;
 use crate::conversion::ir::{
 	self, CacheMark, Document, Drops, Effort, ImageDetail, Instructions, Item, ItemKind, Location,
@@ -171,7 +170,7 @@ impl Writer<'_> {
 			}
 			texts.push(part.text);
 		}
-		let instructions = texts.join("\n");
+		let instructions = join_text(texts);
 		(
 			(!instructions.is_empty()).then_some(instructions),
 			Vec::new(),
@@ -323,13 +322,13 @@ impl Writer<'_> {
 						.unsupported(|| format!("{location}.cache_control"));
 				}
 				// Messages preserves the call ID, not the optional Responses item ID.
-				out.push(RawInputItem::from_value(json!({
-					"type": "function_call",
-					"call_id": id,
-					"name": name,
-					"arguments": arguments.into_text(),
-					"status": "completed",
-				})));
+				out.push(RawInputItem::from_value(object([
+					("type", "function_call".into()),
+					("call_id", id.into()),
+					("name", name.into()),
+					("arguments", arguments.into_text().into()),
+					("status", "completed".into()),
+				])));
 			},
 			ItemKind::ToolResult {
 				call_id,
@@ -343,12 +342,12 @@ impl Writer<'_> {
 					"completed"
 				};
 				let output = self.tool_result_output(content, cache, path)?;
-				out.push(RawInputItem::from_value(json!({
-					"type": "function_call_output",
-					"call_id": call_id,
-					"output": output,
-					"status": status,
-				})));
+				out.push(RawInputItem::from_value(object([
+					("type", "function_call_output".into()),
+					("call_id", call_id.into()),
+					("output", output),
+					("status", status.into()),
+				])));
 			},
 			// TODO: Round-trip summaries and OpenAI encrypted reasoning via signature/data, telling
 			// them apart from foreign signatures.
@@ -404,11 +403,11 @@ impl Writer<'_> {
 					if citations.is_some() {
 						self.dropped.unsupported(|| format!("{location}.citations"));
 					}
-					let mut value = json!({
-						"type": "output_text",
-						"text": text,
-						"annotations": [],
-					});
+					let mut value = object([
+						("type", "output_text".into()),
+						("text", text.into()),
+						("annotations", Value::Array(Vec::new())),
+					]);
 					self.mark(&mut value, cache, path);
 					content.push(value);
 				},
@@ -477,24 +476,15 @@ impl Writer<'_> {
 					(None, "application/pdf") => "document.pdf".to_string(),
 					(None, _) => "document".to_string(),
 				};
-				json!({
-					"type": "input_file",
-					"filename": filename,
-					"file_data": base64_data_url(&media_type, &data),
-				})
+				object([
+					("type", "input_file".into()),
+					("filename", filename.into()),
+					("file_data", base64_data_url(&media_type, &data).into()),
+				])
 			},
-			Source::Url(url) => json!({
-				"type": "input_file",
-				"file_url": url,
-			}),
-			Source::File(file_id) => json!({
-				"type": "input_file",
-				"file_id": file_id,
-			}),
-			Source::Text(data) => json!({
-				"type": "input_text",
-				"text": data,
-			}),
+			Source::Url(url) => object([("type", "input_file".into()), ("file_url", url.into())]),
+			Source::File(file_id) => object([("type", "input_file".into()), ("file_id", file_id.into())]),
+			Source::Text(data) => text_value(data),
 			Source::Other(_) => {
 				return unsupported("messages document source cannot be represented by responses");
 			},
@@ -511,12 +501,12 @@ impl Writer<'_> {
 		cache: Option<CacheMark>,
 		path: impl Fn() -> String,
 	) -> Result<Value, AIError> {
-		// Responses sends a lone unmarked text as a string either way.
+		let mark_last = keep_cache(cache, self.supports_cache, self.dropped, &path);
 		let content = match content {
+			ToolResultContent::Text(text) if !mark_last => return Ok(Value::String(text)),
 			ToolResultContent::Text(text) => vec![ToolResultPart::Text(text.into())],
 			ToolResultContent::Parts(parts) => parts,
 		};
-		let mark_last = keep_cache(cache, self.supports_cache, self.dropped, &path);
 		let requires_array = mark_last
 			|| content.iter().any(|part| match part {
 				ToolResultPart::Text(TextPart { cache, .. })
@@ -560,7 +550,6 @@ impl Writer<'_> {
 		Ok(Value::Array(values))
 	}
 
-	/// The text parts joined by newlines, moved rather than copied when there is only one.
 	fn tool_result_text(
 		&mut self,
 		content: Vec<ToolResultPart>,
@@ -596,10 +585,7 @@ impl Writer<'_> {
 			assert!(!kept, "a kept cache mark needs the array form");
 			texts.push(text);
 		}
-		if texts.len() == 1 {
-			return texts.swap_remove(0);
-		}
-		texts.join("\n")
+		join_text(texts)
 	}
 
 	fn mark(&mut self, part: &mut Value, cache: Option<CacheMark>, path: impl FnOnce() -> String) {
@@ -639,21 +625,21 @@ fn image(source: Source, detail: Option<ImageDetail>) -> Result<Value, AIError> 
 		Some(ImageDetail::Original) => "original",
 	};
 	match source {
-		Source::Base64 { media_type, data } => Ok(json!({
-			"type": "input_image",
-			"image_url": base64_data_url(&media_type, &data),
-			"detail": detail,
-		})),
-		Source::Url(url) => Ok(json!({
-			"type": "input_image",
-			"image_url": url,
-			"detail": detail,
-		})),
-		Source::File(file_id) => Ok(json!({
-			"type": "input_image",
-			"file_id": file_id,
-			"detail": detail,
-		})),
+		Source::Base64 { media_type, data } => Ok(object([
+			("type", "input_image".into()),
+			("image_url", base64_data_url(&media_type, &data).into()),
+			("detail", detail.into()),
+		])),
+		Source::Url(url) => Ok(object([
+			("type", "input_image".into()),
+			("image_url", url.into()),
+			("detail", detail.into()),
+		])),
+		Source::File(file_id) => Ok(object([
+			("type", "input_image".into()),
+			("file_id", file_id.into()),
+			("detail", detail.into()),
+		])),
 		Source::Text(_) | Source::Other(_) => {
 			unsupported("messages image source cannot be represented by responses")
 		},
@@ -682,12 +668,26 @@ fn input_file(
 	Value::Object(part)
 }
 
-/// An `input_text` part that takes ownership of `text`; `json!` would copy it.
+/// The texts joined by newlines, moved rather than copied when there is only one.
+fn join_text(mut texts: Vec<String>) -> String {
+	if texts.len() == 1 {
+		return texts.swap_remove(0);
+	}
+	texts.join("\n")
+}
+
 fn text_value(text: String) -> Value {
-	let mut part = Map::new();
-	part.insert("type".to_string(), Value::String("input_text".to_string()));
-	part.insert("text".to_string(), Value::String(text));
-	Value::Object(part)
+	object([("type", "input_text".into()), ("text", text.into())])
+}
+
+/// Builds a JSON object by moving each value in; `json!` would copy large payloads.
+fn object<const N: usize>(fields: [(&str, Value); N]) -> Value {
+	Value::Object(
+		fields
+			.into_iter()
+			.map(|(key, value)| (key.to_string(), value))
+			.collect(),
+	)
 }
 
 fn insert_breakpoint(part: &mut Value) {
@@ -702,25 +702,24 @@ fn push_input_message(role: &'static str, content: Vec<Value>, out: &mut Vec<Raw
 	if content.is_empty() {
 		return;
 	}
-	let mut item = Map::new();
-	item.insert("type".to_string(), Value::String("message".to_string()));
-	item.insert("role".to_string(), Value::String(role.to_string()));
-	item.insert("content".to_string(), Value::Array(content));
-	out.push(RawInputItem::from_value(Value::Object(item)));
+	out.push(RawInputItem::from_value(object([
+		("type", "message".into()),
+		("role", role.into()),
+		("content", Value::Array(content)),
+	])));
 }
 
 fn push_output_message(content: Vec<Value>, out: &mut Vec<RawInputItem>) {
 	if content.is_empty() {
 		return;
 	}
-	let mut item = Map::new();
-	item.insert("type".to_string(), Value::String("message".to_string()));
-	let id = format!("msg_{:016x}", rand::rng().random::<u64>());
-	item.insert("id".to_string(), Value::String(id));
-	item.insert("role".to_string(), Value::String("assistant".to_string()));
-	item.insert("content".to_string(), Value::Array(content));
-	item.insert("status".to_string(), Value::String("completed".to_string()));
-	out.push(RawInputItem::from_value(Value::Object(item)));
+	out.push(RawInputItem::from_value(object([
+		("type", "message".into()),
+		("id", item_id("msg").into()),
+		("role", "assistant".into()),
+		("content", Value::Array(content)),
+		("status", "completed".into()),
+	])));
 }
 
 impl From<ir::OutputFormat> for responses::TextResponseFormatConfiguration {
