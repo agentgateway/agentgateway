@@ -280,6 +280,7 @@ impl TCPProxy {
 				port,
 				destination.and_then(|destination| destination.hostname.as_deref()),
 				hbone_source,
+				None,
 			)?,
 			Backend::Opaque(_, target) => BackendCall::new(target.clone(), backend_policies),
 			Backend::Dynamic(_, target) => {
@@ -1069,6 +1070,7 @@ mod tests {
 			spiffe: None,
 			mcp_state: crate::mcp::App::new(stores, encoder),
 			admission: Default::default(),
+			activation: Default::default(),
 		})
 	}
 

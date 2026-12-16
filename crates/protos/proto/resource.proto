@@ -2020,6 +2020,21 @@ message BackendPolicySpec {
     reserved "remote", "methods";
   }
 
+  // Holds requests for a Service that has no endpoints until an endpoint
+  // appears. Only valid when the policy targets a Service, an HTTPRoute, or a
+  // GRPCRoute. It affects only HTTP, gRPC, and MCP traffic. TCP and TLS
+  // traffic never waits.
+  message Activation {
+    // Maximum time a request waits for an endpoint. Required, from 1ms to 2m
+    // inclusive.
+    google.protobuf.Duration max_wait = 1;
+    // Admission threshold for held requests. Each proxy keeps one held-request
+    // count per Service, shared across all of its ports and routes, and holds a
+    // request only while that count is below this policy's value. Required,
+    // from 1 to 1024 inclusive.
+    uint32 max_pending_requests = 2;
+  }
+
   oneof kind {
     A2a a2a = 1;
     InferenceRouting inference_routing = 2;
@@ -2047,6 +2062,7 @@ message BackendPolicySpec {
     UrlRewrite url_rewrite = 21;
     // Retries for policy callouts. Ignored on the main request path.
     Retry retry = 22;
+    Activation activation = 23;
   }
 }
 

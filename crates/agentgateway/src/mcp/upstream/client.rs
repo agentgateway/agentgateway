@@ -1,19 +1,22 @@
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
-use crate::client::ResolvedDestination;
+use crate::client::{PinnedServiceEndpoint, ResolvedDestination};
 use crate::proxy::ProxyError;
 use crate::proxy::httpproxy::PolicyClient;
 use crate::store::BackendPolicies;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
 use crate::types::agent::SimpleBackend;
 
-/// HTTP client for MCP upstream backends with optional stateful session affinity.
+/// HTTP client for MCP upstream backends with endpoint pinning across requests on the same
+/// client instance.
 /// Used by all HTTP-based MCP upstream transports (SSE, StreamableHTTP, OpenAPI).
 ///
-/// When `stateful` is true, this client captures the resolved backend address
-/// from the first response and pins all subsequent requests to that same endpoint.
-/// This ensures session affinity for stateful MCP backends with multiple replicas.
+/// Captures the resolved Service endpoint from the first response and pins subsequent calls on
+/// this client instance to that same endpoint. In stateful mode the client is carried across
+/// requests in the session; in stateless mode a fresh client is built per downstream request, so
+/// pinning keeps the synthetic `initialize -> notifications/initialized -> request -> DELETE`
+/// sequence on the same replica without persisting client-facing session state.
 #[derive(Debug, Clone)]
 pub(crate) struct McpHttpClient {
 	client: PolicyClient,
@@ -53,7 +56,9 @@ impl McpHttpClient {
 			));
 		let client = self.client.with_parent(&req);
 		let mut policies = self.base_policies.clone();
-		let pinned = (self.stateful && policies.override_dest.is_none())
+		let pinned = policies
+			.override_dest
+			.is_none()
 			.then(|| self.pinned_backend())
 			.flatten();
 		if let Some(pinned) = pinned {
@@ -77,8 +82,9 @@ impl McpHttpClient {
 		.await
 		.map_err(|e| match (e, pinned) {
 			// The pinned endpoint is no longer a member of the service, so the upstream session is gone
-			// too. Return UnknownSession so the client starts a new session.
-			(ProxyError::NoHealthyEndpoints, Some(endpoint)) => {
+			// too. In stateful mode return UnknownSession so the client starts a new session; in
+			// stateless mode the client has no session to invalidate, so preserve 503.
+			(ProxyError::NoHealthyEndpoints, Some(endpoint)) if self.stateful => {
 				tracing::debug!(
 					target = %self.target_name,
 					backend = %self.backend,
@@ -90,15 +96,17 @@ impl McpHttpClient {
 			(e, _) => e,
 		})?;
 
-		// Capture resolved destination on first request if stateful
-		if self.stateful
-			&& self.pinned_dest.lock().unwrap().is_none()
-		// Only pin to services. Pinning to a specific IP for DNS resolution is not appropriate.
-		// With Service, we know there are replicas of the pod and we can pin to that.
-		&& let SimpleBackend::Service(_, _) = &*self.backend
-			&& let Some(resolved) = resp.extensions().get::<ResolvedDestination>()
+		// Capture a directly-addressed Service endpoint on first request so follow-up calls on
+		// this client instance (stateful session or stateless synthetic handshake + request +
+		// cleanup) reach the same Service replica. Hostname-backed workloads and deferred
+		// waypoint/double-HBONE targets do not emit `PinnedServiceEndpoint`, because
+		// `EndpointSet::select_override` validates against `workload_ips` and would reject DNS
+		// resolutions or deferred placeholders.
+		if self.pinned_dest.lock().unwrap().is_none()
+			&& let SimpleBackend::Service(_, _) = &*self.backend
+			&& let Some(pinned) = resp.extensions().get::<PinnedServiceEndpoint>()
 		{
-			self.pin_backend(*resolved);
+			self.pin_backend(ResolvedDestination(pinned.0));
 		}
 
 		Ok(resp)
@@ -113,8 +121,9 @@ impl McpHttpClient {
 		tracing::debug!(
 			target = %self.target_name,
 			backend = %self.backend,
+			stateful = self.stateful,
 			endpoint = %resolved.0,
-			"pinned stateful MCP session to backend endpoint"
+			"pinned MCP upstream client to backend endpoint"
 		);
 		*self.pinned_dest.lock().unwrap() = Some(resolved);
 	}

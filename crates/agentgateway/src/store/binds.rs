@@ -30,7 +30,7 @@ use crate::types::agent::{
 	Bind, BindKey, BindProtocol, BindSnapshot, FrontendPolicy, JwtAuthentication, Listener,
 	ListenerKey, ListenerName, ListenerSet, McpAuthentication, PolicyInheritance, PolicyKey,
 	PolicyTarget, Route, RouteBackendReference, RouteGroupKey, RouteKey, RouteName, RouteSet,
-	TCPRoute, TCPRouteSet, TargetedPolicy, TrafficPolicy, UDPRoute,
+	SimpleBackend, TCPRoute, TCPRouteSet, TargetedPolicy, TrafficPolicy, UDPRoute,
 };
 use crate::types::agent_xds::Diagnostics;
 use crate::types::discovery::NamespacedHostname;
@@ -304,6 +304,8 @@ pub struct BackendPolicies {
 
 	pub health: Option<health::Policy>,
 
+	pub activation: Option<crate::proxy::activation::Policy>,
+
 	/// Internal-only override for destination endpoint selection.
 	/// Used for stateful MCP routing (session affinity).
 	/// Not exposed through config - set programmatically only.
@@ -361,6 +363,7 @@ impl BackendPolicies {
 			transformation: other.transformation.or(self.transformation),
 			session_affinity: other.session_affinity.or(self.session_affinity),
 			health: other.health.or(self.health),
+			activation: other.activation.or(self.activation),
 			override_dest: other.override_dest.or(self.override_dest),
 		}
 	}
@@ -1380,6 +1383,62 @@ impl Store {
 		)
 	}
 
+	/// Activation attached to the Service behind `backend`, port-specific before portless, with
+	/// `inherited` taking precedence over Service activation. Suppressed on non-Service backends
+	/// and on Services with `InferenceRouting` (port-specific or portless) so InferencePool
+	/// Services never hold.
+	fn resolve_mcp_service_activation(
+		&self,
+		inherited: Option<crate::proxy::activation::Policy>,
+		backend: &SimpleBackend,
+	) -> Option<crate::proxy::activation::Policy> {
+		match backend {
+			SimpleBackend::Service(..) => {
+				let svc = self.backend_policies(backend.target(), &[], None);
+				if svc.inference_routing.is_some() {
+					None
+				} else {
+					inherited.or(svc.activation)
+				}
+			},
+			_ => None,
+		}
+	}
+
+	/// Effective activation policy for a resolved MCP target: Service targets inherit route
+	/// activation with fallback to the Service's activation policy, while non-Service targets and
+	/// InferencePool Services clear activation so features like `ListCache` remain enabled and
+	/// InferencePool Services fail fast.
+	pub(crate) fn mcp_target_activation(
+		&self,
+		inherited: Option<crate::proxy::activation::Policy>,
+		backend: Option<&SimpleBackend>,
+	) -> Option<crate::proxy::activation::Policy> {
+		backend.and_then(|be| self.resolve_mcp_service_activation(inherited, be))
+	}
+
+	/// Policies for an MCP backend passed through to its single target: the route's `base_policies`
+	/// merged with the target's sub-backend and inline policies. Route activation wins over the
+	/// target's, then the Service's, as in normal Service routing, unless the Service has
+	/// `InferenceRouting`.
+	pub(crate) fn mcp_passthrough_policies(
+		&self,
+		base_policies: &BackendPolicies,
+		backend: &SimpleBackend,
+		inline_policies: &[BackendTrafficPolicy],
+	) -> BackendPolicies {
+		let target = backend.target();
+		let mut policies = base_policies
+			.clone()
+			.merge(self.sub_backend_policies(target, Some(inline_policies)));
+		policies.activation = if policies.inference_routing.is_some() {
+			None
+		} else {
+			self.resolve_mcp_service_activation(base_policies.activation.or(policies.activation), backend)
+		};
+		policies
+	}
+
 	pub fn backend_policies(
 		&self,
 		backend: BackendTargetRef,
@@ -1510,6 +1569,9 @@ impl Store {
 				},
 				BackendTrafficPolicy::Health(p) => {
 					pol.health.get_or_insert_with(|| p.clone());
+				},
+				BackendTrafficPolicy::Activation(p) => {
+					pol.activation.get_or_insert(*p);
 				},
 				BackendTrafficPolicy::RequestMirror(p) => {
 					if pol.request_mirror.is_empty() {

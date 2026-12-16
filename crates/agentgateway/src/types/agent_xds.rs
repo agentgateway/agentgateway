@@ -2776,8 +2776,38 @@ fn backend_policy_from_proto(
 				"retry is not supported for this backend".to_string(),
 			));
 		},
+		// Activation must name the Service or route it holds traffic for, so it is only valid as a
+		// targeted policy. See targeted_policy_from_proto.
+		Some(bps::Kind::Activation(_)) => {
+			return Err(ProtoError::Generic(
+				"activation is only supported as a policy targeting a service or route".to_string(),
+			));
+		},
 		None => return Err(ProtoError::MissingRequiredField),
 	})
+}
+
+fn activation_from_proto(
+	a: &proto::agent::backend_policy_spec::Activation,
+) -> Result<crate::proxy::activation::Policy, ProtoError> {
+	let max_wait = a.max_wait.ok_or(ProtoError::MissingRequiredField)?;
+	// Both components must be non-negative and normalized. `Duration::try_from` normalizes mixed
+	// signs, which would turn an invalid value into a valid one.
+	if max_wait.seconds < 0 || max_wait.nanos < 0 || max_wait.nanos >= 1_000_000_000 {
+		return Err(ProtoError::Generic(
+			"activation.maxWait must be a non-negative normalized duration".to_string(),
+		));
+	}
+	let policy = crate::proxy::activation::Policy {
+		max_wait: max_wait.try_into()?,
+		max_pending_requests: std::num::NonZeroU32::new(a.max_pending_requests).ok_or_else(|| {
+			ProtoError::Generic("activation.maxPendingRequests must be at least 1".to_string())
+		})?,
+	};
+	policy
+		.validate()
+		.map_err(|e| ProtoError::Generic(e.to_string()))?;
+	Ok(policy)
 }
 
 /// Converts the inline policies of an HTTP callout that supports retries. With `skip_invalid`,
@@ -4337,7 +4367,12 @@ fn policy_target_from_proto(t: &proto::agent::PolicyTarget) -> Result<PolicyTarg
 		Some(tgt::Kind::Service(s)) => Ok(PolicyTarget::Backend(BackendTarget::Service {
 			hostname: strng::new(&s.hostname),
 			namespace: strng::new(&s.namespace),
-			port: s.port.map(|p| p as u16),
+			port: s
+				.port
+				.map(|p| {
+					u16::try_from(p).map_err(|_| ProtoError::Generic(format!("invalid service port: {p}")))
+				})
+				.transpose()?,
 		})),
 		Some(tgt::Kind::ListenerSet(ls)) => Ok(PolicyTarget::ListenerSet(ListenerSetTarget {
 			name: strng::new(&ls.name),
@@ -4367,9 +4402,14 @@ pub(crate) fn targeted_policy_from_proto(
 			oidc_cookie_encoder,
 			diagnostics,
 		)?),
-		Some(pol::Kind::Backend(spec)) => {
-			PolicyType::Backend(backend_policy_from_proto(spec, diagnostics)?)
-		},
+		Some(pol::Kind::Backend(spec)) => PolicyType::Backend(match &spec.kind {
+			Some(proto::agent::backend_policy_spec::Kind::Activation(a)) => {
+				crate::proxy::activation::validate_target(&target)
+					.map_err(|e| ProtoError::Generic(e.to_string()))?;
+				BackendTrafficPolicy::Activation(activation_from_proto(a)?)
+			},
+			_ => backend_policy_from_proto(spec, diagnostics)?,
+		}),
 		Some(pol::Kind::Frontend(spec)) => {
 			PolicyType::Frontend(frontend_policy_from_proto(spec, diagnostics)?)
 		},
@@ -4891,6 +4931,10 @@ fn convert_header_match(
 		.collect::<Result<Vec<_>, _>>()?;
 	Ok(headers)
 }
+
+#[cfg(test)]
+#[path = "agent_xds_activation_tests.rs"]
+mod activation_tests;
 
 #[cfg(test)]
 mod tests {

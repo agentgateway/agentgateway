@@ -92,9 +92,15 @@ impl ListCache {
 			transformation: _,
 			session_affinity: _,
 			health: _,
+			activation,
 			override_dest: _,
 		} = policies;
-		authorization.as_ref().is_none() && ext_authz.as_ref().is_none()
+		// Activation-enabled targets must reach the upstream / pinned-endpoint check on every list
+		// request so stale sessions after scale-to-zero return 404 instead of a cached 200 and
+		// active list traffic registers demand.
+		authorization.as_ref().is_none()
+			&& ext_authz.as_ref().is_none()
+			&& activation.as_ref().is_none()
 	}
 
 	/// Drops the cached pages that a `list_changed` notification from the target invalidates.
