@@ -8,7 +8,6 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // GetReadyPodsForDeployment gets all pods backing a deployment that are running and ready
@@ -43,12 +42,12 @@ func GetPodsForDeploymentWithPredicate(
 		return nil, err
 	}
 	matchLabels := deployment.Spec.Selector.MatchLabels
-	listOptions := (&client.ListOptions{
-		LabelSelector: labels.SelectorFromSet(matchLabels),
-		FieldSelector: fields.Set{"status.phase": "Running"}.AsSelector(),
-	}).AsListOptions()
+	listOptions := metav1.ListOptions{
+		LabelSelector: labels.SelectorFromSet(matchLabels).String(),
+		FieldSelector: fields.Set{"status.phase": "Running"}.AsSelector().String(),
+	}
 
-	podList, err := kubeClient.CoreV1().Pods(deploy.GetNamespace()).List(ctx, *listOptions)
+	podList, err := kubeClient.CoreV1().Pods(deploy.GetNamespace()).List(ctx, listOptions)
 	if err != nil {
 		return nil, err
 	}
