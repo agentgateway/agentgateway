@@ -911,9 +911,8 @@ func defaultBuildAddressCollections(cols *plugins.AgwCollections, krtopts krtuti
 	}
 	serviceEntryVisibility := model.ServiceEntryVisibilityCollection(meshConfig.AsCollection(), opts)
 
-	waypoints := builder.WaypointsCollection(clusterId, cols.Gateways, cols.GatewayClasses, cols.Pods, opts)
+	waypoints := builder.WaypointsCollection(cols.Gateways, cols.GatewayClasses, cols.Pods, opts)
 	services := builder.ServicesCollection(
-		clusterId,
 		cols.Services,
 		cols.ServiceEntries,
 		waypoints,
