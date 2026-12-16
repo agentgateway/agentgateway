@@ -2610,7 +2610,7 @@ details summary {
 
 .log-trajectory-header {
 	display: flex;
-	align-items: baseline;
+	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
 	border-bottom: 1px solid var(--line);
@@ -2627,6 +2627,17 @@ details summary {
 .log-trajectory-caption {
 	color: var(--muted);
 	font-size: 11px;
+}
+
+.log-trajectory-loading {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.log-trajectory-track:empty {
+	background: var(--surface-2);
+	border-radius: 2px;
 }
 
 .log-trajectory-scroll {
