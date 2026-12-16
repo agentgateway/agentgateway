@@ -155,6 +155,8 @@ pub struct APIKeyAuthentication {
 	// A map of API keys to the policy for that key.
 	#[serde(serialize_with = "ser_redact")]
 	pub users: Arc<HashMap<APIKeyHash, APIKeyPolicy>>,
+	#[serde(skip)]
+	pub globals: Arc<HashMap<APIKeyHash, APIKeyPolicy>>,
 
 	/// Validation mode for API Key authentication
 	pub mode: Mode,
@@ -350,6 +352,7 @@ impl APIKeyAuthentication {
 					})
 					.collect(),
 			),
+			globals: Default::default(),
 			mode,
 			location,
 		}
@@ -375,7 +378,8 @@ impl APIKeyAuthentication {
 		};
 
 		let key = APIKey::new(key);
-		if let Some(policy) = self.users.get(&key.sha256()) {
+		let hash = key.sha256();
+		if let Some(policy) = self.users.get(&hash).or_else(|| self.globals.get(&hash)) {
 			pol_result!(
 				dtrace::Info,
 				Apply,
@@ -437,7 +441,8 @@ impl crate::store::RequestPolicyTrait for APIKeyAuthentication {
 
 #[apply(schema_de!)]
 pub struct LocalAPIKeys {
-	/// API keys that are accepted by this policy.
+	/// API keys that are accepted by this policy, in addition to the top-level `apiKeys`.
+	#[serde(default)]
 	pub keys: Vec<LocalAPIKey>,
 
 	/// Controls whether requests must include a valid API key.
@@ -580,40 +585,61 @@ impl LocalAPIKey {
 	}
 }
 
-impl LocalAPIKeys {
-	pub fn compile(self) -> anyhow::Result<APIKeyAuthentication> {
-		// Budget usage is stored under the key id, so two budgeted keys sharing an id would silently
-		// share their budgets.
-		let mut budget_key_ids = HashSet::new();
-		for key in &self.keys {
-			let (LocalAPIKey::Key {
-				metadata, budgets, ..
-			}
-			| LocalAPIKey::Sha256 {
-				metadata, budgets, ..
-			}) = key;
-			let Some(id) = metadata
-				.as_ref()
-				.and_then(|metadata| metadata.get(crate::config_store::API_KEY_ID_METADATA))
-				.and_then(serde_json::Value::as_str)
-				.filter(|id| !id.is_empty())
-			else {
-				continue;
-			};
+#[derive(Default)]
+pub struct CompiledAPIKeys {
+	pub(crate) users: Arc<HashMap<APIKeyHash, APIKeyPolicy>>,
+	budget_ids: HashSet<String>,
+}
+
+impl CompiledAPIKeys {
+	pub(crate) fn compile(keys: Vec<LocalAPIKey>, globals: Option<&Self>) -> anyhow::Result<Self> {
+		let list = if globals.is_some() {
+			"apiKey.keys"
+		} else {
+			"apiKeys"
+		};
+		let mut users = HashMap::with_capacity(keys.len());
+		for (index, key) in keys.into_iter().enumerate() {
+			let (hash, policy) = key.into_parts()?;
 			anyhow::ensure!(
-				budgets.is_empty() || budget_key_ids.insert(id),
+				!globals.is_some_and(|g| g.users.contains_key(&hash)),
+				"apiKey.keys[{index}] duplicates a global API key",
+			);
+			if users.insert(hash, policy).is_some() {
+				tracing::warn!("duplicate API key: {list}[{index}] overrides an earlier entry");
+			}
+		}
+
+		// Budget IDs belong to the surviving keys after same-list duplicates are resolved.
+		let mut budget_ids = HashSet::new();
+		for budgets in users.values().filter_map(|policy| policy.budgets.as_ref()) {
+			let id = &budgets.api_key_id;
+			anyhow::ensure!(
+				!globals.is_some_and(|g| g.budget_ids.contains(id)) && budget_ids.insert(id.clone()),
 				"duplicate {} {id:?} on API keys with budgets",
 				crate::config_store::API_KEY_ID_METADATA,
 			);
 		}
+		Ok(Self {
+			users: Arc::new(users),
+			budget_ids,
+		})
+	}
+}
+
+impl LocalAPIKeys {
+	pub fn compile(self) -> anyhow::Result<APIKeyAuthentication> {
+		self.compile_with_globals(&CompiledAPIKeys::default())
+	}
+
+	pub(crate) fn compile_with_globals(
+		self,
+		globals: &CompiledAPIKeys,
+	) -> anyhow::Result<APIKeyAuthentication> {
+		let local = CompiledAPIKeys::compile(self.keys, Some(globals))?;
 		Ok(APIKeyAuthentication {
-			users: Arc::new(
-				self
-					.keys
-					.into_iter()
-					.map(LocalAPIKey::into_parts)
-					.collect::<anyhow::Result<_>>()?,
-			),
+			users: local.users,
+			globals: Arc::clone(&globals.users),
 			mode: self.mode,
 			location: self.location,
 		})

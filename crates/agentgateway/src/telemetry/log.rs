@@ -1571,7 +1571,7 @@ fn mcp_outcome(request: &RequestLog, mcp: &MCPInfo) -> super::metrics::MCPOutcom
 fn gen_ai_operation_name(input_format: InputFormat) -> &'static str {
 	match input_format {
 		InputFormat::Completions | InputFormat::Messages | InputFormat::Responses => "chat",
-		InputFormat::Gemini => "generate_content",
+		InputFormat::GenerateContent => "generate_content",
 		InputFormat::Embeddings => "embeddings",
 		// These operations have no standard GenAI operation name. Keep the custom values bounded.
 		InputFormat::Realtime => "realtime",
@@ -3563,7 +3563,7 @@ mod tests {
 			(InputFormat::Completions, "chat"),
 			(InputFormat::Messages, "chat"),
 			(InputFormat::Responses, "chat"),
-			(InputFormat::Gemini, "generate_content"),
+			(InputFormat::GenerateContent, "generate_content"),
 			(InputFormat::Embeddings, "embeddings"),
 			(InputFormat::Realtime, "realtime"),
 			(InputFormat::Rerank, "rerank"),

@@ -13,12 +13,7 @@ import (
 	. "github.com/agentgateway/agentgateway/controller/pkg/metrics"
 )
 
-func TestRegisterRESTClientMetrics(t *testing.T) {
-	// Mirror the setup path: the registry is swapped before opting in, so the
-	// REST client collectors must land in the registry that is actually served.
-	SetRegistry(false, NewRegistry())
-	RegisterRESTClientMetrics()
-
+func TestRESTClientMetrics(t *testing.T) {
 	ctx := context.Background()
 	clientmetrics.RequestLatency.Observe(ctx, "GET", url.URL{Host: "example.com"}, time.Second)
 	clientmetrics.RequestRetry.IncrementRetry(ctx, "200", "GET", "example.com")
@@ -35,6 +30,6 @@ func TestRegisterRESTClientMetrics(t *testing.T) {
 		"rest_client_request_retries_total",
 	} {
 		_, ok := names[name]
-		assert.True(t, ok, "metric %s should be exposed after RegisterRESTClientMetrics", name)
+		assert.True(t, ok, "metric %s should be exposed", name)
 	}
 }

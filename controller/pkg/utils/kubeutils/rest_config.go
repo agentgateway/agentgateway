@@ -1,11 +1,15 @@
 package kubeutils
 
 import (
+	"flag"
+	"fmt"
 	"os"
+	"os/user"
+	"path/filepath"
 	"strconv"
 
 	"k8s.io/client-go/rest"
-	"sigs.k8s.io/controller-runtime/pkg/client/config"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 const (
@@ -16,11 +20,41 @@ const (
 	K8sClientBurstDefault = 100 // 10x the k8s-recommended default; agentgateway gets busy writing status updates
 )
 
-// GetRestConfigWithKubeContext provides the rest.Config object for a given Kubernetes context
-// This is a wrapper on the controller-runtime implementation, and allows overriding certain
-// client properties via environment variables
+// GetRestConfig prefers explicit kubeconfig settings, then in-cluster credentials,
+// then the default kubeconfig. The controller relies on API priority and fairness.
+func GetRestConfig(kubeContext string) (*rest.Config, error) {
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	if f := flag.Lookup("kubeconfig"); f != nil {
+		rules.ExplicitPath = f.Value.String()
+	}
+	if rules.ExplicitPath == "" && os.Getenv(clientcmd.RecommendedConfigPathEnvVar) == "" {
+		if cfg, err := rest.InClusterConfig(); err == nil {
+			cfg.QPS = -1
+			return cfg, nil
+		}
+	}
+	if _, ok := os.LookupEnv("HOME"); !ok && rules.ExplicitPath == "" {
+		u, err := user.Current()
+		if err != nil {
+			return nil, fmt.Errorf("could not get current user: %w", err)
+		}
+		rules.Precedence = append(rules.Precedence, filepath.Join(u.HomeDir, clientcmd.RecommendedHomeDir, clientcmd.RecommendedFileName))
+	}
+
+	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules,
+		&clientcmd.ConfigOverrides{CurrentContext: kubeContext}).ClientConfig()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.QPS == 0 {
+		cfg.QPS = -1
+	}
+	return cfg, nil
+}
+
+// GetRestConfigWithKubeContext applies the configured client QPS and burst limits.
 func GetRestConfigWithKubeContext(kubeContext string) (*rest.Config, error) {
-	restConfig, err := config.GetConfigWithContext(kubeContext)
+	restConfig, err := GetRestConfig(kubeContext)
 	if err != nil {
 		return nil, err
 	}

@@ -2,23 +2,22 @@ use serde_json::{Value, json};
 
 /// Rewrite the JSON Schema keywords that `parametersJsonSchema` accepts but does not enforce:
 /// `allOf` is flattened into its parent and `const` becomes a single-value `enum`.
-pub fn normalize(schema: &Value) -> Value {
+pub fn normalize(mut schema: Value) -> Value {
 	let mut defs = serde_json::Map::new();
 	for key in ["$defs", "definitions"] {
 		if let Some(Value::Object(d)) = schema.get(key) {
 			defs.extend(d.clone());
 		}
 	}
-	let mut out = schema.clone();
-	normalize_schema_node(&mut out, &defs, &mut Vec::new());
+	normalize_schema_node(&mut schema, &defs, &mut Vec::new());
 	for key in ["$defs", "definitions"] {
-		if let Some(Value::Object(children)) = out.get_mut(key) {
+		if let Some(Value::Object(children)) = schema.get_mut(key) {
 			for (name, v) in children.iter_mut() {
 				normalize_schema_node(v, &defs, &mut vec![name.clone()]);
 			}
 		}
 	}
-	out
+	schema
 }
 
 /// `chain` holds the `$defs` names inlined on the path from the root to `node`.

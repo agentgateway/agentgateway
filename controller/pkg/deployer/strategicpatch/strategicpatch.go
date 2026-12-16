@@ -18,9 +18,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 
@@ -69,7 +69,7 @@ func gatewayWorkloadFromDaemonSet(daemonSet *appsv1.DaemonSet) *gatewayWorkload 
 	}
 }
 
-func gatewayWorkloadFromObjects(objs []client.Object) *gatewayWorkload {
+func gatewayWorkloadFromObjects(objs []common.KubeObject) *gatewayWorkload {
 	for _, obj := range objs {
 		switch typed := obj.(type) {
 		case *appsv1.Deployment:
@@ -136,12 +136,12 @@ func NewLayeredOverlayApplier(params ...*agentgateway.AgentgatewayParameters) *L
 // ApplyOverlays applies the overlays to the rendered objects.
 // It modifies the objects in place and may append new objects (PDB, HPA, VPA) to the slice.
 // The caller must use the returned slice as the objects list may grow.
-func (a *OverlayApplier) ApplyOverlays(objs []client.Object) ([]client.Object, error) {
+func (a *OverlayApplier) ApplyOverlays(objs []common.KubeObject) ([]common.KubeObject, error) {
 	return applyOverlayLayers(objs, a.overlays)
 }
 
 // ApplyOverlays applies the overlays to rendered objects in layer order.
-func (a *LayeredOverlayApplier) ApplyOverlays(objs []client.Object) ([]client.Object, error) {
+func (a *LayeredOverlayApplier) ApplyOverlays(objs []common.KubeObject) ([]common.KubeObject, error) {
 	if a == nil {
 		return objs, nil
 	}
@@ -149,7 +149,7 @@ func (a *LayeredOverlayApplier) ApplyOverlays(objs []client.Object) ([]client.Ob
 }
 
 // applyOverlayLayers applies non-nil overlay layers in order and appends generated support resources.
-func applyOverlayLayers(objs []client.Object, layers ...*ResourceOverlays) ([]client.Object, error) {
+func applyOverlayLayers(objs []common.KubeObject, layers ...*ResourceOverlays) ([]common.KubeObject, error) {
 	if len(layers) == 0 {
 		return objs, nil
 	}
@@ -185,7 +185,7 @@ func applyOverlayLayers(objs []client.Object, layers ...*ResourceOverlays) ([]cl
 	return objs, nil
 }
 
-func applyPrimaryOverlays(objs []client.Object, overlays *ResourceOverlays) ([]client.Object, error) {
+func applyPrimaryOverlays(objs []common.KubeObject, overlays *ResourceOverlays) ([]common.KubeObject, error) {
 	for i, obj := range objs {
 		var overlay *agentgateway.KubernetesResourceOverlay
 		var gvk schema.GroupVersionKind
@@ -224,16 +224,16 @@ func applyPrimaryOverlays(objs []client.Object, overlays *ResourceOverlays) ([]c
 }
 
 func appendSupportResources(
-	objs []client.Object,
+	objs []common.KubeObject,
 	workload *gatewayWorkload,
 	layers []*ResourceOverlays,
-) ([]client.Object, error) {
+) ([]common.KubeObject, error) {
 	if workload == nil {
 		return objs, nil
 	}
 
 	if hasPodDisruptionBudgetOverlay(layers) {
-		pdb := client.Object(createPodDisruptionBudget(workload))
+		pdb := common.KubeObject(createPodDisruptionBudget(workload))
 		for _, layer := range layers {
 			if layer.PodDisruptionBudget == nil {
 				continue
@@ -254,7 +254,7 @@ func appendSupportResources(
 	if hasHorizontalPodAutoscalerOverlay(layers) {
 		switch workload.gvk {
 		case wellknown.DeploymentGVK:
-			hpa := client.Object(createHorizontalPodAutoscaler(workload))
+			hpa := common.KubeObject(createHorizontalPodAutoscaler(workload))
 			for _, layer := range layers {
 				if layer.HorizontalPodAutoscaler == nil {
 					continue
@@ -323,7 +323,7 @@ func hasVerticalPodAutoscalerOverlay(layers []*ResourceOverlays) bool {
 	return false
 }
 
-func ensureUniqueObjects(objs []client.Object) error {
+func ensureUniqueObjects(objs []common.KubeObject) error {
 	seen := make(map[corev1.ObjectReference]struct{}, len(objs))
 	for _, obj := range objs {
 		gvk := objectGVK(obj)
@@ -349,7 +349,7 @@ func ensureUniqueObjects(objs []client.Object) error {
 	return nil
 }
 
-func objectGVK(obj client.Object) schema.GroupVersionKind {
+func objectGVK(obj common.KubeObject) schema.GroupVersionKind {
 	gvk := obj.GetObjectKind().GroupVersionKind()
 	if !gvk.Empty() {
 		return gvk
@@ -380,7 +380,7 @@ func objectGVK(obj client.Object) schema.GroupVersionKind {
 }
 
 // applyOverlay applies a KubernetesResourceOverlay to a single object.
-func applyOverlay(obj client.Object, overlay *agentgateway.KubernetesResourceOverlay, gvk schema.GroupVersionKind) (client.Object, error) {
+func applyOverlay(obj common.KubeObject, overlay *agentgateway.KubernetesResourceOverlay, gvk schema.GroupVersionKind) (common.KubeObject, error) {
 	// Apply metadata first
 	if overlay.Metadata != nil {
 		if overlay.Metadata.Labels != nil {
@@ -410,7 +410,7 @@ func applyOverlay(obj client.Object, overlay *agentgateway.KubernetesResourceOve
 }
 
 // applySpecOverlay applies a spec overlay using strategic merge patch semantics.
-func applySpecOverlay(obj client.Object, patchBytes []byte, gvk schema.GroupVersionKind) (client.Object, error) {
+func applySpecOverlay(obj common.KubeObject, patchBytes []byte, gvk schema.GroupVersionKind) (common.KubeObject, error) {
 	// Get the schema for strategic merge patch
 	dataObj, err := getDataObjectForGVK(gvk)
 	if err != nil {
@@ -472,7 +472,7 @@ func getDataObjectForGVK(gvk schema.GroupVersionKind) (runtime.Object, error) {
 }
 
 // deserializeToObject deserializes JSON bytes to a typed k8s object.
-func deserializeToObject(data []byte, gvk schema.GroupVersionKind) (client.Object, error) {
+func deserializeToObject(data []byte, gvk schema.GroupVersionKind) (common.KubeObject, error) {
 	// For VPA, use unstructured since it's a CRD
 	if gvk.Kind == wellknown.VerticalPodAutoscalerGVK.Kind {
 		obj := &unstructured.Unstructured{}
@@ -499,7 +499,7 @@ func deserializeToObject(data []byte, gvk schema.GroupVersionKind) (client.Objec
 	}
 
 	// Ensure the GVK is set on the returned object
-	clientObj := obj.(client.Object)
+	clientObj := obj.(common.KubeObject)
 	clientObj.GetObjectKind().SetGroupVersionKind(gvk)
 
 	return clientObj, nil

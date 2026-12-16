@@ -4282,7 +4282,8 @@ mod tests {
 				action: Default::default(),
 				rules: vec![RegexRule::Regex {
 					pattern: regex::Regex::new("secret").unwrap(),
-				}],
+				}]
+				.into(),
 			}),
 		}
 	}

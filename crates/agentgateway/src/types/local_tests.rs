@@ -171,6 +171,7 @@ async fn normalize_test_policies(
 			llm: None,
 			mcp: None,
 			ui: None,
+			api_keys: vec![],
 		},
 	)
 	.await

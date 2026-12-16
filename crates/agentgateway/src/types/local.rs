@@ -433,6 +433,13 @@ pub struct LocalConfig {
 	/// All MCP servers listed will be served as a single virtual MCP server.
 	#[serde(default)]
 	mcp: Option<LocalSimpleMcpConfig>,
+	/// apiKeys are accepted by every `apiKey` policy, in addition to the keys the policy lists.
+	/// Defining keys alone does not enable authentication.
+	/// Each key must be distinct from the keys listed in individual policies.
+	/// When `ui.policies.apiKey` is enabled, these keys also authenticate to the UI and its config API.
+	/// Use `ui.policies.authorization` to restrict access.
+	#[serde(default)]
+	api_keys: Vec<crate::http::apikey::LocalAPIKey>,
 	/// ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`
 	/// and optionally applying policies to UI traffic.
 	/// It is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.
@@ -3409,7 +3416,17 @@ async fn convert(
 		llm,
 		mcp,
 		ui,
+		api_keys,
 	} = i;
+	let global_api_keys =
+		http::apikey::CompiledAPIKeys::compile(api_keys, None).context("invalid global apiKeys")?;
+	config
+		.budget_policy
+		.register(&global_api_keys.users, config.database.is_some())?;
+	let ctx = ConversionContext {
+		config,
+		global_api_keys: &global_api_keys,
+	};
 	let model_catalog = local_runtime_config
 		.as_ref()
 		.as_ref()
@@ -3440,7 +3457,7 @@ async fn convert(
 	let mut all_listener_udp_routes = vec![];
 	let gateway_refs = Box::pin(convert_gateways(
 		resources,
-		config,
+		ctx,
 		gateway.clone(),
 		gateways,
 		&mut all_binds,
@@ -3456,7 +3473,7 @@ async fn convert(
 		for (idx, l) in b.listeners.into_iter().enumerate() {
 			let (l, routes, tcp_routes, udp_routes, pol, backends) = Box::pin(convert_listener(
 				resources,
-				config,
+				ctx,
 				idx,
 				l,
 				bind_name.clone(),
@@ -3507,7 +3524,7 @@ async fn convert(
 		let res = split_policies_for_target(
 			resources,
 			p.policy,
-			config.as_policy_context(&policy_key),
+			ctx.as_policy_context(&policy_key),
 			backend_target,
 		)
 		.await?;
@@ -3581,7 +3598,7 @@ async fn convert(
 			let idx = listener_route_count(&all_listener_routes, &listener_key);
 			let (route, backends) = Box::pin(convert_route(
 				resources,
-				config,
+				ctx,
 				route.route.clone(),
 				idx,
 				listener_key.clone(),
@@ -3655,7 +3672,7 @@ async fn convert(
 		if llm_config.gateways.is_empty() {
 			let (llm_bind, llm_routes, llm_policies, llm_backends) = Box::pin(convert_llm_config(
 				resources,
-				config,
+				ctx,
 				gateway.clone(),
 				llm_config,
 				false,
@@ -3669,7 +3686,7 @@ async fn convert(
 		} else {
 			Box::pin(convert_attached_llm(
 				resources,
-				config,
+				ctx,
 				gateway.clone(),
 				llm_config,
 				&gateway_refs,
@@ -3684,7 +3701,7 @@ async fn convert(
 		if mcp_config.gateways.is_empty() {
 			let (mcp_bind, mcp_routes, mcp_policies, mcp_backends) = Box::pin(convert_mcp_config(
 				resources,
-				config,
+				ctx,
 				gateway.clone(),
 				mcp_config,
 				false,
@@ -3698,7 +3715,7 @@ async fn convert(
 		} else {
 			let mcp_backends = Box::pin(convert_attached_mcp(
 				resources,
-				config,
+				ctx,
 				gateway.clone(),
 				mcp_config,
 				&gateway_refs,
@@ -3712,7 +3729,7 @@ async fn convert(
 	if let Some(ui_config) = ui {
 		Box::pin(convert_attached_ui(
 			resources,
-			config,
+			ctx,
 			ui_config,
 			&gateway_refs,
 			&mut all_listener_routes,
@@ -3730,7 +3747,7 @@ async fn convert(
 			let route_group_listener_key: ListenerKey = strng::format!("routegroup/{rg_key}");
 			let (route, backends) = Box::pin(convert_route(
 				resources,
-				config,
+				ctx,
 				lr,
 				idx,
 				route_group_listener_key,
@@ -4004,7 +4021,7 @@ type LocalGatewayReferences = HashMap<Strng, Vec<LocalGatewayReference>>;
 #[allow(clippy::too_many_arguments)]
 async fn convert_gateways(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	gateway: ListenerTarget,
 	gateways: IndexMap<Strng, LocalGateway>,
 	all_binds: &mut Vec<BindSnapshot>,
@@ -4028,7 +4045,7 @@ async fn convert_gateways(
 			};
 			let (listener, policies) = Box::pin(convert_gateway_listener(
 				resources,
-				config,
+				ctx,
 				gateway.clone(),
 				gateway_name.clone(),
 				listener,
@@ -4055,7 +4072,7 @@ async fn convert_gateways(
 				let reference = strng::format!("{gateway_name}/{listener_name}");
 				let (listener, policies) = Box::pin(convert_gateway_listener(
 					resources,
-					config,
+					ctx,
 					gateway.clone(),
 					reference.clone(),
 					listener_config,
@@ -4079,7 +4096,7 @@ async fn convert_gateways(
 		}
 		let address = gateway_config
 			.bind_address
-			.unwrap_or_else(|| default_bind_ip(config));
+			.unwrap_or_else(|| default_bind_ip(ctx.config));
 		all_binds.push(BindSnapshot {
 			bind: Arc::new(Bind {
 				key: strng::format!("bind/{port}"),
@@ -4096,7 +4113,7 @@ async fn convert_gateways(
 
 async fn convert_gateway_listener(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	gateway: ListenerTarget,
 	reference: Strng,
 	listener: LocalGatewayListener,
@@ -4113,14 +4130,17 @@ async fn convert_gateway_listener(
 		LocalGatewayProtocol::HTTPS => ListenerProtocol::HTTPS(
 			tls
 				.ok_or(anyhow!("HTTPS gateway listener requires 'tls'"))?
-				.into_server_tls_config_with_resources(config.dynamic_ca_cert_cache.clone(), resources)
+				.into_server_tls_config_with_resources(ctx.config.dynamic_ca_cert_cache.clone(), resources)
 				.await?,
 		),
 		LocalGatewayProtocol::TCP => ListenerProtocol::TCP,
 		LocalGatewayProtocol::TLS => ListenerProtocol::TLS(match tls {
 			Some(tls) => Some(
 				tls
-					.into_server_tls_config_with_resources(config.dynamic_ca_cert_cache.clone(), resources)
+					.into_server_tls_config_with_resources(
+						ctx.config.dynamic_ca_cert_cache.clone(),
+						resources,
+					)
 					.await?,
 			),
 			None => None,
@@ -4146,7 +4166,7 @@ async fn convert_gateway_listener(
 		let pols = split_policies(
 			resources,
 			policies.into(),
-			config.as_policy_context(policy_context),
+			ctx.as_policy_context(policy_context),
 		)
 		.await?;
 		let target = PolicyTarget::Gateway(name.into());
@@ -4350,7 +4370,7 @@ fn merge_prompt_guards(
 #[allow(clippy::too_many_arguments)]
 async fn convert_attached_llm(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	gateway: ListenerTarget,
 	llm_config: LocalLLMConfig,
 	gateway_refs: &LocalGatewayReferences,
@@ -4361,7 +4381,7 @@ async fn convert_attached_llm(
 	let listeners =
 		resolve_gateway_references(gateway_refs, &llm_config.gateways, GatewayRouteKind::Http)?;
 	let (_bind, routes, policies, backends) = Box::pin(convert_llm_config(
-		resources, config, gateway, llm_config, true,
+		resources, ctx, gateway, llm_config, true,
 	))
 	.await?;
 	for listener_key in listeners {
@@ -4378,7 +4398,7 @@ async fn convert_attached_llm(
 
 async fn convert_attached_mcp(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	gateway: ListenerTarget,
 	mut mcp_config: LocalSimpleMcpConfig,
 	gateway_refs: &LocalGatewayReferences,
@@ -4414,7 +4434,7 @@ async fn convert_attached_mcp(
 	let shared_policies = mcp_config.policies.clone();
 	if endpoints.is_empty() {
 		let (_bind, default_routes, policies, backends) = Box::pin(convert_mcp_config(
-			resources, config, gateway, mcp_config, true,
+			resources, ctx, gateway, mcp_config, true,
 		))
 		.await?;
 		if !policies.is_empty() {
@@ -4469,7 +4489,7 @@ async fn convert_attached_mcp(
 		let mut resolved_policies = ResolvedPolicies::default();
 		for (pol, endpoint_policy) in [(shared_policies.clone(), false), (policies, true)] {
 			let Some(pol) = pol else { continue };
-			let split = split_policies(resources, pol, config.as_policy_context(&route_key)).await?;
+			let split = split_policies(resources, pol, ctx.as_policy_context(&route_key)).await?;
 			resolved_policies
 				.route_policies
 				.extend(split.route_policies);
@@ -4532,7 +4552,11 @@ async fn convert_attached_mcp(
 		};
 		mcp_backends.extend(
 			LocalBackend::MCP(backend)
-				.as_backends(local_name(backend_name), resources, config.mcp.session_ttl)
+				.as_backends(
+					local_name(backend_name),
+					resources,
+					ctx.config.mcp.session_ttl,
+				)
 				.await?,
 		);
 	}
@@ -4549,7 +4573,7 @@ async fn convert_attached_mcp(
 
 async fn convert_attached_ui(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	ui_config: LocalUIConfig,
 	gateway_refs: &LocalGatewayReferences,
 	all_listener_routes: &mut Vec<(ListenerKey, Vec<Route>)>,
@@ -4579,7 +4603,7 @@ async fn convert_attached_ui(
 				.credentials
 				.get_or_insert(crate::http::oidc::OidcCredentials::SessionOrBearer);
 		}
-		split_policies(resources, pol.into(), config.as_policy_context(&route_key)).await?
+		split_policies(resources, pol.into(), ctx.as_policy_context(&route_key)).await?
 	} else {
 		ResolvedPolicies::default()
 	};
@@ -4631,7 +4655,7 @@ async fn convert_attached_ui(
 		.as_backends(
 			local_name(backend_key.clone()),
 			resources,
-			config.mcp.session_ttl,
+			ctx.config.mcp.session_ttl,
 		)
 		.await?;
 	let mut routes = vec![Route {
@@ -4977,7 +5001,7 @@ fn ensure_ai_provider_model(provider: &mut AIProvider, model: &str) {
 #[allow(deprecated)]
 async fn convert_llm_config(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	gateway: ListenerTarget,
 	llm_config: LocalLLMConfig,
 	attach_policies_to_route: bool,
@@ -5010,7 +5034,7 @@ async fn convert_llm_config(
 	let tls = match tls {
 		Some(tls) => Some(
 			tls
-				.into_server_tls_config_with_resources(config.dynamic_ca_cert_cache.clone(), resources)
+				.into_server_tls_config_with_resources(ctx.config.dynamic_ca_cert_cache.clone(), resources)
 				.await?,
 		),
 		None => None,
@@ -5049,7 +5073,7 @@ async fn convert_llm_config(
 				retry,
 				..Default::default()
 			},
-			None,
+			ctx.as_policy_context("listener/llm"),
 		)
 		.await?;
 
@@ -5057,7 +5081,7 @@ async fn convert_llm_config(
 		let gateway_policies = split_policies(
 			resources,
 			gateway_policies,
-			config.as_policy_context("listener/llm"),
+			ctx.as_policy_context("listener/llm"),
 		)
 		.await?;
 		if attach_policies_to_route {
@@ -5525,7 +5549,7 @@ async fn convert_llm_config(
 	let bind = BindSnapshot {
 		bind: Arc::new(Bind {
 			key: strng::format!("bind/{}", port),
-			address: SocketAddr::new(default_bind_ip(config), port),
+			address: SocketAddr::new(default_bind_ip(ctx.config), port),
 			protocol: if tls_enabled {
 				BindProtocol::tls
 			} else {
@@ -5542,7 +5566,7 @@ async fn convert_llm_config(
 
 async fn convert_mcp_config(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	gateway: ListenerTarget,
 	mcp_config: LocalSimpleMcpConfig,
 	shared_port: bool,
@@ -5563,7 +5587,7 @@ async fn convert_mcp_config(
 	let route_key = strng::new("mcp:default");
 
 	let resolved_policies = if let Some(pol) = policies {
-		split_policies(resources, pol, config.as_policy_context(&route_key)).await?
+		split_policies(resources, pol, ctx.as_policy_context(&route_key)).await?
 	} else {
 		ResolvedPolicies::default()
 	};
@@ -5616,7 +5640,7 @@ async fn convert_mcp_config(
 	let bind = BindSnapshot {
 		bind: Arc::new(Bind {
 			key: strng::format!("bind/{}", port),
-			address: SocketAddr::new(default_bind_ip(config), port),
+			address: SocketAddr::new(default_bind_ip(ctx.config), port),
 			protocol: BindProtocol::http,
 			tunnel_protocol: TunnelProtocol::Direct,
 			mode: BindMode::Standard,
@@ -5628,7 +5652,7 @@ async fn convert_mcp_config(
 		.as_backends(
 			local_name(strng::new("mcp")),
 			resources,
-			config.mcp.session_ttl,
+			ctx.config.mcp.session_ttl,
 		)
 		.await?;
 
@@ -5665,7 +5689,7 @@ fn detect_bind_protocol(listeners: &ListenerSet) -> BindProtocol {
 
 async fn convert_listener(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	idx: usize,
 	l: LocalListener,
 	bind_key: Strng,
@@ -5703,7 +5727,10 @@ async fn convert_listener(
 			ListenerProtocol::HTTPS(
 				tls
 					.ok_or(anyhow!("HTTPS listener requires 'tls'"))?
-					.into_server_tls_config_with_resources(config.dynamic_ca_cert_cache.clone(), resources)
+					.into_server_tls_config_with_resources(
+						ctx.config.dynamic_ca_cert_cache.clone(),
+						resources,
+					)
 					.await?,
 			)
 		},
@@ -5714,7 +5741,10 @@ async fn convert_listener(
 			ListenerProtocol::TLS(match tls {
 				Some(tls) => Some(
 					tls
-						.into_server_tls_config_with_resources(config.dynamic_ca_cert_cache.clone(), resources)
+						.into_server_tls_config_with_resources(
+							ctx.config.dynamic_ca_cert_cache.clone(),
+							resources,
+						)
 						.await?,
 				),
 				None => None,
@@ -5774,7 +5804,7 @@ async fn convert_listener(
 
 	let mut rs = Vec::new();
 	for (idx, l) in routes.into_iter().flatten().enumerate() {
-		let (route, backends) = Box::pin(convert_route(resources, config, l, idx, key.clone())).await?;
+		let (route, backends) = Box::pin(convert_route(resources, ctx, l, idx, key.clone())).await?;
 		all_backends.extend_from_slice(&backends);
 		rs.push(route)
 	}
@@ -5800,7 +5830,7 @@ async fn convert_listener(
 		let pols = split_policies(
 			resources,
 			pol.into(),
-			config.as_policy_context(listener_policy_id),
+			ctx.as_policy_context(listener_policy_id),
 		)
 		.await?;
 		let target = PolicyTarget::Gateway(name.clone().into());
@@ -5829,7 +5859,7 @@ async fn convert_listener(
 
 pub async fn convert_route(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	lr: LocalRoute,
 	idx: usize,
 	listener_key: ListenerKey,
@@ -5906,7 +5936,7 @@ pub async fn convert_route(
 		};
 		let backends = b
 			.backend
-			.as_backends(be_name.clone(), resources, config.mcp.session_ttl)
+			.as_backends(be_name.clone(), resources, ctx.config.mcp.session_ttl)
 			.await?;
 		let bref = RouteBackendReference {
 			weight: b.weight,
@@ -5920,12 +5950,10 @@ pub async fn convert_route(
 		split_policies(
 			resources,
 			pol,
-			Some(AttachedPolicyContext {
+			AttachedPolicyContext {
 				oidc_policy_id: crate::http::oidc::PolicyId::route(&key),
-				oidc_cookie_encoder: config.oidc_cookie_encoder.as_ref(),
-				budget_policy: &config.budget_policy,
-				database_configured: config.database.is_some(),
-			}),
+				ctx,
+			},
 		)
 		.await?
 	} else {
@@ -5961,11 +5989,27 @@ pub(crate) struct ResolvedPolicies {
 	pub(crate) route_policies: Vec<TrafficPolicy>,
 }
 
-pub struct AttachedPolicyContext<'a> {
-	pub oidc_policy_id: crate::http::oidc::PolicyId,
-	pub oidc_cookie_encoder: Option<&'a crate::http::sessionpersistence::Encoder>,
-	pub budget_policy: &'a Arc<crate::http::budget::BudgetPolicy>,
-	pub database_configured: bool,
+#[derive(Clone, Copy)]
+pub struct ConversionContext<'a> {
+	pub config: &'a crate::Config,
+	pub global_api_keys: &'a http::apikey::CompiledAPIKeys,
+}
+
+impl<'a> ConversionContext<'a> {
+	pub(crate) fn as_policy_context(
+		self,
+		policy_key: impl std::fmt::Display,
+	) -> AttachedPolicyContext<'a> {
+		AttachedPolicyContext {
+			oidc_policy_id: crate::http::oidc::PolicyId::policy(policy_key),
+			ctx: self,
+		}
+	}
+}
+
+pub(crate) struct AttachedPolicyContext<'a> {
+	oidc_policy_id: crate::http::oidc::PolicyId,
+	ctx: ConversionContext<'a>,
 }
 
 async fn split_frontend_policies(
@@ -6059,7 +6103,7 @@ async fn split_frontend_policies(
 pub(crate) async fn split_policies(
 	resources: &crate::resource_manager::ResourceFetcher,
 	pol: FilterOrPolicy,
-	attached: Option<AttachedPolicyContext<'_>>,
+	attached: AttachedPolicyContext<'_>,
 ) -> Result<ResolvedPolicies, Error> {
 	split_policies_for_target(resources, pol, attached, false).await
 }
@@ -6070,15 +6114,12 @@ pub(crate) async fn split_policies(
 pub(crate) async fn split_policies_for_target(
 	resources: &crate::resource_manager::ResourceFetcher,
 	pol: FilterOrPolicy,
-	attached: Option<AttachedPolicyContext<'_>>,
+	AttachedPolicyContext {
+		oidc_policy_id,
+		ctx,
+	}: AttachedPolicyContext<'_>,
 	backend_target: bool,
 ) -> Result<ResolvedPolicies, Error> {
-	let budget_policy = attached.as_ref().map(|context| {
-		(
-			Arc::clone(context.budget_policy),
-			context.database_configured,
-		)
-	});
 	let mut resolved = ResolvedPolicies::default();
 	let ResolvedPolicies {
 		backend_policies,
@@ -6226,16 +6267,12 @@ pub(crate) async fn split_policies_for_target(
 			},
 		)));
 	}
+	let api_key = api_key
+		.map(|p| p.compile_with_globals(ctx.global_api_keys))
+		.transpose()
+		.with_context(|| format!("invalid apiKey policy on {}", oidc_policy_id.as_str()))?;
 	let compiled_oidc = if let Some(oidc) = oidc_config {
-		let Some(AttachedPolicyContext {
-			oidc_policy_id,
-			oidc_cookie_encoder,
-			..
-		}) = attached
-		else {
-			return Err(Error::msg("oidc policies must be attached"));
-		};
-		let Some(oidc_cookie_encoder) = oidc_cookie_encoder else {
+		let Some(oidc_cookie_encoder) = ctx.config.oidc_cookie_encoder.as_ref() else {
 			return Err(Error::msg(
 				"OIDC_COOKIE_SECRET is required when oidc is configured",
 			));
@@ -6255,11 +6292,9 @@ pub(crate) async fn split_policies_for_target(
 			p.try_into(resources).await?,
 		)));
 	}
-	if let Some(p) = api_key {
-		let (budget_policy, database_configured) =
-			budget_policy.ok_or_else(|| Error::msg("API key policies must be attached"))?;
-		let api_key = p.compile()?;
-		budget_policy.register(&api_key, database_configured)?;
+	if let Some(api_key) = api_key {
+		let budget_policy = &ctx.config.budget_policy;
+		budget_policy.register(&api_key.users, ctx.config.database.is_some())?;
 		route_policies.push(TrafficPolicy::APIKey(RequestPolicy::single(api_key)));
 	}
 	if let Some(p) = transformations {

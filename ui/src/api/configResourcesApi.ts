@@ -17,6 +17,7 @@ export type ConfigResourceKind =
 	| 'llm.model'
 	| 'llm.virtualModel'
 	| 'llm.apiKey'
+	| 'identity.apiKey'
 	| 'llm.policy'
 	| 'mcp.target'
 	| 'mcp.policy'
@@ -51,7 +52,7 @@ export type ConfigResourceValue<K extends ConfigResourceKind> = K extends 'model
 				? LlmModel
 				: K extends 'llm.virtualModel'
 					? LlmVirtualModel
-					: K extends 'llm.apiKey'
+					: K extends 'llm.apiKey' | 'identity.apiKey'
 						? VirtualApiKey
 						: K extends 'mcp.target'
 							? McpTargetResource

@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-use agent_core::strng;
 use http::Response;
 use rand::RngExt;
 
@@ -28,12 +27,12 @@ pub struct BedrockRequest {
 #[derive(Debug, Clone, Default)]
 pub struct BedrockToolNameMap {
 	forward: HashMap<String, String>,
-	reverse: HashMap<String, String>,
+	reply: crate::conversion::ir::ReplyPlan,
 }
 
 impl BedrockToolNameMap {
 	pub fn is_empty(&self) -> bool {
-		self.reverse.is_empty()
+		self.reply.is_empty()
 	}
 
 	/// Return the Bedrock-safe name for `original`, registering a reverse mapping when sanitized.
@@ -56,18 +55,14 @@ impl BedrockToolNameMap {
 		let sanitized = make_valid_bedrock_tool_name(&original, self.forward.values());
 		self.forward.insert(original.clone(), sanitized.clone());
 		if sanitized != original {
-			self.reverse.insert(sanitized.clone(), original);
+			self.reply.record_tool_name(sanitized.clone(), original);
 		}
 		sanitized
 	}
 
 	/// Restore the client-facing tool name from a Bedrock response.
 	pub fn restore(&self, sanitized: &str) -> String {
-		self
-			.reverse
-			.get(sanitized)
-			.cloned()
-			.unwrap_or_else(|| sanitized.to_string())
+		self.reply.restore_tool_name(sanitized).to_owned()
 	}
 }
 
@@ -138,73 +133,6 @@ fn responses_output_status(stop_reason: &bedrock::StopReason) -> responses::type
 		| bedrock::StopReason::ContentFiltered
 		| bedrock::StopReason::GuardrailIntervened => responses::typed::OutputStatus::Incomplete,
 		_ => responses::typed::OutputStatus::Completed,
-	}
-}
-
-pub(super) struct CanonicalImage {
-	media_type: String,
-	bytes_base64: String,
-}
-
-impl CanonicalImage {
-	fn image_format(media_type: &str) -> Option<&str> {
-		media_type
-			.strip_prefix("image/")
-			.filter(|format| !format.is_empty())
-	}
-
-	pub(super) fn from_data_url(url: &str) -> Result<Self, AIError> {
-		if !url.starts_with("data:") {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"bedrock image inputs must be base64 data URLs; remote URLs and file_ids are unsupported"
-			)));
-		}
-		let Some((media_type, data)) = crate::conversion::completions::parse_data_url(url) else {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"bedrock image data URLs must be base64-encoded"
-			)));
-		};
-		let Some(_) = Self::image_format(media_type) else {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"bedrock image data URLs must use a non-empty image/* media type"
-			)));
-		};
-		Ok(Self {
-			media_type: media_type.to_string(),
-			bytes_base64: data.to_string(),
-		})
-	}
-
-	pub(super) fn from_media_type_and_base64(
-		media_type: &str,
-		bytes_base64: &str,
-	) -> Result<Self, AIError> {
-		let Some(_) = Self::image_format(media_type) else {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"bedrock image inputs must use a non-empty image/* media type"
-			)));
-		};
-		Ok(Self {
-			media_type: media_type.to_string(),
-			bytes_base64: bytes_base64.to_string(),
-		})
-	}
-
-	pub(super) fn into_bedrock_image_block(self) -> bedrock::ImageBlock {
-		bedrock::ImageBlock {
-			format: self
-				.media_type
-				.strip_prefix("image/")
-				.unwrap_or(&self.media_type)
-				.to_string(),
-			source: bedrock::ImageSource {
-				bytes: self.bytes_base64,
-			},
-		}
-	}
-
-	pub(super) fn into_bedrock_content_block(self) -> bedrock::ContentBlock {
-		bedrock::ContentBlock::Image(self.into_bedrock_image_block())
 	}
 }
 
@@ -621,7 +549,7 @@ pub mod from_completions {
 		let mut tool_names = super::BedrockToolNameMap::default();
 		let mut converse = bedrock::ConverseRequest::from_ir(
 			request,
-			ir::bedrock::request::RequestContext {
+			ir::bedrock::RequestContext {
 				provider,
 				headers,
 				catalog,
@@ -645,10 +573,10 @@ pub mod from_completions {
 		let provider_usage = resp.usage.as_ref().map(super::super::ProviderUsage::from);
 		let finish_reasons = types::finish_reasons([types::serialize_str(&resp.stop_reason)]);
 		let mut dropped = ir::Drops::logged("bedrock reply fields not sent to completions");
-		let reply = resp.into_ir(ir::bedrock::reply::ReplyContext {
+		let reply = resp.into_ir(ir::bedrock::ReplyContext {
 			id: format!("bedrock-{}", chrono::Utc::now().timestamp_millis()),
 			model,
-			tool_names: tool_name_map,
+			plan: tool_name_map.map(|map| &map.reply),
 			dropped: &mut dropped,
 		})?;
 		let Ok(mut openai) = completions::Response::from_ir(reply, &mut dropped);
@@ -998,7 +926,7 @@ pub mod from_messages {
 		let mut tool_names = super::BedrockToolNameMap::default();
 		let converse = bedrock::ConverseRequest::from_ir(
 			request,
-			ir::bedrock::request::RequestContext {
+			ir::bedrock::RequestContext {
 				provider,
 				headers,
 				catalog,
@@ -1021,14 +949,14 @@ pub mod from_messages {
 		// The IR keeps no cache write lifetimes, so they come straight from the Bedrock usage.
 		let cache_creation = resp.usage.as_ref().and_then(helpers::cache_creation);
 		let mut dropped = ir::Drops::logged("bedrock reply fields not sent to messages");
-		let reply = resp.into_ir(ir::bedrock::reply::ReplyContext {
+		let reply = resp.into_ir(ir::bedrock::ReplyContext {
 			id: helpers::generate_anthropic_message_id(),
 			model,
-			tool_names: tool_name_map,
+			plan: tool_name_map.map(|map| &map.reply),
 			dropped: &mut dropped,
 		})?;
 		// Bedrock tool input is already JSON, so it goes to the client as sent.
-		let options = ir::messages::reply::ReplyOptions {
+		let options = ir::messages::ReplyOptions {
 			keep_unparsed_tool_input: true,
 		};
 		let Ok(mut anthropic) = messages::MessagesResponse::from_ir(reply, (options, &mut dropped));
@@ -1413,72 +1341,6 @@ pub mod from_responses {
 	use crate::types::ResponseType;
 	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, parse, types};
 
-	// Bedrock Converse supported document formats:
-	// https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_DocumentBlock.html
-	fn media_type_to_doc_format(media_type: &str) -> Option<&'static str> {
-		match media_type {
-			"application/pdf" => Some("pdf"),
-			"text/csv" => Some("csv"),
-			"application/msword" => Some("doc"),
-			"application/vnd.openxmlformats-officedocument.wordprocessingml.document" => Some("docx"),
-			"application/vnd.ms-excel" => Some("xls"),
-			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some("xlsx"),
-			"text/html" => Some("html"),
-			"text/plain" => Some("txt"),
-			"text/markdown" | "text/x-markdown" => Some("md"),
-			_ => None,
-		}
-	}
-
-	pub(in crate::conversion) fn derive_doc_format(
-		media_type: Option<&str>,
-		filename: Option<&str>,
-	) -> Result<&'static str, AIError> {
-		if let Some(fmt) = media_type.and_then(media_type_to_doc_format).or_else(|| {
-			filename.and_then(|f| {
-				mime_guess::from_path(f)
-					.iter_raw()
-					.find_map(media_type_to_doc_format)
-			})
-		}) {
-			return Ok(fmt);
-		}
-		Err(AIError::UnsupportedConversion(strng::literal!(
-			"bedrock document format could not be determined; provide a filename with a supported extension (pdf, csv, doc, docx, xls, xlsx, html, txt, md)"
-		)))
-	}
-
-	// Bedrock document names may only contain alphanumerics, whitespace, hyphens,
-	// parentheses, and square brackets, with no consecutive whitespace. Notably this
-	// excludes periods, so "notes.txt" must be rewritten before sending.
-	pub(in crate::conversion) fn sanitize_doc_name(filename: Option<&str>) -> String {
-		let Some(name) = filename else {
-			return "document".to_string();
-		};
-		// Drop the extension; format is carried separately in the document block.
-		let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name);
-		let mut out = String::with_capacity(stem.len());
-		let mut last_was_space = false;
-		for c in stem.chars() {
-			let mapped = if c.is_ascii_alphanumeric() || matches!(c, '-' | '(' | ')' | '[' | ']') {
-				last_was_space = false;
-				c
-			} else if last_was_space {
-				continue;
-			} else {
-				last_was_space = true;
-				' '
-			};
-			out.push(mapped);
-		}
-		let out = out.trim().to_string();
-		if out.is_empty() {
-			"document".to_string()
-		} else {
-			out
-		}
-	}
-
 	/// translate an OpenAI responses request to a Bedrock converse request
 	pub fn translate(
 		req: &types::responses::Request,
@@ -1531,9 +1393,9 @@ pub mod from_responses {
 		// for models that take an effort, and picks the fallback where neither is given.
 		if let Some(tokens) = explicit_thinking_budget {
 			let effort = request.reasoning.effort.as_ref();
-			request.reasoning.mode = Some(ir::ReasoningField::new(
+			request.reasoning.mode = Some(ir::RequestField::new(
 				ir::ReasoningMode::Budget {
-					tokens: ir::ReasoningField::new(tokens, "thinking_budget_tokens"),
+					tokens: ir::RequestField::new(tokens, "thinking_budget_tokens"),
 					fallback_effort: effort.map_or_else(
 						|| crate::types::anthropic_effort_for_thinking_budget(tokens).into(),
 						|effort| effort.value,
@@ -1547,7 +1409,7 @@ pub mod from_responses {
 		let mut tool_names = super::BedrockToolNameMap::default();
 		let mut converse = bedrock::ConverseRequest::from_ir(
 			request,
-			ir::bedrock::request::RequestContext {
+			ir::bedrock::RequestContext {
 				provider,
 				headers,
 				catalog,
@@ -1579,10 +1441,10 @@ pub mod from_responses {
 		let provider_usage = resp.usage.as_ref().map(super::super::ProviderUsage::from);
 		let finish_reasons = types::finish_reasons([types::serialize_str(&resp.stop_reason)]);
 		let mut dropped = ir::Drops::logged("bedrock reply fields not sent to responses");
-		let reply = resp.into_ir(ir::bedrock::reply::ReplyContext {
+		let reply = resp.into_ir(ir::bedrock::ReplyContext {
 			id: format!("resp_{:016x}", rand::rng().random::<u64>()),
 			model,
-			tool_names: tool_name_map,
+			plan: tool_name_map.map(|map| &map.reply),
 			dropped: &mut dropped,
 		})?;
 		let stop_reason = reply.stop_reason.clone();
@@ -1654,7 +1516,7 @@ pub mod from_responses {
 		let stopped_early = !matches!(response.status, responses::Status::Completed);
 		for item in &mut response.output {
 			if stopped_early {
-				ir::responses::reply::mark_incomplete(item);
+				ir::responses::mark_incomplete(item);
 			}
 			if let responses::OutputItem::FunctionCall(call) = item {
 				call.id = Some(call.call_id.clone());
@@ -2021,8 +1883,8 @@ pub mod from_responses {
 						let (content, encrypted_content) = if redacted_content.is_empty() {
 							let encrypted_content = (!signature.is_empty()).then(|| {
 								ReasoningCarrier::Thinking {
-									thinking: reasoning_text.clone(),
-									signature,
+									thinking: reasoning_text.as_str(),
+									signature: signature.as_str(),
 								}
 								.encode()
 							});
@@ -2219,7 +2081,7 @@ pub mod from_responses {
 pub use helpers::filter_native_beta_header;
 
 pub(super) mod helpers {
-	use std::collections::{HashMap, HashSet};
+	use std::collections::HashSet;
 	use std::sync::LazyLock;
 
 	use itertools::Itertools;
@@ -2321,7 +2183,7 @@ pub(super) mod helpers {
 		model: &str,
 		catalog: crate::model_catalog::Catalog<'_>,
 	) {
-		let Some(ir::ReasoningField {
+		let Some(ir::RequestField {
 			value: ir::ReasoningMode::Budget { .. },
 			..
 		}) = request.reasoning.mode
@@ -2330,35 +2192,8 @@ pub(super) mod helpers {
 		};
 		let capabilities = crate::model_catalog::anthropic_thinking_capabilities(model, catalog);
 		let adaptive = capabilities.adaptive && !capabilities.legacy;
-		if !adaptive && !ir::bedrock::request::reasons_by_effort(model) {
+		if !adaptive && !ir::bedrock::reasons_by_effort(model) {
 			request.reasoning.effort = None;
-		}
-	}
-
-	/// Bedrock requires `toolConfig` for tool history, so use a placeholder tool.
-	pub fn ensure_tool_config_for_history(req: &mut bedrock::ConverseRequest) {
-		if req.tool_config.is_some() {
-			return;
-		}
-		let has_tool_blocks = req.messages.iter().any(|message| {
-			message.content.iter().any(|block| {
-				matches!(
-					block,
-					bedrock::ContentBlock::ToolUse(_) | bedrock::ContentBlock::ToolResult(_)
-				)
-			})
-		});
-		if has_tool_blocks {
-			req.tool_config = Some(bedrock::ToolConfiguration {
-				tools: vec![bedrock::Tool::ToolSpec(bedrock::ToolSpecification {
-					name: "agentgateway_dummy_do_not_call".to_string(),
-					description: None,
-					input_schema: Some(bedrock::ToolInputSchema::Json(
-						serde_json::json!({ "type": "object" }),
-					)),
-				})],
-				tool_choice: None,
-			});
 		}
 	}
 
@@ -2415,37 +2250,6 @@ pub(super) mod helpers {
 				ttl,
 				..create_cache_point()
 			})
-		}
-	}
-
-	/// Place the breakpoint after the last eligible block in the retained prefix.
-	pub fn insert_cache_point_on_retained_prefix(
-		content: &mut Vec<bedrock::ContentBlock>,
-		messages: &mut [bedrock::Message],
-		system: Option<&mut Vec<bedrock::SystemContentBlock>>,
-		breakpoint: impl CachePoint,
-		cache_points_used: &mut usize,
-	) {
-		let prefix = std::iter::once(content)
-			.chain(
-				messages
-					.iter_mut()
-					.rev()
-					.map(|message| &mut message.content),
-			)
-			.find(|blocks| {
-				blocks
-					.iter()
-					.any(|block| !matches!(block, bedrock::ContentBlock::ReasoningContent(_)))
-			});
-		if let Some(prefix) = prefix {
-			insert_cache_point_on_prefix(prefix, breakpoint, cache_points_used);
-		} else if let Some(system) = system
-			&& matches!(
-				system.last(),
-				Some(bedrock::SystemContentBlock::Text { .. })
-			) {
-			maybe_insert_cache_point(system, breakpoint, cache_points_used);
 		}
 	}
 
@@ -2582,44 +2386,6 @@ pub(super) mod helpers {
 		}))
 	}
 
-	/// Extract metadata from x-bedrock-metadata header.
-	/// Gateway operators can use CEL transformation to populate this header with extauthz data.
-	pub fn extract_metadata_from_headers(
-		headers: Option<&http::HeaderMap>,
-	) -> Option<HashMap<String, String>> {
-		const BEDROCK_METADATA_HEADER: &str = "x-bedrock-metadata";
-
-		let header_value = headers?.get(BEDROCK_METADATA_HEADER)?;
-		let json_str = header_value.to_str().ok()?;
-		let json = serde_json::from_str::<serde_json::Value>(json_str).ok()?;
-		Some(extract_flat_metadata(&json))
-	}
-
-	/// Extract flat key-value pairs from JSON for Bedrock requestMetadata.
-	/// Only extracts top-level primitive values (strings, numbers, booleans).
-	pub fn extract_flat_metadata(value: &serde_json::Value) -> HashMap<String, String> {
-		let mut metadata = HashMap::new();
-
-		if let serde_json::Value::Object(obj) = value {
-			for (key, val) in obj {
-				match val {
-					serde_json::Value::String(s) => {
-						metadata.insert(key.clone(), s.clone());
-					},
-					serde_json::Value::Number(n) => {
-						metadata.insert(key.clone(), n.to_string());
-					},
-					serde_json::Value::Bool(b) => {
-						metadata.insert(key.clone(), b.to_string());
-					},
-					_ => {}, // Skip nested objects, arrays, null
-				}
-			}
-		}
-
-		metadata
-	}
-
 	/// Betas for Converse's `additionalModelRequestFields.anthropic_beta`.
 	/// A client header that is not valid text is ignored.
 	pub fn converse_betas<'a>(
@@ -2696,20 +2462,6 @@ pub(super) mod helpers {
 		let timestamp = chrono::Utc::now().timestamp_millis();
 		let random: u32 = rand::random();
 		format!("msg_{:x}{:08x}", timestamp, random)
-	}
-
-	/// Push a message, or merge it into the last message if roles match.
-	/// Bedrock's Converse API requires strict user/assistant alternation;
-	/// this handles the OpenAI convention where each parallel tool result
-	/// is a separate `tool` role message (all mapped to Bedrock `User`).
-	pub fn push_or_merge_message(messages: &mut Vec<bedrock::Message>, msg: bedrock::Message) {
-		if let Some(last) = messages.last_mut()
-			&& last.role == msg.role
-		{
-			last.content.extend(msg.content);
-		} else {
-			messages.push(msg);
-		}
 	}
 }
 
