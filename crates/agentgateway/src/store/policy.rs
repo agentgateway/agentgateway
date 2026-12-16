@@ -184,6 +184,13 @@ impl<T: Serialize> Serialize for RequestPolicy<T> {
 	}
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeOutcome {
+	Replaced,
+	Appended,
+	Skipped,
+}
+
 impl<T> RequestPolicy<T> {
 	pub fn single(pol: T) -> Self {
 		Self {
@@ -286,10 +293,12 @@ impl<T> RequestPolicy<T> {
 		None
 	}
 
-	pub fn set_if_unset(&mut self, policy: &RequestPolicy<T>) {
-		if self.is_empty() {
-			*self = policy.clone();
+	pub fn set_if_unset(&mut self, policy: &RequestPolicy<T>) -> MergeOutcome {
+		if !self.is_empty() {
+			return MergeOutcome::Skipped;
 		}
+		*self = policy.clone();
+		MergeOutcome::Replaced
 	}
 
 	// Merge a policy field while respecting traffic policy inheritance.
@@ -298,12 +307,17 @@ impl<T> RequestPolicy<T> {
 	// (Gateway -> Listener -> Route -> RouteRule). Normally each later policy can replace the
 	// current field value. When a policy sets inheritance=Override, that field value is copied and
 	// locked so later, more-specific policies of the same field cannot replace it.
-	pub fn merge_with_inheritance(&mut self, policy: &RequestPolicy<T>, lock_inheritance: bool) {
+	pub fn merge_with_inheritance(
+		&mut self,
+		policy: &RequestPolicy<T>,
+		lock_inheritance: bool,
+	) -> MergeOutcome {
 		if self.inheritance_locked {
-			return;
+			return MergeOutcome::Skipped;
 		}
 		*self = policy.clone();
 		self.inheritance_locked = lock_inheritance;
+		MergeOutcome::Replaced
 	}
 }
 

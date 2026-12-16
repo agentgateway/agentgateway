@@ -1,0 +1,95 @@
+# API key policies stacked at every level, in both phases. Gateway-phase and route-phase API key
+# checks are separate, so one of each can apply to the same request.
+- bind: {key: 3100/default/gw, port: 3100, mode: INTERNAL}
+- bind: {key: 3200/default/gw, port: 3200, mode: INTERNAL}
+- listener:
+    key: default/gw.web
+    bindKey: 3100/default/gw
+    name: {gatewayName: gw, gatewayNamespace: default, listenerName: web}
+    protocol: HTTP
+- listener:
+    key: default/gw.admin
+    bindKey: 3200/default/gw
+    name: {gatewayName: gw, gatewayNamespace: default, listenerName: admin}
+    protocol: HTTP
+- route:
+    key: default/api.read.http
+    listenerKey: default/gw.web
+    name: {kind: HTTPRoute, name: api, namespace: default, ruleName: read}
+- route:
+    key: default/public.0.http
+    listenerKey: default/gw.web
+    name: {kind: HTTPRoute, name: public, namespace: default}
+- route:
+    key: default/ops.0.http
+    listenerKey: default/gw.admin
+    name: {kind: HTTPRoute, name: ops, namespace: default}
+    # Inline key on the route, but the admin listener's Override policy below locks it out.
+    trafficPolicies:
+    - apiKeyAuth: {mode: STRICT, apiKeys: [{key: ops-inline}]}
+
+# Gateway phase (before route selection): most specific level first, oldest first within a level.
+# Two keys on the whole Gateway: the older applies on "admin"; the newer never applies.
+- policy:
+    key: traffic/default/gw-key-old
+    name: {kind: AgentgatewayPolicy, name: gw-key-old, namespace: default}
+    target: {gateway: {name: gw, namespace: default}}
+    creationTimestamp: "100"
+    traffic: {phase: GATEWAY, apiKeyAuth: {mode: STRICT, apiKeys: [{key: gw-old}]}}
+- policy:
+    key: traffic/default/gw-key-new
+    name: {kind: AgentgatewayPolicy, name: gw-key-new, namespace: default}
+    target: {gateway: {name: gw, namespace: default}}
+    creationTimestamp: "200"
+    traffic: {phase: GATEWAY, apiKeyAuth: {mode: STRICT, apiKeys: [{key: gw-new}]}}
+# Listener-level key: beats both Gateway keys on "web", even though it is the newest.
+- policy:
+    key: traffic/default/web-key
+    name: {kind: AgentgatewayPolicy, name: web-key, namespace: default}
+    target: {gateway: {name: gw, namespace: default, listener: web}}
+    creationTimestamp: "300"
+    traffic: {phase: GATEWAY, apiKeyAuth: {mode: STRICT, apiKeys: [{key: web}]}}
+
+# Route phase (after route selection), attached to the Gateway: the older applies wherever nothing
+# more specific is set; the newer never applies.
+- policy:
+    key: traffic/default/rt-gw-key-old
+    name: {kind: AgentgatewayPolicy, name: rt-gw-key-old, namespace: default}
+    target: {gateway: {name: gw, namespace: default}}
+    creationTimestamp: "100"
+    traffic: {apiKeyAuth: {mode: STRICT, apiKeys: [{key: rt-gw-old}]}}
+- policy:
+    key: traffic/default/rt-gw-key-new
+    name: {kind: AgentgatewayPolicy, name: rt-gw-key-new, namespace: default}
+    target: {gateway: {name: gw, namespace: default}}
+    creationTimestamp: "200"
+    traffic: {apiKeyAuth: {mode: STRICT, apiKeys: [{key: rt-gw-new}]}}
+# Override on the admin listener: locks the route-phase key for every route below it.
+- policy:
+    key: traffic/default/admin-lock
+    name: {kind: AgentgatewayPolicy, name: admin-lock, namespace: default}
+    target: {gateway: {name: gw, namespace: default, listener: admin}}
+    creationTimestamp: "300"
+    inheritance: OVERRIDE
+    traffic: {apiKeyAuth: {mode: STRICT, apiKeys: [{key: admin-lock}]}}
+
+# Route phase, attached to route "api" and to its rule "read". The rule is more specific, so it
+# beats both route-level keys.
+- policy:
+    key: traffic/default/api-key-old
+    name: {kind: AgentgatewayPolicy, name: api-key-old, namespace: default}
+    target: {route: {kind: HTTPRoute, name: api, namespace: default}}
+    creationTimestamp: "100"
+    traffic: {apiKeyAuth: {mode: STRICT, apiKeys: [{key: api-old}]}}
+- policy:
+    key: traffic/default/api-key-new
+    name: {kind: AgentgatewayPolicy, name: api-key-new, namespace: default}
+    target: {route: {kind: HTTPRoute, name: api, namespace: default}}
+    creationTimestamp: "200"
+    traffic: {apiKeyAuth: {mode: STRICT, apiKeys: [{key: api-new}]}}
+- policy:
+    key: traffic/default/api-read-key
+    name: {kind: AgentgatewayPolicy, name: api-read-key, namespace: default}
+    target: {route: {kind: HTTPRoute, name: api, namespace: default, routeRule: read}}
+    creationTimestamp: "300"
+    traffic: {apiKeyAuth: {mode: STRICT, apiKeys: [{key: api-read}]}}

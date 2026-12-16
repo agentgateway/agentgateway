@@ -107,3 +107,20 @@ pub mod ateapi {
 pub mod credprovider {
 	tonic::include_proto!("substrate.credprovider.v1");
 }
+
+#[cfg(feature = "xds-json")]
+pub mod xds_json {
+	use prost::Message;
+	use prost_reflect::{DescriptorPool, DynamicMessage};
+
+	static DESCRIPTORS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/descriptors.bin"));
+
+	pub fn resource_from_json(value: serde_json::Value) -> Result<crate::agent::Resource, String> {
+		let pool = DescriptorPool::decode(DESCRIPTORS).map_err(|e| e.to_string())?;
+		let desc = pool
+			.get_message_by_name("agentgateway.dev.resource.Resource")
+			.ok_or("missing Resource descriptor")?;
+		let msg = DynamicMessage::deserialize(desc, value).map_err(|e| e.to_string())?;
+		crate::agent::Resource::decode(msg.encode_to_vec().as_slice()).map_err(|e| e.to_string())
+	}
+}

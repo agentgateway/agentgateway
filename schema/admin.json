@@ -191,6 +191,9 @@
           "items": {
             "$ref": "#/$defs/UDPRoute"
           }
+        },
+        "effectivePolicies": {
+          "$ref": "#/$defs/EffectivePolicies"
         }
       },
       "additionalProperties": false,
@@ -871,6 +874,34 @@
         "name",
         "namespace"
       ]
+    },
+    "EffectivePolicies": {
+      "description": "Which policies take effect on a listener, computed by the same merge the proxy runs per\nrequest. Route entries cover routes attached directly to the listener; delegated child routes\nand backend policies are not included.",
+      "type": "object",
+      "properties": {
+        "gateway": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "routes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "RoutesDump": {
       "type": "object",

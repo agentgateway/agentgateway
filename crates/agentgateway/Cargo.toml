@@ -203,7 +203,7 @@ tokio = { workspace = true }
 
 [dev-dependencies]
 # Enable the SPIFFE Workload API bindings for tests only (fake agent for SPIFFE dataplane tests).
-protos = { workspace = true, features = ["spiffe-test-server"] }
+protos = { workspace = true, features = ["spiffe-test-server", "xds-json"] }
 assert_matches.workspace = true
 divan.workspace = true
 h2.workspace = true

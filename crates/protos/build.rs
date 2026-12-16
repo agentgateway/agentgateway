@@ -48,6 +48,15 @@ fn main() -> Result<(), anyhow::Error> {
 	};
 
 	let fds = protox::compile(&proto_files, &include_dirs)?;
+
+	// test only: allow parsing xDS from json
+	if std::env::var_os("CARGO_FEATURE_XDS_JSON").is_some() {
+		std::fs::write(
+			std::path::Path::new(&std::env::var("OUT_DIR")?).join("descriptors.bin"),
+			prost::Message::encode_to_vec(&fds),
+		)?;
+	}
+
 	tonic_prost_build::configure()
 		.build_server(true)
 		.compile_fds_with_config(fds, config)?;

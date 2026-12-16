@@ -1,0 +1,24 @@
+---
+source: crates/agentgateway/src/store/effective_policy_tests.rs
+description: xDS -> effective policies per listener for api_key_layers
+---
+listeners:
+  default/gw.admin:
+    gateway:
+      apiKey:
+        - traffic/default/gw-key-old
+    routes:
+      default/ops.0.http:
+        apiKey:
+          - traffic/default/admin-lock
+  default/gw.web:
+    gateway:
+      apiKey:
+        - traffic/default/web-key
+    routes:
+      default/api.read.http:
+        apiKey:
+          - traffic/default/api-read-key
+      default/public.0.http:
+        apiKey:
+          - traffic/default/rt-gw-key-old
