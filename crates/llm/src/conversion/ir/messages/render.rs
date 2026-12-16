@@ -399,17 +399,7 @@ impl Writer<'_> {
 						self.dropped.unsupported(|| location.to_string());
 					}
 					// Messages requires tool inputs to be JSON objects.
-					let input = if custom {
-						json!({ "input": arguments.into_text() })
-					} else {
-						match arguments.to_json() {
-							input @ Value::Object(_) => input,
-							_ => {
-								self.dropped.unsupported(|| format!("{location}.arguments"));
-								json!({})
-							},
-						}
-					};
+					let input = ir::object_tool_input(arguments, custom, location, self.dropped);
 					content.push(messages::ContentBlock::ToolUse {
 						id,
 						name,

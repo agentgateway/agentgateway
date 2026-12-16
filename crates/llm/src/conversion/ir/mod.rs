@@ -73,6 +73,26 @@ fn append_text(out: &mut String, text: String) {
 	}
 }
 
+/// Tool input for a format that takes only JSON objects: custom tool text goes under `input`, and
+/// arguments that are not an object are dropped for an empty one.
+fn object_tool_input(
+	arguments: ToolArguments,
+	custom: bool,
+	location: Location,
+	dropped: &mut Drops,
+) -> Value {
+	if custom {
+		return object([("input", arguments.into_text().into())]);
+	}
+	match arguments.to_json() {
+		input @ Value::Object(_) => input,
+		_ => {
+			dropped.unsupported(|| format!("{location}.arguments"));
+			Value::Object(serde_json::Map::new())
+		},
+	}
+}
+
 /// Whether a cache mark becomes a breakpoint, for destinations that take breakpoints without a
 /// lifetime. Records what the destination cannot keep.
 fn keep_cache(
