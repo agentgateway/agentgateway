@@ -295,10 +295,11 @@ a {
 	border-top: 1px solid var(--line);
 }
 
-/* The popup holds the border and height cap, so the version row stays inside both. */
+/* The popup holds the border and size caps, so the version row stays inside both. */
 .mobile-nav-popup {
 	display: flex;
 	flex-direction: column;
+	width: min(320px, calc(100vw - 32px));
 	max-height: min(560px, calc(100vh - 82px));
 	overflow: hidden;
 	border: 1px solid var(--line-strong);
@@ -522,7 +523,6 @@ a {
 }
 
 .mobile-nav-menu .ant-dropdown-menu {
-	width: min(320px, calc(100vw - 32px));
 	overflow: auto;
 }
 
