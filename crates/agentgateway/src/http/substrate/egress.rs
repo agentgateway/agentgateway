@@ -168,7 +168,18 @@ impl RequestPolicyTrait for SubstrateEgress {
 		log.ate_actor_uid = identity.actor_uid.clone();
 		log.ate_atespace = Some(identity.atespace.clone());
 		let policy = fetch_policy(&self.target, client, &identity).await?;
-		let matched_rule = matching_rule(&policy, req)?;
+		let matched_rule = matching_rule(&policy, req).inspect_err(|_| {
+			if let Some(destination) = req.extensions().get::<cel::DestinationContext>()
+				&& let Some(host) = destination.hostname.as_deref()
+				&& let Some(protocol) = req.extensions().get::<EgressRequestProtocol>()
+			{
+				log.endpoint = Some(Target::from((host, destination.port)));
+				log.ate_egress_denied_protocol = Some(match protocol {
+					EgressRequestProtocol::Http => "http",
+					EgressRequestProtocol::Https => "https",
+				});
+			}
+		})?;
 		let effects = matched_rule
 			.https
 			.as_ref()
@@ -951,7 +962,20 @@ pub(crate) async fn authorize_tls(
 		.local_addr
 		.port();
 	let policy = fetch_policy(&policy.target, client, identity).await?;
-	let mode = tls_mode(&policy, sni, port)?;
+	let mode = tls_mode(&policy, sni, port).inspect_err(|_| {
+		let host = sni.strip_suffix('.').unwrap_or(sni).to_ascii_lowercase();
+		if valid_hostname(&host) {
+			tracing::warn!(
+				ate.atespace = %identity.atespace,
+				ate.actor.name = %identity.actor_name,
+				ate.actor.uid = identity.actor_uid.as_deref(),
+				ate.egress.decision = "denied",
+				ate.egress.reason = "no_matching_rule",
+				endpoint = %format_args!("{host}:{port}"),
+				protocol = "tls",
+			);
+		}
+	})?;
 	if mode == EgressTlsMode::Passthrough {
 		connection.insert(DynamicBackendOverride(Target::from((sni, port))));
 	}
