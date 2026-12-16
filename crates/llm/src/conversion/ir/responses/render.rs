@@ -158,7 +158,7 @@ impl Writer<'_> {
 				.map(|(index, part)| self.input_text(part, || format!("system[{index}]")))
 				.collect();
 			let mut input = Vec::new();
-			push_input_message("system", content, &mut input);
+			push_input_message(responses::InputRole::System, content, &mut input);
 			return (None, input);
 		}
 		let mut texts = Vec::with_capacity(parts.len());
@@ -299,12 +299,12 @@ impl Writer<'_> {
 				role: Role::System,
 				parts,
 				..
-			} => self.system_message("system", parts, out),
+			} => self.system_message(responses::InputRole::System, parts, out),
 			ItemKind::Message {
 				role: Role::Developer,
 				parts,
 				..
-			} => self.system_message("developer", parts, out),
+			} => self.system_message(responses::InputRole::Developer, parts, out),
 			ItemKind::ToolCall {
 				id,
 				name,
@@ -386,7 +386,7 @@ impl Writer<'_> {
 				Part::Unread { cache } => self.mark_retained_prefix(&mut content, out, cache, path),
 			}
 		}
-		push_input_message("user", content, out);
+		push_input_message(responses::InputRole::User, content, out);
 		Ok(())
 	}
 
@@ -420,7 +420,7 @@ impl Writer<'_> {
 
 	fn system_message(
 		&mut self,
-		role: &'static str,
+		role: responses::InputRole,
 		parts: Vec<(Location, Part)>,
 		out: &mut Vec<RawInputItem>,
 	) {
@@ -680,13 +680,17 @@ fn insert_breakpoint(part: &mut Value) {
 		.or_insert_with(|| json!({"mode": "explicit"}));
 }
 
-fn push_input_message(role: &'static str, content: Vec<Value>, out: &mut Vec<RawInputItem>) {
+fn push_input_message(
+	role: responses::InputRole,
+	content: Vec<Value>,
+	out: &mut Vec<RawInputItem>,
+) {
 	if content.is_empty() {
 		return;
 	}
 	out.push(RawInputItem::from_value(object([
 		("type", "message".into()),
-		("role", role.into()),
+		("role", json!(role)),
 		("content", Value::Array(content)),
 	])));
 }
