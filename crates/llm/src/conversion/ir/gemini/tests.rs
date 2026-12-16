@@ -164,12 +164,78 @@ fn sends_messages_thinking(#[case] model: &str, #[case] thinking: Value, #[case]
 		{"role": "system", "content": "late"},
 		{"role": "user", "content": "b"},
 	]),
-	json!([{"role": "user", "parts": [{"text": "a"}, {"text": "b"}]}]),
+	// A later system turn stays in place, so the prefix before it is stable across calls.
+	json!([{"role": "user", "parts": [{"text": "a"}, {"text": "late"}, {"text": "b"}]}]),
 )]
 fn fills_contents(#[case] messages: Value, #[case] expected: Value) {
 	let (request, _) =
 		completions_to_gemini(json!({"model": "gemini-2.5-flash", "messages": messages}));
 	assert_eq!(request["contents"], expected);
+}
+
+/// Claude Code sends a `role: system` message after the first user turn and another one on every
+/// later turn. Vertex's implicit cache matches on the request prefix, so each turn's request must
+/// start with the previous turn's request: systemInstruction unchanged, earlier contents untouched.
+#[test]
+fn keeps_later_system_messages_in_place() {
+	let turn = |n: usize| {
+		let mut messages = vec![
+			json!({"role": "user", "content": "read the files"}),
+			json!({"role": "system", "content": "# Environment"}),
+		];
+		for i in 0..n {
+			messages.push(json!({"role": "assistant", "content": [
+				{"type": "tool_use", "id": format!("call_{i}"), "name": "Read", "input": {"i": i}}
+			]}));
+			messages.push(json!({"role": "user", "content": [
+				{"type": "tool_result", "tool_use_id": format!("call_{i}"), "content": format!("file {i}")}
+			]}));
+			messages
+				.push(json!({"role": "system", "content": format!("<total_tokens>{i}</total_tokens>")}));
+		}
+		messages_to_gemini(json!({
+			"model": "gemini-3.8-flash",
+			"max_tokens": 1024,
+			"system": "You are Claude Code.",
+			"tools": [{"name": "Read", "input_schema": {"type": "object"}}],
+			"messages": messages,
+		}))
+		.0
+	};
+	let (prev, next) = (turn(2), turn(3));
+	assert_eq!(prev["systemInstruction"], next["systemInstruction"]);
+	assert_eq!(
+		next["systemInstruction"]["parts"][0]["text"],
+		"You are Claude Code."
+	);
+	let (prev, next) = (
+		prev["contents"].as_array().unwrap(),
+		next["contents"].as_array().unwrap(),
+	);
+	assert!(next.len() > prev.len());
+	assert_eq!(prev[..], next[..prev.len()]);
+	// The later system text stays where it was sent.
+	assert_eq!(prev[0]["parts"][1]["text"], "# Environment");
+	assert_eq!(
+		prev.last().unwrap()["parts"][0]["text"],
+		"<total_tokens>1</total_tokens>"
+	);
+}
+
+/// System messages ahead of the first turn are still instructions, not conversation.
+#[test]
+fn sends_leading_system_messages_as_instructions() {
+	let (request, _) = messages_to_gemini(json!({
+		"model": "gemini-3.8-flash",
+		"max_tokens": 1024,
+		"system": "a",
+		"messages": [
+			{"role": "system", "content": "b"},
+			{"role": "user", "content": "hi"},
+		],
+	}));
+	assert_eq!(request["systemInstruction"]["parts"][0]["text"], "a\nb");
+	assert_eq!(request["contents"].as_array().unwrap().len(), 1);
 }
 
 #[rstest]

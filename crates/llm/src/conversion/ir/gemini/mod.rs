@@ -211,8 +211,10 @@ pub mod request {
 	}
 
 	impl Writer<'_> {
-		/// Gemini takes one system instruction, so every system and developer turn joins it, each
-		/// on its own line.
+		/// Gemini takes one system instruction, so the system and developer turns ahead of the
+		/// conversation join it, each on its own line. A later one keeps its place as user text:
+		/// Vertex's implicit cache matches on the request prefix, which the system instruction leads,
+		/// so a system turn added on every call would change the prefix each time.
 		fn contents(
 			&mut self,
 			instructions: Option<Instructions>,
@@ -237,10 +239,19 @@ pub mod request {
 				match side {
 					Side::User => self.user_turn(items, &calls, &mut contents)?,
 					Side::Assistant => self.assistant_turn(items, &mut calls, &mut contents),
-					Side::System => {
+					Side::System if contents.0.is_empty() => {
 						for item in items {
 							system.push(self.system_message(item));
 						}
+					},
+					Side::System => {
+						let parts = items
+							.into_iter()
+							.map(|item| self.system_message(item))
+							.filter(|text| !text.is_empty())
+							.map(text_part)
+							.collect();
+						contents.push("user", parts);
 					},
 				}
 			}
