@@ -129,7 +129,7 @@ impl ReadIntoIr<ir::Request> for completions::Request {
 			stop_sequences,
 			stream: stream.unwrap_or_default(),
 			speed: service_tier.as_ref().and_then(super::read_speed),
-			service_tier: service_tier.map(|tier| tier.as_str().to_string()),
+			service_tier: service_tier.map(String::from),
 			reasoning: read_reasoning(reasoning_effort, vendor_extensions.thinking_budget_tokens),
 			output_format: response_format.and_then(read_output_format),
 			tools,
@@ -386,10 +386,10 @@ impl Reader<'_> {
 
 		for call in tool_calls.into_iter().flatten() {
 			let (id, name, arguments, thought_signature, custom) = match call {
-				completions::MessageToolCalls::Function(call) => {
+				completions::MessageToolCalls::Function(mut call) => {
 					let thought_signature = call
-						.thought_signature()
-						.map(|signature| (location, signature.to_string()));
+						.take_thought_signature()
+						.map(|signature| (location, signature));
 					(
 						call.id,
 						call.function.name,

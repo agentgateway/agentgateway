@@ -225,11 +225,11 @@ impl Writer<'_> {
 
 	fn user_message(
 		&mut self,
-		parts: Vec<(Location, Part)>,
+		mut parts: Vec<(Location, Part)>,
 		plain: bool,
 		out: &mut Vec<completions::RequestMessage>,
 	) -> Result<(), AIError> {
-		if let Some(text) = plain_text(plain, &parts) {
+		if let Some(text) = plain_text(plain, &mut parts) {
 			out.push(completions::RequestMessage::User(
 				completions::RequestUserMessage {
 					content: completions::RequestUserMessageContent::Text(text),
@@ -402,12 +402,18 @@ impl Writer<'_> {
 	}
 
 	fn system_message(&mut self, item: Item, out: &mut Vec<completions::RequestMessage>) {
-		let ItemKind::Message { role, parts, plain } = item.kind else {
+		let ItemKind::Message {
+			role,
+			mut parts,
+			plain,
+		} = item.kind
+		else {
 			unreachable!("only messages are on the system side");
 		};
-		let text = plain_text(plain, &parts);
-		let mut content = Vec::with_capacity(parts.len());
+		let text = plain_text(plain, &mut parts);
+		let mut content = Vec::new();
 		if text.is_none() {
+			content.reserve(parts.len());
 			for (location, part) in parts {
 				let path = || location.to_string();
 				match part {
@@ -468,9 +474,11 @@ impl Writer<'_> {
 		for Item { location, kind } in turn {
 			let path = || location.to_string();
 			match kind {
-				ItemKind::Message { parts, plain, .. } => {
+				ItemKind::Message {
+					mut parts, plain, ..
+				} => {
 					if message_count == 1
-						&& let Some(text) = plain_text(plain, &parts)
+						&& let Some(text) = plain_text(plain, &mut parts)
 					{
 						plain_content = Some(text);
 						continue;
@@ -763,7 +771,8 @@ fn separate_messages(items: Vec<Item>) -> Vec<Vec<Item>> {
 	groups
 }
 
-fn plain_text(plain: bool, parts: &[(Location, Part)]) -> Option<String> {
+/// Takes the text of a message that is one plain text part; the caller then discards `parts`.
+fn plain_text(plain: bool, parts: &mut [(Location, Part)]) -> Option<String> {
 	match parts {
 		[
 			(
@@ -774,7 +783,7 @@ fn plain_text(plain: bool, parts: &[(Location, Part)]) -> Option<String> {
 					cache: None,
 				}),
 			),
-		] if plain => Some(text.clone()),
+		] if plain => Some(std::mem::take(text)),
 		_ => None,
 	}
 }

@@ -103,14 +103,14 @@ impl Reader<'_> {
 		}
 
 		for (idx, call) in message.tool_calls.into_iter().flatten().enumerate() {
-			let completions::MessageToolCalls::Function(call) = call else {
+			let completions::MessageToolCalls::Function(mut call) = call else {
 				self
 					.dropped
 					.unread(|| format!("choices[0].message.tool_calls[{idx}]"));
 				continue;
 			};
 			parts.push(ReplyPart::ToolCall {
-				thought_signature: call.thought_signature().map(str::to_string),
+				thought_signature: call.take_thought_signature(),
 				arguments: ToolArguments::from(call.function.arguments),
 				id: call.id,
 				name: call.function.name,

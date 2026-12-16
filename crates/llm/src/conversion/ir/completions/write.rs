@@ -67,13 +67,13 @@ impl Writer<'_> {
 					if !citations.is_empty() {
 						self.dropped.unsupported("citations");
 					}
-					content.get_or_insert_default().push_str(&text);
+					append_text(&mut content, text);
 				},
-				ReplyPart::Refusal(text) => refusal.get_or_insert_default().push_str(&text),
+				ReplyPart::Refusal(text) => append_text(&mut refusal, text),
 				ReplyPart::Image { .. } => self.dropped.unsupported("image"),
 				ReplyPart::Reasoning { text, signature } => {
 					// Streams send reasoning blocks back to back, so a buffered reply does too.
-					reasoning_content.get_or_insert_default().push_str(&text);
+					append_text(&mut reasoning_content, text);
 					signatures.push(signature);
 				},
 				ReplyPart::RedactedReasoning { .. } => self.dropped.unsupported("redacted_reasoning"),
@@ -145,5 +145,13 @@ impl Writer<'_> {
 			StopReason::Length | StopReason::ContextWindow => completions::FinishReason::Length,
 			StopReason::ContentFilter => completions::FinishReason::ContentFilter,
 		}
+	}
+}
+
+/// Moves the first block in and appends the rest.
+fn append_text(out: &mut Option<String>, text: String) {
+	match out {
+		Some(out) => out.push_str(&text),
+		None => *out = Some(text),
 	}
 }
