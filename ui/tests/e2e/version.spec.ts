@@ -39,6 +39,12 @@ async function stubClipboard(page: Page, fail = false) {
 	}, fail);
 }
 
+// Freezes page time, so CopyButton's reset timer can't clear the feedback before it is checked.
+async function pauseClock(page: Page) {
+	// A second ahead, since page time keeps moving until the pause lands.
+	await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+}
+
 const copied = (page: Page) =>
 	page.evaluate(() => (window as unknown as { copied: string[] }).copied);
 const chip = (page: Page) => page.locator('.sidebar-version .version-chip');
@@ -52,6 +58,7 @@ test('release build shows its version and links to its release notes', async ({ 
 	});
 	await stubClipboard(page);
 	await mockBuild(page, { version: 'v1.8.1' });
+	await page.clock.install();
 	await page.goto('/');
 
 	await expect(chip(page)).toHaveText('1.8.1');
@@ -59,6 +66,8 @@ test('release build shows its version and links to its release notes', async ({ 
 	await expect(page.getByRole('link', { name: 'GitHub' })).toHaveCount(0);
 	await expect(page.locator('.brand')).not.toContainText('1.8.1');
 	await chip(page).hover();
+	// Hover text colour first, so the no-tooltip check runs after the hover lands.
+	await expect(chip(page)).toHaveCSS('color', 'rgb(21, 25, 39)');
 	await expect(page.getByRole('tooltip')).toHaveCount(0);
 
 	await chip(page).click();
@@ -80,6 +89,7 @@ test('release build shows its version and links to its release notes', async ({ 
 	);
 	await expect(notes).toHaveAttribute('target', '_blank');
 
+	await pauseClock(page);
 	await page.getByRole('button', { name: 'Copy version' }).click();
 	await expect(row(page, 'Version').getByRole('button')).toHaveText('Copied');
 	expect(await copied(page)).toEqual(['1.8.1']);
@@ -98,6 +108,7 @@ test('local build shows its commit', async ({ page }) => {
 		buildProfile: '',
 		rustVersion: ''
 	});
+	await page.clock.install();
 	await page.goto('/settings/about');
 
 	await expect(chip(page)).toHaveText('dffe42a');
@@ -113,6 +124,7 @@ test('local build shows its commit', async ({ page }) => {
 	await expect(row(page, 'Repository')).toHaveCount(1);
 	await expect(page.getByRole('link', { name: 'View release notes' })).toHaveCount(0);
 
+	await pauseClock(page);
 	await page.getByRole('button', { name: 'Copy commit' }).click();
 	await expect(row(page, 'Commit').getByRole('button')).toHaveText('Copied');
 	expect(await copied(page)).toEqual([COMMIT]);
@@ -150,8 +162,10 @@ test('a cut-off release version shows in full in the tooltip', async ({ page }) 
 test('a failed copy says so in place', async ({ page }) => {
 	await stubClipboard(page, true);
 	await mockBuild(page, { version: '1.8.1' });
+	await page.clock.install();
 	await page.goto('/settings/about');
 
+	await pauseClock(page);
 	await page.getByRole('button', { name: 'Copy version' }).click();
 	await expect(row(page, 'Version').getByRole('button')).toHaveText('Copy failed');
 });
@@ -187,4 +201,16 @@ test('short windows keep the mobile nav version on screen', async ({ page }) => 
 
 	await page.locator('.mobile-nav-trigger').click();
 	await expect(page.locator('.mobile-nav-version .version-chip')).toBeInViewport({ ratio: 1 });
+});
+
+test('a long version stays inside the mobile nav width', async ({ page }) => {
+	await page.setViewportSize({ width: 800, height: 800 });
+	await mockBuild(page, { version: '2026.11.1-patch.0+build.1234567890.with-a-long-suffix' });
+	await page.goto('/');
+
+	await page.locator('.mobile-nav-trigger').click();
+	const text = page.locator('.mobile-nav-version .version-chip span');
+	await expect(text).toHaveCSS('text-overflow', 'ellipsis');
+	expect(await text.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+	expect((await page.locator('.mobile-nav-popup').boundingBox())?.width).toBe(320);
 });
