@@ -2427,6 +2427,18 @@
             }
           ]
         },
+        "activation": {
+          "description": "Hold requests while the targeted Service has no endpoints, giving an external autoscaler\ntime to scale it up from zero. Applies only to `service` and route targets, and is not\nsupported in `mcp` policies.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActivationPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "localRateLimit": {
           "description": "Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.",
           "anyOf": [
@@ -7196,6 +7208,28 @@
           "type": "string",
           "const": "systemOne"
         }
+      ]
+    },
+    "ActivationPolicy": {
+      "description": "Activation settings for a Service.",
+      "type": "object",
+      "properties": {
+        "maxWait": {
+          "description": "Maximum time a request waits for the Service to gain an endpoint, from 1ms to 2m. A shorter\nroute request timeout takes precedence.",
+          "type": "string"
+        },
+        "maxPendingRequests": {
+          "description": "Admission threshold for held requests, from 1 to 1024. The proxy keeps one held-request count\nper Service, shared across all its ports and routes, and holds a request only while that count\nis below the threshold of the policy that applies to the request.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 1024
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "maxWait",
+        "maxPendingRequests"
       ]
     },
     "LocalPolicyList_RateLimitSpec": {
@@ -15209,7 +15243,7 @@
           "description": "Policies applied to MCP requests.",
           "anyOf": [
             {
-              "$ref": "#/$defs/FilterOrPolicy"
+              "$ref": "#/$defs/McpFilterOrPolicy"
             },
             {
               "type": "null"
@@ -15222,6 +15256,406 @@
           "items": {
             "$ref": "#/$defs/LocalMcpEndpoint"
           }
+        }
+      },
+      "additionalProperties": false
+    },
+    "McpFilterOrPolicy": {
+      "type": "object",
+      "properties": {
+        "requestHeaderModifier": {
+          "description": "Modify request headers before forwarding.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeaderModifier"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "responseHeaderModifier": {
+          "description": "Modify response headers before returning to the client.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeaderModifier"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "requestRedirect": {
+          "description": "Return a redirect response instead of forwarding the request.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestRedirect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "urlRewrite": {
+          "description": "Rewrite the request path or authority before forwarding.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UrlRewrite"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "requestMirror": {
+          "description": "Send a copy of matching requests to another backend.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestMirror"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "directResponse": {
+          "description": "Return a configured response instead of forwarding the request.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalExplicitOrConditional_DirectResponse"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cors": {
+          "description": "Handle CORS preflight requests and append configured CORS headers to applicable requests.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CorsSerde"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mcpAuthorization": {
+          "description": "Authorization rules for MCP requests.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpAuthorization"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mcpGuardrails": {
+          "description": "Remote and in-process CEL policy processors for MCP requests and responses.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpGuardrails"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "authorization": {
+          "description": "Authorization rules for incoming HTTP requests.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Authorization"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mcpAuthentication": {
+          "description": "Authenticate MCP clients.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalMcpAuthentication"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "a2a": {
+          "description": "Mark this traffic as A2A to enable A2A processing and telemetry.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/A2aPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ai": {
+          "description": "Mark this as LLM traffic to enable LLM processing.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Policy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "backendTLS": {
+          "description": "TLS settings used when connecting to the backend.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalBackendTLS"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backendTunnel": {
+          "description": "Tunnel settings used when connecting to the backend.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tunnel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "backendAuth": {
+          "description": "Authentication credentials sent to the backend.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BackendAuthCompat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "localRateLimit": {
+          "description": "Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalPolicyList_RateLimitSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "concurrencyLimit": {
+          "description": "Limits on in-flight requests, counted per key on this proxy instance.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalPolicyList_ConcurrencyLimit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remoteRateLimit": {
+          "description": "Remote rate limit checks for incoming requests.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalExplicitOrConditional_RemoteRateLimit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "jwtAuth": {
+          "description": "Authenticate incoming requests with JWT bearer tokens.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalJwtConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oidc": {
+          "description": "Authenticate browser requests with OIDC authorization code flow.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalOidcConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "basicAuth": {
+          "description": "Authenticate incoming requests with Basic Auth credentials from an htpasswd user database.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalBasicAuth"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "apiKey": {
+          "description": "Authenticate incoming requests with API keys.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalAPIKeys"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "extAuthz": {
+          "description": "Authorize incoming requests by calling an external authorization service.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalExplicitOrConditional_ExtAuthz"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "extProc": {
+          "description": "Send request and response data to an external processing service.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalExplicitOrConditional_ExtProc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "substrateIngress": {
+          "description": "Resolve Substrate actor hostnames for dynamic route backends on ingress.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SubstrateIngress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "substrateEgress": {
+          "description": "Enforce the CONNECT-pinned effective Substrate egress policy.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SubstrateEgress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "transformations": {
+          "description": "Modify request and response headers, bodies, or metadata.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalExplicitOrConditional_LocalTransformationConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "csrf": {
+          "description": "Handle CSRF protection by validating request origins against configured allowed origins.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Csrf"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "buffer": {
+          "description": "Buffer request and response bodies.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Buffer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "compression": {
+          "description": "Compress responses and decompress request bodies.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Compression"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "timeout": {
+          "description": "Set request timeout limits.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeoutPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "retry": {
+          "description": "Retry matching failed upstream requests.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RetryPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "delay": {
+          "description": "Inject artificial latency before forwarding requests.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DelayPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "additionalProperties": false
@@ -15296,7 +15730,7 @@
           "description": "Policies applied to MCP requests for this endpoint, on top of the top-level `policies`.",
           "anyOf": [
             {
-              "$ref": "#/$defs/FilterOrPolicy"
+              "$ref": "#/$defs/McpFilterOrPolicy"
             },
             {
               "type": "null"
@@ -15558,139 +15992,139 @@
     "mcp.policy": {
       "anyOf": [
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/requestHeaderModifier",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/requestHeaderModifier",
           "title": "requestHeaderModifier"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/responseHeaderModifier",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/responseHeaderModifier",
           "title": "responseHeaderModifier"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/requestRedirect",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/requestRedirect",
           "title": "requestRedirect"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/urlRewrite",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/urlRewrite",
           "title": "urlRewrite"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/requestMirror",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/requestMirror",
           "title": "requestMirror"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/directResponse",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/directResponse",
           "title": "directResponse"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/cors",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/cors",
           "title": "cors"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/mcpAuthorization",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/mcpAuthorization",
           "title": "mcpAuthorization"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/mcpGuardrails",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/mcpGuardrails",
           "title": "mcpGuardrails"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/authorization",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/authorization",
           "title": "authorization"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/mcpAuthentication",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/mcpAuthentication",
           "title": "mcpAuthentication"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/a2a",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/a2a",
           "title": "a2a"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/ai",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/ai",
           "title": "ai"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/backendTLS",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/backendTLS",
           "title": "backendTLS"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/backendTunnel",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/backendTunnel",
           "title": "backendTunnel"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/backendAuth",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/backendAuth",
           "title": "backendAuth"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/localRateLimit",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/localRateLimit",
           "title": "localRateLimit"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/concurrencyLimit",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/concurrencyLimit",
           "title": "concurrencyLimit"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/remoteRateLimit",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/remoteRateLimit",
           "title": "remoteRateLimit"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/jwtAuth",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/jwtAuth",
           "title": "jwtAuth"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/oidc",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/oidc",
           "title": "oidc"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/basicAuth",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/basicAuth",
           "title": "basicAuth"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/apiKey",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/apiKey",
           "title": "apiKey"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/extAuthz",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/extAuthz",
           "title": "extAuthz"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/extProc",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/extProc",
           "title": "extProc"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/substrateIngress",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/substrateIngress",
           "title": "substrateIngress"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/substrateEgress",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/substrateEgress",
           "title": "substrateEgress"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/transformations",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/transformations",
           "title": "transformations"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/csrf",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/csrf",
           "title": "csrf"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/buffer",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/buffer",
           "title": "buffer"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/compression",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/compression",
           "title": "compression"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/timeout",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/timeout",
           "title": "timeout"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/retry",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/retry",
           "title": "retry"
         },
         {
-          "$ref": "#/$defs/FilterOrPolicy/properties/delay",
+          "$ref": "#/$defs/McpFilterOrPolicy/properties/delay",
           "title": "delay"
         }
       ],

@@ -181,9 +181,8 @@ func attachedBackendPolicy(group gwv1.Group, kind gwv1.Kind, name string, tlsPol
 				Kind:  kind,
 				Name:  gwv1.ObjectName(name),
 			}},
-			Backend: &agentgateway.BackendFull{
-				TLS: tlsPolicy,
-			},
+			Backend: &agentgateway.BackendPolicy{
+				TLS: tlsPolicy},
 		},
 	}
 }

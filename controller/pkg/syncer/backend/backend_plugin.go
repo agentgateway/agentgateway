@@ -14,7 +14,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwxv1a1 "sigs.k8s.io/gateway-api/apisx/v1alpha1"
 
@@ -91,22 +90,27 @@ func BuildAgwBackendReferences(
 	backend *agentgateway.AgentgatewayBackend,
 ) []*plugins.PolicyAttachment {
 	var attachments []*plugins.PolicyAttachment
+	// krt requires unique keys, and MCP targets can share a Service.
+	seen := map[string]bool{}
 	self := utils.TypedNamespacedName{
 		Namespace: backend.Namespace, Name: backend.Name,
 		Kind: wellknown.AgentgatewayBackendGVK.Kind,
+	}
+	add := func(backendRef utils.TypedNamespacedName) {
+		a := &plugins.PolicyAttachment{Target: self, Backend: backendRef, Source: self}
+		if key := a.ResourceName(); !seen[key] {
+			seen[key] = true
+			attachments = append(attachments, a)
+		}
 	}
 	app := func(ref gwv1.BackendObjectReference) {
 		gk := schema.GroupKind{Group: string(ptr.OrDefault(ref.Group, "")), Kind: string(ptr.OrDefault(ref.Kind, wellknown.ServiceKind))}
 		if plugins.CheckBackendRefGrant(pc, ref, backend.Namespace, gk) != nil {
 			return
 		}
-		attachments = append(attachments, &plugins.PolicyAttachment{
-			Target: self,
-			Backend: utils.TypedNamespacedName{
-				NamespacedName: types.NamespacedName{Namespace: plugins.DefaultString(ref.Namespace, backend.Namespace), Name: string(ref.Name)},
-				Kind:           plugins.DefaultString(ref.Kind, wellknown.ServiceKind),
-			},
-			Source: self,
+		add(utils.TypedNamespacedName{
+			Namespace: plugins.DefaultString(ref.Namespace, backend.Namespace), Name: string(ref.Name),
+			Kind: plugins.DefaultString(ref.Kind, wellknown.ServiceKind),
 		})
 	}
 	if backend.Spec.Policies != nil {
@@ -131,14 +135,69 @@ func BuildAgwBackendReferences(
 	}
 	if mcp := backend.Spec.MCP; mcp != nil {
 		for _, r := range mcp.Targets {
+			if r.Static != nil && r.Static.BackendRef != nil {
+				// Spec-driven like other refs, so the edge exists before the Service does. Same namespace, no grant.
+				app(gwv1.BackendObjectReference{Name: gwv1.ObjectName(r.Static.BackendRef.Name)})
+			}
 			if r.Static != nil && r.Static.Policies != nil {
 				plugins.BackendReferencesFromBackendPolicy(&agentgateway.BackendFull{
 					BackendSimple: *r.Static.Policies,
 				}, app)
 			}
 		}
+		addMCPSelectedServices(pc, backend.Namespace, mcp.Targets, add)
 	}
 	return attachments
+}
+
+// addMCPSelectedServices adds the selector-matched Services that TranslateMCPBackends keeps.
+// Ungranted Services and target-name collision losers are excluded.
+func addMCPSelectedServices(
+	pc plugins.PolicyCtx,
+	namespace string,
+	targets []agentgateway.McpTargetSelector,
+	add func(utils.TypedNamespacedName),
+) {
+	var mcpTargets []*api.MCPTarget
+	services := map[*api.MCPTarget]*corev1.Service{}
+	for _, target := range targets {
+		if target.Static != nil {
+			// Static targets always win name collisions, so only their names matter here.
+			mcpTargets = append(mcpTargets, &api.MCPTarget{Name: string(target.Name)})
+		} else if target.Selector != nil {
+			var err error
+			mcpTargets, err = appendMCPSelectorTargets(pc, namespace, target.Selector, mcpTargets, services)
+			if err != nil {
+				// TranslateMCPBackends reports this error on the backend status.
+				return
+			}
+		}
+	}
+	winners, _ := dedupeMCPTargets(namespace, mcpTargets, services)
+	for _, t := range winners {
+		if svc := services[t]; svc != nil {
+			add(utils.TypedNamespacedName{NamespacedName: config.NamespacedName(svc), Kind: wellknown.ServiceKind})
+		}
+	}
+}
+
+// appendMCPSelectorTargets appends the selector's targets and records each target's Service.
+func appendMCPSelectorTargets(
+	pc plugins.PolicyCtx,
+	namespace string,
+	selector *agentgateway.McpSelector,
+	targets []*api.MCPTarget,
+	services map[*api.MCPTarget]*corev1.Service,
+) ([]*api.MCPTarget, error) {
+	selected, err := TranslateMCPSelectorTargets(pc, namespace, selector)
+	if err != nil {
+		return targets, err
+	}
+	for _, t := range selected {
+		services[t.target] = t.service
+		targets = append(targets, t.target)
+	}
+	return targets, nil
 }
 
 func appendLLMProviderBackendReferences(llm *agentgateway.LLMProvider, app func(ref gwv1.BackendObjectReference)) {
@@ -400,13 +459,10 @@ func TranslateMCPBackends(ctx plugins.PolicyCtx, be *agentgateway.AgentgatewayBa
 
 			mcpTargets = append(mcpTargets, mcpTarget)
 		} else if s := target.Selector; s != nil {
-			targets, err := TranslateMCPSelectorTargets(ctx, be.Namespace, target.Selector)
+			var err error
+			mcpTargets, err = appendMCPSelectorTargets(ctx, be.Namespace, s, mcpTargets, serviceTargets)
 			if err != nil {
 				return nil, err
-			}
-			for _, t := range targets {
-				serviceTargets[t.target] = t.service
-				mcpTargets = append(mcpTargets, t.target)
 			}
 		}
 		if err := applyMCPTargetSettings(mcpTargets[start:], target); err != nil {

@@ -623,6 +623,7 @@ pub struct LocalSimpleMcpConfig {
 	backend: LocalMcpBackend,
 	/// Policies applied to MCP requests.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "schema", schemars(with = "Option<McpFilterOrPolicy>"))]
 	policies: Option<FilterOrPolicy>,
 	/// endpoints serves MCP servers under their own paths. Endpoints inherit the top-level settings and
 	/// `policies`; a policy set on an endpoint replaces the top-level policy of the same type, except
@@ -660,6 +661,7 @@ pub struct LocalMcpEndpoint {
 	server: Option<McpServerOverrides>,
 	/// Policies applied to MCP requests for this endpoint, on top of the top-level `policies`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "schema", schemars(with = "Option<McpFilterOrPolicy>"))]
 	policies: Option<FilterOrPolicy>,
 }
 
@@ -3315,6 +3317,21 @@ pub struct FilterOrPolicy {
 	#[serde(default, deserialize_with = "de_backend_auth")]
 	#[cfg_attr(feature = "schema", schemars(with = "Option<BackendAuthCompat>"))]
 	backend_auth: Option<LocalBackendAuth>,
+	/// Hold requests while the targeted Service has no endpoints, giving an external autoscaler
+	/// time to scale it up from zero. Applies only to `service` and route targets, and is not
+	/// supported in `mcp` policies.
+	// Distinguishes an omitted field (`None`) from an explicit `activation: null` (`Some(None)`) so
+	// MCP policies can reject the key even when null while route/backend policies keep treating null
+	// as unset.
+	#[serde(
+		default,
+		deserialize_with = "serde_with::rust::double_option::deserialize"
+	)]
+	#[cfg_attr(
+		feature = "schema",
+		schemars(with = "Option<crate::proxy::activation::Policy>")
+	)]
+	activation: Option<Option<crate::proxy::activation::Policy>>,
 	/// Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.
 	#[serde(default)]
 	local_rate_limit: Option<LocalRateLimitPolicy>,
@@ -3376,6 +3393,30 @@ pub struct FilterOrPolicy {
 	/// Inject artificial latency before forwarding requests.
 	#[serde(default)]
 	delay: Option<crate::http::delay::Policy>,
+}
+
+#[cfg(feature = "schema")]
+/// Schema-only view of [`FilterOrPolicy`] for `mcp.policies` and `mcp.endpoints[].policies`,
+/// omitting `activation` because local MCP configs are not backed by discovery Services.
+struct McpFilterOrPolicy;
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for McpFilterOrPolicy {
+	fn schema_name() -> std::borrow::Cow<'static, str> {
+		std::borrow::Cow::Borrowed("McpFilterOrPolicy")
+	}
+
+	fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+		let mut schema = FilterOrPolicy::json_schema(generator);
+		if let Some(props) = schema
+			.as_object_mut()
+			.and_then(|obj| obj.get_mut("properties"))
+			.and_then(|props| props.as_object_mut())
+		{
+			props.shift_remove("activation");
+		}
+		schema
+	}
 }
 
 #[apply(schema_de!)]
@@ -3502,6 +3543,9 @@ async fn convert(
 
 	for p in policies {
 		p.target.validate()?;
+		if p.policy.activation.flatten().is_some() {
+			crate::proxy::activation::validate_target(&p.target)?;
+		}
 		let policy_key = p.name.to_string();
 		let backend_target = matches!(p.target, PolicyTarget::Backend(_));
 		let res = split_policies_for_target(
@@ -3681,6 +3725,7 @@ async fn convert(
 		}
 	}
 	if let Some(mcp_config) = mcp {
+		reject_mcp_config_activation(&mcp_config)?;
 		if mcp_config.gateways.is_empty() {
 			let (mcp_bind, mcp_routes, mcp_policies, mcp_backends) = Box::pin(convert_mcp_config(
 				resources,
@@ -5540,6 +5585,21 @@ async fn convert_llm_config(
 	Ok((bind, routes, all_policies, all_backends))
 }
 
+/// MCP policies attach to the internal MCP backend, not to the Service behind a target, so an
+/// activation policy there would silently do nothing.
+fn reject_mcp_config_activation(mcp_config: &LocalSimpleMcpConfig) -> anyhow::Result<()> {
+	let has_activation = std::iter::once(mcp_config.policies.as_ref())
+		.chain(mcp_config.endpoints.iter().map(|ep| ep.policies.as_ref()))
+		.flatten()
+		.any(|p| p.activation.is_some());
+	if has_activation {
+		bail!(
+			"activation is not supported in mcp policies; attach activation to a route or discovery Service target (local MCP hosts and URLs are not backed by discovery Services)"
+		);
+	}
+	Ok(())
+}
+
 async fn convert_mcp_config(
 	resources: &crate::resource_manager::ResourceFetcher,
 	config: &crate::Config,
@@ -6100,6 +6160,7 @@ pub(crate) async fn split_policies_for_target(
 		backend_tls,
 		backend_tunnel,
 		backend_auth,
+		activation,
 		authorization,
 		local_rate_limit,
 		concurrency_limit,
@@ -6199,6 +6260,10 @@ pub(crate) async fn split_policies_for_target(
 	}
 	if let Some(p) = backend_tunnel {
 		backend_policies.push(BackendTrafficPolicy::Tunnel(p))
+	}
+	if let Some(p) = activation.flatten() {
+		p.validate()?;
+		backend_policies.push(BackendTrafficPolicy::Activation(p))
 	}
 	if let Some(p) = backend_auth {
 		backend_policies.push(BackendTrafficPolicy::BackendAuth(

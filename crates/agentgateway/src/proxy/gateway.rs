@@ -184,6 +184,10 @@ impl Gateway {
 	}
 
 	pub async fn run(self) {
+		// Release held activation requests when the drain starts. They would otherwise outlive the
+		// drain deadline and have their connections reset. Started here rather than in `new`, which
+		// may run outside a Tokio runtime, and before any bind can accept a request to hold.
+		self.pi.activation.release_on_drain(self.drain.clone());
 		let drain = self.drain.clone();
 		let subdrain = self.drain.clone();
 		let mut js = JoinSet::new();

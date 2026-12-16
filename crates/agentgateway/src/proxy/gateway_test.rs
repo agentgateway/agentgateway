@@ -204,6 +204,7 @@ async fn ingress_use_waypoint_sets_waypoint_target() {
 		&80,
 		None,
 		None,
+		None,
 	)
 	.expect("build_service_call should succeed");
 
@@ -257,6 +258,7 @@ async fn ingress_use_waypoint_false_no_waypoint() {
 		Default::default(),
 		&svc,
 		&80,
+		None,
 		None,
 		None,
 	)
@@ -394,6 +396,7 @@ async fn ingress_use_waypoint_remote_waypoint_uses_network_gateway() {
 		&80,
 		None,
 		None,
+		None,
 	)
 	.expect("build_service_call should succeed");
 
@@ -517,6 +520,7 @@ async fn ingress_use_waypoint_ip_based_waypoint() {
 		&80,
 		None,
 		None,
+		None,
 	)
 	.expect("build_service_call should succeed");
 
@@ -585,6 +589,7 @@ async fn ingress_use_waypoint_no_waypoint_field_no_routing() {
 		&80,
 		None,
 		None,
+		None,
 	)
 	.expect("build_service_call should succeed");
 
@@ -622,6 +627,7 @@ async fn ingress_use_waypoint_build_transport_falls_back_without_ca() {
 		Default::default(),
 		&svc,
 		&80,
+		None,
 		None,
 		None,
 	)
@@ -741,6 +747,7 @@ async fn network_gateway_hostname_resolves_via_service_endpoint() {
 		Default::default(),
 		&svc,
 		&80,
+		None,
 		None,
 		None,
 	)

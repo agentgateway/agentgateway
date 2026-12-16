@@ -3174,3 +3174,6 @@ frontendPolicies:
 		.expect("a rotation of the root certificate is published")
 		.unwrap();
 }
+
+#[path = "local_activation_tests.rs"]
+mod activation_tests;

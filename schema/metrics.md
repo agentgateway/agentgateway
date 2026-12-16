@@ -56,6 +56,9 @@
 | Metric | Type | Unit | Description |
 | --- | --- | --- | --- |
 | `agentgateway_atenet_router_route_duration_seconds` | Histogram | seconds | Time from receiving a Substrate request to resolving its worker endpoint. |
+| `agentgateway_backend_activation_hold_duration_seconds` | Histogram | seconds | Time requests spent held waiting for backend service endpoint availability or discovery confirmation, by outcome (seconds). Requests rejected before they were held are not observed. |
+| `agentgateway_backend_activation_pending_requests` | Gauge | — | Active pre-handoff demand for eligible activation-enabled backend service requests, including held cold waiters, woken dispatches, warm or pinned calls before requests_active takes over, and active routed CONNECT tunnels. |
+| `agentgateway_backend_activation_requests_total` | Counter | — | Total requests that entered activation waiting for backend service endpoint availability or discovery confirmation, by outcome: dispatched, max_wait, request_deadline, cancelled, overloaded, service_removed, or draining. Includes requests rejected before they were held. |
 | `agentgateway_build_info` | Info | — | Agentgateway build information. |
 | `agentgateway_config_synchronized` | Gauge | — | Whether the last configuration load/reload was successful or not, being synchronized with the on-disk configuration. |
 | `agentgateway_substrate_request_parking_active` | Gauge | — | Number of requests waiting for a Substrate actor to become routable. |

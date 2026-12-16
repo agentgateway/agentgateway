@@ -29,7 +29,9 @@ func TestBestMatchingBackendTLSAgentgatewayPolicy(t *testing.T) {
 				Kind:  gwv1.Kind("Service"),
 				Name:  gwv1.ObjectName("oauth2"),
 			}},
-			Backend: &agentgateway.BackendFull{TLS: &agentgateway.BackendTLS{}},
+			Backend: &agentgateway.BackendPolicy{
+				TLS: &agentgateway.BackendTLS{},
+			},
 		},
 	}
 	newerExact := &agentgateway.AgentgatewayPolicy{
@@ -43,7 +45,9 @@ func TestBestMatchingBackendTLSAgentgatewayPolicy(t *testing.T) {
 				Name:        gwv1.ObjectName("oauth2"),
 				SectionName: new(gwv1.SectionName("https")),
 			}},
-			Backend: &agentgateway.BackendFull{TLS: &agentgateway.BackendTLS{}},
+			Backend: &agentgateway.BackendPolicy{
+				TLS: &agentgateway.BackendTLS{},
+			},
 		},
 	}
 	matcher := newSectionMatcher([]string{"https"})
