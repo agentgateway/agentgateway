@@ -93,6 +93,7 @@ fn read_parts(
 					None => name,
 				},
 				arguments: ToolArguments::from(input.to_string()),
+				thought_signature: None,
 			},
 			bedrock::ContentBlock::Image(bedrock::ImageBlock { format, source }) => ReplyPart::Image {
 				media_type: format!("image/{format}"),

@@ -1,8 +1,5 @@
-use std::collections::HashMap;
-
 use serde_json::Value;
 
-use crate::conversion::GeminiThoughtSignature;
 use crate::conversion::ir::{self, Drops, ReplyPart, Speed, StopReason, WriteFromIr};
 use crate::types::completions::typed as completions;
 
@@ -66,8 +63,6 @@ impl Writer<'_> {
 		let mut refusal: Option<String> = None;
 		let mut reasoning_content: Option<String> = None;
 		let mut signatures = Vec::new();
-		// Gemini thought signatures ride in reasoning parts and go back on their tool calls.
-		let mut gemini_signatures = HashMap::new();
 		let mut tool_calls = Vec::new();
 		for part in parts {
 			match part {
@@ -80,10 +75,6 @@ impl Writer<'_> {
 				ReplyPart::Refusal(text) => refusal.get_or_insert_default().push_str(&text),
 				ReplyPart::Image { .. } => self.dropped.unsupported("image"),
 				ReplyPart::Reasoning { text, signature } => {
-					if let Some(carrier) = GeminiThoughtSignature::decode(&signature) {
-						gemini_signatures.insert(carrier.call_id, carrier.signature);
-						continue;
-					}
 					// Streams send reasoning blocks back to back, so a buffered reply does too.
 					reasoning_content.get_or_insert_default().push_str(&text);
 					signatures.push(signature);
@@ -93,14 +84,21 @@ impl Writer<'_> {
 					id,
 					name,
 					arguments,
-				} => tool_calls.push(completions::MessageToolCall {
-					id,
-					function: completions::FunctionCall {
-						name,
-						arguments: arguments.into_text(),
-					},
-					extra_content: None,
-				}),
+					thought_signature,
+				} => {
+					let mut call = completions::MessageToolCall {
+						id,
+						function: completions::FunctionCall {
+							name,
+							arguments: arguments.into_text(),
+						},
+						extra_content: None,
+					};
+					if let Some(signature) = thought_signature {
+						call.set_thought_signature(signature);
+					}
+					tool_calls.push(completions::MessageToolCalls::Function(call));
+				},
 			}
 		}
 		// A signature attests to one block, so it only survives a reply with exactly one.
@@ -113,18 +111,6 @@ impl Writer<'_> {
 				None
 			},
 		};
-		let tool_calls: Vec<_> = tool_calls
-			.into_iter()
-			.map(|mut call| {
-				if let Some(signature) = gemini_signatures.remove(&call.id) {
-					call.set_thought_signature(signature);
-				}
-				completions::MessageToolCalls::Function(call)
-			})
-			.collect();
-		if !gemini_signatures.is_empty() {
-			self.dropped.unsupported("gemini thought signature");
-		}
 
 		completions::ResponseMessage {
 			content,

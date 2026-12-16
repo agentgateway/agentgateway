@@ -70,6 +70,7 @@ impl Reader<'_> {
 					id,
 					name,
 					arguments: ToolArguments::from(input.to_string()),
+					thought_signature: None,
 				},
 				messages::ContentBlock::ServerToolUse { .. }
 				| messages::ContentBlock::WebSearchToolResult { .. }

@@ -78,8 +78,6 @@ impl Writer<'_> {
 			ReplyPart::Reasoning { text, signature } => {
 				let encrypted_content = if signature.is_empty() {
 					None
-				} else if GeminiThoughtSignature::decode(&signature).is_some() {
-					Some(signature)
 				} else {
 					Some(
 						ReasoningCarrier::Thinking {
@@ -103,7 +101,12 @@ impl Writer<'_> {
 				id,
 				name,
 				arguments,
+				thought_signature,
 			} => {
+				if let Some(signature) = thought_signature {
+					let carrier = GeminiThoughtSignature::encode(&id, &signature);
+					self.reasoning(String::new(), Some(carrier));
+				}
 				self.end_message();
 				self.output.push(responses::OutputItem::FunctionCall(
 					responses::FunctionToolCall {

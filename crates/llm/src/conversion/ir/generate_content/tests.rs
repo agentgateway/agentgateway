@@ -310,19 +310,17 @@ fn reads_reply_parts() {
 				text: "Checking now.".to_string(),
 				citations: Vec::new(),
 			},
-			ir::ReplyPart::Reasoning {
-				text: String::new(),
-				signature: crate::conversion::GeminiThoughtSignature::encode("call_resp_1_0", "sig_call"),
-			},
 			ir::ReplyPart::ToolCall {
 				id: "call_resp_1_0".to_string(),
 				name: "get_weather".to_string(),
 				arguments: ToolArguments::from(json!({"city": "Paris"}).to_string()),
+				thought_signature: Some("sig_call".to_string()),
 			},
 			ir::ReplyPart::ToolCall {
 				id: "native".to_string(),
 				name: "get_time".to_string(),
 				arguments: ToolArguments::from(json!({}).to_string()),
+				thought_signature: None,
 			},
 		]
 	);

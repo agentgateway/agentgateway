@@ -106,6 +106,7 @@ impl Reader<'_> {
 						arguments: ToolArguments::from(call.arguments),
 						id: call.call_id,
 						name: call.name,
+						thought_signature: None,
 					});
 				},
 				// TODO: Carry reasoning summaries and encrypted reasoning, matching the request side.

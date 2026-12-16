@@ -1,4 +1,3 @@
-use crate::conversion::GeminiThoughtSignature;
 use crate::conversion::ir::{self, Drops, ReadIntoIr, ReplyPart, StopReason, ToolArguments, Usage};
 use crate::types::generate_content::typed as generate_content;
 
@@ -55,8 +54,7 @@ struct Reader<'a> {
 
 impl Reader<'_> {
 	/// Neighbouring thought or text parts join into one part. A call without a native ID gets one
-	/// from the reply ID and its position, and its thought signature rides in a reasoning part
-	/// placed before it.
+	/// from the reply ID and its position.
 	fn read_parts(&mut self, parts: Vec<generate_content::Part>, reply_id: &str) -> Vec<ReplyPart> {
 		let mut out = Vec::with_capacity(parts.len());
 		let mut calls = 0;
@@ -113,16 +111,11 @@ impl Reader<'_> {
 				}) => {
 					let id = id.unwrap_or_else(|| format!("call_{reply_id}_{calls}"));
 					calls += 1;
-					if let Some(signature) = thought_signature.filter(|signature| !signature.is_empty()) {
-						out.push(ReplyPart::Reasoning {
-							text: String::new(),
-							signature: GeminiThoughtSignature::encode(&id, &signature),
-						});
-					}
 					out.push(ReplyPart::ToolCall {
 						id,
 						name,
 						arguments: ToolArguments::from(args.to_string()),
+						thought_signature: thought_signature.filter(|signature| !signature.is_empty()),
 					});
 				},
 				generate_content::Part::FunctionResponse(_)

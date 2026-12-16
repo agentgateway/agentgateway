@@ -64,6 +64,8 @@ pub enum ReplyPart {
 		id: String,
 		name: String,
 		arguments: ToolArguments,
+		/// Gemini's signature for the call, which the next request must send back with it.
+		thought_signature: Option<String>,
 	},
 }
 

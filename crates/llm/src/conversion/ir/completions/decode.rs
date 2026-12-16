@@ -2,7 +2,6 @@ use agent_core::strng;
 use serde_json::Value;
 
 use crate::AIError;
-use crate::conversion::GeminiThoughtSignature;
 use crate::conversion::ir::{self, Drops, ReadIntoIr, ReplyPart, Speed, ToolArguments, Usage};
 use crate::types::completions::typed as completions;
 
@@ -112,14 +111,8 @@ impl Reader<'_> {
 					.unread(|| format!("choices[0].message.tool_calls[{idx}]"));
 				continue;
 			};
-			// A Gemini thought signature rides in a reasoning part placed before its tool call.
-			if let Some(signature) = call.thought_signature() {
-				parts.push(ReplyPart::Reasoning {
-					text: String::new(),
-					signature: GeminiThoughtSignature::encode(&call.id, signature),
-				});
-			}
 			parts.push(ReplyPart::ToolCall {
+				thought_signature: call.thought_signature().map(str::to_string),
 				arguments: ToolArguments::from(call.function.arguments),
 				id: call.id,
 				name: call.function.name,

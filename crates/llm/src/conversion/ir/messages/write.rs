@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use serde_json::{Value, json};
 
 use crate::conversion::GeminiThoughtSignature;
@@ -83,26 +81,34 @@ impl Writer<'_> {
 	/// Returns the blocks the client receives and whether any of them is a tool call. Only
 	/// delivered tool calls count when inferring the stop reason.
 	fn content(&mut self, parts: Vec<ReplyPart>) -> (Vec<messages::ContentBlock>, bool) {
-		let mut content: Vec<_> = parts
-			.into_iter()
-			.filter_map(|part| self.content_block(part))
-			.collect();
-		// Keep a Gemini signature only if its tool call was delivered.
-		let call_ids: HashSet<String> = content
-			.iter()
-			.filter_map(|block| match block {
-				messages::ContentBlock::ToolUse { id, .. } => Some(id.clone()),
+		let mut content = Vec::with_capacity(parts.len());
+		let mut has_tool_calls = false;
+		for part in parts {
+			let carrier = match &part {
+				ReplyPart::ToolCall {
+					id,
+					thought_signature: Some(signature),
+					..
+				} => Some(GeminiThoughtSignature::encode(id, signature)),
 				_ => None,
-			})
-			.collect();
-		content.retain(|block| match block {
-			messages::ContentBlock::Thinking { signature, .. } => {
-				GeminiThoughtSignature::decode(signature)
-					.is_none_or(|carrier| call_ids.contains(&carrier.call_id))
-			},
-			_ => true,
-		});
-		(content, !call_ids.is_empty())
+			};
+			let Some(block) = self.content_block(part) else {
+				continue;
+			};
+			if matches!(block, messages::ContentBlock::ToolUse { .. }) {
+				has_tool_calls = true;
+				// A Gemini signature rides in a thinking block before its call, and only with a
+				// call the client receives.
+				if let Some(signature) = carrier {
+					content.push(messages::ContentBlock::Thinking {
+						thinking: String::new(),
+						signature,
+					});
+				}
+			}
+			content.push(block);
+		}
+		(content, has_tool_calls)
 	}
 
 	/// Messages takes tool input only as an object, so a call with cut-off or non-object arguments
@@ -134,6 +140,7 @@ impl Writer<'_> {
 				id,
 				name,
 				arguments,
+				thought_signature: _,
 			} if self.keep_unparsed_tool_input => messages::ContentBlock::ToolUse {
 				input: arguments.to_json(),
 				id,
@@ -144,6 +151,7 @@ impl Writer<'_> {
 				id,
 				name,
 				arguments,
+				thought_signature: _,
 			} => {
 				let Some(input) = arguments.to_object() else {
 					// TODO(mk): Record the provider's path, such as `choices[0].message.tool_calls[1]`,

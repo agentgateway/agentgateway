@@ -432,8 +432,8 @@ pub mod to_completions {
 	use serde_json::Value;
 
 	use super::*;
+	use crate::conversion::ToolCallSource;
 	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
-	use crate::conversion::{GeminiThoughtSignature, ToolCallSource};
 	use crate::types::completions::typed as completions;
 	use crate::{StreamingUsageGuard, json, parse};
 
@@ -533,35 +533,19 @@ pub mod to_completions {
 		*text = joined;
 	}
 
-	/// Each call's thought signature moves from its reasoning carrier into the call ID, which Chat
-	/// Completions clients echo back. Gemini can repeat a call ID, so a carrier goes to the call
-	/// that follows it.
-	fn write_id_signatures(parts: &mut Vec<ir::ReplyPart>) {
-		let mut carrier = None;
-		parts.retain_mut(|part| match part {
-			ir::ReplyPart::Reasoning { signature, .. } => {
-				let Some(decoded) = GeminiThoughtSignature::decode(signature) else {
-					return true;
-				};
-				carrier = Some(decoded);
-				false
-			},
-			ir::ReplyPart::ToolCall { id, .. } => {
-				if let Some(carrier) = carrier.take() {
-					assert_eq!(
-						carrier.call_id, *id,
-						"the Gemini reader puts each signature before its call"
-					);
-					*id = join_tool_call_id(std::mem::take(id), Some(&carrier.signature));
-				}
-				true
-			},
-			_ => true,
-		});
-		assert!(
-			carrier.is_none(),
-			"the Gemini reader puts each signature before its call"
-		);
+	/// Each call's thought signature moves into its ID, which Chat Completions clients echo back.
+	fn write_id_signatures(parts: &mut [ir::ReplyPart]) {
+		for part in parts {
+			if let ir::ReplyPart::ToolCall {
+				id,
+				thought_signature,
+				..
+			} = part
+				&& let Some(signature) = thought_signature.take()
+			{
+				*id = join_tool_call_id(std::mem::take(id), Some(&signature));
+			}
+		}
 	}
 
 	#[derive(Default)]
