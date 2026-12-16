@@ -29,7 +29,7 @@ use crate::mcp::mergestream::Messages;
 use crate::mcp::streamablehttp::{ServerSseMessage, StreamableHttpPostResponse};
 use crate::mcp::subscriptions::ResourceSubscription;
 use crate::mcp::upstream::{IncomingRequestContext, UpstreamError};
-use crate::mcp::{ClientError, rbac};
+use crate::mcp::{ClientError, events, rbac};
 use crate::proxy::ProxyError;
 use crate::telemetry::log::AsyncLog;
 use crate::types::agent::ResourceName;
@@ -881,6 +881,12 @@ impl Session {
 						.await?;
 						Box::pin(self.relay.send_single(r, ctx, service_name, None)).await
 					},
+					ClientRequest::CustomRequest(_) if method.starts_with("events/") => {
+						if !mcp::handler::ctx_downstream_modern(&ctx) {
+							return Err(UpstreamError::InvalidMethod(method.to_string()));
+						}
+						Box::pin(self.send_event(r, ctx, method, log)).await
+					},
 					ClientRequest::CustomRequest(_) => {
 						let method = r.request.method();
 						if mcp::is_known_client_request_method(method) {
@@ -955,6 +961,85 @@ impl Session {
 		}
 	}
 
+	async fn send_event(
+		&self,
+		mut r: JsonRpcRequest<ClientRequest>,
+		mut ctx: IncomingRequestContext,
+		method: Strng,
+		log: AsyncLog<mcp::MCPInfo>,
+	) -> Result<Response, UpstreamError> {
+		let ClientRequest::CustomRequest(req) = &mut r.request else {
+			unreachable!()
+		};
+		let error = |code, message: &'static str, data| {
+			let error = rmcp::ErrorData::new(rmcp::model::ErrorCode(code), message, data);
+			mcp::handler::messages_to_response(
+				r.id.clone(),
+				Messages::from(ServerJsonRpcMessage::error(error, Some(r.id.clone()))),
+				Some(log.clone()),
+				true,
+				None,
+			)
+		};
+		match method.as_str() {
+			events::LIST => {
+				return self
+					.relay
+					.send_paginated(
+						r,
+						ctx,
+						self.relay.merge_events(self.encoder.clone()),
+						&self.encoder,
+					)
+					.await;
+			},
+			events::SUBSCRIBE | events::UNSUBSCRIBE => {
+				return error(
+					-32026,
+					"Webhook delivery is unsupported",
+					Some(serde_json::json!({"feature":"deliveryMode","value":"webhook"})),
+				);
+			},
+			events::POLL | events::STREAM => {},
+			_ => return Err(UpstreamError::InvalidMethod(method.to_string())),
+		}
+		let invalid = || UpstreamError::InvalidRequest(format!("invalid params for method: {method}"));
+		let mut params: events::EventParams =
+			serde_json::from_value(req.params.take().ok_or_else(invalid)?).map_err(|_| invalid())?;
+		if params.name.is_empty() {
+			return Err(invalid());
+		}
+		let client_name = params.name;
+		let (target, name) = match self
+			.relay
+			.resolve_resource_name(ResolveKind::Event, &client_name, &ctx, Some(req.get_meta()))
+			.await
+		{
+			Ok(resolved) => resolved,
+			Err(UpstreamError::InvalidRequest(_)) => return error(-32023, "Unknown event", None),
+			Err(e) => return Err(e),
+		};
+		params.name = name.to_string();
+		log.non_atomic_mutate(|l| l.set_event(target.to_string(), name.to_string()));
+		self
+			.authorize_with_ctx(
+				&target,
+				&method,
+				&mut params,
+				&mut req.extensions,
+				&mut ctx,
+				rbac::ResourceType::Event(rbac::ResourceId::new(target.to_string(), name.to_string())),
+				"event",
+				&client_name,
+			)
+			.await?;
+		if params.name != name || name.is_empty() {
+			return Err(invalid());
+		}
+		req.params = Some(serde_json::to_value(params).map_err(ClientError::new)?);
+		self.relay.send_single(r, ctx, &target, Some(log)).await
+	}
+
 	fn strip_unsupported_client_capabilities(
 		&self,
 		capabilities: &mut rmcp::model::ClientCapabilities,
@@ -965,9 +1050,10 @@ impl Session {
 			capabilities.roots = None;
 			capabilities.sampling = None;
 			capabilities.elicitation = None;
-			// The tasks extension (SEP-2663) is undefined for legacy protocol versions.
+			// Tasks and Events require modern protocol versions.
 			if let Some(extensions) = capabilities.extensions.as_mut() {
 				extensions.remove(rmcp::model::TASKS_EXTENSION_ID);
+				extensions.remove(events::EXTENSION);
 				if extensions.is_empty() {
 					capabilities.extensions = None;
 				}
