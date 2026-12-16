@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use agent_core::strng;
 use base64::Engine;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
+use super::source_value;
 use crate::AIError;
 use crate::conversion::ir::{
 	self, CacheMark, Document, DropPath, Drops, Effort, File, ImageDetail, Instructions, Item,
@@ -134,11 +135,11 @@ impl Writer<'_> {
 		if marked {
 			return Some(messages::SystemPrompt::Blocks(blocks));
 		}
-		let texts: Vec<_> = blocks
+		let texts = blocks
 			.into_iter()
 			.map(|messages::SystemContentBlock::Text { text, .. }| text)
 			.collect();
-		Some(messages::SystemPrompt::Text(texts.join("\n")))
+		Some(messages::SystemPrompt::Text(ir::join_text(texts)))
 	}
 
 	fn system_block(
@@ -760,16 +761,6 @@ fn split_data_url(mut url: String) -> Result<(String, String), String> {
 	let media_type = media_type.to_string();
 	let start = url.len() - data.len();
 	Ok((media_type, url.split_off(start)))
-}
-
-/// A source object that takes ownership of its fields; `json!` would copy them.
-fn source_value<const N: usize>(kind: &str, fields: [(&str, String); N]) -> Value {
-	let mut source = Map::with_capacity(N + 1);
-	source.insert("type".to_string(), Value::String(kind.to_string()));
-	for (key, value) in fields {
-		source.insert(key.to_string(), Value::String(value));
-	}
-	Value::Object(source)
 }
 
 /// Messages takes only a schema; any JSON object is a schema that allows any properties.

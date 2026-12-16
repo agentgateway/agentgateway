@@ -1,5 +1,7 @@
 //! Anthropic Messages: reads and writes requests and replies.
 
+use serde_json::{Map, Value};
+
 use crate::conversion::ir::{self, Speed};
 use crate::types::messages::typed as messages;
 
@@ -37,6 +39,16 @@ pub fn read_served_speed(speed: Option<&messages::Speed>) -> Option<Speed> {
 		messages::Speed::Fast => Some(Speed::Fast),
 		messages::Speed::Standard | messages::Speed::Unknown(_) => None,
 	}
+}
+
+/// A source object that takes ownership of its fields; `json!` would copy them.
+fn source_value<const N: usize>(kind: &str, fields: [(&str, String); N]) -> Value {
+	let mut source = Map::with_capacity(N + 1);
+	source.insert("type".to_string(), Value::String(kind.to_string()));
+	for (key, value) in fields {
+		source.insert(key.to_string(), Value::String(value));
+	}
+	Value::Object(source)
 }
 
 #[cfg(test)]

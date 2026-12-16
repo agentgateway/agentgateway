@@ -1,5 +1,6 @@
-use serde_json::{Value, json};
+use serde_json::Value;
 
+use super::source_value;
 use crate::conversion::ir::{
 	self, Drops, ReplyPart, StopReason, ToolCallSignatureCarrier, WriteFromIr,
 };
@@ -128,7 +129,7 @@ impl Writer<'_> {
 			ReplyPart::RedactedReasoning { data } => messages::ContentBlock::RedactedThinking { data },
 			ReplyPart::Image { media_type, data } => {
 				messages::ContentBlock::Image(messages::ContentImageBlock {
-					source: json!({"type": "base64", "media_type": media_type, "data": data}),
+					source: source_value("base64", [("media_type", media_type), ("data", data)]),
 					cache_control: None,
 				})
 			},
@@ -215,13 +216,13 @@ fn write_citations(citations: Vec<ir::Citation>) -> Option<Value> {
 	let citations = citations
 		.into_iter()
 		.map(|ir::Citation { url, title }| {
-			json!({
-				"type": "web_search_result_location",
-				"url": url,
-				"title": title,
-				"cited_text": "",
-				"encrypted_index": "",
-			})
+			ir::object([
+				("type", "web_search_result_location".into()),
+				("url", url.into()),
+				("title", title.into()),
+				("cited_text", "".into()),
+				("encrypted_index", "".into()),
+			])
 		})
 		.collect();
 	Some(Value::Array(citations))
