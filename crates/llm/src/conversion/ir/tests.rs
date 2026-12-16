@@ -1,5 +1,6 @@
 //! Prefer golden tests in `golden_tests.rs` for general coverage of request and reply translations
 //! Keep focused cross-format and shared IR tests here, and test individual readers and writers in their format modules.
+//! Shared IR checks come first, then request conversions, reply conversions and the helpers they share.
 
 use std::fs;
 
@@ -11,6 +12,24 @@ use crate::conversion::responses::from_messages;
 use crate::types::messages::typed::MessagesResponse;
 use crate::types::responses::typed as responses;
 use crate::{AIError, types};
+
+#[test]
+fn records_nothing_when_off() {
+	let request = request_with(json!({"top_k": 40, "stop_sequences": ["</end>"]}));
+	let mut dropped = ir::Drops::new(false);
+	let request = request.into_ir(&mut dropped).expect("reads");
+	types::responses::Request::from_ir(request, &mut dropped).expect("writes");
+	assert_eq!(dropped.list, []);
+}
+
+#[test]
+fn skips_path_when_off() {
+	let mut dropped = ir::Drops::new(false);
+	dropped.record(DropReason::Unsupported, || {
+		panic!("path built while not recording")
+	});
+	assert_eq!(dropped.list, []);
+}
 
 #[test]
 fn records_messages_to_responses_request_drops() {
@@ -293,47 +312,6 @@ fn records_messages_to_bedrock_request_drops() {
 			unsupported("top_k"),
 		]
 	);
-}
-
-fn drop_request() -> types::messages::Request {
-	serde_json::from_value(json!({
-		"model": "gpt-5.6-terra",
-		"max_tokens": 1024,
-		"stop_sequences": ["</end>"],
-		"top_k": 40,
-		"cache_control": {"type": "ephemeral"},
-		"thinking": {"type": "enabled", "budget_tokens": 2048, "display": "summarized"},
-		"output_config": {"effort": "low"},
-		"system": [{"type": "text", "text": "cached", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
-		"messages": [{
-			"role": "user",
-			"content": [
-				{"type": "text", "text": "hello", "citations": []},
-				{"type": "mystery"},
-				{"type": "document", "source": {"type": "url", "url": "https://example.com/a.pdf"}, "title": "a.pdf", "context": "ctx"},
-				{"type": "tool_result", "tool_use_id": "call_1", "content": [{"type": "text", "text": "ok"}, {"type": "mystery"}]}
-			]
-		}]
-	}))
-	.expect("failed to parse request")
-}
-
-#[test]
-fn records_nothing_when_off() {
-	let request = request_with(json!({"top_k": 40, "stop_sequences": ["</end>"]}));
-	let mut dropped = ir::Drops::new(false);
-	let request = request.into_ir(&mut dropped).expect("reads");
-	types::responses::Request::from_ir(request, &mut dropped).expect("writes");
-	assert_eq!(dropped.list, []);
-}
-
-#[test]
-fn skips_path_when_off() {
-	let mut dropped = ir::Drops::new(false);
-	dropped.record(DropReason::Unsupported, || {
-		panic!("path built while not recording")
-	});
-	assert_eq!(dropped.list, []);
 }
 
 #[rstest]
@@ -907,101 +885,6 @@ fn sends_later_completions_system_turns_to_bedrock_as_reminders() {
 	);
 }
 
-/// The Messages request sent upstream for a Chat Completions request, and what was left out.
-fn completions_to_messages(
-	request: Value,
-) -> Result<(types::messages::typed::Request, Vec<Dropped>), AIError> {
-	let request: types::completions::Request =
-		serde_json::from_value(request).expect("failed to parse request");
-	let mut dropped = ir::Drops::new(true);
-	let request = request.into_ir(&mut dropped)?;
-	let request = types::messages::typed::Request::from_ir(request, (None, &mut dropped))?;
-	Ok((request, dropped.list))
-}
-
-/// The Converse request sent upstream for a Completions request, and what was left out.
-fn completions_to_bedrock(request: Value) -> (Value, Vec<Dropped>) {
-	let request: types::completions::Request =
-		serde_json::from_value(request).expect("failed to parse request");
-	let mut dropped = ir::Drops::new(true);
-	let request = request.into_ir(&mut dropped).expect("reads");
-	let provider = crate::bedrock::Provider {
-		model_override: None,
-		region: agent_core::strng::new("us-east-1"),
-		guardrail_identifier: None,
-		guardrail_version: None,
-		endpoint_preference: crate::bedrock::BedrockEndpointPreference::default(),
-	};
-	let mut tool_names = crate::conversion::bedrock::BedrockToolNameMap::default();
-	let request = types::bedrock::ConverseRequest::from_ir(
-		request,
-		ir::bedrock::RequestContext {
-			provider: &provider,
-			headers: None,
-			catalog: None,
-			tool_names: &mut tool_names,
-			dropped: &mut dropped,
-		},
-	)
-	.expect("translates");
-	(
-		serde_json::to_value(request).expect("serializes"),
-		dropped.list,
-	)
-}
-
-/// The Responses request sent upstream for a Messages request, and what was left out.
-fn messages_to_responses(
-	request: &types::messages::Request,
-) -> Result<(types::responses::Request, Vec<Dropped>), AIError> {
-	let mut dropped = ir::Drops::new(true);
-	let request = request.into_ir(&mut dropped)?;
-	let request = types::responses::Request::from_ir(request, &mut dropped)?;
-	Ok((request, dropped.list))
-}
-
-/// The Chat Completions request sent upstream for a Messages request, and what was left out.
-fn messages_to_completions(
-	request: &types::messages::Request,
-) -> Result<(types::completions::typed::Request, Vec<Dropped>), AIError> {
-	let mut dropped = ir::Drops::new(true);
-	let request = request.into_ir(&mut dropped)?;
-	let request = types::completions::typed::Request::from_ir(
-		request,
-		(ir::completions::RequestOptions::default(), &mut dropped),
-	)?;
-	Ok((request, dropped.list))
-}
-
-fn refusal(request: Value) -> String {
-	let request: types::messages::Request =
-		serde_json::from_value(request).expect("failed to parse request");
-	match messages_to_responses(&request) {
-		Err(AIError::UnsupportedConversion(reason)) => reason.to_string(),
-		other => panic!("expected a refusal, got {other:?}"),
-	}
-}
-
-/// A one-message request with `fields` added at the top level.
-fn request_with(fields: Value) -> types::messages::Request {
-	let mut request = user_content(&json!({"type": "text", "text": "hello"}));
-	let Value::Object(fields) = fields else {
-		panic!("fields are an object");
-	};
-	for (key, value) in fields {
-		request[&key] = value;
-	}
-	serde_json::from_value(request).expect("failed to parse request")
-}
-
-fn user_content(part: &Value) -> Value {
-	json!({
-		"model": "gpt-5.6-luna",
-		"max_tokens": 1024,
-		"messages": [{"role": "user", "content": [part]}],
-	})
-}
-
 #[test]
 fn records_responses_to_messages_reply_drops() {
 	let reply = reply(
@@ -1250,17 +1133,6 @@ fn splits_cache_from_input() {
 	);
 }
 
-/// The Messages reply for a buffered Responses reply, and what was left out of it.
-fn responses_reply_to_messages(reply: responses::Response) -> (MessagesResponse, Vec<Dropped>) {
-	let mut dropped = ir::Drops::new(true);
-	let reply = reply.into_ir(&mut dropped).expect("reads");
-	let options = ir::messages::ReplyOptions {
-		keep_unparsed_tool_input: true,
-	};
-	let Ok(response) = MessagesResponse::from_ir(reply, (options, &mut dropped));
-	(response, dropped.list)
-}
-
 #[test]
 fn records_messages_to_completions_reply_drops() {
 	let (reply, dropped) = messages_reply_to_completions(
@@ -1366,51 +1238,6 @@ fn sends_messages_served_speed_as_service_tier(
 	let reply = reply.into_ir(&mut dropped).expect("reads");
 	let Ok(reply) = types::completions::typed::Response::from_ir(reply, &mut dropped);
 	assert_eq!(reply.service_tier.map(String::from).as_deref(), expected);
-}
-
-/// The Chat Completions reply for a buffered Messages reply, and what was left out of it.
-fn messages_reply_to_completions(
-	content: &Value,
-	stop_reason: &str,
-	stop_sequence: Option<&str>,
-) -> (types::completions::typed::Response, Vec<Dropped>) {
-	let reply: MessagesResponse = serde_json::from_value(json!({
-		"id": "msg_1",
-		"type": "message",
-		"role": "assistant",
-		"model": "claude-sonnet-4-5",
-		"content": content,
-		"stop_reason": stop_reason,
-		"stop_sequence": stop_sequence,
-		"usage": {"input_tokens": 1, "output_tokens": 1},
-	}))
-	.expect("failed to parse reply");
-	let mut dropped = ir::Drops::new(true);
-	let Ok(reply) = reply.into_ir(&mut dropped);
-	let Ok(reply) = types::completions::typed::Response::from_ir(reply, &mut dropped);
-	(reply, dropped.list)
-}
-
-/// A buffered Chat Completions reply with `choices` and no usage.
-fn completions_reply(choices: &Value) -> types::completions::typed::Response {
-	serde_json::from_value(json!({
-		"id": "chatcmpl-1",
-		"object": "chat.completion",
-		"created": 0,
-		"model": "gpt-5",
-		"choices": choices,
-	}))
-	.expect("failed to parse reply")
-}
-
-/// The reasoning fixture with its output and usage replaced.
-fn reply(output: Value, usage: Value) -> responses::Response {
-	let fixture = fs::read_to_string("src/tests/response/responses/reasoning.json")
-		.expect("failed to read fixture");
-	let mut reply: Value = serde_json::from_str(&fixture).expect("fixture is JSON");
-	reply["output"] = output;
-	reply["usage"] = usage;
-	serde_json::from_value(reply).expect("failed to parse reply")
 }
 
 /// Match streaming when Converse reports a tool-use stop without a tool call.
@@ -1522,6 +1349,173 @@ fn records_responses_reply_drops() {
 			("service_tier", DropReason::Unsupported),
 		]
 	);
+}
+
+fn drop_request() -> types::messages::Request {
+	serde_json::from_value(json!({
+		"model": "gpt-5.6-terra",
+		"max_tokens": 1024,
+		"stop_sequences": ["</end>"],
+		"top_k": 40,
+		"cache_control": {"type": "ephemeral"},
+		"thinking": {"type": "enabled", "budget_tokens": 2048, "display": "summarized"},
+		"output_config": {"effort": "low"},
+		"system": [{"type": "text", "text": "cached", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+		"messages": [{
+			"role": "user",
+			"content": [
+				{"type": "text", "text": "hello", "citations": []},
+				{"type": "mystery"},
+				{"type": "document", "source": {"type": "url", "url": "https://example.com/a.pdf"}, "title": "a.pdf", "context": "ctx"},
+				{"type": "tool_result", "tool_use_id": "call_1", "content": [{"type": "text", "text": "ok"}, {"type": "mystery"}]}
+			]
+		}]
+	}))
+	.expect("failed to parse request")
+}
+
+fn completions_to_messages(
+	request: Value,
+) -> Result<(types::messages::typed::Request, Vec<Dropped>), AIError> {
+	let request: types::completions::Request =
+		serde_json::from_value(request).expect("failed to parse request");
+	let mut dropped = ir::Drops::new(true);
+	let request = request.into_ir(&mut dropped)?;
+	let request = types::messages::typed::Request::from_ir(request, (None, &mut dropped))?;
+	Ok((request, dropped.list))
+}
+
+fn completions_to_bedrock(request: Value) -> (Value, Vec<Dropped>) {
+	let request: types::completions::Request =
+		serde_json::from_value(request).expect("failed to parse request");
+	let mut dropped = ir::Drops::new(true);
+	let request = request.into_ir(&mut dropped).expect("reads");
+	let provider = crate::bedrock::Provider {
+		model_override: None,
+		region: agent_core::strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: crate::bedrock::BedrockEndpointPreference::default(),
+	};
+	let mut tool_names = crate::conversion::bedrock::BedrockToolNameMap::default();
+	let request = types::bedrock::ConverseRequest::from_ir(
+		request,
+		ir::bedrock::RequestContext {
+			provider: &provider,
+			headers: None,
+			catalog: None,
+			tool_names: &mut tool_names,
+			dropped: &mut dropped,
+		},
+	)
+	.expect("translates");
+	(
+		serde_json::to_value(request).expect("serializes"),
+		dropped.list,
+	)
+}
+
+fn messages_to_responses(
+	request: &types::messages::Request,
+) -> Result<(types::responses::Request, Vec<Dropped>), AIError> {
+	let mut dropped = ir::Drops::new(true);
+	let request = request.into_ir(&mut dropped)?;
+	let request = types::responses::Request::from_ir(request, &mut dropped)?;
+	Ok((request, dropped.list))
+}
+
+fn messages_to_completions(
+	request: &types::messages::Request,
+) -> Result<(types::completions::typed::Request, Vec<Dropped>), AIError> {
+	let mut dropped = ir::Drops::new(true);
+	let request = request.into_ir(&mut dropped)?;
+	let request = types::completions::typed::Request::from_ir(
+		request,
+		(ir::completions::RequestOptions::default(), &mut dropped),
+	)?;
+	Ok((request, dropped.list))
+}
+
+fn refusal(request: Value) -> String {
+	let request: types::messages::Request =
+		serde_json::from_value(request).expect("failed to parse request");
+	match messages_to_responses(&request) {
+		Err(AIError::UnsupportedConversion(reason)) => reason.to_string(),
+		other => panic!("expected a refusal, got {other:?}"),
+	}
+}
+
+/// A one-message request with `fields` added at the top level.
+fn request_with(fields: Value) -> types::messages::Request {
+	let mut request = user_content(&json!({"type": "text", "text": "hello"}));
+	let Value::Object(fields) = fields else {
+		panic!("fields are an object");
+	};
+	for (key, value) in fields {
+		request[&key] = value;
+	}
+	serde_json::from_value(request).expect("failed to parse request")
+}
+
+fn user_content(part: &Value) -> Value {
+	json!({
+		"model": "gpt-5.6-luna",
+		"max_tokens": 1024,
+		"messages": [{"role": "user", "content": [part]}],
+	})
+}
+
+fn responses_reply_to_messages(reply: responses::Response) -> (MessagesResponse, Vec<Dropped>) {
+	let mut dropped = ir::Drops::new(true);
+	let reply = reply.into_ir(&mut dropped).expect("reads");
+	let options = ir::messages::ReplyOptions {
+		keep_unparsed_tool_input: true,
+	};
+	let Ok(response) = MessagesResponse::from_ir(reply, (options, &mut dropped));
+	(response, dropped.list)
+}
+
+fn messages_reply_to_completions(
+	content: &Value,
+	stop_reason: &str,
+	stop_sequence: Option<&str>,
+) -> (types::completions::typed::Response, Vec<Dropped>) {
+	let reply: MessagesResponse = serde_json::from_value(json!({
+		"id": "msg_1",
+		"type": "message",
+		"role": "assistant",
+		"model": "claude-sonnet-4-5",
+		"content": content,
+		"stop_reason": stop_reason,
+		"stop_sequence": stop_sequence,
+		"usage": {"input_tokens": 1, "output_tokens": 1},
+	}))
+	.expect("failed to parse reply");
+	let mut dropped = ir::Drops::new(true);
+	let Ok(reply) = reply.into_ir(&mut dropped);
+	let Ok(reply) = types::completions::typed::Response::from_ir(reply, &mut dropped);
+	(reply, dropped.list)
+}
+
+fn completions_reply(choices: &Value) -> types::completions::typed::Response {
+	serde_json::from_value(json!({
+		"id": "chatcmpl-1",
+		"object": "chat.completion",
+		"created": 0,
+		"model": "gpt-5",
+		"choices": choices,
+	}))
+	.expect("failed to parse reply")
+}
+
+/// The reasoning fixture with its output and usage replaced.
+fn reply(output: Value, usage: Value) -> responses::Response {
+	let fixture = fs::read_to_string("src/tests/response/responses/reasoning.json")
+		.expect("failed to read fixture");
+	let mut reply: Value = serde_json::from_str(&fixture).expect("fixture is JSON");
+	reply["output"] = output;
+	reply["usage"] = usage;
+	serde_json::from_value(reply).expect("failed to parse reply")
 }
 
 fn bedrock_reply_to_responses(response: &Value) -> Value {
