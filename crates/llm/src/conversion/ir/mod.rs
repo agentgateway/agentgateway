@@ -1,7 +1,4 @@
-//! Owned request and reply models for typed-first translation.
-//!
-//! A reader decides what each wire part means; a writer decides how to encode it. Both record
-//! what they leave out in one [`Drops`]. Streamed replies do not use these models yet.
+#![doc = include_str!("README.md")]
 
 mod drops;
 mod reply;
