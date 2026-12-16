@@ -377,14 +377,14 @@ pub mod from_completions {
 					thought_signature,
 					..
 				} => {
-					let (base, signature) = ir::split_tool_call_id(id);
+					let (base, signature) = split_tool_call_id(id);
 					if let Some(signature) = signature {
 						*thought_signature = Some((item.location, signature.to_string()));
 					}
 					call_ids.insert(base.to_string(), id.clone());
 				},
 				ir::ItemKind::ToolResult { call_id, .. } => {
-					if let Some(id) = call_ids.get(ir::split_tool_call_id(call_id).0) {
+					if let Some(id) = call_ids.get(split_tool_call_id(call_id).0) {
 						*call_id = id.clone();
 					}
 				},
@@ -513,7 +513,7 @@ pub mod to_completions {
 			} = part
 				&& let Some(signature) = thought_signature.take()
 			{
-				*id = ir::join_tool_call_id(std::mem::take(id), Some(&signature));
+				*id = join_tool_call_id(std::mem::take(id), Some(&signature));
 			}
 		}
 	}
@@ -663,7 +663,7 @@ pub mod to_completions {
 				self.tool_index += 1;
 				tool_calls.push(completions::ChatCompletionMessageToolCallChunk {
 					index: idx,
-					id: Some(ir::join_tool_call_id(
+					id: Some(join_tool_call_id(
 						tool_call_id(call.id, &id, idx),
 						call.thought_signature,
 					)),
@@ -1066,4 +1066,23 @@ fn read_reply(bytes: &Bytes) -> Result<(crate::conversion::ir::Reply, ReplyMeta)
 	let mut dropped = ir::Drops::logged("gemini generateContent reply fields not read");
 	let Ok(reply) = resp.into_ir(&mut dropped);
 	Ok((reply, meta))
+}
+
+/// OpenAI clients echo tool IDs, so the ID carries the signature Gemini 3 requires on replay.
+/// Vertex rejects the ID field on function calls and results.
+/// The synthesized base ID cannot contain the separator.
+const THOUGHT_SIGNATURE_SEPARATOR: &str = "__thought__";
+
+fn split_tool_call_id(raw: &str) -> (&str, Option<&str>) {
+	match raw.split_once(THOUGHT_SIGNATURE_SEPARATOR) {
+		Some((base, sig)) if !sig.is_empty() => (base, Some(sig)),
+		_ => (raw, None),
+	}
+}
+
+fn join_tool_call_id(base: String, signature: Option<&str>) -> String {
+	match signature {
+		Some(sig) if !sig.is_empty() => format!("{base}{THOUGHT_SIGNATURE_SEPARATOR}{sig}"),
+		_ => base,
+	}
 }

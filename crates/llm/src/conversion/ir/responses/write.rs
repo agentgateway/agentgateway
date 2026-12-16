@@ -1,6 +1,6 @@
 use super::{ReasoningCarrier, item_id};
 use crate::conversion::ir::{
-	self, Drops, GeminiThoughtSignature, ReplyPart, Speed, StopReason, Usage, WriteFromIr,
+	self, Drops, ReplyPart, Speed, StopReason, ToolCallSignatureCarrier, Usage, WriteFromIr,
 };
 use crate::types;
 use crate::types::responses::typed as responses;
@@ -98,7 +98,7 @@ impl Writer<'_> {
 				thought_signature,
 			} => {
 				if let Some(signature) = thought_signature {
-					let carrier = GeminiThoughtSignature::encode(&id, &signature);
+					let carrier = ToolCallSignatureCarrier::encode(&id, &signature);
 					self.reasoning(String::new(), Some(carrier));
 				}
 				self.end_message();

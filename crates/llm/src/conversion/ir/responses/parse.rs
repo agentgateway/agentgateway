@@ -6,9 +6,9 @@ use serde_json::Value;
 use super::ReasoningCarrier;
 use crate::AIError;
 use crate::conversion::ir::{
-	self, CacheMark, Document, Drops, File, GeminiThoughtSignature, Instructions, Item, ItemKind,
-	Location, OutputFormat, Part, ReadIntoIr, Reasoning, ReasoningMode, RequestField, Role, Source,
-	TextPart, Tool, ToolChoice, ToolResultContent, ToolResultPart,
+	self, CacheMark, Document, Drops, File, Instructions, Item, ItemKind, Location, OutputFormat,
+	Part, ReadIntoIr, Reasoning, ReasoningMode, RequestField, Role, Source, TextPart, Tool,
+	ToolCallSignatureCarrier, ToolChoice, ToolResultContent, ToolResultPart,
 };
 use crate::types::responses::typed as responses;
 
@@ -181,7 +181,7 @@ impl Reader<'_> {
 	) {
 		let mut encrypted = reasoning.encrypted_content;
 		if let Some(signature) =
-			encrypted.take_if(|encrypted| GeminiThoughtSignature::decode(encrypted).is_some())
+			encrypted.take_if(|encrypted| ToolCallSignatureCarrier::decode(encrypted).is_some())
 		{
 			history.push(Item {
 				location,

@@ -487,7 +487,7 @@ pub mod to_responses {
 													summary: vec![],
 													content: None,
 													encrypted_content: Some(
-														crate::conversion::ir::GeminiThoughtSignature::encode(
+														crate::conversion::ir::ToolCallSignatureCarrier::encode(
 															&item_id, signature,
 														),
 													),

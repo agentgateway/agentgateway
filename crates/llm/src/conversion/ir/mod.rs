@@ -3,12 +3,10 @@
 mod drops;
 mod reply;
 mod request;
-mod thought_signature;
 
 pub use drops::*;
 pub use reply::*;
 pub use request::*;
-pub use thought_signature::*;
 
 pub mod bedrock;
 pub mod completions;
@@ -67,6 +65,74 @@ fn keep_cache(
 		dropped.unsupported(|| format!("{}.cache_control.ttl", path()));
 	}
 	true
+}
+
+fn attach_thought_signatures(history: &mut Vec<Item>, dropped: &mut Drops) {
+	// TODO(mk): Preserve Gemini call signatures across intervening user turns.
+	for turn in history.chunk_by_mut(|a, b| a.kind.side() == b.kind.side()) {
+		let mut carriers: Vec<_> = turn
+			.iter()
+			.enumerate()
+			.filter_map(|(index, item)| match &item.kind {
+				ItemKind::Reasoning { signature, .. } => Some(Some((
+					index,
+					item.location,
+					ToolCallSignatureCarrier::decode(signature)?,
+				))),
+				_ => None,
+			})
+			.collect();
+		// Match adjacent calls first because calls can share an ID and only some may be signed.
+		for adjacent_only in [true, false] {
+			for (index, item) in turn.iter_mut().enumerate() {
+				if let ItemKind::ToolCall {
+					id,
+					thought_signature: thought_signature @ None,
+					..
+				} = &mut item.kind
+					&& let Some(slot) = carriers.iter_mut().find(|slot| {
+						slot.as_ref().is_some_and(|(carrier_index, _, carrier)| {
+							carrier.call_id == *id && (!adjacent_only || carrier_index + 1 == index)
+						})
+					}) {
+					let (_, location, carrier) = slot.take().expect("the slot was just matched");
+					*thought_signature = Some((location, carrier.signature));
+				}
+			}
+		}
+		for (_, location, _) in carriers.into_iter().flatten() {
+			dropped.unsupported(|| location.to_string());
+		}
+	}
+	history.retain(|item| {
+		!matches!(&item.kind, ItemKind::Reasoning { signature, .. }
+			if ToolCallSignatureCarrier::decode(signature).is_some())
+	});
+}
+
+/// Keeps its Gemini name: clients replay carriers already in their histories.
+const CARRIER_PREFIX: &str = "agentgateway.gemini.thought-signature.v1:";
+
+/// Opaque reasoning carries the signature through clients that lack a signature field.
+/// The call ID ties it to the right parallel call without lengthening the public ID.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct ToolCallSignatureCarrier<S = String> {
+	pub call_id: S,
+	pub signature: S,
+}
+
+impl<'a> ToolCallSignatureCarrier<&'a str> {
+	pub fn encode(call_id: &'a str, signature: &'a str) -> String {
+		let json = serde_json::to_string(&Self { call_id, signature })
+			.expect("serializing two strings cannot fail");
+		format!("{CARRIER_PREFIX}{json}")
+	}
+}
+
+impl ToolCallSignatureCarrier {
+	pub fn decode(carrier: &str) -> Option<Self> {
+		serde_json::from_str(carrier.strip_prefix(CARRIER_PREFIX)?).ok()
+	}
 }
 
 /// Older OpenAI chat models have no reasoning support and reject any reasoning effort.

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::conversion::ir::{
-	self, Drops, GeminiThoughtSignature, ReplyPart, StopReason, WriteFromIr,
+	self, Drops, ReplyPart, StopReason, ToolCallSignatureCarrier, WriteFromIr,
 };
 use crate::types::messages::typed as messages;
 
@@ -86,7 +86,7 @@ impl Writer<'_> {
 					id,
 					thought_signature: Some(signature),
 					..
-				} => Some(GeminiThoughtSignature::encode(id, signature)),
+				} => Some(ToolCallSignatureCarrier::encode(id, signature)),
 				_ => None,
 			};
 			let Some(block) = self.content_block(part) else {
