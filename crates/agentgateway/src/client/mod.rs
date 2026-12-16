@@ -519,7 +519,10 @@ impl Connector {
 					.resolver
 					.resolve(hostname.clone())
 					.await
-					.map_err(|_| ProxyError::DnsResolution)?;
+					.map_err(|reason| ProxyError::DnsResolution {
+						host: hostname.clone(),
+						reason,
+					})?;
 				SocketAddr::from((ip, *port))
 			},
 			Target::UnixSocket(_) => {

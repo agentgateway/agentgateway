@@ -137,8 +137,8 @@ itertools = "0.15"
 jsonwebtoken = { version = "11" }
 lazy_static = "1.5"
 libc = "0.2"
-notify = "8.2"
-notify-debouncer-full = "0.7"
+notify = "9.0"
+notify-debouncer-full = "0.8"
 md-5 = "0.11"
 memchr = "2"
 num_cpus = "1.17"
@@ -156,7 +156,7 @@ phonenumber = "0.3"
 pin-project-lite = "0.2"
 pingora-pool = "0.9"
 ppp = "2.3"
-pprof-alloc = "0.6"
+pprof-alloc = "0.7"
 # NOTE: the "frame-pointer" feature is NOT enabled here. pprof 0.15's
 # frame-pointer unwinder only supports x86_64/aarch64/riscv64/loongarch64, and
 # its call site is not arch-gated, so enabling it breaks the build on other
@@ -166,7 +166,7 @@ pprof = { version = "0.15", features = [
     "protobuf-codec",
     "criterion",
 ] }
-prometheus-client =  { version = "0.25", features = [
+prometheus-client =  { version = "0.26", features = [
     "prometheus_protobuf",
     "protobuf-protox"
 ] }
@@ -184,7 +184,7 @@ reqwest = { version = "0.13", default-features = false, features = [
     "charset",
     "rustls",
 ] }
-rstest = "0.28"
+rstest = "0.29"
 rust_decimal = { version = "1", default-features = false }
 mime_guess = "2.0"
 rustc_version = "0.4"

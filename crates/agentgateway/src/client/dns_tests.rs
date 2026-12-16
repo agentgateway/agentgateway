@@ -106,8 +106,9 @@ async fn test_ip_error() {
 		max_ttl: None,
 	};
 
-	// We should get an error, no IPs yet
-	assert_matches!(resolver.resolve("example.com".into()).await, Err(_));
+	// We should get the resolver's error, no IPs yet
+	let err = resolver.resolve("example.com".into()).await.unwrap_err();
+	assert!(err.to_string().contains("host not found"), "{err}");
 	assert_matches!(resolver.resolve("example.com".into()).await, Err(_));
 	// Even once the error is resolved we should not immediately get success
 	mock.add_response("example.com", vec![IP3], 60);
@@ -177,6 +178,28 @@ async fn test_zero_max_ttl() {
 	mock.add_response("example.com", vec![], 600);
 	assert!(resolver.resolve("example.com".into()).await.is_err());
 	assert!(resolver.entries.lock().unwrap().is_empty());
+}
+
+#[test]
+fn test_describe_error_reports_nxdomain_as_no_such_host() {
+	use hickory_resolver::net::NoRecords;
+	use hickory_resolver::proto::op::Query;
+
+	let no_records = |code| {
+		NetError::Dns(DnsError::NoRecordsFound(NoRecords::new(
+			Query::default(),
+			code,
+		)))
+	};
+	assert_eq!(
+		describe_error(&no_records(ResponseCode::NXDomain)).to_string(),
+		"no such host"
+	);
+	// The host exists but has no address records; keep hickory's detail.
+	assert_ne!(
+		describe_error(&no_records(ResponseCode::NoError)).to_string(),
+		"no such host"
+	);
 }
 
 #[tokio::test]
