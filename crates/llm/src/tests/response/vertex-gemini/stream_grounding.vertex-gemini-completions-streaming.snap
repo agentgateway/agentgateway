@@ -1,0 +1,27 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/vertex-gemini/stream_grounding.json
+---
+data: {"id":"gemini-stream-grounding","choices":[{"index":0,"delta":{"content":"The policy rate is 2.5%. ","role":"assistant"}}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"gemini-stream-grounding","choices":[{"index":0,"delta":{"content":"It was cut in May."}}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"gemini-stream-grounding","choices":[{"index":0,"delta":{"content":null,"annotations":[{"type":"url_citation","url_citation":{"url":"https://a.example","title":"a.example","start_index":0,"end_index":24}},{"type":"url_citation","url_citation":{"url":"https://a.example","title":"a.example","start_index":25,"end_index":43}},{"type":"url_citation","url_citation":{"url":"https://b.example","title":"b.example","start_index":25,"end_index":43}}],"extra_properties":{"google":{"web_search_queries":["policy rate"]}}},"finish_reason":"stop"}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":{"prompt_tokens":9,"completion_tokens":12,"total_tokens":21}}
+
+data: [DONE]
+
+
+
+{
+  "input_tokens": 9,
+  "output_tokens": 12,
+  "total_tokens": 21,
+  "provider_model": "gemini-2.5-flash",
+  "response_id": "gemini-stream-grounding",
+  "finish_reasons": [
+    "STOP"
+  ],
+  "completion": [
+    "The policy rate is 2.5%. It was cut in May."
+  ]
+}

@@ -1,0 +1,6 @@
+data: {"responseId":"gemini-stream-grounding","modelVersion":"gemini-2.5-flash","candidates":[{"content":{"role":"model","parts":[{"text":"The policy rate is 2.5%. "}]}}],"usageMetadata":{"promptTokenCount":9,"totalTokenCount":9}}
+
+data: {"responseId":"gemini-stream-grounding","modelVersion":"gemini-2.5-flash","candidates":[{"content":{"role":"model","parts":[{"text":"It was cut in May."}]}}],"usageMetadata":{"promptTokenCount":9,"totalTokenCount":9}}
+
+data: {"responseId":"gemini-stream-grounding","modelVersion":"gemini-2.5-flash","candidates":[{"content":{"role":"model","parts":[{"text":""}]},"finishReason":"STOP","groundingMetadata":{"webSearchQueries":["policy rate"],"groundingChunks":[{"web":{"uri":"https://a.example","title":"a.example"}},{"web":{"uri":"https://b.example","title":"b.example"}}],"groundingSupports":[{"segment":{"endIndex":24,"text":"The policy rate is 2.5%."},"groundingChunkIndices":[0]},{"segment":{"startIndex":25,"endIndex":43,"text":"It was cut in May."},"groundingChunkIndices":[0,1]}]}}],"usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":12,"totalTokenCount":21}}
+

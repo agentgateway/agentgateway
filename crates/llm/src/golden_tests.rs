@@ -178,6 +178,7 @@ mod requests {
 		("file-inline", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
 		("file-uri", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		("structured-output", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		("web-search", &[VERTEX_GEMINI]),
 		("multi-turn-tools", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		// Stands in for `full`, whose remote HTTP image the Gemini path rejects.
 		("generation-config", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
@@ -1485,6 +1486,7 @@ mod responses {
 		"blocked",
 		"max_tokens",
 		"multiple_candidates",
+		"grounding",
 	];
 	const DETECT_RESPONSES: &[(&str, &str)] = &[
 		("response/detect/bedrock-invoke.bin", BEDROCK_TO_DETECT),
@@ -1559,6 +1561,8 @@ mod responses {
 		"stream_thinking_tools",
 		"stream_max_tokens",
 		"stream_safety",
+		// Web search: grounding metadata on the last chunk, offsets across all the streamed text.
+		"stream_grounding",
 	];
 	const RESPONSES_STREAM_RESPONSES: &[(&str, &[&str])] = &[
 		("stream", ALL_RESPONSES),
@@ -1811,7 +1815,7 @@ mod responses {
 	/// deep value equality plus byte-stability from the second pass onwards.
 	#[test]
 	fn gemini_response_passthrough_is_lossless() {
-		for name in ["basic", "tool", "reasoning"] {
+		for name in ["basic", "tool", "reasoning", "grounding"] {
 			let relative = format!("response/vertex-gemini/{name}.json");
 			let input = fs::read_to_string(fixture_path(&relative)).expect("failed to read input file");
 			let expected: Value = serde_json::from_str(&input).expect("failed to parse input JSON");

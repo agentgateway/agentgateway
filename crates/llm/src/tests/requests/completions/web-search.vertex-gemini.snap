@@ -1,0 +1,49 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/completions/web-search.json
+info:
+  model: gemini-2.5-flash
+  messages:
+    - role: user
+      content: What is the current policy rate?
+  web_search_options:
+    search_context_size: low
+---
+{
+  "request": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "What is the current policy rate?"
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "googleSearch": {}
+      }
+    ]
+  },
+  "parsed": {
+    "input_format": "Completions",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gemini-2.5-flash",
+    "provider": "vertex",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "What is the current policy rate?"
+      }
+    ]
+  },
+  "translation": {
+    "unsupported": [
+      "web_search_options.search_context_size"
+    ]
+  }
+}

@@ -30,6 +30,8 @@ pub struct Extras {
 	/// The function name a client sent beside a tool result, by message index, for a result
 	/// that answers no call in the history.
 	pub result_names: HashMap<usize, String>,
+	/// Adds Gemini's `googleSearch` tool, for a client that asked for web search.
+	pub google_search: bool,
 }
 
 impl WriteFromIr<ir::Request> for generate_content::GenerateContentRequest {
@@ -70,6 +72,7 @@ impl WriteFromIr<ir::Request> for generate_content::GenerateContentRequest {
 			labels,
 			media_types,
 			result_names,
+			google_search,
 		} = extras;
 		let mut writer = Writer {
 			media_types,
@@ -144,7 +147,8 @@ impl WriteFromIr<ir::Request> for generate_content::GenerateContentRequest {
 			parts: vec![text_part(ir::join_text(system))],
 			rest: Value::default(),
 		});
-		let tools = if declarations.is_empty() {
+		let has_functions = !declarations.is_empty();
+		let mut tools = if declarations.is_empty() {
 			Vec::new()
 		} else {
 			vec![generate_content::Tool {
@@ -152,12 +156,19 @@ impl WriteFromIr<ir::Request> for generate_content::GenerateContentRequest {
 				rest: Value::default(),
 			}]
 		};
+		if google_search {
+			tools.push(generate_content::Tool {
+				function_declarations: Vec::new(),
+				rest: json!({ "googleSearch": {} }),
+			});
+		}
 		let tool_config = tool_choice.map(generate_content::ToolConfig::from);
 		let (system_instruction, tools, tool_config) = if cached_content.is_some() {
 			let mut conflicting = Vec::new();
 			for (field, present) in [
 				("system", system_instruction.is_some()),
-				("tools", !tools.is_empty()),
+				("tools", has_functions),
+				("web_search_options", google_search),
 				("tool_choice", tool_config.is_some()),
 			] {
 				if present {

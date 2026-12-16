@@ -388,6 +388,59 @@ fn custom_call_input_is_not_sent_as_args() {
 }
 
 #[test]
+fn web_search_options_becomes_google_search_tool() {
+	// Was dropped silently: the request reached Gemini with no tool, so no search ran.
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-flash", "messages": [{ "role": "user", "content": "x" }],
+		"web_search_options": {}
+	}));
+	assert_eq!(g["tools"], json!([{ "googleSearch": {} }]));
+}
+
+#[test]
+fn web_search_options_keeps_function_tools() {
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-flash", "messages": [{ "role": "user", "content": "x" }],
+		"tools": [{ "type": "function", "function": { "name": "f" } }],
+		"web_search_options": { "search_context_size": "low" }
+	}));
+	let tools = g["tools"].as_array().unwrap();
+	assert_eq!(tools.len(), 2);
+	assert_eq!(tools[0]["functionDeclarations"][0]["name"], "f");
+	assert_eq!(tools[1], json!({ "googleSearch": {} }));
+}
+
+#[test]
+fn web_search_options_kept_with_tool_choice_none() {
+	// `tool_choice` governs function tools. Vertex's OpenAI-compatible endpoint also still searches
+	// when given `tool_choice: "none"` with `web_search_options`.
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-flash", "messages": [{ "role": "user", "content": "x" }],
+		"tool_choice": "none", "web_search_options": {}
+	}));
+	assert_eq!(g["tools"], json!([{ "googleSearch": {} }]));
+	assert_eq!(g["toolConfig"]["functionCallingConfig"]["mode"], "NONE");
+}
+
+#[test]
+fn web_search_options_null_adds_no_tool() {
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-flash", "messages": [{ "role": "user", "content": "x" }],
+		"web_search_options": null
+	}));
+	assert!(g.get("tools").is_none());
+}
+
+#[test]
+fn web_search_options_adds_google_search_when_streaming() {
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-flash", "messages": [{ "role": "user", "content": "x" }],
+		"stream": true, "web_search_options": {}
+	}));
+	assert_eq!(g["tools"], json!([{ "googleSearch": {} }]));
+}
+
+#[test]
 fn vertex_omits_tool_call_id_on_function_parts() {
 	// Vertex generateContent rejects `id` on functionCall/functionResponse (unlike AI Studio):
 	// "Invalid JSON payload received. Unknown name \"id\" ... Cannot find field". Encodes the
@@ -1200,6 +1253,269 @@ fn response_synthesizes_tool_call_id_when_absent() {
 	assert_eq!(calls[1]["id"], "call_resp-abc_1");
 }
 
+#[test]
+fn response_grounding_becomes_url_citations() {
+	let r = resp(json!({
+		"candidates": [{
+			"content": { "role": "model", "parts": [{ "text": "The policy rate is 2.5%. The next meeting is in January." }] },
+			"finishReason": "STOP",
+			"groundingMetadata": {
+				"webSearchQueries": ["policy rate"],
+				"groundingChunks": [
+					{ "web": { "uri": "https://a.example", "title": "a.example" } },
+					{ "web": { "uri": "https://b.example", "title": "b.example" } },
+					{ "retrievedContext": { "uri": "gs://bucket/doc" } }
+				],
+				"groundingSupports": [
+					{ "segment": { "startIndex": 0, "endIndex": 24 }, "groundingChunkIndices": [0, 1] },
+					{ "segment": { "startIndex": 25, "endIndex": 56 }, "groundingChunkIndices": [2] }
+				]
+			}
+		}]
+	}));
+	assert_eq!(
+		r["choices"][0]["message"]["annotations"],
+		json!([
+			{ "type": "url_citation", "url_citation": {
+				"url": "https://a.example", "title": "a.example", "start_index": 0, "end_index": 24 } },
+			{ "type": "url_citation", "url_citation": {
+				"url": "https://b.example", "title": "b.example", "start_index": 0, "end_index": 24 } }
+		]),
+		"one citation per (support, chunk); chunks without `web` are skipped"
+	);
+	assert_eq!(
+		r["choices"][0]["message"]["extra_properties"]["google"]["web_search_queries"],
+		json!(["policy rate"])
+	);
+}
+
+#[test]
+fn response_grounding_offsets_follow_part_index() {
+	// Offsets are UTF-8 bytes within the part `partIndex` names. The thought part is not in
+	// `content`, and "—" is 3 bytes, so the second answer part starts at byte 23.
+	let r = resp(json!({
+		"candidates": [{
+			"content": { "role": "model", "parts": [
+				{ "text": "Look it up.", "thought": true },
+				{ "text": "Rate: 2.5% — steady. " },
+				{ "text": "Next meeting: January." }
+			] },
+			"finishReason": "STOP",
+			"groundingMetadata": {
+				"groundingChunks": [{ "web": { "uri": "https://a.example", "title": "a.example" } }],
+				"groundingSupports": [
+					{ "segment": { "partIndex": 1, "endIndex": 22 }, "groundingChunkIndices": [0] },
+					{ "segment": { "partIndex": 2, "startIndex": 14, "endIndex": 22 }, "groundingChunkIndices": [0] }
+				]
+			}
+		}]
+	}));
+	let message = &r["choices"][0]["message"];
+	let content = message["content"].as_str().unwrap();
+	let spans: Vec<&str> = message["annotations"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|a| {
+			let c = &a["url_citation"];
+			&content
+				[c["start_index"].as_u64().unwrap() as usize..c["end_index"].as_u64().unwrap() as usize]
+		})
+		.collect();
+	assert_eq!(spans, ["Rate: 2.5% — steady.", "January."]);
+}
+
+#[test]
+fn response_grounding_skips_unusable_citations() {
+	let r = resp(json!({
+		"candidates": [{
+			"content": { "role": "model", "parts": [{ "text": "The policy rate is 2.5%." }] },
+			"finishReason": "STOP",
+			"groundingMetadata": {
+				"groundingChunks": [
+					{ "web": { "uri": "", "title": "empty" } },
+					{ "web": { "uri": "https://a.example", "title": "a.example" } }
+				],
+				"groundingSupports": [
+					{ "segment": { "endIndex": 24 }, "groundingChunkIndices": [0, 5] },
+					{ "groundingChunkIndices": [1] },
+					{ "segment": { "startIndex": 3 }, "groundingChunkIndices": [1] },
+					{ "segment": { "endIndex": 99 }, "groundingChunkIndices": [1] },
+					{ "segment": { "partIndex": 4, "endIndex": 3 }, "groundingChunkIndices": [1] }
+				]
+			}
+		}]
+	}));
+	assert!(
+		r["choices"][0]["message"].get("annotations").is_none(),
+		"empty URL, missing chunk, missing or out-of-range segment, missing part"
+	);
+}
+
+#[test]
+fn response_grounding_ignores_offsets_past_the_part() {
+	// The bounds check must run before the part's offset is added, or this overflows.
+	let r = resp(json!({
+		"candidates": [{
+			"content": { "role": "model", "parts": [{ "text": "a " }, { "text": "b" }] },
+			"finishReason": "STOP",
+			"groundingMetadata": {
+				"groundingChunks": [{ "web": { "uri": "https://a.example", "title": "a.example" } }],
+				"groundingSupports": [{
+					"segment": { "partIndex": 1, "startIndex": u64::MAX, "endIndex": 1 },
+					"groundingChunkIndices": [0]
+				}]
+			}
+		}]
+	}));
+	assert!(r["choices"][0]["message"].get("annotations").is_none());
+}
+
+#[test]
+fn response_grounding_skips_offsets_inside_a_character() {
+	// "—" spans bytes 6..9; an offset inside it cannot be used to slice `content`.
+	let r = resp(json!({
+		"candidates": [{
+			"content": { "role": "model", "parts": [{ "text": "Rate: — steady." }] },
+			"finishReason": "STOP",
+			"groundingMetadata": {
+				"groundingChunks": [{ "web": { "uri": "https://a.example", "title": "a.example" } }],
+				"groundingSupports": [{ "segment": { "startIndex": 7, "endIndex": 9 }, "groundingChunkIndices": [0] }]
+			}
+		}]
+	}));
+	assert!(r["choices"][0]["message"].get("annotations").is_none());
+}
+
+#[test]
+fn malformed_search_queries_keep_citations() {
+	let r = resp(json!({
+		"candidates": [{
+			"content": { "role": "model", "parts": [{ "text": "The policy rate is 2.5%." }] },
+			"finishReason": "STOP",
+			"groundingMetadata": {
+				"webSearchQueries": null,
+				"groundingChunks": [{ "web": { "uri": "https://a.example", "title": "a.example" } }],
+				"groundingSupports": [{ "segment": { "endIndex": 24 }, "groundingChunkIndices": [0] }]
+			}
+		}]
+	}));
+	let message = &r["choices"][0]["message"];
+	assert_eq!(message["annotations"].as_array().unwrap().len(), 1);
+	assert!(message.get("extra_properties").is_none());
+}
+
+#[test]
+fn response_without_grounding_has_no_annotations() {
+	let r = resp(json!({
+		"candidates": [{ "content": { "role": "model", "parts": [{ "text": "hi" }] }, "finishReason": "STOP" }]
+	}));
+	assert!(r["choices"][0]["message"].get("annotations").is_none());
+	assert!(r["choices"][0]["message"].get("extra_properties").is_none());
+}
+
+fn grounded_candidate(url: &str, query: &str) -> Value {
+	json!({
+		"content": { "role": "model", "parts": [{ "text": "The policy rate is 2.5%." }] },
+		"finishReason": "STOP",
+		"groundingMetadata": {
+			"webSearchQueries": [query],
+			"groundingChunks": [{ "web": { "uri": url, "title": "t" } }],
+			"groundingSupports": [{ "segment": { "endIndex": 24 }, "groundingChunkIndices": [0] }]
+		}
+	})
+}
+
+#[test]
+fn response_grounding_per_candidate() {
+	let r = resp(json!({ "candidates": [
+		grounded_candidate("https://a.example", "first"),
+		grounded_candidate("https://b.example", "second")
+	]}));
+	for (choice, url, query) in [
+		(0, "https://a.example", "first"),
+		(1, "https://b.example", "second"),
+	] {
+		let message = &r["choices"][choice]["message"];
+		assert_eq!(message["annotations"][0]["url_citation"]["url"], url);
+		assert_eq!(
+			message["extra_properties"]["google"]["web_search_queries"],
+			json!([query])
+		);
+	}
+}
+
+#[test]
+fn response_grounding_skips_only_malformed_entries() {
+	let mut candidate = grounded_candidate("https://a.example", "q");
+	let metadata = &mut candidate["groundingMetadata"];
+	metadata["groundingChunks"]
+		.as_array_mut()
+		.unwrap()
+		.insert(0, json!({ "web": { "uri": 7 } }));
+	metadata["groundingSupports"] = json!([
+		{ "segment": { "startIndex": -1, "endIndex": 3 }, "groundingChunkIndices": [1] },
+		{ "segment": { "endIndex": 24 }, "groundingChunkIndices": [0, 1] }
+	]);
+	let r = resp(json!({ "candidates": [candidate] }));
+	assert_eq!(
+		r["choices"][0]["message"]["annotations"],
+		json!([{ "type": "url_citation", "url_citation": {
+			"url": "https://a.example", "title": "t", "start_index": 0, "end_index": 24 } }]),
+		"a malformed chunk keeps the index of the ones after it; a malformed support drops only itself"
+	);
+}
+
+#[test]
+fn rewritten_text_drops_citation_offsets() {
+	let grounded = || {
+		to_completions::translate_response(&gemini_response_bytes(json!({
+			"candidates": [grounded_candidate("https://a.example", "q")]
+		})))
+		.expect("translate_response ok")
+	};
+	let message = |out: &dyn ResponseType| -> Value {
+		serde_json::from_slice::<Value>(&out.serialize().unwrap()).unwrap()["choices"][0]["message"]
+			.clone()
+	};
+
+	let mut unchanged = grounded();
+	unchanged.visit_text_mut(&mut |_, _| {});
+	assert!(message(unchanged.as_ref()).get("annotations").is_some());
+
+	let mut masked = grounded();
+	masked.visit_text_mut(&mut |_, text| *text = "x".into());
+	assert!(message(masked.as_ref()).get("annotations").is_none());
+	assert_eq!(
+		message(masked.as_ref())["extra_properties"]["google"]["web_search_queries"],
+		json!(["q"])
+	);
+
+	let mut replaced = grounded();
+	let mut choices = replaced.to_webhook_choices();
+	choices[0].message.content = "x".into();
+	replaced.set_webhook_choices(choices).unwrap();
+	assert!(message(replaced.as_ref()).get("annotations").is_none());
+}
+
+#[test]
+fn web_search_drops_are_recorded() {
+	let (_, drops) = crate::conversion::ir::capture_drops(|| {
+		to_gemini(json!({
+			"model": "gemini-2.5-flash", "messages": [{ "role": "user", "content": "x" }],
+			"web_search_options": { "search_context_size": "low" },
+			"cached_content": "cachedContents/example"
+		}))
+	});
+	assert_eq!(
+		serde_json::to_value(&drops).unwrap()["unsupported"],
+		json!([
+			"web_search_options.search_context_size",
+			"web_search_options"
+		])
+	);
+}
+
 // ---------- Response: finishReason table / usage ----------
 
 #[test]
@@ -1685,6 +2001,130 @@ fn reply_without_candidates_or_block_stops() {
 	let r = resp(json!({ "candidates": [], "modelVersion": "gemini-2.5-pro" }));
 	assert_eq!(r["choices"][0]["finish_reason"], "stop");
 	assert_eq!(r["choices"][0]["message"]["content"], "");
+}
+
+#[test]
+fn streaming_grounding_arrives_with_finish_reason() {
+	let mut s = to_completions::StreamState::new();
+	let text = |t: &str| json!({ "role": "model", "parts": [{ "text": t }] });
+	let first = stream_chunk(
+		&mut s,
+		json!({ "candidates": [{ "content": text("Rates: ") }] }),
+	)
+	.unwrap();
+	// Gemini can attach the metadata before the finish reason; it waits for the finish.
+	let second = stream_chunk(
+		&mut s,
+		json!({ "candidates": [{
+			"content": text("The policy rate is 2.5%."),
+			"groundingMetadata": {
+				"webSearchQueries": ["policy rate"],
+				"groundingChunks": [{ "web": { "uri": "https://a.example", "title": "a" } }],
+				"groundingSupports": [
+					{ "segment": { "startIndex": 7, "endIndex": 31 }, "groundingChunkIndices": [0] }
+				]
+			}
+		}]}),
+	)
+	.unwrap();
+	for chunk in [&first, &second] {
+		assert!(chunk["choices"][0]["delta"].get("annotations").is_none());
+	}
+	let last = stream_chunk(
+		&mut s,
+		json!({ "candidates": [{ "content": text(""), "finishReason": "STOP" }] }),
+	)
+	.unwrap();
+	let delta = &last["choices"][0]["delta"];
+	// Offsets count within all the streamed text, as in Vertex's OpenAI-compatible stream.
+	assert_eq!(
+		delta["annotations"],
+		json!([{ "type": "url_citation", "url_citation": {
+			"url": "https://a.example", "title": "a", "start_index": 7, "end_index": 31
+		}}])
+	);
+	assert_eq!(
+		delta["extra_properties"]["google"]["web_search_queries"],
+		json!(["policy rate"])
+	);
+	assert_eq!(last["choices"][0]["finish_reason"], "stop");
+}
+
+#[test]
+fn streaming_follows_the_first_answer_by_index() {
+	let mut s = to_completions::StreamState::new();
+	let answer = |index: u32, text: &str| json!({ "index": index, "content": { "role": "model", "parts": [{ "text": text }] } });
+	let first = stream_chunk(
+		&mut s,
+		json!({ "candidates": [answer(0, "aaa"), answer(1, "bbb")] }),
+	)
+	.unwrap();
+	assert_eq!(first["choices"][0]["delta"]["content"], "aaa");
+	let grounded = |index: u32, url: &str| {
+		let mut candidate = answer(index, "");
+		candidate["finishReason"] = json!("STOP");
+		candidate["groundingMetadata"] = json!({
+			"groundingChunks": [{ "web": { "uri": url, "title": "t" } }],
+			"groundingSupports": [{ "segment": { "endIndex": 3 }, "groundingChunkIndices": [0] }]
+		});
+		candidate
+	};
+	let last = stream_chunk(
+		&mut s,
+		json!({ "candidates": [
+			grounded(1, "https://second.example"),
+			grounded(0, "https://first.example")
+		]}),
+	)
+	.unwrap();
+	let annotations = &last["choices"][0]["delta"]["annotations"];
+	assert_eq!(annotations.as_array().unwrap().len(), 1);
+	assert_eq!(
+		annotations[0]["url_citation"]["url"],
+		"https://first.example"
+	);
+}
+
+#[test]
+fn streaming_partial_grounding_keeps_earlier_fields() {
+	for (later, queries) in [
+		(json!({ "webSearchQueries": ["later"] }), "later"),
+		(json!({}), "earlier"),
+		(Value::Null, "earlier"),
+		(
+			json!({ "groundingChunks": null, "webSearchQueries": null }),
+			"earlier",
+		),
+	] {
+		let mut s = to_completions::StreamState::new();
+		stream_chunk(
+			&mut s,
+			json!({ "candidates": [{
+				"content": { "role": "model", "parts": [{ "text": "abc" }] },
+				"groundingMetadata": {
+					"webSearchQueries": ["earlier"],
+					"groundingChunks": [{ "web": { "uri": "https://a.example", "title": "a" } }],
+					"groundingSupports": [{ "segment": { "endIndex": 3 }, "groundingChunkIndices": [0] }]
+				}
+			}]}),
+		)
+		.unwrap();
+		let last = stream_chunk(
+			&mut s,
+			json!({ "candidates": [{
+				"content": { "role": "model", "parts": [{ "text": "" }] },
+				"finishReason": "STOP",
+				"groundingMetadata": later
+			}]}),
+		)
+		.unwrap();
+		let delta = &last["choices"][0]["delta"];
+		assert_eq!(delta["annotations"].as_array().unwrap().len(), 1, "{later}");
+		assert_eq!(
+			delta["extra_properties"]["google"]["web_search_queries"],
+			json!([queries])
+		);
+	}
 }
 
 /// A signed call on an on-demand turn whose total counts tool-use prompt tokens.

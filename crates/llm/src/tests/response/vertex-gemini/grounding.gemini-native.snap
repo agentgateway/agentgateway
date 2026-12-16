@@ -1,0 +1,134 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/vertex-gemini/grounding.json
+info:
+  candidates:
+    - content:
+        role: model
+        parts:
+          - text: "Rate: 2.5% — steady. "
+          - text: "Next meeting: January."
+            thoughtSignature: c2lnbmF0dXJl
+      finishReason: STOP
+      groundingMetadata:
+        webSearchQueries:
+          - current policy rate
+          - next policy meeting
+        searchEntryPoint:
+          renderedContent: "<div>search suggestions</div>"
+        groundingChunks:
+          - web:
+              uri: "https://a.example/rate"
+              title: a.example
+              domain: a.example
+          - web:
+              uri: "https://b.example/calendar"
+              title: b.example
+              domain: b.example
+        groundingSupports:
+          - segment:
+              endIndex: 22
+              text: "Rate: 2.5% — steady."
+            groundingChunkIndices:
+              - 0
+          - segment:
+              partIndex: 1
+              startIndex: 14
+              endIndex: 22
+              text: January.
+            groundingChunkIndices:
+              - 0
+              - 1
+  usageMetadata:
+    promptTokenCount: 9
+    candidatesTokenCount: 12
+    totalTokenCount: 21
+  modelVersion: gemini-2.5-flash
+  responseId: resp-grounding-1
+---
+{
+  "response": {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "Rate: 2.5% — steady. "
+            },
+            {
+              "text": "Next meeting: January.",
+              "thoughtSignature": "c2lnbmF0dXJl"
+            }
+          ]
+        },
+        "finishReason": "STOP",
+        "groundingMetadata": {
+          "webSearchQueries": [
+            "current policy rate",
+            "next policy meeting"
+          ],
+          "searchEntryPoint": {
+            "renderedContent": "<div>search suggestions</div>"
+          },
+          "groundingChunks": [
+            {
+              "web": {
+                "uri": "https://a.example/rate",
+                "title": "a.example",
+                "domain": "a.example"
+              }
+            },
+            {
+              "web": {
+                "uri": "https://b.example/calendar",
+                "title": "b.example",
+                "domain": "b.example"
+              }
+            }
+          ],
+          "groundingSupports": [
+            {
+              "segment": {
+                "endIndex": 22,
+                "text": "Rate: 2.5% — steady."
+              },
+              "groundingChunkIndices": [
+                0
+              ]
+            },
+            {
+              "segment": {
+                "partIndex": 1,
+                "startIndex": 14,
+                "endIndex": 22,
+                "text": "January."
+              },
+              "groundingChunkIndices": [
+                0,
+                1
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 9,
+      "candidatesTokenCount": 12,
+      "totalTokenCount": 21
+    },
+    "responseId": "resp-grounding-1",
+    "modelVersion": "gemini-2.5-flash"
+  },
+  "parsed": {
+    "input_tokens": 9,
+    "output_tokens": 12,
+    "total_tokens": 21,
+    "provider_model": "gemini-2.5-flash",
+    "response_id": "resp-grounding-1",
+    "finish_reasons": [
+      "STOP"
+    ]
+  }
+}

@@ -1,0 +1,101 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/vertex-gemini/grounding.json
+info:
+  candidates:
+    - content:
+        role: model
+        parts:
+          - text: "Rate: 2.5% — steady. "
+          - text: "Next meeting: January."
+            thoughtSignature: c2lnbmF0dXJl
+      finishReason: STOP
+      groundingMetadata:
+        webSearchQueries:
+          - current policy rate
+          - next policy meeting
+        searchEntryPoint:
+          renderedContent: "<div>search suggestions</div>"
+        groundingChunks:
+          - web:
+              uri: "https://a.example/rate"
+              title: a.example
+              domain: a.example
+          - web:
+              uri: "https://b.example/calendar"
+              title: b.example
+              domain: b.example
+        groundingSupports:
+          - segment:
+              endIndex: 22
+              text: "Rate: 2.5% — steady."
+            groundingChunkIndices:
+              - 0
+          - segment:
+              partIndex: 1
+              startIndex: 14
+              endIndex: 22
+              text: January.
+            groundingChunkIndices:
+              - 0
+              - 1
+  usageMetadata:
+    promptTokenCount: 9
+    candidatesTokenCount: 12
+    totalTokenCount: 21
+  modelVersion: gemini-2.5-flash
+  responseId: resp-grounding-1
+---
+{
+  "response": {
+    "id": "[id]",
+    "status": "completed",
+    "output": [
+      {
+        "type": "message",
+        "content": [
+          {
+            "type": "output_text",
+            "annotations": [],
+            "logprobs": null,
+            "text": "Rate: 2.5% — steady. Next meeting: January."
+          }
+        ],
+        "id": "[id]",
+        "role": "assistant",
+        "status": "completed"
+      }
+    ],
+    "model": "gemini-2.5-flash",
+    "usage": {
+      "input_tokens": 9,
+      "output_tokens": 12,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 21
+    },
+    "created_at": "[date]",
+    "object": "response"
+  },
+  "parsed": {
+    "input_tokens": 9,
+    "output_tokens": 12,
+    "total_tokens": 21,
+    "reasoning_tokens": 0,
+    "cached_input_tokens": 0,
+    "provider_model": "gemini-2.5-flash",
+    "response_id": "resp-grounding-1",
+    "finish_reasons": [
+      "STOP"
+    ]
+  },
+  "translation": {
+    "unread": [
+      "candidates[0].content.parts[1].thoughtSignature"
+    ]
+  }
+}
