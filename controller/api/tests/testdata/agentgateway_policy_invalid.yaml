@@ -1745,6 +1745,31 @@ spec:
           attempts: 2
           condition: response.code == 500
 ---
+_err: 'path in body should match'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: access-log-otlp-path-with-space
+spec:
+  frontend:
+    accessLog:
+      otlp:
+        url: http://otel.example.com:4318
+        protocol: HTTP
+        path: /v1/lo gs
+---
+_err: 'path in body should match'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: tracing-path-without-leading-slash
+spec:
+  frontend:
+    tracing:
+      url: http://otel.example.com:4318
+      protocol: HTTP
+      path: v1/traces
+---
 _err: 'url in body should match'
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy

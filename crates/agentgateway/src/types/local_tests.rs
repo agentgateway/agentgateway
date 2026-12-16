@@ -640,6 +640,41 @@ async fn spiffe_rejected_incompatible_option(#[case] yaml: &str, #[case] expecte
 	);
 }
 
+#[rstest::rstest]
+#[case::access_log_retry_condition(
+	r#"
+frontendPolicies:
+  accessLog:
+    otlp:
+      host: 127.0.0.1:4317
+      policies:
+        retry:
+          attempts: 2
+          condition: 'response.code == 500'
+"#,
+	"retry precondition and condition are not supported for OTLP export"
+)]
+#[case::tracing_invalid_path(
+	r#"
+frontendPolicies:
+  tracing:
+    host: 127.0.0.1:4318
+    protocol: http
+    path: /v1/tra ces
+"#,
+	"invalid OTLP path"
+)]
+#[tokio::test]
+async fn otlp_export_rejected_on_load(#[case] yaml: &str, #[case] expected_error: &str) {
+	let err = normalize_test_yaml(yaml)
+		.await
+		.expect_err("invalid OTLP export settings must be rejected");
+	assert!(
+		format!("{err:#}").contains(expected_error),
+		"unexpected error: {err:#}"
+	);
+}
+
 #[tokio::test]
 async fn test_spiffe_backend_tls_config_normalizes() {
 	// A SPIFFE-sourced upstream (backend) mTLS policy needs no cert/key files; the ClientConfig is

@@ -6035,10 +6035,18 @@ async fn split_frontend_policies(
 		add(FrontendPolicy::Connect(p), "connect");
 	}
 	if let Some(mut p) = access_log {
+		if let Some(otlp) = &p.otlp {
+			otlp
+				.validate()
+				.context("invalid frontendPolicies.accessLog.otlp")?;
+		}
 		p.init_access_log_policy();
 		add(FrontendPolicy::AccessLog(p), "accessLog");
 	}
 	if let Some(tracing_config) = tracing {
+		tracing_config
+			.validate()
+			.context("invalid frontendPolicies.tracing")?;
 		// Build logging fields from attributes for lazy tracer creation
 		let logging_fields = Arc::new(crate::telemetry::log::LoggingFields {
 			remove: Arc::new(tracing_config.remove.iter().cloned().collect()),

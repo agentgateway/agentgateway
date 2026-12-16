@@ -4106,7 +4106,7 @@ fn frontend_policy_from_proto(
 							})
 						})
 						.transpose()?;
-					Ok(frontend::OtlpLoggingConfig {
+					let config = frontend::OtlpLoggingConfig {
 						target: RetryableBackend {
 							target: Arc::new(provider_backend),
 							policies,
@@ -4122,7 +4122,11 @@ fn frontend_policy_from_proto(
 						fields,
 						protocol,
 						path,
-					})
+					};
+					config
+						.validate()
+						.map_err(|e| ProtoError::Generic(format!("invalid access log OTLP policy: {e}")))?;
+					Ok(config)
 				})
 				.transpose()?;
 			let preset = match fps::logging::Preset::try_from(p.preset) {
@@ -4147,6 +4151,9 @@ fn frontend_policy_from_proto(
 		Some(fps::Kind::Tracing(t)) => {
 			// Convert protobuf to TracingConfig
 			let tracing_config = tracing_config_from_proto(t, diagnostics)?;
+			tracing_config
+				.validate()
+				.map_err(|e| ProtoError::Generic(format!("invalid tracing policy: {e}")))?;
 
 			// Prepare LoggingFields with the CEL attributes from TracingConfig
 			let logging_fields = Arc::new(crate::telemetry::log::LoggingFields {
@@ -7722,6 +7729,33 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
 		let mut diagnostics = Diagnostics::default();
 		frontend_policy_from_proto(&spec, &mut diagnostics).expect("valid frontend TLS policy");
 		assert!(diagnostics.into_warnings().is_empty());
+	}
+
+	#[rstest::rstest]
+	#[case::access_log(proto::agent::frontend_policy_spec::Kind::Logging(
+		proto::agent::frontend_policy_spec::Logging {
+			otlp_access_log: Some(proto::agent::frontend_policy_spec::logging::OtlpAccessLog {
+				path: Some("/v1/lo gs".to_string()),
+				..Default::default()
+			}),
+			..Default::default()
+		}
+	))]
+	#[case::tracing(proto::agent::frontend_policy_spec::Kind::Tracing(
+		proto::agent::frontend_policy_spec::Tracing {
+			protocol: proto::agent::frontend_policy_spec::tracing::Protocol::Http as i32,
+			path: Some("/v1/tra ces".to_string()),
+			..Default::default()
+		}
+	))]
+	fn frontend_policy_from_proto_rejects_invalid_otlp_path(
+		#[case] kind: proto::agent::frontend_policy_spec::Kind,
+	) {
+		let spec = proto::agent::FrontendPolicySpec { kind: Some(kind) };
+		let err = frontend_policy_from_proto(&spec, &mut Diagnostics::default())
+			.expect_err("an invalid OTLP path must be rejected")
+			.to_string();
+		assert!(err.contains("invalid OTLP path"), "{err}");
 	}
 
 	#[test]
