@@ -1907,7 +1907,8 @@ mod tests {
 	#[cfg(feature = "crypto-aws-lc")]
 	#[tokio::test]
 	async fn token_exchange_trusts_projected_ca_only_when_configured() {
-		use wiremock::{Mock, ResponseTemplate, matchers::path};
+		use wiremock::matchers::path;
+		use wiremock::{Mock, ResponseTemplate};
 		let client = policy_client();
 		let (server, certs) = crate::test_helpers::proxymock::tls_mock().await;
 		server.reset().await;
