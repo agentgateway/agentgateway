@@ -331,31 +331,6 @@ impl<T: crate::types::ResponseType> crate::types::ResponseType for ProviderRespo
 	}
 }
 
-/// Older OpenAI chat models have no reasoning support and reject any reasoning effort.
-pub(crate) fn supports_reasoning_effort(model: &str) -> bool {
-	!["gpt-3.5", "gpt-4", "chatgpt-4o"]
-		.iter()
-		.any(|prefix| model.starts_with(prefix))
-}
-
-/// The `(major, minor)` version for a `gpt-<major>[.<minor>][-suffix]` model name, or `None`
-/// for a name outside that scheme (a bare major with no minor parses as `(major, 0)`).
-fn gpt_series_version(model: &str) -> Option<(u32, u32)> {
-	let version = model.strip_prefix("gpt-")?.split('-').next()?;
-	let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
-	Some((major.parse().ok()?, minor.parse().ok()?))
-}
-
-pub(crate) fn supports_prompt_cache_breakpoint(model: &str) -> bool {
-	gpt_series_version(model).is_some_and(|version| version >= (5, 6))
-}
-
-// OpenAI's Chat Completions refuses function tools beside reasoning for GPT-5 models after
-// GPT-5.2, so those models get a `reasoning_effort` of `none`. Other models are left unchanged.
-fn chat_completions_tools_require_no_reasoning(model: &str) -> bool {
-	gpt_series_version(model).is_some_and(|version| version >= (5, 3))
-}
-
 #[cfg(test)]
 mod rerank_tests;
 

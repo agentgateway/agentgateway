@@ -6,7 +6,6 @@ use crate::conversion::ir::{
 	Reasoning, ReasoningMode, RequestField, Role, Side, Source, TextPart, Tool, ToolChoice,
 	ToolResultContent, ToolResultPart, Turn, WriteFromIr, base64_data_url, keep_cache, turns,
 };
-use crate::conversion::{self, supports_prompt_cache_breakpoint};
 use crate::types::completions::typed as completions;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -27,7 +26,7 @@ impl WriteFromIr<ir::Request> for completions::Request {
 		let mut writer = Writer {
 			dropped,
 			supports_cache: options.keep_cache_breakpoints
-				|| supports_prompt_cache_breakpoint(req.model.as_deref().unwrap_or_default()),
+				|| ir::supports_prompt_cache_breakpoint(req.model.as_deref().unwrap_or_default()),
 			keep_cache_breakpoints: options.keep_cache_breakpoints,
 			separate_assistant_messages: options.separate_assistant_messages,
 			keep_reasoning_effort: options.keep_reasoning_effort,
@@ -59,7 +58,7 @@ impl WriteFromIr<ir::Request> for completions::Request {
 		let model_name = model.as_deref().unwrap_or_default();
 		let tools_require_no_reasoning = !writer.keep_reasoning_effort
 			&& !tools.is_empty()
-			&& conversion::chat_completions_tools_require_no_reasoning(model_name);
+			&& ir::chat_completions_tools_require_no_reasoning(model_name);
 		let reasoning_effort = writer.reasoning(model_name, reasoning, tools_require_no_reasoning);
 
 		for key in metadata.keys() {
@@ -721,7 +720,7 @@ impl Writer<'_> {
 				Some(effort.unwrap_or_else(|| RequestField::new(*fallback_effort, tokens.path)))
 			},
 		};
-		if !self.keep_reasoning_effort && !conversion::supports_reasoning_effort(model) {
+		if !self.keep_reasoning_effort && !ir::supports_reasoning_effort(model) {
 			// The display belongs to the mode, so it needs no drop of its own. An effort mode is
 			// dropped with its effort.
 			if let Some(mode) = mode.filter(|mode| mode.value != ReasoningMode::Effort) {

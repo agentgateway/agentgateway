@@ -9,7 +9,6 @@ use crate::conversion::ir::{
 	Part, Reasoning, ReasoningMode, Role, Source, TextPart, Tool, ToolResultContent, ToolResultPart,
 	WriteFromIr, base64_data_url, keep_cache,
 };
-use crate::conversion::{supports_prompt_cache_breakpoint, supports_reasoning_effort};
 use crate::types::responses::{
 	RawInputItem, Request as PassthroughRequest, RequestInput, RequestReasoning, typed as responses,
 };
@@ -21,7 +20,9 @@ impl WriteFromIr<ir::Request> for PassthroughRequest {
 	fn from_ir(req: ir::Request, dropped: Self::Context<'_>) -> Result<Self, Self::Error> {
 		let mut writer = Writer {
 			dropped,
-			supports_cache: supports_prompt_cache_breakpoint(req.model.as_deref().unwrap_or_default()),
+			supports_cache: ir::supports_prompt_cache_breakpoint(
+				req.model.as_deref().unwrap_or_default(),
+			),
 		};
 		let ir::Request {
 			model,
@@ -184,7 +185,7 @@ impl Writer<'_> {
 			effort,
 			display,
 		} = reasoning;
-		if !supports_reasoning_effort(model) {
+		if !ir::supports_reasoning_effort(model) {
 			// Dropping the mode covers its display.
 			if let Some(mode) = mode.filter(|mode| {
 				!matches!(
