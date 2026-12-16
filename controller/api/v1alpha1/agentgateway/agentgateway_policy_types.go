@@ -2133,7 +2133,7 @@ type WorkloadAuthorizationGrantAuth struct {
 	Scopes []string `json:"scopes,omitempty"`
 
 	// Scopes requested when exchanging the WAG for an access token.
-	// When omitted, defaults to Scopes. Set to an empty list to omit scope.
+	// When omitted or empty, scope is omitted and the authorization server grants from the WAG's scope claim.
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
 	AccessTokenScopes *[]string `json:"accessTokenScopes,omitempty"`

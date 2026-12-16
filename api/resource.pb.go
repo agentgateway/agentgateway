@@ -10483,7 +10483,7 @@ type WorkloadAuthorizationGrantAuth struct {
 	// Subject token sent to the Workload Identity Provider. Defaults to a JWT.
 	SubjectToken *WorkloadAuthorizationGrantAuth_SubjectToken `protobuf:"bytes,7,opt,name=subject_token,json=subjectToken,proto3" json:"subject_token,omitempty"`
 	// Scope values requested when exchanging the WAG for an access token.
-	// When unset, inherits scopes. When present and empty, omits scope.
+	// When unset or empty, omits scope; the authorization server grants from the WAG's scope claim.
 	AccessTokenScopes *WorkloadAuthorizationGrantAuth_ScopeOverride `protobuf:"bytes,8,opt,name=access_token_scopes,json=accessTokenScopes,proto3" json:"access_token_scopes,omitempty"`
 	// On translation failure, the data plane rejects requests using this config.
 	TranslationError *string `protobuf:"bytes,9,opt,name=translation_error,json=translationError,proto3,oneof" json:"translation_error,omitempty"`

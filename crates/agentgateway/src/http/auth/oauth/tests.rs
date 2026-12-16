@@ -2610,7 +2610,8 @@ fn workload_authorization_grant_from_proto_derives_oauth_chain(
 	let grant_redemption = oauth.grant_redemption.as_ref().expect("grant redemption");
 	assert_eq!(grant_redemption.path, "/as/token");
 	assert!(grant_redemption.client_auth.is_none());
-	assert_eq!(grant_redemption.scopes, ["read"]);
+	// The WAG's `scope` claim carries the scopes; redemption omits `scope` by default.
+	assert!(grant_redemption.scopes.is_empty());
 	assert_eq!(grant_redemption.resources, ["https://api.example.com"]);
 	assert_eq!(
 		oauth.additional_params["tenant"].original_expression,
@@ -2649,7 +2650,7 @@ fn workload_authorization_grant_registers_cel_expressions() {
 }
 
 #[rstest]
-#[case::absent(None, &["read"])]
+#[case::absent(None, &[])]
 #[case::empty(
 	Some(proto::workload_authorization_grant_auth::ScopeOverride { values: vec![] }),
 	&[]

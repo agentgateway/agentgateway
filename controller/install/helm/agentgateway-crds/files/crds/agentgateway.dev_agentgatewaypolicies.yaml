@@ -7797,7 +7797,7 @@ spec:
                           accessTokenScopes:
                             description: |-
                               Scopes requested when exchanging the WAG for an access token.
-                              When omitted, defaults to Scopes. Set to an empty list to omit scope.
+                              When omitted or empty, scope is omitted and the authorization server grants from the WAG's scope claim.
                             items:
                               type: string
                             maxItems: 64

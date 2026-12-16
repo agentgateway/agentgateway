@@ -2613,7 +2613,7 @@ message WorkloadAuthorizationGrantAuth {
   // Subject token sent to the Workload Identity Provider. Defaults to a JWT.
   SubjectToken subject_token = 7;
   // Scope values requested when exchanging the WAG for an access token.
-  // When unset, inherits scopes. When present and empty, omits scope.
+  // When unset or empty, omits scope; the authorization server grants from the WAG's scope claim.
   ScopeOverride access_token_scopes = 8;
 
   // On translation failure, the data plane rejects requests using this config.
