@@ -664,6 +664,17 @@ frontendPolicies:
 "#,
 	"invalid OTLP path"
 )]
+#[case::access_log_path_without_leading_slash(
+	r#"
+frontendPolicies:
+  accessLog:
+    otlp:
+      host: 127.0.0.1:4318
+      protocol: http
+      path: collector.example.com:4318
+"#,
+	"must start with /"
+)]
 #[tokio::test]
 async fn otlp_export_rejected_on_load(#[case] yaml: &str, #[case] expected_error: &str) {
 	let err = normalize_test_yaml(yaml)

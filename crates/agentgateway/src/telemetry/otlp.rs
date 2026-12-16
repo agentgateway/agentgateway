@@ -361,6 +361,9 @@ pub(crate) fn validate(
 	path: &str,
 ) -> anyhow::Result<()> {
 	if protocol == TracingProtocol::Http {
+		if !path.starts_with('/') {
+			anyhow::bail!("invalid OTLP path {path:?}: must start with /");
+		}
 		path
 			.parse::<::http::Uri>()
 			.map_err(|e| anyhow::anyhow!("invalid OTLP path {path:?}: {e}"))?;
