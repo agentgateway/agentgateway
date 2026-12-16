@@ -240,6 +240,7 @@ discoveryNamespaceSelectors: []
 
 discovery:
   resourceNamespaces: []
+  excludeIstioNamespace: false
 
 # -- Map of GatewayClass names to GatewayParameters references that will be set on
 #    the default GatewayClasses managed by kgateway. Each entry must define both the

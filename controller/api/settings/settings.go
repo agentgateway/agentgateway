@@ -200,7 +200,8 @@ type Settings struct {
 	// E.g., [{"matchExpressions":[{"key":"kubernetes.io/metadata.name","operator":"In","values":["infra"]}]},{"matchLabels":{"app":"a"}}]
 	DiscoveryNamespaceSelectors string `split_words:"true" default:"[]"`
 
-	DiscoveryResourceNamespaces []string `split_words:"true"`
+	DiscoveryResourceNamespaces    []string `split_words:"true"`
+	DiscoveryExcludeIstioNamespace bool     `split_words:"true"`
 
 	// Controls if leader election is disabled. Defaults to false.
 	DisableLeaderElection bool `split_words:"true" default:"false"`

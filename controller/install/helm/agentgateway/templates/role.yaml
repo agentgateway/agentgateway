@@ -229,7 +229,11 @@ rules:
 {{- if and .Values.rbac.create .Values.discovery.resourceNamespaces }}
 {{- $read := append .Values.discovery.resourceNamespaces .Release.Namespace | uniq }}
 {{- $istio := default "istio-system" .Values.istio.namespace }}
-{{- range $ns := append $read $istio | uniq }}
+{{- $configMapNamespaces := $read }}
+{{- if not .Values.discovery.excludeIstioNamespace }}
+{{- $configMapNamespaces = append $read $istio | uniq }}
+{{- end }}
+{{- range $ns := $configMapNamespaces }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

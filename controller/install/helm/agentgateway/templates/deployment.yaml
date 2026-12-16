@@ -137,6 +137,10 @@ spec:
             - name: AGW_DISCOVERY_RESOURCE_NAMESPACES
               value: {{ join "," (uniq .) | quote }}
             {{- end }}
+            {{- if .Values.discovery.excludeIstioNamespace }}
+            - name: AGW_DISCOVERY_EXCLUDE_ISTIO_NAMESPACE
+              value: "true"
+            {{- end }}
             - name: AGW_DISCOVERY_NAMESPACE_SELECTORS
               value: {{ .Values.discoveryNamespaceSelectors | toJson | quote }}
             {{- /* Control-plane-wide Istio mesh defaults */}}

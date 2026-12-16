@@ -756,4 +756,9 @@ func TestScopedResourceReads(t *testing.T) {
 		}
 	}
 	require.NotContains(t, render("--set", "discovery.resourceNamespaces[0]=a", "--set", "rbac.create=false"), "kind: Role\n")
+	excluded := render("--set", "discovery.resourceNamespaces[0]=a", "--set", "discovery.excludeIstioNamespace=true")
+	require.NotContains(t, excluded, `namespace: "istio-system"`)
+	require.Contains(t, excluded, "AGW_DISCOVERY_EXCLUDE_ISTIO_NAMESPACE")
+	included := render("--set", "discovery.resourceNamespaces[0]=a")
+	require.Contains(t, included, `namespace: "istio-system"`)
 }

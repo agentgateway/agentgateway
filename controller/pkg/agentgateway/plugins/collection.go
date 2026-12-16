@@ -148,7 +148,7 @@ func NewAgwCollections(
 		namespaces = append(slices.Clone(namespaces), systemNamespace)
 	}
 	secrets := resourceCollection[*corev1.Secret](client, namespaces, apiclient.SecretsFieldSelector, "informer/Secrets", krtOptions)
-	if len(namespaces) > 0 && settings.IstioNamespace != "" {
+	if len(namespaces) > 0 && !settings.DiscoveryExcludeIstioNamespace && settings.IstioNamespace != "" {
 		namespaces = append(namespaces, settings.IstioNamespace)
 	}
 	configMaps := resourceCollection[*corev1.ConfigMap](client, namespaces, "", "informer/ConfigMaps", krtOptions)
