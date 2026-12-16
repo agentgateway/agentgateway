@@ -198,18 +198,14 @@ a {
 .app-shell .sidebar {
 	position: fixed;
 	inset: 0 auto 0 0;
-	height: 100dvh;
-	overflow: hidden;
-	overscroll-behavior: contain;
-	border-right: 1px solid var(--line);
-	padding: 14px;
-	scrollbar-gutter: stable;
-}
-
-.sidebar .ant-layout-sider-children {
 	display: flex;
 	flex-direction: column;
-	min-height: 0;
+	width: 220px;
+	height: 100dvh;
+	background: var(--surface);
+	border-right: 1px solid var(--line);
+	padding: 14px;
+	z-index: 2;
 }
 
 .brand {
@@ -319,32 +315,13 @@ a {
 	margin-left: 220px;
 }
 
-.app-shell .topbar {
-	position: sticky;
-	top: 0;
-	z-index: 2;
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	height: auto;
-	min-height: 58px;
-	border-bottom: 1px solid var(--line);
-	background: var(--bg);
-	padding: 10px 28px;
-	line-height: normal;
-}
-
-.topbar-controls {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-}
-
 .user-menu {
 	position: relative;
+	margin-bottom: 8px;
 }
 
 .user-menu-trigger.ant-btn {
+	max-width: 100%;
 	height: 36px;
 	padding: 3px 8px 3px 4px;
 	font-size: 13px;
@@ -373,8 +350,8 @@ a {
 
 .user-menu-panel {
 	position: absolute;
-	top: calc(100% + 8px);
-	right: 0;
+	bottom: calc(100% + 8px);
+	left: 0;
 	z-index: 30;
 	width: min(280px, calc(100vw - 32px));
 	padding: 6px;
@@ -425,13 +402,6 @@ a {
 	}
 }
 
-.topbar-left {
-	display: flex;
-	min-width: 0;
-	align-items: center;
-	gap: 14px;
-}
-
 .mobile-nav {
 	position: relative;
 	display: none;
@@ -439,8 +409,8 @@ a {
 
 .mobile-nav-trigger.ant-btn {
 	height: 38px;
-	max-width: min(58vw, 280px);
-	font-weight: 700;
+	max-width: 100%;
+	font-weight: 600;
 }
 
 .mobile-nav-trigger span {
@@ -459,26 +429,6 @@ a {
 	font-size: 11px;
 	font-weight: 700;
 	text-transform: uppercase;
-}
-
-.breadcrumb {
-	min-width: 0;
-	font-size: 13px;
-	line-height: normal;
-	white-space: nowrap;
-}
-
-.breadcrumb ol {
-	align-items: center;
-}
-
-.breadcrumb .ant-breadcrumb-separator {
-	display: flex;
-	align-items: center;
-}
-
-.breadcrumb li:last-child {
-	font-weight: 500;
 }
 
 .content {
@@ -700,7 +650,17 @@ td.row-actions > * + * {
 }
 
 .ant-tooltip {
+	filter: none;
 	text-transform: none;
+}
+
+.ant-tooltip .ant-tooltip-container {
+	min-height: 0;
+	padding: 5px 9px;
+	border-radius: 6px;
+	font-weight: 450;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
 }
 
 .ant-tooltip code {
@@ -957,7 +917,7 @@ details summary {
 
 .client-setup-controls {
 	position: sticky;
-	top: 78px;
+	top: 20px;
 }
 
 .client-setup-controls > .section-heading {
@@ -5073,8 +5033,7 @@ textarea {
 /* Popups keep the old 1px border, and options highlight instantly. */
 .ant-select-dropdown,
 .ant-dropdown .ant-dropdown-menu,
-.ant-picker-dropdown .ant-picker-panel-container,
-.ant-tooltip .ant-tooltip-container {
+.ant-picker-dropdown .ant-picker-panel-container {
 	border: 1px solid var(--line-strong);
 }
 
@@ -5187,12 +5146,6 @@ textarea {
 
 .export-dropdown-menu .ant-dropdown-menu {
 	min-width: 150px;
-}
-
-.ant-tooltip .ant-tooltip-container {
-	padding: 7px 9px;
-	font-weight: 500;
-	line-height: 1.35;
 }
 
 /* Presets read as the old side list: bold rows on a grey column. */
@@ -5822,7 +5775,6 @@ textarea {
 	border: 1px solid var(--line);
 	border-radius: 8px;
 	background: var(--surface);
-	box-shadow: var(--shadow-popover);
 	color: var(--text);
 	font-size: 12px;
 	line-height: 1.4;
@@ -5976,7 +5928,38 @@ textarea {
 
 @media (max-width: 980px) {
 	.app-shell .sidebar {
+		position: sticky;
+		top: 0;
+		width: 100%;
+		height: auto;
+		flex-direction: row;
+		align-items: center;
+		padding: 6px 12px;
+		border-right: 0;
+		border-bottom: 1px solid var(--line);
+	}
+
+	.sidebar .brand,
+	.sidebar .nav-list,
+	.sidebar-links .tooltip-wrap:has(a) {
 		display: none;
+	}
+
+	.sidebar-links {
+		border: 0;
+		padding: 0;
+	}
+
+	.user-menu {
+		margin: 0 4px;
+		min-width: 0;
+	}
+
+	.user-menu-panel {
+		bottom: auto;
+		left: auto;
+		top: calc(100% + 8px);
+		right: -32px;
 	}
 
 	.app-shell .main-area {
@@ -5985,10 +5968,8 @@ textarea {
 
 	.mobile-nav {
 		display: block;
-	}
-
-	.app-shell .topbar {
-		padding: 10px 16px;
+		margin-right: auto;
+		min-width: 0;
 	}
 
 	.content {
@@ -6058,13 +6039,15 @@ textarea {
 		flex-direction: column;
 	}
 
+	.page-actions,
+	.page-actions > .button-row {
+		max-width: 100%;
+		flex-wrap: wrap;
+	}
+
 	.traffic-bind-header .button-row {
 		width: 100%;
 		justify-content: flex-start;
-	}
-
-	.breadcrumb {
-		display: none;
 	}
 
 	.format-row {

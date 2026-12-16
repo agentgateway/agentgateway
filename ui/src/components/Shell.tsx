@@ -1,5 +1,5 @@
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { Breadcrumb, Button, Dropdown, Layout, Menu, type MenuProps } from 'antd';
+import { Button, Dropdown, Layout, Menu, type MenuProps } from 'antd';
 import {
 	BarChart3,
 	Bolt,
@@ -7,7 +7,6 @@ import {
 	Braces,
 	Cable,
 	ChevronDown,
-	ChevronRight,
 	Coins,
 	FileCode2,
 	GitFork,
@@ -48,8 +47,6 @@ type NavItemConfig = {
 	placeholder?: boolean;
 	groupStart?: boolean;
 	exact?: boolean;
-	// Breadcrumb omits the nav group.
-	standalone?: boolean;
 };
 
 const projectLinks = [
@@ -91,7 +88,6 @@ export function Shell() {
 		.filter(item => navItemActive(item, router.location.pathname))
 		.sort((left, right) => right.to.length - left.to.length)[0];
 	const currentNav = matchedNav ?? nav[0];
-	const currentGroup = navGroups.find(group => group.items.includes(currentNav));
 	const CurrentIcon = currentNav.icon;
 	const selectedKeys = matchedNav && !matchedNav.placeholder ? [matchedNav.to] : [];
 	const menuItems: MenuProps['items'] = navGroups.map(group => ({
@@ -114,8 +110,8 @@ export function Shell() {
 	};
 
 	return (
-		<Layout className="app-shell" hasSider>
-			<Layout.Sider className="sidebar" width={220}>
+		<Layout className="app-shell">
+			<aside className="sidebar">
 				<Link to="/" className="brand" aria-label="agentgateway home">
 					<img className="brand-logo brand-logo-light" src={logoLight} alt="agentgateway" />
 					<img className="brand-logo brand-logo-dark" src={logoDark} alt="agentgateway" />
@@ -134,6 +130,20 @@ export function Shell() {
 						onClick={onNavClick}
 					/>
 				</nav>
+				<div className="mobile-nav">
+					<Dropdown
+						transitionName=""
+						trigger={['click']}
+						menu={{ items: menuItems, selectedKeys, onClick: onNavClick }}
+						classNames={{ root: 'mobile-nav-menu' }}
+					>
+						<Button type="text" className="mobile-nav-trigger" icon={<MenuIcon size={17} />}>
+							<CurrentIcon size={16} />
+							<span>{currentNav.label}</span>
+						</Button>
+					</Dropdown>
+				</div>
+				{runtime.data?.user && <UserMenu user={runtime.data.user} />}
 				<div className="sidebar-links">
 					{projectLinks.map(link => {
 						const Icon = link.icon;
@@ -150,47 +160,17 @@ export function Shell() {
 							</Tooltip>
 						);
 					})}
+					<Tooltip content="Toggle theme">
+						<Button
+							type="text"
+							aria-label="Toggle theme"
+							onClick={toggleTheme}
+							icon={theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+						/>
+					</Tooltip>
 				</div>
-			</Layout.Sider>
+			</aside>
 			<Layout className="main-area">
-				<Layout.Header className="topbar">
-					<div className="topbar-left">
-						<div className="mobile-nav">
-							<Dropdown
-								transitionName=""
-								trigger={['click']}
-								menu={{ items: menuItems, selectedKeys, onClick: onNavClick }}
-								classNames={{ root: 'mobile-nav-menu' }}
-							>
-								<Button className="mobile-nav-trigger" icon={<MenuIcon size={17} />}>
-									<CurrentIcon size={16} />
-									<span>{currentNav.label}</span>
-								</Button>
-							</Dropdown>
-						</div>
-						{matchedNav && currentGroup && (
-							<Breadcrumb
-								className="breadcrumb"
-								aria-label="Breadcrumb"
-								separator={<ChevronRight size={14} />}
-								items={[
-									...(matchedNav.standalone ? [] : [{ title: currentGroup.title }]),
-									{ title: matchedNav.label }
-								]}
-							/>
-						)}
-					</div>
-					<div className="topbar-controls">
-						{runtime.data?.user && <UserMenu user={runtime.data.user} />}
-						<Tooltip content="Toggle theme">
-							<Button
-								aria-label="Toggle theme"
-								onClick={toggleTheme}
-								icon={theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-							/>
-						</Tooltip>
-					</div>
-				</Layout.Header>
 				<Layout.Content className="content">
 					{runtime.data?.configReload && !runtime.data.configReload.synchronized && (
 						<StatusBanner state="warn" title="Configuration reload failed">
@@ -277,7 +257,7 @@ function navigationGroups(options: {
 	const groups: Array<{ title: string; items: readonly NavItemConfig[] }> = [
 		{
 			title: 'Gateway',
-			items: [{ to: '/', label: 'Overview', icon: Home, standalone: true }]
+			items: [{ to: '/', label: 'Overview', icon: Home }]
 		}
 	];
 	if (!options.dumpMode) {
@@ -400,8 +380,7 @@ function navigationGroups(options: {
 					{
 						to: '/settings',
 						label: 'Settings',
-						icon: SlidersHorizontal,
-						standalone: true
+						icon: SlidersHorizontal
 					}
 				]
 	});
