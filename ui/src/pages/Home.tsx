@@ -23,7 +23,7 @@ import { applyLlmSettings, LlmSettingsDrawer } from '@/pages/models/LlmSettingsD
 import { ReadonlyModeBanner, TrafficDumpOverview } from '@/pages/traffic/TrafficConfigDumpPanel';
 import { useSchemaHelp } from '@/schemaHelp';
 import { trafficGatewayMap, trafficStats } from '@/traffic';
-import type { GatewayConfig, LlmApiKeyPolicy } from '@/types';
+import type { GatewayConfig, LlmPolicy } from '@/types';
 
 const uiAuthPolicyKeys = ['oidc', 'jwtAuth', 'extAuthz', 'basicAuth', 'apiKey', 'authorization'];
 export function HomePage() {
@@ -75,9 +75,9 @@ export function HomePage() {
 	const mcpSettings = settingsBySource(mcpSettingsQuery.data?.resources);
 	const warnings = configWarnings(
 		models,
-		llmPolicyQuery.data?.resources.find(resource => resource.id === 'apiKey')?.value as
-			| LlmApiKeyPolicy
-			| undefined,
+		Object.fromEntries(
+			llmPolicyQuery.data?.resources.map(resource => [resource.id, resource.value]) ?? []
+		) as LlmPolicy,
 		mcpEndpoints
 	);
 	const uiGateway =

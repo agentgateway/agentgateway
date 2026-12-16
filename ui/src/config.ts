@@ -1,5 +1,6 @@
 import type { ConfigResource, ConfigResourceKind } from '@/api/configResourcesApi';
 import { keyValue } from '@/credentialDisplay';
+import { llmRequiresCredential } from '@/llmCredentialPolicy';
 import { type McpServerEndpoint, mcpResourceId, trimTrailingSlash } from '@/mcp';
 import { providerNames } from '@/providerName';
 import type {
@@ -9,6 +10,7 @@ import type {
 	LlmGuardrail,
 	LlmModel,
 	LlmParams,
+	LlmPolicy,
 	LlmProvider,
 	LlmVirtualModel,
 	McpConfig,
@@ -340,10 +342,11 @@ type ConfigWarning = { message: string; docsUrl?: string };
 
 export function configWarnings(
 	models: LlmModel[],
-	apiPolicy: LlmApiKeyPolicy | null | undefined,
+	llmPolicies: LlmPolicy | null | undefined,
 	mcpEndpoints: McpServerEndpoint[]
 ): ConfigWarning[] {
 	const warnings: ConfigWarning[] = [];
+	const apiPolicy = llmPolicies?.apiKey;
 	const duplicateNames = models
 		.filter(model => !model.id)
 		.map(model => model.name)
@@ -364,7 +367,7 @@ export function configWarnings(
 			message: `Duplicate model IDs: ${Array.from(new Set(duplicateIds)).join(', ')}.`
 		});
 	}
-	if (apiPolicy?.mode && apiPolicy.mode !== 'strict') {
+	if (apiPolicy?.mode && apiPolicy.mode !== 'strict' && !llmRequiresCredential(llmPolicies)) {
 		warnings.push({
 			message: `Virtual API key mode is ${apiPolicy.mode}; unauthenticated requests may be accepted.`
 		});
