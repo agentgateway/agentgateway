@@ -230,16 +230,11 @@ impl Writer<'_> {
 			}
 		}
 		system.retain(|text| !text.is_empty());
-		let mut contents = contents.0;
 		// Vertex refuses a request without contents.
-		if contents.is_empty() {
-			contents.push(generate_content::Content {
-				role: Some("user".to_string()),
-				parts: vec![text_part(" ".to_string())],
-				rest: Value::default(),
-			});
+		if contents.entries.is_empty() {
+			contents.push(ContentKind::User, vec![text_part(" ".to_string())]);
 		}
-		Ok((system, contents))
+		Ok((system, contents.entries))
 	}
 
 	fn system_message(&mut self, item: Item) -> String {
@@ -272,7 +267,10 @@ impl Writer<'_> {
 		let mut responses = Vec::new();
 		let flush = |responses: &mut Vec<(usize, generate_content::Part)>, contents: &mut Contents| {
 			responses.sort_by_key(|(position, _)| *position);
-			contents.push("user", responses.drain(..).map(|(_, part)| part).collect());
+			contents.push(
+				ContentKind::FunctionResponse,
+				responses.drain(..).map(|(_, part)| part).collect(),
+			);
 		};
 		for Item { location, kind } in turn {
 			match kind {
@@ -283,7 +281,7 @@ impl Writer<'_> {
 						.filter(|(_, part)| !matches!(part, Part::Unread { .. }))
 						.map(|(location, part)| self.user_part(location, part))
 						.collect::<Result<_, _>>()?;
-					contents.push("user", parts);
+					contents.push(ContentKind::User, parts);
 				},
 				ItemKind::ToolResult {
 					call_id,
@@ -478,7 +476,7 @@ impl Writer<'_> {
 				ItemKind::ToolResult { .. } => unreachable!("tool results are not in an assistant turn"),
 			}
 		}
-		contents.push("model", parts);
+		contents.push(ContentKind::Model, parts);
 	}
 
 	fn tools(
@@ -663,49 +661,55 @@ impl Writer<'_> {
 	}
 }
 
-/// Gemini expects user and model turns to alternate.
-#[derive(Default)]
-struct Contents(Vec<generate_content::Content>);
+/// Gemini 3 requires function responses to be separate from other user parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ContentKind {
+	User,
+	Model,
+	FunctionResponse,
+}
 
-impl Contents {
-	/// Gemini 3 refuses a function response beside other parts, so an entry holding function
-	/// responses only merges with another such entry. A user entry with no text gets a blank
-	/// text part, which Gemini needs beside media alone.
-	fn push(&mut self, role: &str, mut parts: Vec<generate_content::Part>) {
-		if parts.is_empty() {
-			return;
+impl ContentKind {
+	const fn role(self) -> &'static str {
+		match self {
+			Self::User | Self::FunctionResponse => "user",
+			Self::Model => "model",
 		}
-		let responses = parts.iter().any(is_function_response);
-		let needs_text = |parts: &[generate_content::Part]| {
-			role == "user"
-				&& !responses
-				&& !parts
-					.iter()
-					.any(|part| matches!(part, generate_content::Part::Text(_)))
-		};
-		if let Some(last) = self.0.last_mut()
-			&& last.role.as_deref() == Some(role)
-			&& last.parts.iter().any(is_function_response) == responses
-		{
-			if needs_text(&last.parts) && needs_text(&parts) {
-				parts.push(text_part(" ".to_string()));
-			}
-			last.parts.extend(parts);
-			return;
-		}
-		if needs_text(&parts) {
-			parts.push(text_part(" ".to_string()));
-		}
-		self.0.push(generate_content::Content {
-			role: Some(role.to_string()),
-			parts,
-			rest: Value::default(),
-		});
 	}
 }
 
-const fn is_function_response(part: &generate_content::Part) -> bool {
-	matches!(part, generate_content::Part::FunctionResponse(_))
+#[derive(Default)]
+struct Contents {
+	entries: Vec<generate_content::Content>,
+	last_kind: Option<ContentKind>,
+}
+
+impl Contents {
+	fn push(&mut self, kind: ContentKind, mut parts: Vec<generate_content::Part>) {
+		if parts.is_empty() {
+			return;
+		}
+		if self.last_kind == Some(kind) {
+			let last = self.entries.last_mut().expect("a merge needs a last entry");
+			last.parts.extend(parts);
+			return;
+		}
+
+		// Gemini requires text alongside media in user messages.
+		if kind == ContentKind::User
+			&& !parts
+				.iter()
+				.any(|part| matches!(part, generate_content::Part::Text(_)))
+		{
+			parts.push(text_part(" ".to_string()));
+		}
+		self.entries.push(generate_content::Content {
+			role: Some(kind.role().to_string()),
+			parts,
+			rest: Value::default(),
+		});
+		self.last_kind = Some(kind);
+	}
 }
 
 /// How a model family takes its thinking controls, matched as a substring of the model name.
