@@ -45,7 +45,6 @@ type NavItemConfig = {
 	label: string;
 	icon: React.ComponentType<{ size?: number }>;
 	placeholder?: boolean;
-	groupStart?: boolean;
 	exact?: boolean;
 };
 
@@ -99,8 +98,7 @@ export function Shell() {
 			return {
 				key: item.to,
 				icon: <Icon size={17} />,
-				label: <Link to={item.to}>{item.label}</Link>,
-				className: item.groupStart ? 'nav-group-start' : undefined
+				label: <Link to={item.to}>{item.label}</Link>
 			};
 		})
 	}));
@@ -266,31 +264,13 @@ function navigationGroups(options: {
 			items: options.hasLlm
 				? [
 						{ to: '/llm/models', label: 'Models', icon: Bot },
-
-						{
-							to: '/llm/policies',
-							label: 'Policies',
-							icon: Bolt,
-							groupStart: true
-						},
+						{ to: '/llm/policies', label: 'Policies', icon: Bolt },
 						{ to: '/llm/guardrails', label: 'Guardrails', icon: Shield },
 						{ to: '/llm/keys', label: 'Virtual API Keys', icon: KeyRound },
 						{ to: '/llm/costs', label: 'Costs', icon: Coins },
-
-						{
-							to: '/llm/analytics',
-							label: 'Analytics',
-							icon: BarChart3,
-							groupStart: true
-						},
+						{ to: '/llm/analytics', label: 'Analytics', icon: BarChart3 },
 						{ to: '/llm/logs', label: 'Logs', icon: ScrollText },
-
-						{
-							to: '/llm/client-setup',
-							label: 'Client Setup',
-							icon: Cable,
-							groupStart: true
-						},
+						{ to: '/llm/client-setup', label: 'Client Setup', icon: Cable },
 						{ to: '/llm/playground', label: 'LLM Playground', icon: Play }
 					]
 				: [
@@ -308,12 +288,7 @@ function navigationGroups(options: {
 				? [
 						{ to: '/mcp/servers', label: 'Servers', icon: Server },
 						{ to: '/mcp/policies', label: 'Policies', icon: ShieldCheck },
-						{
-							to: '/mcp/client-setup',
-							label: 'Client Setup',
-							icon: Cable,
-							groupStart: true
-						},
+						{ to: '/mcp/client-setup', label: 'Client Setup', icon: Cable },
 						{ to: '/mcp/playground', label: 'MCP Playground', icon: Play }
 					]
 				: [

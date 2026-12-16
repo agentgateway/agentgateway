@@ -32,7 +32,17 @@ export default defineConfig(({ command, mode }) => ({
 	},
 	server: {
 		host: '0.0.0.0',
-		port: 19000
+		port: 19000,
+		// Playground traffic uses the gateway listener, separate from the admin API.
+		proxy:
+			mode === 'development'
+				? {
+						'^/(mcp|v1/chat/completions)([/?]|$)': {
+							target: process.env.VITE_AGENTGATEWAY_PLAYGROUND ?? 'http://localhost:4000',
+							changeOrigin: true
+						}
+					}
+				: undefined
 	},
 	preview: {
 		host: mode === 'e2e' ? '127.0.0.1' : '0.0.0.0',

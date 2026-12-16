@@ -260,32 +260,6 @@ a {
 	text-transform: uppercase;
 }
 
-.nav-list .ant-menu-item,
-.mobile-nav-menu .ant-dropdown-menu-item {
-	position: relative;
-}
-
-.nav-list .ant-menu-item.nav-group-start,
-.mobile-nav-menu .ant-dropdown-menu-item.nav-group-start {
-	margin-top: 11px;
-}
-
-/* antd clips menu items, which would hide the divider drawn above them. */
-.nav-list .ant-menu-item.nav-group-start {
-	overflow: visible;
-}
-
-.nav-list .ant-menu-item.nav-group-start::before,
-.mobile-nav-menu .ant-dropdown-menu-item.nav-group-start::before {
-	content: '';
-	position: absolute;
-	top: -5px;
-	left: 9px;
-	right: 9px;
-	height: 1px;
-	background: color-mix(in srgb, var(--line) 72%, transparent);
-}
-
 .nav-list .ant-menu-item:active,
 .mobile-nav-menu .ant-dropdown-menu-item:active {
 	background: color-mix(in srgb, var(--primary) 18%, transparent);
@@ -765,14 +739,15 @@ h4.field-label {
 }
 
 .playground-response-panel {
+	min-width: 0;
+	gap: 16px;
 	display: flex;
 	flex-direction: column;
 	height: 100%;
 }
 
 .playground-response-panel .json-block {
-	max-height: none;
-	height: 100%;
+	max-height: 420px;
 }
 
 .playground-tool-cell {
@@ -802,7 +777,7 @@ h4.field-label {
 	margin-bottom: 12px;
 }
 
-.system-prompt-details {
+.playground-details {
 	border: 1px solid var(--line);
 	border-radius: 8px;
 	background: var(--surface);
@@ -816,7 +791,8 @@ details summary {
 	margin: 10px 0;
 }
 
-.system-prompt-details > summary {
+.playground-details > summary {
+	margin: 0;
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr) auto;
 	gap: 10px;
@@ -826,16 +802,16 @@ details summary {
 	list-style: none;
 }
 
-.system-prompt-details > summary::-webkit-details-marker {
+.playground-details > summary::-webkit-details-marker {
 	display: none;
 }
 
-.system-prompt-details > summary span {
+.playground-details > summary span {
 	font-size: 13px;
 	font-weight: 600;
 }
 
-.system-prompt-details > summary small {
+.playground-details > summary small {
 	min-width: 0;
 	overflow: hidden;
 	color: var(--muted);
@@ -844,11 +820,15 @@ details summary {
 	white-space: nowrap;
 }
 
-.system-prompt-details[open] > summary {
+.playground-details > summary > svg {
+	grid-column: 3;
+}
+
+.playground-details[open] > summary {
 	border-bottom: 1px solid var(--line);
 }
 
-.system-prompt-details[open] > summary svg {
+.playground-details[open] > summary svg {
 	transform: rotate(180deg);
 }
 
@@ -1122,55 +1102,120 @@ details summary {
 	color: var(--bad);
 }
 
-.mcp-session-bar {
+.mcp-connection-heading,
+.mcp-connected,
+.mcp-advanced > summary {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: var(--surface-2);
-	padding: 12px;
-	margin-bottom: 14px;
+	gap: 6px;
 }
 
-.mcp-session-bar > div {
-	display: flex;
-	min-width: 0;
-	flex-direction: column;
-	gap: 5px;
+.mcp-connection-heading {
+	flex-wrap: wrap;
 }
 
-.mcp-session-bar strong {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.mcp-session-bar > div > span {
-	color: var(--muted);
-	font-size: 12px;
-}
-
-.tool-description {
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: var(--surface-2);
+.mcp-connected {
 	color: var(--muted);
 	font-size: 13px;
-	line-height: 1.45;
-	padding: 10px 12px;
-	margin-bottom: 14px;
+	margin: 0 auto 0 8px;
+}
+
+@media (max-width: 540px) {
+	.mcp-connection-heading h3 {
+		margin-right: auto;
+	}
+
+	.mcp-connected {
+		order: 1;
+		width: 100%;
+		margin: 0;
+	}
+}
+
+.mcp-connected svg {
+	color: var(--ok);
+}
+
+.mcp-connection-heading [aria-expanded='true'] svg,
+.mcp-advanced[open] > summary svg {
+	transform: rotate(180deg);
+}
+
+.mcp-connection-fields {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: end;
+	gap: 14px;
+	margin-top: 16px;
+}
+
+.mcp-connection-fields .field {
+	flex: 1 1 240px;
+	min-width: 0;
+	margin: 0;
+}
+
+.mcp-advanced > summary {
+	width: fit-content;
+	list-style: none;
+	margin: 14px 0 0;
+	font-weight: 500;
+	font-size: 13px;
+}
+
+.mcp-advanced > summary::-webkit-details-marker {
+	display: none;
+}
+
+.mcp-advanced > summary:hover {
+	color: var(--primary);
+}
+
+.mcp-advanced .field {
+	margin: 14px 0 0;
+}
+
+.mcp-tool-form {
+	display: flex;
+	flex-direction: column;
+	align-self: start;
+	gap: 16px;
+}
+
+.mcp-tool-form .field,
+.mcp-tool-form .schema-details,
+.mcp-tool-form .schema-details summary,
+.mcp-connection .schema-details,
+.mcp-result-view .schema-details {
+	margin-bottom: 0;
+}
+
+.mcp-tool-form .schema-details summary {
+	margin-top: 0;
+}
+
+.mcp-tool-form > .ant-btn {
+	align-self: start;
+}
+
+.tool-description,
+.mcp-result-placeholder {
+	color: var(--muted);
+	font-size: 13px;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+	margin: 0;
+}
+
+.mcp-result-placeholder {
+	margin: auto;
+	padding: 32px 0;
 }
 
 .tool-arguments-form {
 	display: flex;
 	flex-direction: column;
 	gap: 14px;
-}
-
-.mcp-call-actions {
-	margin-top: 18px;
 }
 
 .mcp-result-view {
@@ -1204,54 +1249,17 @@ details summary {
 }
 
 .mcp-result-card {
-	display: flex;
-	min-height: 0;
-	flex-direction: column;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 12px;
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: var(--surface);
-	padding: 14px;
-}
-
-.mcp-result-card > strong {
-	font-size: 14px;
-}
-
-.mcp-tool-list {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-}
-
-.mcp-tool-row {
-	display: flex;
-	min-width: 0;
-	flex-direction: column;
-	gap: 6px;
-	border-bottom: 1px solid var(--line);
-	padding-bottom: 10px;
-}
-
-.mcp-tool-row:last-child {
-	border-bottom: 0;
-	padding-bottom: 0;
-}
-
-.mcp-tool-row small {
-	color: var(--muted);
-	font-size: 12px;
-	line-height: 1.4;
 }
 
 .mcp-text-output {
 	max-height: 420px;
 	overflow: auto;
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: var(--surface-2);
-	padding: 12px;
+	overflow-wrap: anywhere;
 	white-space: pre-wrap;
+	line-height: 1.55;
 }
 
 .mcp-image-output {
@@ -3993,7 +4001,7 @@ fieldset.field {
 	margin-bottom: 0;
 }
 
-.system-prompt-details .field {
+.playground-details .field {
 	padding: 12px;
 	margin-bottom: 0;
 }
@@ -4211,7 +4219,7 @@ fieldset.field {
 .target-prefix {
 	display: inline-flex;
 	align-items: center;
-	border: 1px solid var(--line-strong);
+	border: 1px solid var(--control-border);
 	border-right: 0;
 	border-radius: 6px 0 0 6px;
 	background: var(--surface-2);
@@ -5832,12 +5840,6 @@ textarea {
 	min-height: 230px;
 	padding: 24px;
 	text-align: center;
-}
-
-.playground-response-panel .json-block,
-.playground-response-panel .empty-state {
-	flex: 1;
-	min-height: 0;
 }
 
 .muted {
