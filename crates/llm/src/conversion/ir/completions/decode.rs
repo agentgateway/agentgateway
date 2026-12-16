@@ -120,7 +120,7 @@ impl Reader<'_> {
 				});
 			}
 			parts.push(ReplyPart::ToolCall {
-				arguments: ToolArguments(call.function.arguments),
+				arguments: ToolArguments::from(call.function.arguments),
 				id: call.id,
 				name: call.function.name,
 			});

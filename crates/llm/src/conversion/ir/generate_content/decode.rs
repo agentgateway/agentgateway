@@ -122,7 +122,7 @@ impl Reader<'_> {
 					out.push(ReplyPart::ToolCall {
 						id,
 						name,
-						arguments: ToolArguments(args.to_string()),
+						arguments: ToolArguments::from(args.to_string()),
 					});
 				},
 				generate_content::Part::FunctionResponse(_)

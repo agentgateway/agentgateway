@@ -69,7 +69,7 @@ impl Reader<'_> {
 				} => ReplyPart::ToolCall {
 					id,
 					name,
-					arguments: ToolArguments(input.to_string()),
+					arguments: ToolArguments::from(input.to_string()),
 				},
 				messages::ContentBlock::ServerToolUse { .. }
 				| messages::ContentBlock::WebSearchToolResult { .. }

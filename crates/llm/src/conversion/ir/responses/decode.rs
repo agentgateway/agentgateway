@@ -103,7 +103,7 @@ impl Reader<'_> {
 						);
 					}
 					parts.push(ReplyPart::ToolCall {
-						arguments: ToolArguments(call.arguments),
+						arguments: ToolArguments::from(call.arguments),
 						id: call.call_id,
 						name: call.name,
 					});

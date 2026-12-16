@@ -135,7 +135,7 @@ impl Writer<'_> {
 				name,
 				arguments,
 			} if self.keep_unparsed_tool_input => messages::ContentBlock::ToolUse {
-				input: conversion::tool_arguments_to_input(&arguments.0),
+				input: conversion::tool_arguments_to_input(arguments.as_str()),
 				id,
 				name,
 				cache_control: None,

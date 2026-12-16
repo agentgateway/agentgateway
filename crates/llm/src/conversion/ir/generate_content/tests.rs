@@ -314,12 +314,12 @@ fn reads_reply_parts() {
 			ir::ReplyPart::ToolCall {
 				id: "call_resp_1_0".to_string(),
 				name: "get_weather".to_string(),
-				arguments: ToolArguments(json!({"city": "Paris"}).to_string()),
+				arguments: ToolArguments::from(json!({"city": "Paris"}).to_string()),
 			},
 			ir::ReplyPart::ToolCall {
 				id: "native".to_string(),
 				name: "get_time".to_string(),
-				arguments: ToolArguments(json!({}).to_string()),
+				arguments: ToolArguments::from(json!({}).to_string()),
 			},
 		]
 	);

@@ -63,9 +63,19 @@ pub enum ReplyPart {
 /// Tool-call arguments as the provider sent them, which may be cut off by the token limit or not
 /// JSON at all. Each writer takes the form its API allows.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolArguments(pub String);
+pub struct ToolArguments(String);
+
+impl From<String> for ToolArguments {
+	fn from(arguments: String) -> Self {
+		Self(arguments)
+	}
+}
 
 impl ToolArguments {
+	pub fn as_str(&self) -> &str {
+		&self.0
+	}
+
 	pub fn into_text(self) -> String {
 		self.0
 	}

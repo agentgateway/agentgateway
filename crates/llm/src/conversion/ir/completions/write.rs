@@ -97,7 +97,7 @@ impl Writer<'_> {
 					id,
 					function: completions::FunctionCall {
 						name,
-						arguments: arguments.0,
+						arguments: arguments.into_text(),
 					},
 					extra_content: None,
 				}),

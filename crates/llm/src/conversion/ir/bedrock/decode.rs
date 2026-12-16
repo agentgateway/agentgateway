@@ -92,7 +92,7 @@ fn read_parts(
 					Some(plan) => plan.restore_tool_name(&name).to_owned(),
 					None => name,
 				},
-				arguments: ToolArguments(input.to_string()),
+				arguments: ToolArguments::from(input.to_string()),
 			},
 			bedrock::ContentBlock::Image(bedrock::ImageBlock { format, source }) => ReplyPart::Image {
 				media_type: format!("image/{format}"),
