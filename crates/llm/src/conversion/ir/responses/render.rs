@@ -6,7 +6,7 @@ use crate::AIError;
 use crate::conversion::ir::{
 	self, CacheMark, Document, Drops, Effort, ImageDetail, Instructions, Item, ItemKind, Location,
 	Part, Reasoning, ReasoningMode, Role, Source, TextPart, Tool, ToolResultContent, ToolResultPart,
-	WriteFromIr, base64_data_url, keep_cache,
+	WriteFromIr, base64_data_url, join_text, keep_cache, object,
 };
 use crate::types::responses::{
 	RawInputItem, Request as PassthroughRequest, RequestInput, RequestReasoning, typed as responses,
@@ -668,26 +668,8 @@ fn input_file(
 	Value::Object(part)
 }
 
-/// The texts joined by newlines, moved rather than copied when there is only one.
-fn join_text(mut texts: Vec<String>) -> String {
-	if texts.len() == 1 {
-		return texts.swap_remove(0);
-	}
-	texts.join("\n")
-}
-
 fn text_value(text: String) -> Value {
 	object([("type", "input_text".into()), ("text", text.into())])
-}
-
-/// Builds a JSON object by moving each value in; `json!` would copy large payloads.
-fn object<const N: usize>(fields: [(&str, Value); N]) -> Value {
-	Value::Object(
-		fields
-			.into_iter()
-			.map(|(key, value)| (key.to_string(), value))
-			.collect(),
-	)
 }
 
 fn insert_breakpoint(part: &mut Value) {

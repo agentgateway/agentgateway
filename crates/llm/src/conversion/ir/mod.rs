@@ -1,5 +1,7 @@
 #![doc = include_str!("README.md")]
 
+use serde_json::Value;
+
 mod drops;
 mod reply;
 mod request;
@@ -44,6 +46,31 @@ pub fn parse_data_url(url: &str) -> Option<(&str, &str)> {
 	// Parameters such as charset are not part of the media type.
 	let media_type = meta.get(..idx)?.split(';').next().unwrap_or_default();
 	Some((media_type, data))
+}
+
+/// Builds a JSON object by moving each value in; `json!` would copy large payloads.
+fn object<const N: usize>(fields: [(&str, Value); N]) -> Value {
+	Value::Object(
+		fields
+			.into_iter()
+			.map(|(key, value)| (key.to_string(), value))
+			.collect(),
+	)
+}
+
+fn join_text(mut texts: Vec<String>) -> String {
+	if texts.len() == 1 {
+		return texts.swap_remove(0);
+	}
+	texts.join("\n")
+}
+
+fn append_text(out: &mut String, text: String) {
+	if out.is_empty() {
+		*out = text;
+	} else {
+		out.push_str(&text);
+	}
 }
 
 /// Whether a cache mark becomes a breakpoint, for destinations that take breakpoints without a

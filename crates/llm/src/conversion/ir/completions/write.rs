@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::conversion::ir::{self, Drops, ReplyPart, Speed, StopReason, WriteFromIr};
+use crate::conversion::ir::{self, Drops, ReplyPart, Speed, StopReason, WriteFromIr, append_text};
 use crate::types::completions::typed as completions;
 
 impl WriteFromIr<ir::Reply> for completions::Response {
@@ -67,13 +67,13 @@ impl Writer<'_> {
 					if !citations.is_empty() {
 						self.dropped.unsupported("citations");
 					}
-					append_text(&mut content, text);
+					append_text(content.get_or_insert_default(), text);
 				},
-				ReplyPart::Refusal(text) => append_text(&mut refusal, text),
+				ReplyPart::Refusal(text) => append_text(refusal.get_or_insert_default(), text),
 				ReplyPart::Image { .. } => self.dropped.unsupported("image"),
 				ReplyPart::Reasoning { text, signature } => {
 					// Streams send reasoning blocks back to back, so a buffered reply does too.
-					append_text(&mut reasoning_content, text);
+					append_text(reasoning_content.get_or_insert_default(), text);
 					signatures.push(signature);
 				},
 				ReplyPart::RedactedReasoning { .. } => self.dropped.unsupported("redacted_reasoning"),
@@ -145,13 +145,5 @@ impl Writer<'_> {
 			StopReason::Length | StopReason::ContextWindow => completions::FinishReason::Length,
 			StopReason::ContentFilter => completions::FinishReason::ContentFilter,
 		}
-	}
-}
-
-/// Moves the first block in and appends the rest.
-fn append_text(out: &mut Option<String>, text: String) {
-	match out {
-		Some(out) => out.push_str(&text),
-		None => *out = Some(text),
 	}
 }
