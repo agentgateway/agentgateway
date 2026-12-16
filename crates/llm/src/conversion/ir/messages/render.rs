@@ -4,8 +4,6 @@ use agent_core::strng;
 use base64::Engine;
 use serde_json::{Map, Value, json};
 
-use crate::AIError;
-use crate::conversion;
 use crate::conversion::ir::{
 	self, CacheMark, Document, DropPath, Drops, Effort, File, ImageDetail, Instructions, Item,
 	ItemKind, Location, Part, Reasoning, ReasoningMode, RequestField, Side, Source, TextPart, Tool,
@@ -14,6 +12,7 @@ use crate::conversion::ir::{
 use crate::model_catalog::{self, Catalog};
 use crate::types::messages::typed as messages;
 use crate::types::thinking_budget_for_anthropic_effort;
+use crate::{AIError, conversion};
 
 /// Messages requires a token limit; this is the one sent when the client gave none.
 const DEFAULT_MAX_TOKENS: usize = 4096;
