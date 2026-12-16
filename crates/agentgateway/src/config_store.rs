@@ -68,6 +68,15 @@ pub struct ConfigResourcesResponse {
 	pub generation: Option<i64>,
 }
 
+impl ConfigResourcesResponse {
+	pub(crate) fn changed(&self) -> bool {
+		self
+			.resources
+			.iter()
+			.any(|resource| resource.result != Some(WriteResult::Unchanged))
+	}
+}
+
 #[derive(Debug, Clone)]
 pub struct Snapshot {
 	pub resources: Vec<ConfigResource>,
@@ -418,16 +427,14 @@ impl ConfigResourceStore {
 				.await?
 			},
 		};
-		if resources
-			.iter()
-			.any(|resource| resource.result != Some(WriteResult::Unchanged))
-		{
-			self.notify_changed();
-		}
-		Ok(ConfigResourcesResponse {
+		let response = ConfigResourcesResponse {
 			resources,
 			generation: Some(generation),
-		})
+		};
+		if response.changed() {
+			self.notify_changed();
+		}
+		Ok(response)
 	}
 
 	pub(crate) async fn rename_prepared(
