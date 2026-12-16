@@ -1528,6 +1528,7 @@ mod responses {
 		("stream", ALL_COMPLETIONS),
 		("stream_mistral_reasoning", ALL_COMPLETIONS),
 		("stream_tool_empty_content", ALL_COMPLETIONS),
+		("stream_text_then_tool", &[COMPLETIONS_TO_RESPONSES]),
 		("stream-gemini_thinking", ALL_COMPLETIONS),
 		("stream-vllm_reasoning", ALL_COMPLETIONS),
 		("stream-gemini_tool_signature", ALL_COMPLETIONS),

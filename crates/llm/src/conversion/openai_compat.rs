@@ -778,46 +778,6 @@ pub mod to_responses {
 			);
 		}
 
-		let mut sorted_tools: Vec<_> = tool_calls.drain().collect();
-		sorted_tools.sort_by_key(|(_, (_, _, _, output_index))| *output_index);
-
-		for (_, (item_id, name, buffer, output_index)) in sorted_tools {
-			*sequence_number += 1;
-			events.push((
-				"event",
-				ResponseStreamEvent::ResponseFunctionCallArgumentsDone(
-					ResponseFunctionCallArgumentsDoneEvent {
-						sequence_number: *sequence_number,
-						output_index,
-						name: Some(name.clone()),
-						item_id: item_id.clone(),
-						arguments: buffer.clone(),
-					},
-				),
-			));
-
-			let item = OutputItem::FunctionCall(FunctionToolCall {
-				arguments: buffer,
-				call_id: item_id.clone(),
-				namespace: None,
-				name,
-				caller: None,
-				id: Some(item_id),
-				status: Some(OutputStatus::Completed),
-				r#async: None,
-			});
-			*sequence_number += 1;
-			events.push((
-				"event",
-				ResponseStreamEvent::ResponseOutputItemDone(ResponseOutputItemDoneEvent {
-					sequence_number: *sequence_number,
-					output_index,
-					item: item.clone(),
-				}),
-			));
-			output.push((output_index, item));
-		}
-
 		if let Some(message_output_index) = *message_output_index {
 			let mut content = Vec::new();
 			if *sent_content_part {
@@ -872,6 +832,46 @@ pub mod to_responses {
 				}),
 			));
 			output.push((message_output_index, message));
+		}
+
+		let mut sorted_tools: Vec<_> = tool_calls.drain().collect();
+		sorted_tools.sort_by_key(|(_, (_, _, _, output_index))| *output_index);
+
+		for (_, (item_id, name, buffer, output_index)) in sorted_tools {
+			*sequence_number += 1;
+			events.push((
+				"event",
+				ResponseStreamEvent::ResponseFunctionCallArgumentsDone(
+					ResponseFunctionCallArgumentsDoneEvent {
+						sequence_number: *sequence_number,
+						output_index,
+						name: Some(name.clone()),
+						item_id: item_id.clone(),
+						arguments: buffer.clone(),
+					},
+				),
+			));
+
+			let item = OutputItem::FunctionCall(FunctionToolCall {
+				arguments: buffer,
+				call_id: item_id.clone(),
+				namespace: None,
+				name,
+				caller: None,
+				id: Some(item_id),
+				status: Some(OutputStatus::Completed),
+				r#async: None,
+			});
+			*sequence_number += 1;
+			events.push((
+				"event",
+				ResponseStreamEvent::ResponseOutputItemDone(ResponseOutputItemDoneEvent {
+					sequence_number: *sequence_number,
+					output_index,
+					item: item.clone(),
+				}),
+			));
+			output.push((output_index, item));
 		}
 		output.sort_by_key(|(output_index, _)| *output_index);
 		let output: Vec<OutputItem> = output.into_iter().map(|(_, item)| item).collect();

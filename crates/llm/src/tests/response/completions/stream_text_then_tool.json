@@ -1,0 +1,14 @@
+data: {"id":"chatcmpl-text-then-tool","object":"chat.completion.chunk","created":1772656915,"model":"claude-opus-4-8","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"role":"assistant","content":"I'll check the "},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-text-then-tool","object":"chat.completion.chunk","created":1772656915,"model":"claude-opus-4-8","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":"directory."},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-text-then-tool","object":"chat.completion.chunk","created":1772656915,"model":"claude-opus-4-8","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"toolu_text_then_tool","type":"function","function":{"name":"Bash"}}]},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-text-then-tool","object":"chat.completion.chunk","created":1772656915,"model":"claude-opus-4-8","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"pwd\"}"}}]},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-text-then-tool","object":"chat.completion.chunk","created":1772656915,"model":"claude-opus-4-8","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":null},"finish_reason":"tool_calls"}],"usage":null}
+
+data: {"id":"chatcmpl-text-then-tool","object":"chat.completion.chunk","created":1772656915,"model":"claude-opus-4-8","service_tier":"default","system_fingerprint":null,"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}}
+
+data: [DONE]
+

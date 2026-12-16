@@ -84,31 +84,31 @@ event: event
 data: {"type":"response.function_call_arguments.delta","sequence_number":27,"item_id":"","output_index":4,"delta":"\"}"}
 
 event: event
-data: {"type":"response.function_call_arguments.done","name":"get_weather","sequence_number":28,"item_id":"","output_index":1,"arguments":"{\"location\": \"Paris\"}"}
+data: {"type":"response.output_item.done","sequence_number":28,"output_index":0,"item":{"type":"message","content":[],"id":"","role":"assistant","status":"completed"}}
 
 event: event
-data: {"type":"response.output_item.done","sequence_number":29,"output_index":1,"item":{"type":"function_call","arguments":"{\"location\": \"Paris\"}","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"}}
+data: {"type":"response.function_call_arguments.done","name":"get_weather","sequence_number":29,"item_id":"","output_index":1,"arguments":"{\"location\": \"Paris\"}"}
 
 event: event
-data: {"type":"response.function_call_arguments.done","name":"get_time","sequence_number":30,"item_id":"","output_index":2,"arguments":"{\"location\": \"Paris\"}"}
+data: {"type":"response.output_item.done","sequence_number":30,"output_index":1,"item":{"type":"function_call","arguments":"{\"location\": \"Paris\"}","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"}}
 
 event: event
-data: {"type":"response.output_item.done","sequence_number":31,"output_index":2,"item":{"type":"function_call","arguments":"{\"location\": \"Paris\"}","call_id":"call_xxx","name":"get_time","id":"","status":"completed"}}
+data: {"type":"response.function_call_arguments.done","name":"get_time","sequence_number":31,"item_id":"","output_index":2,"arguments":"{\"location\": \"Paris\"}"}
 
 event: event
-data: {"type":"response.function_call_arguments.done","name":"get_weather","sequence_number":32,"item_id":"","output_index":3,"arguments":"{\"location\": \"Tokyo\"}"}
+data: {"type":"response.output_item.done","sequence_number":32,"output_index":2,"item":{"type":"function_call","arguments":"{\"location\": \"Paris\"}","call_id":"call_xxx","name":"get_time","id":"","status":"completed"}}
 
 event: event
-data: {"type":"response.output_item.done","sequence_number":33,"output_index":3,"item":{"type":"function_call","arguments":"{\"location\": \"Tokyo\"}","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"}}
+data: {"type":"response.function_call_arguments.done","name":"get_weather","sequence_number":33,"item_id":"","output_index":3,"arguments":"{\"location\": \"Tokyo\"}"}
 
 event: event
-data: {"type":"response.function_call_arguments.done","name":"get_time","sequence_number":34,"item_id":"","output_index":4,"arguments":"{\"location\": \"Tokyo\"}"}
+data: {"type":"response.output_item.done","sequence_number":34,"output_index":3,"item":{"type":"function_call","arguments":"{\"location\": \"Tokyo\"}","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"}}
 
 event: event
-data: {"type":"response.output_item.done","sequence_number":35,"output_index":4,"item":{"type":"function_call","arguments":"{\"location\": \"Tokyo\"}","call_id":"call_xxx","name":"get_time","id":"","status":"completed"}}
+data: {"type":"response.function_call_arguments.done","name":"get_time","sequence_number":35,"item_id":"","output_index":4,"arguments":"{\"location\": \"Tokyo\"}"}
 
 event: event
-data: {"type":"response.output_item.done","sequence_number":36,"output_index":0,"item":{"type":"message","content":[],"id":"","role":"assistant","status":"completed"}}
+data: {"type":"response.output_item.done","sequence_number":36,"output_index":4,"item":{"type":"function_call","arguments":"{\"location\": \"Tokyo\"}","call_id":"call_xxx","name":"get_time","id":"","status":"completed"}}
 
 event: event
 data: {"type":"response.completed","sequence_number":37,"response":{"created_at":123,"id":"","model":"gpt-4.1-mini-2025-04-14","object":"response","output":[{"type":"message","content":[],"id":"","role":"assistant","status":"completed"},{"type":"function_call","arguments":"{\"location\": \"Paris\"}","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"},{"type":"function_call","arguments":"{\"location\": \"Paris\"}","call_id":"call_xxx","name":"get_time","id":"","status":"completed"},{"type":"function_call","arguments":"{\"location\": \"Tokyo\"}","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"},{"type":"function_call","arguments":"{\"location\": \"Tokyo\"}","call_id":"call_xxx","name":"get_time","id":"","status":"completed"}],"status":"completed","usage":{"input_tokens":83,"input_tokens_details":{"cached_tokens":0},"output_tokens":72,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":155}}}
