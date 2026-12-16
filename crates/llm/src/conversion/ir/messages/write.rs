@@ -35,30 +35,7 @@ impl WriteFromIr<ir::Reply> for messages::MessagesResponse {
 		let refused = parts
 			.iter()
 			.any(|part| matches!(part, ReplyPart::Refusal(_)));
-		let mut content: Vec<_> = parts
-			.into_iter()
-			.filter_map(|part| writer.content_block(part))
-			.collect();
-		// A Gemini signature attests to its tool call, so it goes with a call left out.
-		let calls: HashSet<String> = content
-			.iter()
-			.filter_map(|block| match block {
-				messages::ContentBlock::ToolUse { id, .. } => Some(id.clone()),
-				_ => None,
-			})
-			.collect();
-		content.retain(|block| match block {
-			messages::ContentBlock::Thinking { signature, .. } => {
-				GeminiThoughtSignature::decode(signature)
-					.is_none_or(|carrier| calls.contains(&carrier.call_id))
-			},
-			_ => true,
-		});
-		// Count only calls the client receives: a turn whose calls were all left out does not end in
-		// `tool_use`.
-		let calls_tool = content
-			.iter()
-			.any(|block| matches!(block, messages::ContentBlock::ToolUse { .. }));
+		let (content, calls_tool) = writer.content(parts);
 		let (stop_reason, stop_sequence) = match stop_reason {
 			StopReason::StopSequence(sequence) => (messages::StopReason::StopSequence, sequence),
 			reason => (write_stop_reason(&reason, calls_tool, refused), None),
@@ -103,18 +80,29 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-	/// Messages names only `standard`, `priority` and `batch`; `default` is OpenAI's `standard`.
-	fn service_tier(&mut self, tier: &str) -> Option<String> {
-		let tier = match tier {
-			"standard" | "default" => "standard",
-			"priority" => "priority",
-			"batch" => "batch",
-			_ => {
-				self.dropped.unsupported("service_tier");
-				return None;
+	/// Returns the blocks the client receives and whether any of them is a tool call. Only
+	/// delivered tool calls count when inferring the stop reason.
+	fn content(&mut self, parts: Vec<ReplyPart>) -> (Vec<messages::ContentBlock>, bool) {
+		let mut content: Vec<_> = parts
+			.into_iter()
+			.filter_map(|part| self.content_block(part))
+			.collect();
+		// Keep a Gemini signature only if its tool call was delivered.
+		let call_ids: HashSet<String> = content
+			.iter()
+			.filter_map(|block| match block {
+				messages::ContentBlock::ToolUse { id, .. } => Some(id.clone()),
+				_ => None,
+			})
+			.collect();
+		content.retain(|block| match block {
+			messages::ContentBlock::Thinking { signature, .. } => {
+				GeminiThoughtSignature::decode(signature)
+					.is_none_or(|carrier| call_ids.contains(&carrier.call_id))
 			},
-		};
-		Some(tier.to_string())
+			_ => true,
+		});
+		(content, !call_ids.is_empty())
 	}
 
 	/// Messages takes tool input only as an object, so a call with cut-off or non-object arguments
@@ -172,6 +160,20 @@ impl Writer<'_> {
 			},
 		};
 		Some(block)
+	}
+
+	/// Messages names only `standard`, `priority` and `batch`; `default` is OpenAI's `standard`.
+	fn service_tier(&mut self, tier: &str) -> Option<String> {
+		let tier = match tier {
+			"standard" | "default" => "standard",
+			"priority" => "priority",
+			"batch" => "batch",
+			_ => {
+				self.dropped.unsupported("service_tier");
+				return None;
+			},
+		};
+		Some(tier.to_string())
 	}
 }
 
