@@ -74,6 +74,7 @@ impl WriteFromIr<ir::Request> for generate_content::GenerateContentRequest {
 		let mut writer = Writer {
 			media_types,
 			result_names,
+			copied_name_bytes: 0,
 			dropped,
 		};
 		let model =
@@ -191,9 +192,14 @@ impl WriteFromIr<ir::Request> for generate_content::GenerateContentRequest {
 	}
 }
 
+/// Each function response repeats the name of the call it answers; bound the total copied so a
+/// small request cannot expand into a huge upstream one.
+const MAX_COPIED_NAME_BYTES: usize = 8 * 1024 * 1024;
+
 struct Writer<'a> {
 	media_types: HashMap<(usize, usize), String>,
 	result_names: HashMap<usize, String>,
+	copied_name_bytes: usize,
 	dropped: &'a mut Drops,
 }
 
@@ -291,7 +297,13 @@ impl Writer<'_> {
 				} => {
 					self.drop_cache(cache.as_ref(), || location.to_string());
 					let (name, position) = match calls.get(&call_id) {
-						Some(call) => call.clone(),
+						Some((name, position)) => {
+							self.copied_name_bytes += name.len();
+							if self.copied_name_bytes > MAX_COPIED_NAME_BYTES {
+								return Err(AIError::RequestTooLarge);
+							}
+							(name.clone(), *position)
+						},
 						None => (
 							self
 								.result_names

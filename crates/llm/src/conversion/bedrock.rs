@@ -46,18 +46,24 @@ impl BedrockToolNameMap {
 			return mapped.clone();
 		}
 
-		if is_valid_bedrock_tool_name(&original) && !self.forward.values().any(|used| used == &original)
-		{
+		if is_valid_bedrock_tool_name(&original) && !self.is_taken(&original) {
 			self.forward.insert(original.clone(), original.clone());
 			return original;
 		}
 
-		let sanitized = make_valid_bedrock_tool_name(&original, self.forward.values());
+		let sanitized = make_valid_bedrock_tool_name(&original, |name| self.is_taken(name));
 		self.forward.insert(original.clone(), sanitized.clone());
 		if sanitized != original {
 			self.reply.record_tool_name(sanitized.clone(), original);
 		}
 		sanitized
+	}
+
+	/// Whether `register` already handed out `name`, a valid Bedrock tool name. A handed-out name is
+	/// either a key of `forward` kept as itself or a rename recorded in `reply`. A valid key of
+	/// `forward` that was renamed was renamed only because it was already taken, so this is exact.
+	fn is_taken(&self, name: &str) -> bool {
+		self.forward.contains_key(name) || self.reply.has_tool_name(name)
 	}
 
 	/// Restore the client-facing tool name from a Bedrock response.
@@ -90,12 +96,9 @@ fn sanitize_bedrock_tool_name_chars(name: &str) -> String {
 	}
 }
 
-fn make_valid_bedrock_tool_name<'a>(
-	original: &str,
-	used: impl Iterator<Item = &'a String> + Clone,
-) -> String {
+fn make_valid_bedrock_tool_name(original: &str, is_taken: impl Fn(&str) -> bool) -> String {
 	let base = sanitize_bedrock_tool_name_chars(original);
-	if base.len() <= BEDROCK_TOOL_NAME_MAX_LEN && !used.clone().any(|used| used == &base) {
+	if base.len() <= BEDROCK_TOOL_NAME_MAX_LEN && !is_taken(&base) {
 		return base;
 	}
 
@@ -107,7 +110,7 @@ fn make_valid_bedrock_tool_name<'a>(
 	let mut candidate = format!("{prefix}_{hash}");
 
 	let mut counter = 0u32;
-	while used.clone().any(|used| used == &candidate) {
+	while is_taken(&candidate) {
 		counter += 1;
 		let suffix = format!("_{counter:x}");
 		let trim = BEDROCK_TOOL_NAME_MAX_LEN.saturating_sub(suffix.len());

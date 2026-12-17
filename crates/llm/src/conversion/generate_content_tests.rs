@@ -388,6 +388,27 @@ fn custom_call_input_is_not_sent_as_args() {
 }
 
 #[test]
+fn function_response_name_copies_are_bounded() {
+	let name = "f".repeat(1024 * 1024);
+	let results = |count: usize| {
+		let mut messages = vec![
+			json!({ "role": "user", "content": "x" }),
+			json!({ "role": "assistant", "tool_calls": [{ "id": "call_1", "type": "function",
+				"function": { "name": name, "arguments": "{}" } }] }),
+		];
+		messages.extend(
+			(0..count).map(|_| json!({ "role": "tool", "tool_call_id": "call_1", "content": "ok" })),
+		);
+		req(json!({ "model": "gemini-2.5-flash", "messages": messages }))
+	};
+	assert!(from_completions::translate(&results(8)).is_ok());
+	assert!(matches!(
+		from_completions::translate(&results(9)),
+		Err(AIError::RequestTooLarge)
+	));
+}
+
+#[test]
 fn vertex_omits_tool_call_id_on_function_parts() {
 	// Vertex generateContent rejects `id` on functionCall/functionResponse (unlike AI Studio):
 	// "Invalid JSON payload received. Unknown name \"id\" ... Cannot find field". Encodes the

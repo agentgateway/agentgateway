@@ -100,6 +100,11 @@ impl ReplyPlan {
 		self.tool_names.insert(provider, client);
 	}
 
+	/// Whether `provider` was recorded as a renamed tool name.
+	pub fn has_tool_name(&self, provider: &str) -> bool {
+		self.tool_names.contains_key(provider)
+	}
+
 	pub fn restore_tool_name<'a>(&'a self, name: &'a str) -> &'a str {
 		self.tool_names.get(name).map_or(name, String::as_str)
 	}

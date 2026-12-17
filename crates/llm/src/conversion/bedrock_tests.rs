@@ -2077,6 +2077,29 @@ fn test_bedrock_tool_name_sanitizes_invalid_characters() {
 }
 
 #[test]
+fn test_bedrock_tool_name_collisions_get_distinct_names() {
+	let mut map = super::BedrockToolNameMap::default();
+	// "my.tool" sanitizes to "my_tool", so the client's own "my_tool" must get another name.
+	let first = map.register("my.tool");
+	let second = map.register("my_tool");
+	let third = map.register("my/tool");
+	assert_eq!(first, "my_tool");
+	assert_ne!(second, first);
+	assert_ne!(third, first);
+	assert_ne!(third, second);
+	for (sanitized, original) in [
+		(&first, "my.tool"),
+		(&second, "my_tool"),
+		(&third, "my/tool"),
+	] {
+		assert!(sanitized.len() <= super::BEDROCK_TOOL_NAME_MAX_LEN);
+		assert_eq!(map.restore(sanitized), original);
+	}
+	// Registering again returns the same name.
+	assert_eq!(map.register("my_tool"), second);
+}
+
+#[test]
 fn test_messages_long_tool_names_fit_bedrock_tool_config() {
 	use types::messages::typed as messages;
 

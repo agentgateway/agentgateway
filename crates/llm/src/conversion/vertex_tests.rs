@@ -33,6 +33,36 @@ fn test_embeddings_rejects_invalid_input() {
 }
 
 #[test]
+fn test_embeddings_title_copies_are_bounded() {
+	let title = "t".repeat(1024 * 1024);
+	for model in ["text-embedding-004", "gemini-embedding-2"] {
+		let mut req = request(model, json!(vec!["a"; 8]));
+		req.rest = json!({ "title": title });
+		assert!(
+			from_embeddings::translate(&req, &provider()).is_ok(),
+			"{model}"
+		);
+		req.rest["task_type"] = json!("RETRIEVAL_DOCUMENT");
+		assert!(
+			matches!(
+				from_embeddings::translate(&req, &provider()),
+				Err(AIError::RequestTooLarge)
+			),
+			"{model}"
+		);
+		req.rest = json!({"title": title});
+		req.input = json!(vec!["a"; 9]);
+		assert!(
+			matches!(
+				from_embeddings::translate(&req, &provider()),
+				Err(AIError::RequestTooLarge)
+			),
+			"{model}"
+		);
+	}
+}
+
+#[test]
 fn test_embeddings_response_missing_statistics() {
 	let vertex_resp = json!({
 		"predictions": [{
