@@ -2305,6 +2305,12 @@ details summary {
 	gap: 8px;
 }
 
+.startup-models {
+	display: grid;
+	gap: 10px;
+	padding: 10px 0 14px;
+}
+
 .startup-chip.ant-btn {
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
@@ -5025,27 +5031,6 @@ textarea {
 	align-items: center;
 }
 
-.api-key-input-simple {
-	display: grid;
-	gap: 4px;
-}
-
-.api-key-links {
-	display: flex;
-	gap: 16px;
-}
-
-.api-key-links .ant-btn-link,
-.api-key-input-simple > .ant-btn-link {
-	justify-self: start;
-	padding-inline: 0;
-}
-
-.api-key-unset-copy {
-	color: var(--muted);
-	font-size: 13px;
-}
-
 .key-expression {
 	display: grid;
 	grid-template-columns: auto minmax(0, 1fr);
@@ -6894,6 +6879,41 @@ textarea {
 .provider-tile small {
 	color: var(--muted);
 	font-weight: 400;
+}
+
+.provider-tiles.startup-choices {
+	grid-auto-rows: 1fr;
+	margin-top: 0;
+}
+
+.startup-choices .provider-tile {
+	flex-direction: column;
+	align-items: stretch;
+	gap: 2px;
+	padding: 8px 10px;
+	line-height: 1.35;
+	overflow-wrap: anywhere;
+}
+
+.startup-choices .provider-tile.selected {
+	padding: 7px 9px;
+}
+
+.startup-choices .provider-tile > span {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.startup-choices .lucide-check {
+	visibility: hidden;
+	flex-shrink: 0;
+	margin-left: auto;
+	color: var(--primary);
+}
+
+.startup-choices .selected .lucide-check {
+	visibility: visible;
 }
 
 .model-expose-summary {

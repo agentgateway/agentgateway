@@ -1,5 +1,5 @@
 import { Button, Dropdown, Input } from 'antd';
-import { ExternalLink, FileText, KeyRound, Variable } from 'lucide-react';
+import { Ban, ExternalLink, FileText, KeyRound, Variable } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { CloudRegionCombobox } from '@/components/CloudRegionCombobox';
@@ -22,6 +22,7 @@ import {
 	visibleProviderNames
 } from '@/config';
 import type { AwsAssumeRole } from '@/gateway-config';
+import { useRuntimeInfo } from '@/hooks';
 import { CustomFormats } from '@/pages/models/CustomFormats';
 import {
 	type AuthKind,
@@ -47,7 +48,7 @@ import {
 	passthroughDraftToValue
 } from '@/policies/backendAuth/passthrough';
 import { cleanEmpty, isRecord } from '@/policies/policyUtils';
-import { canonicalProviderName } from '@/providerName';
+import { canonicalProviderName, providerKeyOptions } from '@/providerName';
 import type { SchemaHelp } from '@/schemaHelp';
 import type {
 	CanonicalProviderAuth,
@@ -104,6 +105,7 @@ export function ProviderConfigEditor(props: {
 	onParamsChange: (params: LlmParams) => void;
 	onAuthChange?: (auth: ProviderAuth | null) => void;
 }) {
+	const hints = useRuntimeInfo().data?.modelHints;
 	const providerReference = providerReferenceName(props.provider);
 	// Canonical, so `openAI` in the config selects the OpenAI option.
 	const provider = canonicalProviderName(providerLabel(props.provider)) as ProviderName;
@@ -148,12 +150,24 @@ export function ProviderConfigEditor(props: {
 	}
 
 	function setProvider(nextProvider: ProviderName) {
+		const { preferred } = providerKeyOptions(nextProvider, hints?.apiKeyEnvVars);
+		let apiKey: string | null = providersWithoutApiKey.has(nextProvider) ? null : '';
+		if (preferred && !props.params?.baseUrl) {
+			apiKey = `$${preferred}`;
+		}
 		props.onAuthChange?.(null);
 		props.onProviderChange(
 			nextProvider === 'custom' ? { custom: { formats: [{ type: 'completions' }] } } : nextProvider,
 			{
 				...(props.params ?? {}),
-				apiKey: providersWithoutApiKey.has(nextProvider) ? null : '',
+				...(nextProvider === 'bedrock' && {
+					awsRegion: props.params?.awsRegion ?? hints?.clouds?.aws.region
+				}),
+				...(nextProvider === 'vertex' && {
+					vertexProject: props.params?.vertexProject ?? hints?.clouds?.gcp.project,
+					vertexRegion: props.params?.vertexRegion ?? hints?.clouds?.gcp.location
+				}),
+				apiKey,
 				...(nextProvider === 'azure' ? { azureResourceType: 'openAI' } : {})
 			}
 		);
@@ -583,6 +597,15 @@ function ProviderAuthentication(props: {
 	onChange: (auth: ProviderAuth | null, apiKey: LlmParams['apiKey']) => void;
 }) {
 	const { provider, auth, apiKey } = props;
+	const clouds = useRuntimeInfo().data?.modelHints?.clouds;
+	const detectedCloud =
+		provider === 'bedrock' && clouds?.aws.credentials
+			? 'AWS'
+			: provider === 'vertex' && clouds?.gcp.credentials
+				? 'Google Cloud'
+				: provider === 'azure' && clouds?.azure.credentials
+					? 'Azure'
+					: null;
 	const [draft, setDraft] = useState(() =>
 		backendAuthDraft(standardAuth(provider, auth, props.workspace) ? null : auth, true)
 	);
@@ -631,6 +654,11 @@ function ProviderAuthentication(props: {
 			) : (
 				<>
 					{props.children}
+					{detectedCloud && (
+						<small>
+							Gateway detected {detectedCloud} authentication settings. Access is unverified.
+						</small>
+					)}
 					<Dropdown
 						trigger={['click']}
 						menu={{
@@ -877,7 +905,12 @@ function AzureCredentials(props: {
 				/>
 			</FieldGroup>
 			{mode === 'apiKey' ? (
-				<ApiKeyInput allowUnset={false} value={props.apiKey} onChange={props.onApiKeyChange} />
+				<ApiKeyInput
+					provider="azure"
+					allowUnset={false}
+					value={props.apiKey}
+					onChange={props.onApiKeyChange}
+				/>
 			) : mode === 'passthrough' ? (
 				<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
 			) : (
@@ -1005,7 +1038,7 @@ function DatabricksCredentials(props: {
 				{mode === 'passthrough' ? (
 					<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
 				) : mode === 'token' ? (
-					<ApiKeyInput value={props.apiKey} onChange={props.onApiKeyChange} />
+					<ApiKeyInput provider="databricks" value={props.apiKey} onChange={props.onApiKeyChange} />
 				) : (
 					<div className="policy-editor-stack compact">
 						<Button
@@ -1117,6 +1150,7 @@ function KeyOrPassthroughCredentials(props: {
 					<PassthroughSettings auth={props.auth} help={props.help} onChange={props.onAuthChange} />
 				) : mode === 'apiKey' ? (
 					<ApiKeyInput
+						provider={props.provider}
 						allowUnset={!ollama && !copilot}
 						value={props.apiKey}
 						onChange={props.onApiKeyChange}
@@ -1182,7 +1216,7 @@ const apiKeySources: SourceOption<Exclude<ApiKeyMode, 'unset'>>[] = [
 		label: 'Env',
 		description: 'Read from an environment variable',
 		icon: <Variable size={14} />,
-		placeholder: 'OPENAI_API_KEY'
+		placeholder: 'Environment variable name'
 	},
 	{
 		value: 'file',
@@ -1193,51 +1227,36 @@ const apiKeySources: SourceOption<Exclude<ApiKeyMode, 'unset'>>[] = [
 	}
 ];
 
+const noApiKey: SourceOption<ApiKeyMode> = {
+	value: 'unset',
+	label: 'None',
+	description: 'No API key',
+	icon: <Ban size={14} />,
+	placeholder: 'No API key',
+	empty: true
+};
+
 function ApiKeyInput(props: {
+	provider: ProviderName;
 	allowUnset?: boolean;
 	value: string | SecretFromFile | null | undefined;
 	onChange: (value: string | SecretFromFile | null) => void;
 }) {
-	const [mode, setMode] = useState<ApiKeyMode>(() => apiKeyMode(props.value));
-
-	useEffect(() => {
-		setMode(apiKeyMode(props.value));
-	}, [props.value]);
-
-	function choose(next: ApiKeyMode) {
-		setMode(next);
-		props.onChange(next === 'unset' ? null : apiKeyFromInput('', next));
-	}
-
-	if (mode === 'unset') {
-		return (
-			<div className="api-key-input-simple">
-				<span className="api-key-unset-copy">No API key is sent to the provider.</span>
-				<Button type="link" size="small" onClick={() => choose('key')}>
-					Add an API key
-				</Button>
-			</div>
-		);
-	}
-
+	const envVars = useRuntimeInfo().data?.modelHints?.apiKeyEnvVars;
+	const { preferred, options } = providerKeyOptions(props.provider, envVars);
+	const mode = props.allowUnset === false && props.value == null ? 'key' : apiKeyMode(props.value);
 	return (
-		<div className="api-key-input-simple">
-			<SourcedInput
-				ariaLabel="API key"
-				source={mode}
-				options={apiKeySources}
-				value={apiKeyInputValue(props.value, mode)}
-				onSourceChange={choose}
-				onChange={value => props.onChange(apiKeyFromInput(value, mode))}
-			/>
-			{props.allowUnset !== false && (
-				<div className="api-key-links">
-					<Button type="link" size="small" onClick={() => choose('unset')}>
-						No API key
-					</Button>
-				</div>
-			)}
-		</div>
+		<SourcedInput<ApiKeyMode>
+			ariaLabel="API key"
+			source={mode}
+			options={props.allowUnset === false ? apiKeySources : [...apiKeySources, noApiKey]}
+			suggestions={mode === 'env' ? options : undefined}
+			value={apiKeyInputValue(props.value, mode)}
+			onSourceChange={next =>
+				props.onChange(apiKeyFromInput(next === 'env' ? (preferred ?? '') : '', next))
+			}
+			onChange={value => props.onChange(apiKeyFromInput(value, mode))}
+		/>
 	);
 }
 

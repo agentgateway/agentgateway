@@ -30,7 +30,7 @@ import {
 } from '@/credentialDisplay';
 import { type McpServerEndpoint, mcpResourceId, mcpTargetEndpoints } from '@/mcp';
 import { trafficGatewayMap } from '@/traffic';
-import type { CorsPolicy, GatewayConfig } from '@/types';
+import type { CorsPolicy, GatewayConfig, LlmModel } from '@/types';
 
 let hybridFileWriteOverride = false;
 
@@ -393,6 +393,17 @@ export function useUpdateConfig() {
 			queryClient.setQueryData(['config'], next);
 			invalidateConfigViews(queryClient);
 		}
+	});
+}
+
+export function useCreateModels() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (models: LlmModel[]) => {
+			await requireWritableRuntime(queryClient);
+			return putConfigResources('llm.model', models, true);
+		},
+		onSuccess: () => invalidateConfigViews(queryClient)
 	});
 }
 

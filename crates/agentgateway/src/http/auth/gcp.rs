@@ -636,14 +636,14 @@ mod tests {
 
 // The SDK doesn't make it easy to use idtokens with user ADC. See https://github.com/googleapis/google-cloud-rust/issues/4215
 // To allow this (for development use cases primarily), we copy-paste some of their code.
-mod adc {
+pub(crate) mod adc {
 	use std::io;
 	use std::path::PathBuf;
 
 	use anyhow::anyhow;
 	use serde_json::Value;
 
-	fn adc_path() -> Option<PathBuf> {
+	pub(crate) fn adc_path() -> Option<PathBuf> {
 		if let Ok(path) = std::env::var("GOOGLE_APPLICATION_CREDENTIALS") {
 			return Some(path.into());
 		}
