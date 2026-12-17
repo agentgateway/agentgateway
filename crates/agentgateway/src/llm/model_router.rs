@@ -856,7 +856,7 @@ impl ModelRouter {
 				Ok(None)
 			};
 		};
-		if let Some(status) = cost_status(model, requested_model, &catalog) {
+		if let Some(status) = cost_status(model, requested_model, req, &catalog) {
 			req.extensions_mut().insert(ModelCostStatus(status));
 		}
 		Ok(Some(ResolvedBackend {
@@ -934,7 +934,7 @@ fn model_authorized(
 			.get::<OriginalModel>()
 			.map_or_else(|| request_model.clone(), |m| strng::new(&m.0)),
 		request_model,
-		cost_status: cost_status(model, name, catalog),
+		cost_status: cost_status(model, name, req, catalog),
 	};
 	let mut exec = cel::Executor::new_request(req);
 	exec.llm = cel::LLMView::RequestModel(&llm);
@@ -944,18 +944,46 @@ fn model_authorized(
 fn cost_status(
 	model: &ModelRoute,
 	name: &str,
+	req: &Request,
 	catalog: &llm::catalog::CatalogSnapshot,
 ) -> Option<llm::catalog::CostLookupStatus> {
 	let discovery = model.discovery.as_ref()?;
-	Some(catalog.cost_status(&discovery.provider, &discovery.upstream_model(name)))
+	let requested = req
+		.extensions()
+		.get::<OriginalModel>()
+		.map_or(name, |m| &m.0);
+	Some(forwarded_cost_status(
+		catalog,
+		&discovery.provider,
+		&discovery.upstream_model(name),
+		requested,
+	))
+}
+
+// Billing prices by the model the client asked for when the forwarded one is not in the catalog.
+fn forwarded_cost_status(
+	catalog: &llm::catalog::CatalogSnapshot,
+	provider: &str,
+	forwarded: &str,
+	requested: &str,
+) -> llm::catalog::CostLookupStatus {
+	match catalog.cost_status(provider, forwarded) {
+		llm::catalog::CostLookupStatus::Missing if forwarded != requested => {
+			catalog.cost_status(provider, requested)
+		},
+		status => status,
+	}
 }
 
 pub(crate) fn provider_cost_status(
 	provider: &llm::AIProvider,
 	policy: Option<&llm::Policy>,
+	req: &Request,
 	catalog: &llm::catalog::CatalogSnapshot,
 ) -> Option<llm::catalog::CostLookupStatus> {
-	let model = provider.override_model()?;
+	let model = policy
+		.and_then(|p| llm::Policy::overridden_model(p.overrides.as_ref(), p.transformations.as_ref()))
+		.or_else(|| provider.override_model())?;
 	let discovery = llm::discovery::ModelDiscovery::new(
 		provider.provider(),
 		None,
@@ -964,7 +992,17 @@ pub(crate) fn provider_cost_status(
 			.and_then(|p| p.get("model"))
 			.map(AsRef::as_ref),
 	)?;
-	Some(catalog.cost_status(&discovery.provider, &discovery.upstream_model(&model)))
+	let forwarded = discovery.upstream_model(&model);
+	let requested = req
+		.extensions()
+		.get::<OriginalModel>()
+		.map_or(forwarded.as_ref(), |m| &m.0);
+	Some(forwarded_cost_status(
+		catalog,
+		&discovery.provider,
+		&forwarded,
+		requested,
+	))
 }
 
 fn api_key_model_authorized(req: &Request, model: &str) -> bool {

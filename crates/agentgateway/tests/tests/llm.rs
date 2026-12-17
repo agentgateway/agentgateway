@@ -1162,7 +1162,7 @@ llm:
 
 	for (model, status) in [
 		("overridden", StatusCode::OK),
-		("priced", StatusCode::FORBIDDEN),
+		("priced", StatusCode::OK),
 		("both", StatusCode::OK),
 		("both-unknown", StatusCode::FORBIDDEN),
 		("transformed/priced", StatusCode::OK),
@@ -1179,7 +1179,151 @@ llm:
 			serde_json::from_slice::<Value>(&req.body).expect("upstream request JSON")["model"].clone()
 		})
 		.collect();
-	assert_eq!(upstream_models, vec!["priced", "priced", "priced"]);
+	assert_eq!(
+		upstream_models,
+		vec!["priced", "unknown", "priced", "priced"]
+	);
+}
+
+#[tokio::test]
+async fn llm_local_router_cost_status_falls_back_to_requested_model() {
+	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
+	let config = format!(
+		r#"
+llm:
+  port: 0
+  models:
+  - name: priced
+    provider: openAI
+    authorization:
+      rules:
+      - 'llm.costStatus != "missing"'
+    params:
+      model: my-deployment
+      baseUrl: http://{0}/v1
+  - name: unpriced
+    provider: openAI
+    authorization:
+      rules:
+      - 'llm.costStatus != "missing"'
+    params:
+      model: other-deployment
+      baseUrl: http://{0}/v1
+"#,
+		mock.address()
+	);
+	let t = setup_local_llm_config(&config).await;
+	t.pi
+		.model_catalog
+		.replace_sources(vec![agentgateway::ModelCatalogSource::Inline {
+			inline:
+				r#"{"providers":{"openai":{"models":{"priced":{"rates":{"input":"1","output":"2"}}}}}}"#
+					.to_string(),
+		}])
+		.await
+		.expect("inline catalog loads");
+	let io = t.serve_http(strng::literal!("bind/0"));
+
+	for (model, status) in [
+		("priced", StatusCode::OK),
+		("unpriced", StatusCode::FORBIDDEN),
+	] {
+		let res = send_completions_with_model(io.clone(), model, &[]).await;
+		assert_eq!(res.status(), status, "{model}");
+	}
+	let upstream_models: Vec<_> = mock
+		.received_requests()
+		.await
+		.expect("upstream requests")
+		.iter()
+		.map(|req| {
+			serde_json::from_slice::<Value>(&req.body).expect("upstream request JSON")["model"].clone()
+		})
+		.collect();
+	assert_eq!(upstream_models, vec!["my-deployment"]);
+}
+
+#[tokio::test]
+async fn llm_local_router_cost_status_matches_billing_for_virtual_models() {
+	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
+	let config = format!(
+		r#"
+llm:
+  port: 0
+  models:
+  - name: weighted-target
+    visibility: internal
+    provider: openAI
+    authorization:
+      rules:
+      - 'llm.costStatus == "exact"'
+    params:
+      model: missing-deployment
+      baseUrl: http://{0}/v1
+  - name: failover-target
+    visibility: internal
+    provider: openAI
+    authorization:
+      rules:
+      - 'llm.costStatus == "exact"'
+    overrides:
+      model: free
+    params:
+      model: missing-deployment
+      baseUrl: http://{0}/v1
+  - name: priced-c
+    provider: openAI
+    authorization:
+      rules:
+      - 'llm.costStatus == "exact"'
+    params:
+      model: free
+      baseUrl: http://{0}/v1
+  virtualModels:
+  - name: priced
+    routing:
+      weighted:
+        targets:
+        - model: weighted-target
+          weight: 1
+  - name: priced-b
+    routing:
+      failover:
+        targets:
+        - model: failover-target
+          priority: 0
+"#,
+		mock.address()
+	);
+	let t = setup_local_llm_config(&config).await;
+	t.pi
+		.model_catalog
+		.replace_sources(vec![agentgateway::ModelCatalogSource::Inline {
+			inline: r#"{"providers":{"openai":{"models":{"priced":{"rates":{"input":"1","output":"2"}},"priced-b":{"rates":{"input":"1","output":"2"}},"priced-c":{"rates":{"input":"1","output":"2"}},"free":{}}}}}"#
+				.to_string(),
+		}])
+		.await
+		.expect("inline catalog loads");
+	let io = t.serve_http(strng::literal!("bind/0"));
+
+	for (model, status) in [
+		("priced", StatusCode::OK),
+		("priced-b", StatusCode::FORBIDDEN),
+		("priced-c", StatusCode::FORBIDDEN),
+	] {
+		let res = send_completions_with_model(io.clone(), model, &[]).await;
+		assert_eq!(res.status(), status, "{model}");
+	}
+	let upstream_models: Vec<_> = mock
+		.received_requests()
+		.await
+		.expect("upstream requests")
+		.iter()
+		.map(|req| {
+			serde_json::from_slice::<Value>(&req.body).expect("upstream request JSON")["model"].clone()
+		})
+		.collect();
+	assert_eq!(upstream_models, vec!["missing-deployment"]);
 }
 
 #[tokio::test]

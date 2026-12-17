@@ -2822,6 +2822,7 @@ async fn make_backend_call(
 				&& let Some(status) = model_router::provider_cost_status(
 					&provider.provider,
 					sub_backend_policies.llm.as_deref(),
+					&req,
 					&inputs.model_catalog.snapshot(),
 				) {
 				req
