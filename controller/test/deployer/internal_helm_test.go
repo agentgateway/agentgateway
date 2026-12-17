@@ -129,6 +129,13 @@ wIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBtestcertdata
 		{
 			Name:      "agentgateway with user-provided session and OIDC cookie keys",
 			InputFile: "agentgateway-user-keys",
+			Validate: func(t *testing.T, outputYaml string) {
+				t.Helper()
+				assert.NotContains(t, outputYaml, "checksum/session-key",
+					"user-provided keys should not use the managed session key Secret")
+				assert.NotContains(t, outputYaml, "checksum/oidc-cookie-key",
+					"user-provided keys should not use the managed OIDC cookie key Secret")
+			},
 		},
 		{
 			Name:      "agentgateway with shutdown configuration",
