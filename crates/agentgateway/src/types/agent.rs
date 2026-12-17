@@ -3220,7 +3220,6 @@ pub enum TrafficPolicy {
 	BasicAuth(RequestPolicy<crate::http::basicauth::BasicAuthentication>),
 	#[serde(rename = "apiKey")]
 	APIKey(RequestPolicy<crate::http::apikey::APIKeyAuthentication>),
-	Budget(RequestPolicy<crate::http::budget::BudgetPolicy>),
 	Transformation(RequestPolicy<crate::http::transformation_cel::Transformation>),
 	Csrf(RequestPolicy<crate::http::csrf::Csrf>),
 

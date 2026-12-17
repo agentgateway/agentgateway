@@ -384,14 +384,21 @@ async fn llm_token_budget_persists_and_blocks_requests() {
 	let config = agentgateway::config::parse_config("{}".to_string(), None).unwrap();
 	config.budget_policy.initialize(pool).await.unwrap();
 	let (mock, mut bind, io) = setup_llm_named_provider_mock_with_config(mock, provider, config);
-	bind.attach_route_policy(policy).await;
+	bind.attach_gateway_policy(policy).await;
+	bind
+		.attach_route(json!({
+			"name": "plain",
+			"matches": [{"path": {"pathPrefix": "/plain"}}],
+			"backends": [{"host": mock.address().to_string()}]
+		}))
+		.await;
 
 	let response = RequestBuilder::new(Method::POST, "http://lo/v1/chat/completions")
 		.header("authorization", "Bearer sk-budget")
 		.body(Body::from(
 			include_bytes!("../../../llm/src/tests/requests/completions/basic.json").to_vec(),
 		))
-		.send(io)
+		.send(io.clone())
 		.await
 		.unwrap();
 	assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
@@ -404,6 +411,13 @@ async fn llm_token_budget_persists_and_blocks_requests() {
 			.is_some_and(|seconds| seconds > 0)
 	);
 	assert_eq!(mock.received_requests().await.unwrap().len(), 0);
+
+	let response = RequestBuilder::new(Method::GET, "http://lo/plain")
+		.header("authorization", "Bearer sk-budget")
+		.send(io)
+		.await
+		.unwrap();
+	assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test]
