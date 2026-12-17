@@ -24,7 +24,7 @@ export interface RuntimeInfo {
 		gatewayMode: 'standalone' | 'xds';
 		configStoreMode: 'file' | 'hybrid' | 'readOnly';
 	};
-	/** Which sections the effective config sets. Absent when the config cannot be read. */
+	/** Summary of the last successfully loaded local config. */
 	config?: {
 		llm: boolean;
 		mcp: boolean;

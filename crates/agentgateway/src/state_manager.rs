@@ -306,7 +306,10 @@ impl LocalClient {
 			.config
 			.budget_policy
 			.apply_registration(config.budget_registration)?;
-		self.config.config_reload_status.record_success();
+		self
+			.config
+			.config_reload_status
+			.record_success(config.runtime_config);
 
 		Ok(PreviousState {
 			binds: next_binds,
@@ -791,13 +794,25 @@ frontendPolicies:
 		use tower::ServiceExt;
 		let request = axum::extract::Request::post("/api/config/raw?waitForReload=true")
 			.header("content-type", "application/yaml")
-			.body(axum::body::Body::from(local_config("second")))
+			.body(axum::body::Body::from(format!(
+				"{}routes: []\n",
+				local_config("second")
+			)))
 			.unwrap();
-		let response = tokio::time::timeout(Duration::from_secs(5), router.oneshot(request))
+		let response = tokio::time::timeout(Duration::from_secs(5), router.clone().oneshot(request))
 			.await
 			.unwrap()
 			.unwrap();
 		assert_eq!(response.status(), axum::http::StatusCode::OK);
-		assert!(config.config_reload_status.last_error().is_none());
+		let request = axum::extract::Request::get("/api/runtime")
+			.body(axum::body::Body::empty())
+			.unwrap();
+		let response = router.oneshot(request).await.unwrap();
+		let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+			.await
+			.unwrap();
+		let runtime: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+		assert_eq!(runtime["configReload"]["synchronized"], true);
+		assert_eq!(runtime["config"]["traffic"], true);
 	}
 }

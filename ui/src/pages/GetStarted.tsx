@@ -107,7 +107,6 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 					gateway: gateway || undefined
 				});
 			if (startup.models.length) await createModels.mutateAsync(startup.models);
-			void navigate({ to: surface.destination });
 		} catch {
 			// The mutations expose save errors.
 		}

@@ -1,4 +1,5 @@
 import { requestJson } from '@/api/base';
+import { requestConfigWrite } from '@/api/configApi';
 import type { LocalAttachedRoute, LocalAttachedTCPRoute } from '@/gateway-config';
 import type {
 	LlmConfig,
@@ -109,7 +110,7 @@ export function putConfigResources<K extends ConfigResourceKind>(
 	resources: ConfigResourceValue<K>[],
 	createOnly = false
 ) {
-	return requestJson<ConfigResourcesResponse<K>>(
+	return requestConfigWrite<ConfigResourcesResponse<K>>(
 		`/api/config/resources/${encodeURIComponent(kind)}`,
 		{
 			method: 'PUT',
@@ -134,7 +135,7 @@ export function updateConfigResource<K extends ConfigResourceKind>(
 	value: ConfigResourceValue<K>,
 	revision?: number
 ) {
-	return requestJson<ConfigResourcesResponse<K>>(
+	return requestConfigWrite<ConfigResourcesResponse<K>>(
 		`/api/config/resources/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
 		{
 			method: 'PUT',
@@ -145,7 +146,7 @@ export function updateConfigResource<K extends ConfigResourceKind>(
 }
 
 export function deleteConfigResource(kind: ConfigResourceKind, id: string, revision?: number) {
-	return requestJson<{ status: string; message: string }>(
+	return requestConfigWrite<{ status: string; message: string }>(
 		`/api/config/resources/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
 		{ method: 'DELETE', headers: itemWriteHeaders(revision) }
 	);

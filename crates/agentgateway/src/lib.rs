@@ -853,22 +853,30 @@ type ReloadWaiters = Vec<tokio::sync::oneshot::Sender<Result<(), String>>>;
 #[derive(Debug, Default)]
 pub struct ConfigReloadStatus {
 	waiters: tokio::sync::Mutex<ReloadWaiters>,
-	/// Error of the most recent failed reload, if any.
-	last_error: std::sync::RwLock<Option<String>>,
+	state: std::sync::RwLock<ConfigReloadState>,
+}
+
+#[derive(Debug, Default)]
+struct ConfigReloadState {
+	config: Option<types::local::RuntimeConfigInfo>,
+	last_error: Option<String>,
 }
 
 impl ConfigReloadStatus {
 	/// Error of the most recent failed reload, if any.
 	pub fn last_error(&self) -> Option<String> {
-		self.last_error.read().unwrap().clone()
+		self.state.read().unwrap().last_error.clone()
 	}
 
-	fn record_success(&self) {
-		*self.last_error.write().unwrap() = None;
+	fn record_success(&self, config: types::local::RuntimeConfigInfo) {
+		*self.state.write().unwrap() = ConfigReloadState {
+			config: Some(config),
+			last_error: None,
+		};
 	}
 
 	fn record_failure(&self, error: String) {
-		*self.last_error.write().unwrap() = Some(error);
+		self.state.write().unwrap().last_error = Some(error);
 	}
 }
 
