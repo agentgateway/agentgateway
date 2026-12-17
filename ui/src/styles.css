@@ -2504,12 +2504,163 @@ details summary {
 	font-size: 12px;
 }
 
-.custom-cost-actions {
-	margin-top: 12px;
+.cost-toolbar,
+.cost-provider,
+.cost-model,
+.cost-identity {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	min-width: 0;
 }
-
-.cost-rate-input {
-	font-family: var(--mono);
+.cost-toolbar {
+	flex-wrap: wrap;
+	margin-bottom: 16px;
+	gap: 12px;
+}
+.cost-toolbar .ant-input-affix-wrapper {
+	width: min(320px, 100%);
+}
+.cost-toolbar .custom-select {
+	width: 210px;
+}
+.cost-toolbar .ant-input-prefix,
+.cost-count,
+.cost-model small,
+.cost-missing,
+.cost-identity small {
+	color: var(--muted);
+}
+.cost-count {
+	margin-left: auto;
+	font-size: 13px;
+}
+.cost-provider .provider-icon {
+	height: 18px;
+	width: 18px;
+	flex: none;
+}
+.cost-catalog > .ant-table-wrapper .ant-table-pagination {
+	padding-inline: 18px;
+}
+.cost-catalog table,
+.cost-rates {
+	font-variant-numeric: tabular-nums;
+}
+.cost-catalog .ant-table-column-title {
+	white-space: nowrap;
+}
+.cost-model {
+	flex-wrap: wrap;
+	gap: 4px 8px;
+}
+.cost-model button {
+	cursor: pointer;
+	border: none;
+	padding: 0;
+	background: transparent;
+	color: var(--text);
+	font: inherit;
+	font-weight: 500;
+	overflow-wrap: anywhere;
+	text-align: left;
+}
+.cost-model button:hover {
+	color: var(--primary);
+	text-decoration: underline;
+}
+.cost-model small {
+	white-space: nowrap;
+	font-size: 12px;
+}
+.cost-identity .provider-icon {
+	width: 32px;
+	height: 32px;
+	flex: none;
+}
+.cost-identity h3 {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.cost-rates {
+	min-width: 0;
+	table-layout: fixed;
+	width: 100%;
+	border-collapse: collapse;
+}
+.cost-rates th,
+.cost-rates td {
+	text-align: left;
+	padding: 9px 12px;
+	border-bottom: 1px solid var(--line);
+}
+.cost-rates th {
+	font-size: 12px;
+	color: var(--muted);
+	font-weight: 500;
+}
+.cost-rates td {
+	width: 33%;
+}
+.cost-tier-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: 8px;
+}
+.cost-tier-header h3,
+.cost-tier-header .muted-copy {
+	margin: 0;
+}
+.cost-tiers {
+	border-block-start: 1px solid var(--line);
+}
+.cost-tier {
+	border-bottom: 1px solid var(--line);
+}
+.cost-tier > summary {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 14px 12px;
+	margin: 0;
+	color: var(--text);
+	font-weight: 500;
+	list-style: none;
+}
+.cost-tier > summary::-webkit-details-marker {
+	display: none;
+}
+.cost-tier > summary span:first-child {
+	text-transform: capitalize;
+}
+.cost-tier > summary small {
+	color: var(--muted);
+	font-weight: 400;
+}
+.cost-tier > summary svg {
+	margin-left: auto;
+	flex-shrink: 0;
+}
+.cost-tier[open] > summary svg {
+	transform: rotate(180deg);
+}
+.cost-tier .cost-tier-header {
+	padding-inline: 12px;
+	gap: 8px;
+}
+.cost-tier tr:last-child td {
+	border-bottom: none;
+}
+.cost-sources {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.cost-sources li {
+	padding: 12px 0;
+	border-bottom: 1px solid var(--line);
+	overflow-wrap: anywhere;
 }
 
 .muted-copy.inline {
