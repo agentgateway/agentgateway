@@ -22,7 +22,7 @@ import {
 	ShieldCheck,
 	Trash2
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ConfigResource } from '@/api/configResourcesApi';
 import { testChatModel } from '@/api/playgroundApi';
@@ -264,6 +264,7 @@ function ModelsEditorPage() {
 					model: structuredClone(hashEditModel)
 				}
 			: null);
+	const pendingModelSave = useRef<LlmModel | null>(null);
 	const editorKey = editing?.editorKey ?? activeEditing?.previousId ?? 'new';
 	const activeVirtualEditing =
 		editingVirtual ??
@@ -332,6 +333,7 @@ function ModelsEditorPage() {
 
 	useEffect(() => {
 		function syncSelectedFromUrl() {
+			pendingModelSave.current = null;
 			resetFinishedSaves(upsertResource, deleteResource);
 			setEditing(null);
 			setEditingVirtual(null);
@@ -411,11 +413,15 @@ function ModelsEditorPage() {
 	}
 
 	function resetSaves() {
+		pendingModelSave.current = null;
 		resetFinishedSaves(upsertResource, deleteResource);
 	}
 
 	function saveModel(model: LlmModel, afterSave?: () => void) {
 		if (hybrid) model = { ...model, id: model.id ?? editing?.model.id ?? randomUuid() };
+		// Keep the editor mounted if a rename removes the old name during refetch.
+		if (afterSave && !editing && activeEditing) setEditing(activeEditing);
+		pendingModelSave.current = model;
 		upsertResource.mutate(
 			{
 				kind: 'llm.model',
@@ -425,6 +431,8 @@ function ModelsEditorPage() {
 			},
 			{
 				onSuccess: response => {
+					if (pendingModelSave.current !== model) return;
+					pendingModelSave.current = null;
 					if (!afterSave) return closeModelEditor();
 					const previousId = modelIdentity(model);
 					setEditing({ model, previousId, editorKey, row: response.resources[0] });
@@ -933,13 +941,14 @@ function ModelEditor(props: {
 		return !blocking && !policyPatch.error && !firstRuleError;
 	}
 
-	function save() {
+	function save(markRawSaved: () => void) {
 		if (!validateModel()) return;
 		const value = preview ?? model;
 		if (!testAfterSave || !testRequest) return props.onSave(value);
 		chatTest.reset();
 		props.onSave(value, () => {
 			setInitialForm(form);
+			markRawSaved();
 			chatTest.mutate(testRequest);
 		});
 	}
@@ -1028,15 +1037,21 @@ function ModelEditor(props: {
 		testConnection &&
 		requested &&
 		!isWildcardModelName(requested) &&
-		!preview?.matches?.length &&
-		(!formats?.length || formats.some(format => format.type === 'completions')) &&
+		routed.visibility !== 'internal' &&
+		!routed.matches?.length &&
+		routing.supportsChat &&
+		(!formats?.length ||
+			formats.some(
+				({ type }) =>
+					type === 'completions' ||
+					(!routed.passthrough && (type === 'messages' || type === 'generateContent'))
+			)) &&
 		(!routing.wildcard ||
 			(!props.takenNames.includes(requested) &&
 				selectedConfiguredModelName(requested, [...props.otherModels, routed]) === routed.name))
 			? { ...testConnection, model: requested, disableReasoning: routing.disableReasoning }
 			: null;
 	const dirty = JSON.stringify(form) !== JSON.stringify(initialForm);
-	const justSaved = !chatTest.isIdle && !dirty;
 	const currentTest = chatTest.variables?.model === requested;
 	const testing = chatTest.isPending || Boolean(testAfterSave && testRequest && props.saving);
 	const target = routing.wildcard ? ` (${requested})` : '';
@@ -1200,72 +1215,75 @@ function ModelEditor(props: {
 				},
 				empty: makeEmptyModel()
 			}}
-			footer={requestClose => (
-				<div className="model-save-actions">
-					{testing || (justSaved && currentTest) ? (
-						<div role="status" className="model-test-status">
-							{testing ? (
-								<>
-									<LoaderCircle size={16} className="spin" />
-									{props.saving ? 'Saving…' : `Testing ${chatTest.variables?.model}…`}
-								</>
-							) : chatTest.isError ? (
-								<>
-									<CircleAlert size={16} color="var(--bad)" />
-									<span style={{ color: 'var(--bad)' }}>
-										Saved. Test failed: {chatTest.error.message}
-									</span>
-								</>
-							) : (
-								<>
-									<CircleCheck size={16} color="var(--ok)" />
-									<span style={{ color: 'var(--ok)' }}>Connection successful.</span>
-								</>
-							)}
-						</div>
-					) : null}
-					{justSaved ? (
-						<div className="button-row">
-							{currentTest && chatTest.isSuccess ? (
-								<ButtonLink
-									to="/llm/playground"
-									search={{
-										model: routed.name,
-										specificModel: routing.wildcard ? requested : undefined
-									}}
-									icon={<Play size={15} />}
-								>
-									Open playground
-								</ButtonLink>
-							) : testRequest ? (
-								<Button disabled={testing} onClick={() => chatTest.mutate(testRequest)}>
-									{currentTest && chatTest.isError ? 'Retry test' : 'Test'}
-									{target}
+			footer={(requestClose, hasChanges, markRawSaved) => {
+				const justSaved = !chatTest.isIdle && !hasChanges;
+				return (
+					<div className="model-save-actions">
+						{testing || (justSaved && currentTest) ? (
+							<div role="status" className="model-test-status">
+								{testing ? (
+									<>
+										<LoaderCircle size={16} className="spin" />
+										{props.saving ? 'Saving…' : `Testing ${chatTest.variables?.model}…`}
+									</>
+								) : chatTest.isError ? (
+									<>
+										<CircleAlert size={16} color="var(--bad)" />
+										<span style={{ color: 'var(--bad)' }}>
+											Saved. Test failed: {chatTest.error.message}
+										</span>
+									</>
+								) : (
+									<>
+										<CircleCheck size={16} color="var(--ok)" />
+										<span style={{ color: 'var(--ok)' }}>Connection successful.</span>
+									</>
+								)}
+							</div>
+						) : null}
+						{justSaved ? (
+							<div className="button-row">
+								{currentTest && chatTest.isSuccess ? (
+									<ButtonLink
+										to="/llm/playground"
+										search={{
+											model: routed.name,
+											specificModel: routing.wildcard ? requested : undefined
+										}}
+										icon={<Play size={15} />}
+									>
+										Open playground
+									</ButtonLink>
+								) : testRequest ? (
+									<Button disabled={testing} onClick={() => chatTest.mutate(testRequest)}>
+										{currentTest && chatTest.isError ? 'Retry test' : 'Test'}
+										{target}
+									</Button>
+								) : null}
+								<Button type="primary" onClick={props.onCancel}>
+									Done
 								</Button>
-							) : null}
-							<Button type="primary" onClick={props.onCancel}>
-								Done
-							</Button>
-						</div>
-					) : (
-						<ConfigDiffSaveActions
-							allowHybridWrite={props.databaseBacked}
-							resourceDiff={{
-								original: props.previousId ? modelConfigForDisplay(props.initial) : {},
-								modified: modelConfigForDisplay(preview)
-							}}
-							diffTitle="Model resource diff"
-							saveLabel={testRequest && testAfterSave ? testLabel : 'Save model'}
-							saveMenu={testRequest ? saveMenu : undefined}
-							saveDisabled={!readyToSave || testing}
-							saving={props.saving}
-							onCancel={requestClose}
-							onSave={save}
-							beforeDiff={validateModel}
-						/>
-					)}
-				</div>
-			)}
+							</div>
+						) : (
+							<ConfigDiffSaveActions
+								allowHybridWrite={props.databaseBacked}
+								resourceDiff={{
+									original: props.previousId ? modelConfigForDisplay(props.initial) : {},
+									modified: modelConfigForDisplay(preview)
+								}}
+								diffTitle="Model resource diff"
+								saveLabel={testRequest && testAfterSave ? testLabel : 'Save model'}
+								saveMenu={testRequest ? saveMenu : undefined}
+								saveDisabled={!readyToSave || testing}
+								saving={props.saving}
+								onCancel={requestClose}
+								onSave={() => save(markRawSaved)}
+								beforeDiff={validateModel}
+							/>
+						)}
+					</div>
+				);
+			}}
 		>
 			{fixedAndTransformed ? (
 				<UnsupportedInForm supports="either a fixed upstream model or a model transformation" />

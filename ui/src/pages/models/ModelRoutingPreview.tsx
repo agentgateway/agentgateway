@@ -92,6 +92,8 @@ export function useModelRoutingPreview(props: {
 		...props,
 		matched,
 		upstreamModel,
+		supportsChat:
+			!catalog.isLoading && (catalogModel?.endpoints?.includes('/chat/completions') ?? true),
 		disableReasoning: catalogModel?.reasoning?.effort?.includes('none') ?? false,
 		match,
 		wildcard,
