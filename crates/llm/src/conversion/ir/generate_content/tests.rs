@@ -5,6 +5,7 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use super::render::Extras;
+use super::schema::{Limit, MAX_DEPTH, normalize};
 use crate::conversion::ir::{self, DropReason, Dropped, ReadIntoIr, ToolArguments, WriteFromIr};
 use crate::types::completions::typed as completions;
 use crate::types::generate_content::typed as generate_content;
@@ -361,6 +362,36 @@ fn reads_blocked_prompt_as_content_filter() {
 	assert_eq!(reply.parts, vec![]);
 }
 
+/// `A` measures 12: one per value plus the lengths of `type` and `string`.
+#[rstest]
+#[case::at_the_budget(12, Ok(0))]
+#[case::past_the_budget(11, Err(Limit::Size))]
+fn inlining_is_charged_to_the_budget(
+	#[case] budget: usize,
+	#[case] expected: Result<usize, Limit>,
+) {
+	let schema = json!({
+		"$defs": { "A": { "type": "string" } },
+		"allOf": [{ "$ref": "#/$defs/A" }, { "title": "t" }]
+	});
+	let mut remaining = budget;
+	let result = normalize(schema, &mut remaining).map(|_| remaining);
+	assert_eq!(result, expected);
+}
+
+#[rstest]
+#[case::nested_at_the_limit(nested("items", MAX_DEPTH), Ok(()))]
+#[case::nested_past_the_limit(nested("items", MAX_DEPTH + 1), Err(Limit::Depth))]
+#[case::inlined_at_the_limit(inlining(nested("not", MAX_DEPTH)), Ok(()))]
+#[case::inlined_past_the_limit(inlining(nested("not", MAX_DEPTH + 1)), Err(Limit::Depth))]
+#[case::const_at_the_limit(nested_const(MAX_DEPTH), Ok(()))]
+#[case::const_past_the_limit(nested_const(MAX_DEPTH + 1), Err(Limit::Depth))]
+fn normalized_depth_is_limited(#[case] schema: Value, #[case] expected: Result<(), Limit>) {
+	let mut budget = usize::MAX;
+	let result = normalize(schema, &mut budget).map(|_| ());
+	assert_eq!(result, expected);
+}
+
 fn completions_request(request: Value) -> completions::Request {
 	serde_json::from_value(request).expect("failed to parse request")
 }
@@ -418,4 +449,30 @@ fn paths(dropped: Vec<Dropped>) -> Vec<(String, DropReason)> {
 		.into_iter()
 		.map(|dropped| (dropped.path, dropped.reason))
 		.collect()
+}
+
+/// `depth` objects, each but the innermost holding the next under `key`.
+fn nested(key: &str, depth: usize) -> Value {
+	let mut value = json!({});
+	for _ in 1..depth {
+		value = Value::Object([(key.to_string(), value)].into_iter().collect());
+	}
+	value
+}
+
+/// A schema whose `const` ends `depth` levels deep once it becomes a single-value `enum`.
+fn nested_const(depth: usize) -> Value {
+	let mut value = json!({ "const": {} });
+	for _ in 3..depth {
+		value = json!({ "items": value });
+	}
+	value
+}
+
+/// A root that merges `target` into itself.
+fn inlining(target: Value) -> Value {
+	json!({
+		"$defs": { "A": target },
+		"allOf": [{ "$ref": "#/$defs/A" }, {}]
+	})
 }

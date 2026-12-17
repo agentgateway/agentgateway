@@ -486,6 +486,7 @@ impl Writer<'_> {
 	) -> Result<Vec<generate_content::FunctionDeclaration>, AIError> {
 		let mut out = Vec::with_capacity(tools.len());
 		let mut dropped_names = Vec::new();
+		let mut budget = super::schema::INLINE_BUDGET;
 		for (index, tool) in tools.into_iter().enumerate() {
 			match tool {
 				Tool::Function {
@@ -506,7 +507,11 @@ impl Writer<'_> {
 						description,
 						parameters_json_schema: parameters
 							.filter(|v| !v.is_null())
-							.map(super::schema::normalize),
+							.map(|p| super::schema::normalize(p, &mut budget))
+							.transpose()
+							.map_err(|limit| {
+								AIError::UnsupportedConversion(strng::format!("tools[{index}].parameters {limit}"))
+							})?,
 						rest: Value::default(),
 					});
 				},

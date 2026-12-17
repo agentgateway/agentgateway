@@ -889,6 +889,212 @@ fn tool_parameters_allof_refs_are_not_dropped() {
 	);
 }
 
+/// Compared as text because `Value` equality ignores key order, which Gemini can observe.
+#[rstest::rstest]
+#[case::merge_keeps_parent_keys_first(
+	json!({
+		"allOf": [
+			{ "properties": { "a": { "type": "integer" }, "z": { "type": "number" } }, "required": ["a", "b"] },
+			{
+				"properties": { "b": { "type": "boolean" }, "a": { "type": "null" } },
+				"required": ["b", "c"],
+				"description": "second",
+				"title": "T"
+			}
+		],
+		"type": "object",
+		"properties": { "z": { "type": "string" } },
+		"required": ["z", "a"],
+		"description": "parent"
+	}),
+	json!({
+		"description": "parent",
+		"type": "object",
+		"properties": { "z": { "type": "string" }, "a": { "type": "integer" }, "b": { "type": "boolean" } },
+		"required": ["z", "a", "b", "c"],
+		"title": "T"
+	})
+)]
+#[case::required_keeps_parent_duplicates_and_drops_new_ones(
+	json!({ "required": ["z", "z"], "allOf": [{ "required": ["b", "b", "z"] }, { "required": ["c", "b"] }] }),
+	json!({ "required": ["z", "z", "b", "c"] })
+)]
+#[case::self_reference_stays_a_ref(
+	json!({
+		"$defs": {
+			"Node": {
+				"type": "object",
+				"properties": { "next": { "allOf": [{ "$ref": "#/$defs/Node" }, { "description": "next" }] } }
+			}
+		},
+		"allOf": [{ "$ref": "#/$defs/Node" }, { "description": "root" }]
+	}),
+	json!({
+		"$defs": {
+			"Node": {
+				"type": "object",
+				"properties": { "next": { "$ref": "#/$defs/Node", "description": "next" } }
+			}
+		},
+		"type": "object",
+		"properties": { "next": { "$ref": "#/$defs/Node", "description": "next" } },
+		"description": "root"
+	})
+)]
+#[case::mutual_reference_expands_until_it_repeats(
+	json!({
+		"$defs": {
+			"A": { "properties": { "b": { "allOf": [{ "$ref": "#/$defs/B" }, { "title": "b" }] } } },
+			"B": { "properties": { "a": { "allOf": [{ "$ref": "#/$defs/A" }, { "title": "a" }] } } }
+		},
+		"allOf": [{ "$ref": "#/$defs/A" }, { "title": "root" }]
+	}),
+	json!({
+		"$defs": {
+			"A": {
+				"properties": {
+					"b": { "properties": { "a": { "$ref": "#/$defs/A", "title": "a" } }, "title": "b" }
+				}
+			},
+			"B": {
+				"properties": {
+					"a": { "properties": { "b": { "$ref": "#/$defs/B", "title": "b" } }, "title": "a" }
+				}
+			}
+		},
+		"properties": {
+			"b": { "properties": { "a": { "$ref": "#/$defs/A", "title": "a" } }, "title": "b" }
+		},
+		"title": "root"
+	})
+)]
+#[case::missing_target_keeps_its_ref(
+	json!({ "allOf": [{ "$ref": "#/$defs/Missing" }, { "title": "t" }] }),
+	json!({ "$ref": "#/$defs/Missing", "title": "t" })
+)]
+#[case::colliding_external_ref_stays_in_allof(
+	json!({
+		"$ref": "#/$defs/A",
+		"allOf": [{ "$ref": "https://example.com/b.json" }],
+		"$defs": { "A": { "type": "string" } }
+	}),
+	json!({
+		"$ref": "#/$defs/A",
+		"$defs": { "A": { "type": "string" } },
+		"allOf": [{ "$ref": "https://example.com/b.json" }]
+	})
+)]
+#[case::const_is_rewritten_only_under_known_keywords(
+	json!({
+		"type": "array",
+		"items": { "const": 1, "title": "one" },
+		"prefixItems": [{ "const": 2 }],
+		"additionalProperties": { "const": 3 },
+		"anyOf": [{ "const": 4 }],
+		"oneOf": [{ "const": 5 }],
+		"not": { "const": 6 },
+		"patternProperties": { "^x": { "const": 7 } }
+	}),
+	json!({
+		"type": "array",
+		"items": { "title": "one", "enum": [1] },
+		"prefixItems": [{ "enum": [2] }],
+		"additionalProperties": { "enum": [3] },
+		"anyOf": [{ "enum": [4] }],
+		"oneOf": [{ "enum": [5] }],
+		"not": { "const": 6 },
+		"patternProperties": { "^x": { "const": 7 } }
+	})
+)]
+fn tool_parameters_normalize_in_order(#[case] parameters: Value, #[case] expected: Value) {
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-flash",
+		"messages": [{ "role": "user", "content": "x" }],
+		"tools": [{ "type": "function", "function": { "name": "T", "parameters": parameters } }]
+	}));
+	let actual = &g["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"];
+	assert_eq!(
+		serde_json::to_string_pretty(actual).unwrap(),
+		serde_json::to_string_pretty(&expected).unwrap()
+	);
+}
+
+#[rstest::rstest]
+#[case::expands_too_far(chained_tool(15, 2))]
+#[case::nests_too_deep(chained_tool(200, 1))]
+fn tool_parameters_past_the_limits_are_refused(#[case] tool: Value) {
+	let err = translate_tools(vec![tool]).expect_err("schema past the limits");
+	assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err}");
+}
+
+#[test]
+fn tool_parameters_share_one_budget_per_request() {
+	let tool = |name| sized_tool(name, 400_000);
+	for _ in 0..2 {
+		translate_tools(vec![tool("a"), tool("b")]).expect("two tools fit");
+	}
+	let err = translate_tools(vec![tool("a"), tool("b"), tool("c")]).expect_err("three tools do not");
+	assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err}");
+}
+
+#[test]
+fn tool_parameters_past_the_limits_are_refused_for_every_client_format() {
+	let tool = chained_tool(15, 2);
+	let messages: types::messages::Request = serde_json::from_value(json!({
+		"model": "gemini-2.5-flash",
+		"max_tokens": 16,
+		"messages": [{ "role": "user", "content": "x" }],
+		"tools": [{ "name": "T", "input_schema": tool["function"]["parameters"] }]
+	}))
+	.unwrap();
+	let err = from_messages::translate(&messages).expect_err("messages");
+	assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err}");
+
+	let responses: types::responses::Request = serde_json::from_value(json!({
+		"model": "gemini-2.5-flash",
+		"input": "x",
+		"tools": [{ "type": "function", "name": "T", "parameters": tool["function"]["parameters"] }]
+	}))
+	.unwrap();
+	let err = from_responses::translate(&responses).expect_err("responses");
+	assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err}");
+}
+
+/// A tool whose parameters chain `levels` definitions, each holding `fanout` properties that
+/// compose the next definition.
+fn chained_tool(levels: usize, fanout: usize) -> Value {
+	let mut defs = serde_json::Map::new();
+	for level in 0..levels {
+		let properties: serde_json::Map<String, Value> = (0..fanout)
+			.map(|i| {
+				let member = json!({ "allOf": [{ "$ref": format!("#/$defs/D{}", level + 1) }, {}] });
+				(format!("p{i}"), member)
+			})
+			.collect();
+		defs.insert(format!("D{level}"), json!({ "properties": properties }));
+	}
+	defs.insert(format!("D{levels}"), json!({ "type": "string" }));
+	json!({ "type": "function", "function": { "name": "T", "parameters": {
+		"$defs": defs,
+		"allOf": [{ "$ref": "#/$defs/D0" }, { "type": "object" }]
+	} } })
+}
+
+fn sized_tool(name: &str, size: usize) -> Value {
+	json!({ "type": "function", "function": { "name": name, "parameters": {
+		"$defs": { "Big": { "description": "x".repeat(size) } },
+		"allOf": [{ "$ref": "#/$defs/Big" }, { "type": "object" }]
+	} } })
+}
+
+fn translate_tools(tools: Vec<Value>) -> Result<Vec<u8>, AIError> {
+	from_completions::translate(&req(json!({
+		"model": "gemini-2.5-flash",
+		"messages": [{ "role": "user", "content": "x" }],
+		"tools": tools
+	})))
+}
+
 // Case 1: additionalProperties: false must be preserved at every level (responseJsonSchema
 // supports it natively).
 #[test]
