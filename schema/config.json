@@ -1196,7 +1196,7 @@
       "type": "object",
       "properties": {
         "key": {
-          "description": "The AES-256-GCM session protection key to be used for session tokens.\nIf not set, the key is read from `/var/run/secrets/agentgateway/session-key/key` when that\nfile exists, else a key is generated when the config file or database is writable.\nSet to `disabled` to leave sessions unencrypted.\nFor example, generated via `openssl rand -hex 32`.\nThe `SESSION_KEY` environment variable takes precedence over this value.",
+          "description": "The AES-256-GCM key used to protect session tokens, for example generated via\n`openssl rand -hex 32`. Set to `disabled` to leave sessions unencrypted.\nDefaults to the contents of `/var/run/secrets/agentgateway/session-key/key` if that file\nexists; otherwise a key is generated when the config file or database is writable.\nThe `SESSION_KEY` environment variable takes precedence over this value.",
           "$ref": "#/$defs/FileOrInline"
         }
       },
@@ -1228,7 +1228,7 @@
       "type": "object",
       "properties": {
         "cookieSecret": {
-          "description": "The AES-256-GCM key used to protect browser OIDC session cookies. Required when an\n`oidc` policy is configured, unless the `OIDC_COOKIE_SECRET` environment variable is set or\n`/var/run/secrets/agentgateway/oidc-cookie-key/key` exists.\nFor example, generated via `openssl rand -hex 32`.\nThe `OIDC_COOKIE_SECRET` environment variable takes precedence over this value.",
+          "description": "The AES-256-GCM key used to protect browser OIDC session cookies, for example generated via\n`openssl rand -hex 32`. Required when an `oidc` policy is configured.\nDefaults to the contents of `/var/run/secrets/agentgateway/oidc-cookie-key/key` if that\nfile exists.\nThe `OIDC_COOKIE_SECRET` environment variable takes precedence over this value.",
           "$ref": "#/$defs/FileOrInline"
         }
       },
