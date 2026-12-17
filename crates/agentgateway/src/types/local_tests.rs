@@ -1305,6 +1305,7 @@ gateways:
     port: 3000
 llm:
   gateways: public
+  pathPrefix: /openai/
   models:
   - name: gpt-4
     provider: openAI
@@ -1315,6 +1316,7 @@ mcp:
     stdio:
       cmd: uvx
 ui:
+  basePath: /gateway
   gateways: [public]
   policies:
     oidc:
@@ -1324,12 +1326,19 @@ ui:
       jwks: '{TEST_OIDC_JWKS}'
       clientId: client-id
       clientSecret: client-secret
-      redirectURI: http://localhost:3000/oauth/callback
+      redirectURI: http://localhost:3000/gateway/oauth/callback
 "#,
 	))
 	.await
 	.expect("gateway-attached LLM, MCP, and UI should normalize");
 
+	assert_eq!(
+		serde_json::to_value(&normalized.runtime_config).unwrap()["endpoints"],
+		serde_json::json!({
+			"llm": { "kind": "sameOrigin", "basePath": "/gateway/openai" },
+			"mcp": { "kind": "sameOrigin", "basePath": "/gateway" }
+		})
+	);
 	assert_eq!(normalized.binds.len(), 1);
 	assert_eq!(normalized.binds[0].address.port(), 3000);
 	assert_eq!(

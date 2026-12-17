@@ -37,7 +37,7 @@ struct RuntimeEndpoints {
 	rename_all_fields = "camelCase"
 )]
 enum Endpoint {
-	/// Served by the listener that serves the UI, below `ui.basePath`.
+	/// Served by the UI listener under `ui.basePath` and any surface path prefix.
 	SameOrigin { base_path: String },
 	/// Served on another port of the host the UI was loaded from.
 	Listener { port: u16, scheme: &'static str },
@@ -64,16 +64,16 @@ impl RuntimeConfigInfo {
 		let ui_listeners = ui
 			.map(|ui| http_listeners(&ui.gateways))
 			.unwrap_or_default();
-		let endpoint = |refs: &[Strng], port: u16, tls: bool| {
+		let endpoint = |refs: &[Strng], port: u16, tls: bool, prefix: &str| {
 			let bound = http_listeners(refs);
 			if bound.iter().any(|listener| {
 				ui_listeners
 					.iter()
 					.any(|ui| ui.listener == listener.listener)
 			}) {
-				return Endpoint::SameOrigin {
-					base_path: ui.and_then(|ui| ui.base_path.clone()).unwrap_or_default(),
-				};
+				let mut base_path = ui.and_then(|ui| ui.base_path.clone()).unwrap_or_default();
+				base_path.push_str(prefix.trim_end_matches('/'));
+				return Endpoint::SameOrigin { base_path };
 			}
 			let (port, tls) = bound
 				.first()
@@ -97,9 +97,17 @@ impl RuntimeConfigInfo {
 						&llm.gateways,
 						llm.port.unwrap_or(DEFAULT_LLM_PORT),
 						llm.tls.is_some(),
+						&llm.path_prefix,
 					)
 				}),
-				mcp: mcp.map(|mcp| endpoint(&mcp.gateways, mcp.port.unwrap_or(DEFAULT_MCP_PORT), false)),
+				mcp: mcp.map(|mcp| {
+					endpoint(
+						&mcp.gateways,
+						mcp.port.unwrap_or(DEFAULT_MCP_PORT),
+						false,
+						"",
+					)
+				}),
 			},
 		}
 	}
