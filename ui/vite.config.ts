@@ -25,6 +25,8 @@ export default defineConfig(({ command, mode }) => ({
 		}
 	},
 	build: {
+		// Skip unused re-exports from large libraries such as lucide-react.
+		rolldownOptions: { experimental: { lazyBarrel: true } },
 		emptyOutDir: true,
 		reportCompressedSize: false,
 		sourcemap: false,
