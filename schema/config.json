@@ -365,6 +365,17 @@
             }
           ]
         },
+        "oidc": {
+          "description": "Gateway-wide settings for browser OIDC authentication.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RawOidc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "mcp": {
           "description": "MCP gateway settings.",
           "anyOf": [
@@ -1192,13 +1203,45 @@
       "type": "object",
       "properties": {
         "key": {
-          "description": "The AES-256-GCM session protection key to be used for session tokens.\nIf not set, a key is generated when the config file or database is writable.\nSet to `disabled` to leave sessions unencrypted.\nFor example, generated via `openssl rand -hex 32`.",
-          "type": "string"
+          "description": "The AES-256-GCM key used to protect session tokens, for example generated via\n`openssl rand -hex 32`. Set to `disabled` to leave sessions unencrypted.\nDefaults to the contents of `/var/run/secrets/agentgateway/session-key/key` if that file\nexists; otherwise a key is generated when the config file or database is writable.",
+          "$ref": "#/$defs/FileOrInline"
         }
       },
       "additionalProperties": false,
       "required": [
         "key"
+      ]
+    },
+    "FileOrInline": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "file": {
+              "description": "Path to a file on disk to load the value from.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "file"
+          ]
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "RawOidc": {
+      "type": "object",
+      "properties": {
+        "cookieSecret": {
+          "description": "The AES-256-GCM key used to protect browser OIDC session cookies, for example generated via\n`openssl rand -hex 32`. Required when an `oidc` policy is configured.\nDefaults to the contents of `/var/run/secrets/agentgateway/oidc-cookie-key/key` if that\nfile exists.",
+          "$ref": "#/$defs/FileOrInline"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cookieSecret"
       ]
     },
     "RawMcpConfig": {
@@ -3871,25 +3914,6 @@
         },
         {
           "$ref": "#/$defs/BackendAuth"
-        }
-      ]
-    },
-    "FileOrInline": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "file": {
-              "description": "Path to a file on disk to load the value from.",
-              "type": "string"
-            }
-          },
-          "required": [
-            "file"
-          ]
-        },
-        {
-          "type": "string"
         }
       ]
     },

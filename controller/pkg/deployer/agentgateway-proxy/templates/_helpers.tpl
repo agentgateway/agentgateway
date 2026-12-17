@@ -168,20 +168,6 @@ spec:
         - name: RUST_LOG
           value: {{ ($gateway.logging).level | default "info" | quote }}
         {{- end }}
-        {{- if $gateway.sessionKeySecretName }}
-        - name: SESSION_KEY
-          valueFrom:
-            secretKeyRef:
-              name: {{ required "agentgateway.sessionKeySecretName is required" $gateway.sessionKeySecretName | quote }}
-              key: key
-        {{- end }}
-        {{- if $gateway.oidcCookieKeySecretName }}
-        - name: OIDC_COOKIE_SECRET
-          valueFrom:
-            secretKeyRef:
-              name: {{ $gateway.oidcCookieKeySecretName | quote }}
-              key: key
-        {{- end }}
         - name: XDS_ADDRESS
           {{- if and $gateway.xds.tls $gateway.xds.tls.enabled }}
           value: {{ printf "https://%s:%v" $gateway.xds.host $gateway.xds.port | quote }}
@@ -280,6 +266,16 @@ spec:
           mountPath: {{ $spiffeSrc.mountPath | default "/spiffe-workload-api" | quote }}
           readOnly: true
         {{- end }}
+        {{- if $gateway.sessionKeySecretName }}
+        - name: session-key
+          mountPath: /var/run/secrets/agentgateway/session-key
+          readOnly: true
+        {{- end }}
+        {{- if $gateway.oidcCookieKeySecretName }}
+        - name: oidc-cookie-key
+          mountPath: /var/run/secrets/agentgateway/oidc-cookie-key
+          readOnly: true
+        {{- end }}
   volumes:
     - name: config-volume
       configMap:
@@ -335,6 +331,22 @@ spec:
         driver: {{ ($spiffeSrc.csi).driver | default "csi.spiffe.io" | quote }}
         readOnly: true
       {{- end }}
+    {{- end }}
+    {{- if $gateway.sessionKeySecretName }}
+    - name: session-key
+      secret:
+        secretName: {{ $gateway.sessionKeySecretName | quote }}
+        items:
+        - key: key
+          path: key
+    {{- end }}
+    {{- if $gateway.oidcCookieKeySecretName }}
+    - name: oidc-cookie-key
+      secret:
+        secretName: {{ $gateway.oidcCookieKeySecretName | quote }}
+        items:
+        - key: key
+          path: key
     {{- end }}
   terminationGracePeriodSeconds: {{($gateway.shutdown).max|default 60|int}}
 {{- end -}}

@@ -99,7 +99,11 @@
 |`config.histograms`|enum|Histogram representation to collect. Native histograms are exposed only through the<br>Prometheus protobuf format. Defaults to classic.<br>Possible values: `classic`, `native`, `both`.|
 |`config.readinessAddr`|string|Readiness probe server address in the format "ip:port", "localhost:port", "unix:/path/to/socket", or "off"|
 |`config.session`|object|Configuration for stateful session management|
-|`config.session.key`|string|The AES-256-GCM session protection key to be used for session tokens.<br>If not set, a key is generated when the config file or database is writable.<br>Set to `disabled` to leave sessions unencrypted.<br>For example, generated via `openssl rand -hex 32`.|
+|`config.session.key`|object|The AES-256-GCM key used to protect session tokens, for example generated via<br>`openssl rand -hex 32`. Set to `disabled` to leave sessions unencrypted.<br>Defaults to the contents of `/var/run/secrets/agentgateway/session-key/key` if that file<br>exists; otherwise a key is generated when the config file or database is writable.|
+|`config.session.key.file`|string|Path to a file on disk to load the value from.|
+|`config.oidc`|object|Gateway-wide settings for browser OIDC authentication.|
+|`config.oidc.cookieSecret`|object|The AES-256-GCM key used to protect browser OIDC session cookies, for example generated via<br>`openssl rand -hex 32`. Required when an `oidc` policy is configured.<br>Defaults to the contents of `/var/run/secrets/agentgateway/oidc-cookie-key/key` if that<br>file exists.|
+|`config.oidc.cookieSecret.file`|string|Path to a file on disk to load the value from.|
 |`config.mcp`|object|MCP gateway settings.|
 |`config.mcp.sessionTtl`|string|Time to live for MCP sessions before they are closed automatically. Defaults to 30 minutes.|
 |`config.sensitiveHeaders`|[]string|Additional request headers whose values should be redacted from trace and debug output.|
