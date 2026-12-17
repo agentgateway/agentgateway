@@ -9,7 +9,8 @@
 //!    *overlap tail* from previously evaluated text plus the pending batch. The
 //!    overlap ensures patterns spanning a batch boundary are still seen
 //!    contiguously by at least one evaluation.
-//! 3. **Pass** → the held frames are flushed to the client and buffering resumes.
+//! 3. **Pass** → the held frames are flushed to the client up to the last evaluated event, and
+//!    buffering resumes. An event split across frames stays held until it is evaluated.
 //!    **Block** → the held (never-forwarded) frames are discarded and a synthetic
 //!    SSE error event is emitted. Content flushed by earlier passing windows
 //!    cannot be retracted — an accepted accuracy/latency tradeoff.
@@ -465,8 +466,12 @@ impl http_body::Body for GuardedSseBody {
 							*this.held_bytes = 0;
 							*this.state = GuardedBodyState::Blocked(body);
 						} else {
-							let queue: VecDeque<Bytes> = this.held_frames.drain(..).collect();
-							*this.held_bytes = 0;
+							let queue = if *eof {
+								*this.held_bytes = 0;
+								this.held_frames.drain(..).collect()
+							} else {
+								take_decoded(this.held_frames, this.held_bytes, this.decode_buffer.len())
+							};
 							*this.state = GuardedBodyState::Flushing { queue, eof: *eof };
 						}
 					},
@@ -502,8 +507,8 @@ impl http_body::Body for GuardedSseBody {
 								// buffer is full of non-text frames (e.g. control frames or unsupported SSE formats that fail to decode).
 								// In that case, flush the buffer as-is without evaluation, to avoid stalling on unprocessable content.
 								if this.pending_text.is_empty() {
-									let queue: VecDeque<Bytes> = this.held_frames.drain(..).collect();
-									*this.held_bytes = 0;
+									let queue =
+										take_decoded(this.held_frames, this.held_bytes, this.decode_buffer.len());
 									*this.state = GuardedBodyState::Flushing { queue, eof: false };
 									continue;
 								}
@@ -542,6 +547,33 @@ impl http_body::Body for GuardedSseBody {
 			}
 		}
 	}
+}
+
+/// Takes the held frames up to the end of the last decoded event. The `undecoded` bytes at the end
+/// belong to an event not yet evaluated, so they stay held.
+fn take_decoded(
+	held_frames: &mut Vec<Bytes>,
+	held_bytes: &mut usize,
+	undecoded: usize,
+) -> VecDeque<Bytes> {
+	let mut release = *held_bytes - undecoded;
+	*held_bytes = undecoded;
+	let mut queue = VecDeque::new();
+	let mut kept = Vec::new();
+	for mut frame in held_frames.drain(..) {
+		if release >= frame.len() {
+			release -= frame.len();
+			queue.push_back(frame);
+		} else {
+			if release > 0 {
+				queue.push_back(frame.split_to(release));
+				release = 0;
+			}
+			kept.push(frame);
+		}
+	}
+	*held_frames = kept;
+	queue
 }
 
 /// An oversized event isn't evaluated, but its bytes are still forwarded.
@@ -1009,6 +1041,35 @@ mod tests {
 		assert!(contains(&bytes, b"this part is fine"));
 		assert!(!contains(&bytes, b"forbidden"));
 		assert!(contains(&bytes, b"guardrail_blocked"));
+	}
+
+	#[tokio::test]
+	async fn test_event_split_across_frames_is_held_until_evaluated() {
+		let fine = delta_bytes("this part is fine");
+		let blocked = delta_bytes("forbidden words here");
+		let split = blocked.windows(5).position(|w| w == b"words").unwrap();
+		let first = [fine.as_ref(), &blocked[..split]].concat();
+		let body = make_body(vec![
+			Bytes::from(first),
+			blocked.slice(split..),
+			sse_bytes("[DONE]"),
+		]);
+
+		let guarded = GuardedSseBody::with_threshold(
+			body,
+			vec![Box::new(pattern_evaluator("forbidden"))],
+			1024 * 1024,
+			None,
+			4,
+		);
+
+		let bytes = guarded.collect().await.unwrap().to_bytes();
+		let expected = [
+			fine,
+			guardrail_blocked_sse_bytes(Bytes::from_static(b"blocked")),
+		]
+		.concat();
+		assert_eq!(bytes, expected);
 	}
 
 	#[tokio::test]
