@@ -477,7 +477,6 @@ pub struct RawSession {
 	/// `openssl rand -hex 32`. Set to `disabled` to leave sessions unencrypted.
 	/// Defaults to the contents of `/var/run/secrets/agentgateway/session-key/key` if that file
 	/// exists; otherwise a key is generated when the config file or database is writable.
-	/// The `SESSION_KEY` environment variable takes precedence over this value.
 	#[cfg_attr(feature = "schema", schemars(with = "FileOrInline"))]
 	#[serde(
 		serialize_with = "ser_redact",
@@ -492,7 +491,6 @@ pub struct RawOidc {
 	/// `openssl rand -hex 32`. Required when an `oidc` policy is configured.
 	/// Defaults to the contents of `/var/run/secrets/agentgateway/oidc-cookie-key/key` if that
 	/// file exists.
-	/// The `OIDC_COOKIE_SECRET` environment variable takes precedence over this value.
 	#[cfg_attr(feature = "schema", schemars(with = "FileOrInline"))]
 	#[serde(
 		serialize_with = "ser_redact",
