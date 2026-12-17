@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { canonicalProviderName, providerNames } from '#providerName.ts';
+import { canonicalProviderName, providerKeyOptions, providerNames } from '#providerName.ts';
 
 function schemaProviderSpellings(): string[] {
 	const schema = JSON.parse(
@@ -36,4 +36,14 @@ test('canonical names are left as they are', () => {
 	assert.equal(canonicalProviderName('openAI'), 'openai');
 	assert.equal(canonicalProviderName('openai'), 'openai');
 	assert.equal(canonicalProviderName('anthropic'), 'anthropic');
+});
+
+test('API key defaults keep OpenAI, Azure and Google Cloud credentials separate', () => {
+	const others = ['ANTHROPIC_API_KEY', 'AZURE_OPENAI_API_KEY', 'GOOGLE_CLOUD_API_KEY'];
+	assert.equal(providerKeyOptions('vertex', others).preferred, undefined);
+	assert.equal(providerKeyOptions('openai', others).preferred, undefined);
+	assert.deepEqual(providerKeyOptions('openai', [...others, 'OPENAI_API_KEY']), {
+		preferred: 'OPENAI_API_KEY',
+		options: ['OPENAI_API_KEY', ...others]
+	});
 });

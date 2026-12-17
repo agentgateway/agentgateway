@@ -11,6 +11,7 @@ import {
 	runtimeConfigError,
 	useConfigDumpMode,
 	useConfigResourcesByKind,
+	useCreateModels,
 	useEnableSurface,
 	useRawGatewayConfig,
 	useRuntimeInfo,
@@ -20,6 +21,7 @@ import {
 import { mcpTargetEndpoints } from '@/mcp';
 import { McpSettingsDrawer } from '@/pages/McpServers';
 import { applyLlmSettings, LlmSettingsDrawer } from '@/pages/models/LlmSettingsDrawer';
+import { useStartupModels } from '@/pages/StartupModels';
 import { ReadonlyModeBanner, TrafficDumpOverview } from '@/pages/traffic/TrafficConfigDumpPanel';
 import { useSchemaHelp } from '@/schemaHelp';
 import { trafficGatewayMap, trafficStats } from '@/traffic';
@@ -116,6 +118,10 @@ export function HomePage() {
 	const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
 	const [mcpSettingsOpen, setMcpSettingsOpen] = useState(false);
 	const showStartup = Boolean(runtimeConfig && startupFlow);
+	const startup = useStartupModels(
+		showStartup && (hasLlm || locallyEnabled.has('llm')) ? runtime.data?.modelHints : undefined
+	);
+	const createModels = useCreateModels();
 	const anySurfaceEnabled = hasLlm || hasMcp || hasTraffic || locallyEnabled.size > 0;
 
 	// Traffic that is only the `default` gateway the UI is served on is the startup scaffold.
@@ -179,10 +185,21 @@ export function HomePage() {
 				width={560}
 				closable={false}
 				title={<h2>Welcome to Agentgateway</h2>}
-				onCancel={() => setStartupFlow(false)}
+				onCancel={() => {
+					if (!createModels.isPending) setStartupFlow(false);
+				}}
 				footer={
 					anySurfaceEnabled ? (
-						<Button type="primary" onClick={() => setStartupFlow(false)}>
+						<Button
+							type="primary"
+							disabled={startup.incomplete || enable.isPending}
+							loading={createModels.isPending}
+							onClick={() => {
+								if (!startup.models.length) setStartupFlow(false);
+								else
+									createModels.mutate(startup.models, { onSuccess: () => setStartupFlow(false) });
+							}}
+						>
 							Continue
 						</Button>
 					) : (
@@ -199,6 +216,11 @@ export function HomePage() {
 						{pageDataError.message}
 					</StatusBanner>
 				) : null}
+				{createModels.isError ? (
+					<StatusBanner state="bad" title="Could not add models">
+						{createModels.error.message}
+					</StatusBanner>
+				) : null}
 				{enable.isError || update.isError ? (
 					<StatusBanner state="bad" title="Save failed">
 						{enable.error?.message ?? update.error?.message}
@@ -210,15 +232,16 @@ export function HomePage() {
 						label="LLM"
 						description="Models, providers, and routing."
 						enabled={hasLlm || locallyEnabled.has('llm')}
-						disabled={enable.isPending || update.isPending}
+						disabled={enable.isPending || update.isPending || createModels.isPending}
 						icon={<Bot size={24} />}
 						onClick={() => void enableSurface('llm')}
 					/>
+					{startup.picker}
 					<StartupChip
 						label="MCP"
 						description="MCP servers and tools."
 						enabled={hasMcp || locallyEnabled.has('mcp')}
-						disabled={enable.isPending || update.isPending}
+						disabled={enable.isPending || update.isPending || createModels.isPending}
 						icon={<Server size={24} />}
 						onClick={() => void enableSurface('mcp')}
 					/>
@@ -226,7 +249,7 @@ export function HomePage() {
 						label="Traffic"
 						description="HTTP and TCP routes and backends."
 						enabled={hasTraffic || locallyEnabled.has('apis')}
-						disabled={enable.isPending || update.isPending}
+						disabled={enable.isPending || update.isPending || createModels.isPending}
 						icon={<Network size={24} />}
 						onClick={() => void enableSurface('apis')}
 					/>

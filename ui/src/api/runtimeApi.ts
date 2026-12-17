@@ -12,6 +12,7 @@ export interface RuntimeUser {
 
 export interface RuntimeInfo {
 	user?: RuntimeUser | null;
+	modelHints?: ModelHints;
 	build: {
 		version: string;
 		gitRevision: string;
@@ -56,4 +57,13 @@ export type RuntimeEndpoint =
 
 export function getRuntimeInfo() {
 	return requestJson<RuntimeInfo>('/api/runtime');
+}
+
+export interface ModelHints {
+	apiKeyEnvVars: string[];
+	clouds: {
+		aws: { credentials: boolean; region?: string };
+		gcp: { credentials: boolean; project?: string; location?: string };
+		azure: { credentials: boolean };
+	};
 }

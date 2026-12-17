@@ -1,6 +1,6 @@
 import { AutoComplete, Button, Input } from 'antd';
 import { ChevronDown } from 'lucide-react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
 export function FreeformCombobox(props: {
 	id?: string;
@@ -11,6 +11,7 @@ export function FreeformCombobox(props: {
 	onChange: (value: string) => void;
 	placeholder?: string;
 	emptyText?: string;
+	prefix?: ReactNode;
 }) {
 	const [open, setOpen] = useState(false);
 	// The chevron lists every option; typing filters by the current text.
@@ -43,6 +44,7 @@ export function FreeformCombobox(props: {
 		>
 			<Input
 				id={props.id}
+				prefix={props.prefix}
 				aria-label={props.ariaLabel}
 				aria-describedby={props['aria-describedby']}
 				placeholder={props.placeholder}

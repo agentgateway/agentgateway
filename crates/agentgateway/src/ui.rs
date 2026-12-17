@@ -27,6 +27,7 @@ use crate::config_store::{
 use crate::llm::catalog::ModelCatalog;
 use crate::{Config, ConfigSource, ConfigStoreMode, yaml};
 
+mod model_hints;
 mod runtime_endpoints;
 
 const BASE_COSTS_FILE: &str = "base-costs.json";
@@ -312,6 +313,8 @@ struct RuntimeInfo {
 	user: Option<RuntimeUser>,
 	build: RuntimeBuildInfo,
 	ui: RuntimeUiInfo,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	model_hints: Option<&'static model_hints::ModelHints>,
 	/// Absent when there is no local config or it cannot be read.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	config: Option<RuntimeConfigInfo>,
@@ -551,6 +554,11 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 					GatewayRuntimeMode::Standalone
 				},
 				config_store_mode: app.state.storage.mode,
+			},
+			model_hints: if app.state.storage.mode == ConfigStoreMode::ReadOnly {
+				None
+			} else {
+				Some(model_hints::get().await)
 			},
 			config,
 			config_reload: {
