@@ -251,7 +251,6 @@ pub mod to_responses {
 		let mut last_token_at: Option<Instant> = None;
 		let mut sent_created = false;
 		let mut sent_content_part = false;
-		let mut flushed = false;
 
 		let mut sequence_number: u64 = 0;
 		let response_id = format!("resp_{:016x}", rand::rng().random::<u64>());
@@ -268,10 +267,16 @@ pub mod to_responses {
 		// Gemini thought signatures, each as a finished reasoning item: (output_index, item).
 		let mut signature_items: Vec<(u32, OutputItem)> = Vec::new();
 		let mut logged_tool_calls: Option<LoggedToolCalls> = log_content.tool_calls.then(HashMap::new);
-		let mut completion = log_content.completion.then(String::new);
+		let mut logged_text_len = log_content.completion.then_some(0usize);
+		let mut logged = crate::LogBudget::default();
 		// The full text, for `output_text.done` and the finished items: clients
 		// (the SDKs' `get_final_response()`) read those, not the deltas.
 		let mut text = String::new();
+		// The final events repeat everything streamed, so it is all held until the end; past
+		// `buffer_limit`, the response fails instead.
+		let mut held_bytes = 0usize;
+		// Once the client has its terminal event, later chunks only count usage.
+		let mut ended = false;
 		let mut pending_stop_reason = None;
 		let mut pending_usage: Option<completions::Usage> = None;
 
@@ -280,39 +285,24 @@ pub mod to_responses {
 			buffer_limit,
 			move |evt| {
 				let mut events: Vec<(&'static str, ResponseStreamEvent)> = Vec::new();
+				if ended {
+					if let SseJsonEvent::Data(Ok(StreamChunk {
+						usage: Some(usage), ..
+					})) = &evt
+					{
+						log.update(|r| {
+							crate::conversion::completions::record_completions_usage(&mut r.response, usage)
+						});
+					}
+					return events;
+				}
 
-				match evt {
+				let finish = match evt {
 					SseJsonEvent::Error => return events,
 					SseJsonEvent::Eof if pending_stop_reason != Some(StreamFinishReason::Error) => {
 						return events;
 					},
-					SseJsonEvent::Done | SseJsonEvent::Eof => {
-						// Fall through to namespace restoration for the terminal events too.
-						if !flushed {
-							flushed = true;
-							let response_builder = response_builder.get_or_insert_with(|| {
-								types::responses::ResponseBuilder::new(response_id.clone(), String::new())
-							});
-							flush_end(
-								&mut events,
-								&mut sequence_number,
-								&mut tool_calls,
-								&mut signature_items,
-								&mut reasoning,
-								&mut pending_stop_reason,
-								&mut pending_usage,
-								&message_item_id,
-								&mut message_output_index,
-								&mut next_output_index,
-								&sent_content_part,
-								&text,
-								&log,
-								response_builder,
-								&mut completion,
-								&mut logged_tool_calls,
-							);
-						}
-					},
+					SseJsonEvent::Done | SseJsonEvent::Eof => true,
 					SseJsonEvent::Data(Err(e)) => {
 						tracing::warn!(
 							"Failed to parse OpenAI-compatible stream response during translation: {}",
@@ -382,8 +372,10 @@ pub mod to_responses {
 									(item_id, output_index, String::new())
 								});
 								reasoning_text.push_str(delta);
+								held_bytes += delta.len();
 
-								record_token(&mut last_token_at, &log);
+								log
+									.update(|r| crate::conversion::record_token(&mut last_token_at, &mut r.response));
 
 								sequence_number += 1;
 								events.push((
@@ -401,10 +393,11 @@ pub mod to_responses {
 							}
 
 							if let Some(content) = choice.delta.content.as_ref().filter(|c| !c.is_empty()) {
-								if let Some(completion) = completion.as_mut() {
-									completion.push_str(content);
+								if let Some(len) = &mut logged_text_len {
+									*len += logged.prefix(content).len();
 								}
 								text.push_str(content);
+								held_bytes += content.len();
 								let message_output_index = open_message(
 									&mut events,
 									&mut sequence_number,
@@ -431,7 +424,8 @@ pub mod to_responses {
 									));
 								}
 
-								record_token(&mut last_token_at, &log);
+								log
+									.update(|r| crate::conversion::record_token(&mut last_token_at, &mut r.response));
 
 								sequence_number += 1;
 								events.push((
@@ -458,17 +452,18 @@ pub mod to_responses {
 								);
 								for tc in tcs {
 									let tool_index = tc.index;
-									if let Some(logged_tool_calls) = logged_tool_calls.as_mut() {
-										let logged_entry = logged_tool_calls.entry(tool_index).or_default();
+									if let Some(logged_tool_calls) = logged_tool_calls.as_mut()
+										&& let Some(logged_entry) = logged.entry(logged_tool_calls, tool_index)
+									{
 										if let Some(id) = &tc.id {
-											logged_entry.0 = Some(id.clone());
+											logged.set(&mut logged_entry.0, id);
 										}
 										if let Some(function) = &tc.function {
 											if let Some(name) = &function.name {
-												logged_entry.1 = Some(name.clone());
+												logged.set(&mut logged_entry.1, name);
 											}
 											if let Some(args) = &function.arguments {
-												logged_entry.2.push_str(args);
+												logged.append(&mut logged_entry.2, args);
 											}
 										}
 									}
@@ -481,16 +476,16 @@ pub mod to_responses {
 											let output_index = next_output_index;
 											next_output_index += 1;
 											let reasoning_id = format!("rs_{:016x}", rand::rng().random::<u64>());
+											let carrier = crate::conversion::ir::ToolCallSignatureCarrier::encode(
+												&item_id, signature,
+											);
+											held_bytes += crate::conversion::HELD_ITEM_BYTES + carrier.len();
 											let item = |status| {
 												OutputItem::Reasoning(ReasoningItem {
 													id: Some(reasoning_id.clone()),
 													summary: vec![],
 													content: None,
-													encrypted_content: Some(
-														crate::conversion::ir::ToolCallSignatureCarrier::encode(
-															&item_id, signature,
-														),
-													),
+													encrypted_content: Some(carrier.clone()),
 													status: Some(status),
 												})
 											};
@@ -519,6 +514,7 @@ pub mod to_responses {
 											));
 											signature_items.push((output_index, done));
 										}
+										held_bytes += crate::conversion::HELD_ITEM_BYTES;
 										let output_index = next_output_index;
 										next_output_index += 1;
 										(item_id, String::new(), String::new(), output_index)
@@ -526,15 +522,19 @@ pub mod to_responses {
 
 									if let Some(function) = &tc.function {
 										if let Some(name) = &function.name {
+											held_bytes = held_bytes - entry.1.len() + name.len();
 											entry.1 = name.clone();
 										}
 										if let Some(args) = &function.arguments {
 											entry.2.push_str(args);
+											held_bytes += args.len();
 										}
 									}
 
 									if is_new {
-										record_token(&mut last_token_at, &log);
+										log.update(|r| {
+											crate::conversion::record_token(&mut last_token_at, &mut r.response)
+										});
 
 										sequence_number += 1;
 										events.push((
@@ -587,31 +587,72 @@ pub mod to_responses {
 							}
 						}
 
-						if !flushed && pending_stop_reason.is_some() && pending_usage.is_some() {
-							flushed = true;
+						if held_bytes > buffer_limit {
+							ended = true;
+							if let Some(usage) = pending_usage.take() {
+								log.update(|r| {
+									crate::conversion::completions::record_completions_usage(&mut r.response, &usage)
+								});
+							}
+							log_collected(
+								&log,
+								&logged,
+								logged_text_len.map(|len| text[..len].to_owned()),
+								&mut logged_tool_calls,
+								None,
+							);
+							text = String::new();
+							reasoning = None;
+							tool_calls = HashMap::new();
+							signature_items = Vec::new();
 							let response_builder = response_builder
 								.as_ref()
 								.expect("response builder is set after the first chunk");
-							flush_end(
-								&mut events,
-								&mut sequence_number,
-								&mut tool_calls,
-								&mut signature_items,
-								&mut reasoning,
-								&mut pending_stop_reason,
-								&mut pending_usage,
-								&message_item_id,
-								&mut message_output_index,
-								&mut next_output_index,
-								&sent_content_part,
-								&text,
-								&log,
-								response_builder,
-								&mut completion,
-								&mut logged_tool_calls,
-							);
+							sequence_number += 1;
+							events.push((
+								"event",
+								response_builder.failed_event(
+									sequence_number,
+									None,
+									responses::ResponseError {
+										code: responses::ResponseErrorCode::ServerError,
+										message: AIError::ResponseTooLarge.to_string(),
+										misalignment: None,
+										param: None,
+										r#type: None,
+									},
+								),
+							));
+							false
+						} else {
+							pending_stop_reason.is_some() && pending_usage.is_some()
 						}
 					},
+				};
+				if finish {
+					ended = true;
+					let response_builder = response_builder.get_or_insert_with(|| {
+						types::responses::ResponseBuilder::new(response_id.clone(), String::new())
+					});
+					flush_end(
+						&mut events,
+						&mut sequence_number,
+						&mut tool_calls,
+						&mut signature_items,
+						&mut reasoning,
+						&mut pending_stop_reason,
+						&mut pending_usage,
+						&message_item_id,
+						&mut message_output_index,
+						&mut next_output_index,
+						sent_content_part,
+						std::mem::take(&mut text),
+						&log,
+						response_builder,
+						&logged,
+						logged_text_len,
+						&mut logged_tool_calls,
+					);
 				}
 
 				if let Some(namespaces) = &namespaces {
@@ -622,18 +663,6 @@ pub mod to_responses {
 				events
 			},
 		)
-	}
-
-	/// Records the first token time, or the gap since the previous token.
-	fn record_token(last_token_at: &mut Option<Instant>, log: &StreamingUsageGuard) {
-		let now = Instant::now();
-		match last_token_at.replace(now) {
-			None => log.update(|r| r.response.first_token = Some(now)),
-			Some(prev) => {
-				let gap = now.duration_since(prev);
-				log.update(|r| r.response.inter_chunk_latencies.record(gap));
-			},
-		}
 	}
 
 	/// Emits the message's `output_item.added` the first time it is needed and returns its index.
@@ -668,6 +697,36 @@ pub mod to_responses {
 		})
 	}
 
+	/// Logs the completion and tool calls kept for logging, and releases them.
+	fn log_collected(
+		log: &StreamingUsageGuard,
+		logged: &crate::LogBudget,
+		mut completion: Option<String>,
+		logged_tool_calls: &mut Option<LoggedToolCalls>,
+		finish_reason: Option<strng::Strng>,
+	) {
+		let mut tool_parts = logged_tool_calls.take().and_then(|calls| {
+			crate::conversion::completions::finalize_streaming_tool_calls(
+				logged,
+				calls
+					.into_iter()
+					.map(|(idx, (id, name, arguments))| (idx, id, name, arguments)),
+			)
+		});
+
+		let mut finish_reason = finish_reason;
+		log.update(|r| {
+			if let Some(completion) = completion.take() {
+				r.response.completion = Some(vec![completion]);
+			}
+			crate::conversion::completions::build_output_messages(
+				&mut r.response,
+				tool_parts.take(),
+				finish_reason.take(),
+			);
+		});
+	}
+
 	#[allow(clippy::too_many_arguments)]
 	fn flush_end(
 		events: &mut Vec<(&'static str, responses::ResponseStreamEvent)>,
@@ -680,11 +739,12 @@ pub mod to_responses {
 		message_item_id: &str,
 		message_output_index: &mut Option<u32>,
 		next_output_index: &mut u32,
-		sent_content_part: &bool,
-		text: &str,
+		sent_content_part: bool,
+		text: String,
 		log: &StreamingUsageGuard,
 		response_builder: &types::responses::ResponseBuilder,
-		completion: &mut Option<String>,
+		logged: &crate::LogBudget,
+		logged_text_len: Option<usize>,
 		logged_tool_calls: &mut Option<LoggedToolCalls>,
 	) {
 		use responses::{
@@ -713,26 +773,13 @@ pub mod to_responses {
 				| StreamFinishReason::Error,
 			) => responses::Status::Failed,
 		};
-		let finish_reason = crate::types::serialize_str(&response_status);
-		let tool_parts = logged_tool_calls.as_mut().and_then(|logged_tool_calls| {
-			crate::conversion::completions::finalize_streaming_tool_calls(
-				logged_tool_calls
-					.drain()
-					.map(|(idx, (id, name, arguments))| (idx, id, name, arguments)),
-			)
-		});
-		let mut tool_parts = tool_parts;
-		let mut finish_reason = finish_reason;
-		log.update(|r| {
-			if let Some(completion) = completion.take() {
-				r.response.completion = Some(vec![completion]);
-			}
-			crate::conversion::completions::build_output_messages(
-				&mut r.response,
-				tool_parts.take(),
-				finish_reason.take(),
-			);
-		});
+		log_collected(
+			log,
+			logged,
+			logged_text_len.map(|len| text[..len].to_owned()),
+			logged_tool_calls,
+			crate::types::serialize_str(&response_status),
+		);
 
 		// Finished items, sorted into output order below — what `response.completed` carries.
 		let mut output: Vec<(u32, OutputItem)> = std::mem::take(signature_items);
@@ -780,10 +827,10 @@ pub mod to_responses {
 			);
 		}
 
-		let mut sorted_tools: Vec<_> = tool_calls.drain().collect();
-		sorted_tools.sort_by_key(|(_, (_, _, _, output_index))| *output_index);
+		let mut sorted_tools: Vec<_> = std::mem::take(tool_calls).into_values().collect();
+		sorted_tools.sort_by_key(|(_, _, _, output_index)| *output_index);
 
-		for (_, (item_id, name, buffer, output_index)) in sorted_tools {
+		for (item_id, name, buffer, output_index) in sorted_tools {
 			*sequence_number += 1;
 			events.push((
 				"event",
@@ -822,7 +869,7 @@ pub mod to_responses {
 
 		if let Some(message_output_index) = *message_output_index {
 			let mut content = Vec::new();
-			if *sent_content_part {
+			if sent_content_part {
 				*sequence_number += 1;
 				events.push((
 					"event",
@@ -831,7 +878,7 @@ pub mod to_responses {
 						item_id: message_item_id.to_string(),
 						output_index: message_output_index,
 						content_index: 0,
-						text: text.to_string(),
+						text: text.clone(),
 						logprobs: None,
 					}),
 				));
@@ -846,14 +893,14 @@ pub mod to_responses {
 						part: OutputContent::OutputText(OutputTextContent {
 							annotations: Vec::new(),
 							logprobs: None,
-							text: text.to_string(),
+							text: text.clone(),
 						}),
 					}),
 				));
 				content.push(OutputMessageContent::OutputText(OutputTextContent {
 					annotations: Vec::new(),
 					logprobs: None,
-					text: text.to_string(),
+					text,
 				}));
 			}
 
@@ -878,52 +925,27 @@ pub mod to_responses {
 		output.sort_by_key(|(output_index, _)| *output_index);
 		let output: Vec<OutputItem> = output.into_iter().map(|(_, item)| item).collect();
 
-		if let Some(ref u) = usage {
-			log.update(|r| {
-				r.response.input_tokens = Some(u.prompt_tokens as u64);
-				r.response.output_tokens = Some(u.output_tokens() as u64);
-				r.response.total_tokens = Some(u.total_tokens as u64);
-				r.response.cached_input_tokens = u
-					.prompt_tokens_details
-					.as_ref()
-					.and_then(|d| d.cached_tokens);
-				r.response.cache_creation_input_tokens = u
-					.prompt_tokens_details
-					.as_ref()
-					.and_then(|d| d.cache_write_tokens)
-					.or(u.cache_creation_input_tokens);
-				r.response.reasoning_tokens = u
-					.completion_tokens_details
-					.as_ref()
-					.and_then(|d| d.reasoning_tokens);
-			});
+		if let Some(u) = &usage {
+			log.update(|r| crate::conversion::completions::record_completions_usage(&mut r.response, u));
 		}
 
-		let usage_obj = usage.map(|u| ResponseUsage {
-			input_tokens: u.prompt_tokens,
-			output_tokens: u.output_tokens(),
-			total_tokens: u.total_tokens,
-			input_tokens_details: InputTokenDetails {
-				cached_tokens: u
-					.prompt_tokens_details
-					.as_ref()
-					.and_then(|d| d.cached_tokens)
-					.unwrap_or(0) as u32,
-				cache_write_tokens: u
-					.prompt_tokens_details
-					.as_ref()
-					.and_then(|d| d.cache_write_tokens)
-					.or(u.cache_creation_input_tokens)
-					.map(|tokens| tokens as i64),
-				cache_write_tokens_details: None,
-			},
-			output_tokens_details: OutputTokenDetails {
-				reasoning_tokens: u
-					.completion_tokens_details
-					.as_ref()
-					.and_then(|d| d.reasoning_tokens)
-					.unwrap_or(0) as u32,
-			},
+		let usage_obj = usage.map(|u| {
+			let counts = ir::Usage::from(&u);
+			ResponseUsage {
+				input_tokens: u.prompt_tokens,
+				output_tokens: u.output_tokens(),
+				total_tokens: u.total_tokens,
+				input_tokens_details: InputTokenDetails {
+					cached_tokens: u32::try_from(counts.cache_read_tokens.unwrap_or(0)).unwrap_or(u32::MAX),
+					cache_write_tokens: counts
+						.cache_write_tokens
+						.map(|tokens| i64::try_from(tokens).unwrap_or(i64::MAX)),
+					cache_write_tokens_details: None,
+				},
+				output_tokens_details: OutputTokenDetails {
+					reasoning_tokens: u32::try_from(counts.reasoning_tokens.unwrap_or(0)).unwrap_or(u32::MAX),
+				},
+			}
 		});
 
 		*sequence_number += 1;

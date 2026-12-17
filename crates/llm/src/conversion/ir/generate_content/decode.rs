@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::conversion::ir::{self, Drops, ReadIntoIr, ReplyPart, StopReason, ToolArguments, Usage};
 use crate::types::generate_content::typed as generate_content;
 
@@ -26,7 +28,7 @@ impl ReadIntoIr<ir::Reply> for generate_content::GenerateContentResponse {
 			Some(candidate) => {
 				let parts = candidate
 					.content
-					.map_or_default(|content| reader.read_parts(content.parts, &id));
+					.map_or_default(|content| reader.read_parts(content.parts, &call_id_seed(&id)));
 				(parts, read_stop_reason(candidate.finish_reason.as_deref()))
 			},
 			// A blocked prompt gets no candidate.
@@ -53,8 +55,12 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-	/// The reply ID and part position identify calls without a native ID.
-	fn read_parts(&mut self, parts: Vec<generate_content::Part>, reply_id: &str) -> Vec<ReplyPart> {
+	/// `call_id_seed` and part position identify calls without a native ID.
+	fn read_parts(
+		&mut self,
+		parts: Vec<generate_content::Part>,
+		call_id_seed: &str,
+	) -> Vec<ReplyPart> {
 		let mut out = Vec::with_capacity(parts.len());
 		let mut calls = 0;
 		for (index, part) in parts.into_iter().enumerate() {
@@ -109,7 +115,7 @@ impl Reader<'_> {
 					thought_signature,
 					rest: _,
 				}) => {
-					let id = id.unwrap_or_else(|| format!("call_{reply_id}_{calls}"));
+					let id = id.unwrap_or_else(|| format!("call_{call_id_seed}_{calls}"));
 					calls += 1;
 					out.push(ReplyPart::ToolCall {
 						id,
@@ -186,4 +192,13 @@ impl From<&generate_content::UsageMetadata> for ir::Usage {
 			output_audio_tokens: None,
 		}
 	}
+}
+
+/// Bound the reply ID repeated in synthesized tool call IDs.
+pub(crate) fn call_id_seed(reply_id: &str) -> Cow<'_, str> {
+	const MAX_LEN: usize = 64;
+	if reply_id.len() <= MAX_LEN {
+		return Cow::Borrowed(reply_id);
+	}
+	Cow::Owned(crate::conversion::label_hash(reply_id))
 }

@@ -206,6 +206,40 @@ data: [DONE]
 	);
 }
 
+/// One large read is sent as several frames, each of whole events, so guardrails and clients never
+/// see part of an event in a frame.
+#[tokio::test]
+async fn test_sse_json_transform_sends_large_output_in_frames_of_whole_events() {
+	#[derive(Serialize)]
+	struct Padded {
+		padding: String,
+	}
+
+	// Many small events in one read, then events each larger than the batch.
+	for (events, padding) in [(1024, 1024), (4, 100 * 1024)] {
+		let body = Body::from("data: {\"msg\":1}\n\n".repeat(events));
+		let mut transformed = sse::json_transform::<Test, Padded>(body, 1024, move |_| {
+			Some(Padded {
+				padding: "x".repeat(padding),
+			})
+		});
+		let event = format!("data: {{\"padding\":\"{}\"}}\n\n", "x".repeat(padding));
+
+		let mut frames = 0;
+		let mut sent = 0;
+		while let Some(frame) = transformed.frame().await {
+			let frame = frame.unwrap().into_data().unwrap();
+			let whole = frame.len() / event.len();
+			assert_eq!(frame, event.repeat(whole), "frame of {} bytes", frame.len());
+			assert!(frame.len() < 64 * 1024 + event.len());
+			frames += 1;
+			sent += whole;
+		}
+		assert!(frames > 1);
+		assert_eq!(sent, events);
+	}
+}
+
 #[tokio::test]
 async fn test_sse_json_transform_multi_named_events_and_done() {
 	let msg1 = r#"data: {"msg": 1}

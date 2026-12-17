@@ -811,11 +811,11 @@ pub mod from_completions {
 		let mut usage_acc = crate::types::messages::AccountingUsage::default();
 		let created = chrono::Utc::now().timestamp() as u32;
 		// let mut finish_reason = None;
-		let mut saw_token = false;
 		let mut last_token_at: Option<Instant> = None;
 		let mut next_tool_index = 0u32;
 		let mut ongoing_tool_calls: HashMap<usize, OngoingToolCall> = HashMap::new();
 		let mut completion = log_content.completion.then(String::new);
+		let mut logged = crate::LogBudget::default();
 		let mut tool_calls = super::StreamingToolCalls::new(log_content.tool_calls);
 
 		// https://docs.anthropic.com/en/docs/build-with-claude/streaming
@@ -848,13 +848,11 @@ pub mod from_completions {
 			match f {
 				messages::MessagesStreamEvent::MessageStart { message } => {
 					usage_acc = message.usage.accounting();
-					message_id = Some(message.id);
 					pending_role = Some(match message.role {
 						messages::Role::Assistant => completions::Role::Assistant,
 						messages::Role::User => completions::Role::User,
 						messages::Role::System => completions::Role::System,
 					});
-					model = message.model.clone();
 					service_tier = ir::completions::write_service_tier(
 						ir::messages::read_served_speed(message.usage.speed.as_ref()),
 						message.usage.service_tier.clone(),
@@ -866,8 +864,10 @@ pub mod from_completions {
 							message.usage.speed.as_ref(),
 						);
 						r.response.provider_model = Some(strng::new(&message.model));
-						r.response.response_id = message_id.as_deref().map(strng::new);
+						r.response.response_id = Some(strng::new(&message.id));
 					});
+					message_id = Some(crate::conversion::stream_label(message.id));
+					model = crate::conversion::stream_label(message.model);
 					// no need to respond with anything yet
 					None
 				},
@@ -884,7 +884,7 @@ pub mod from_completions {
 					} => {
 						let tool_index = next_tool_index;
 						next_tool_index += 1;
-						tool_calls.start(index, id.as_str(), name.as_str(), &input);
+						tool_calls.start(&mut logged, index, id.as_str(), name.as_str(), &input);
 						// `input` is always `{}` here: the payload arrives as `input_json_delta`s.
 						ongoing_tool_calls.insert(
 							index,
@@ -913,23 +913,13 @@ pub mod from_completions {
 					_ => None,
 				},
 				messages::MessagesStreamEvent::ContentBlockDelta { delta, index } => {
-					let now = Instant::now();
-					if !saw_token {
-						saw_token = true;
-						last_token_at = Some(now);
-						log.update(|r| {
-							r.response.first_token = Some(now);
-						});
-					} else if let Some(prev) = last_token_at.replace(now) {
-						let gap = now.duration_since(prev);
-						log.update(|r| r.response.inter_chunk_latencies.record(gap));
-					}
+					log.update(|r| crate::conversion::record_token(&mut last_token_at, &mut r.response));
 					let mut dr = completions::StreamResponseDelta::default();
 					let mut emit_chunk = true;
 					match delta {
 						messages::ContentBlockDelta::TextDelta { text } => {
 							if let Some(completion) = completion.as_mut() {
-								completion.push_str(&text);
+								logged.append(completion, &text);
 							}
 							dr.content = Some(text);
 						},
@@ -937,7 +927,7 @@ pub mod from_completions {
 							dr.reasoning_content = Some(thinking)
 						},
 						messages::ContentBlockDelta::InputJsonDelta { partial_json } => {
-							tool_calls.append_arguments(index, &partial_json);
+							tool_calls.append_arguments(&mut logged, index, &partial_json);
 							match ongoing_tool_calls.get_mut(&index) {
 								Some(_) if partial_json.is_empty() => emit_chunk = false,
 								Some(ongoing) => {
@@ -988,7 +978,8 @@ pub mod from_completions {
 						if let Some(reason) = &log_finish_reason {
 							r.response.set_finish_reason(0, reason.clone());
 						}
-						r.response.output_messages = tool_calls.take_output_messages(log_finish_reason.clone());
+						r.response.output_messages =
+							tool_calls.take_output_messages(&logged, log_finish_reason.clone());
 					});
 					let choices = finish_reason.map_or_else(Vec::new, |finish_reason| {
 						vec![completions::ChatChoiceStream::with_finish_reason(
@@ -1048,7 +1039,7 @@ pub mod from_completions {
 							r.response.completion = Some(vec![completion]);
 						}
 						if r.response.output_messages.is_none() {
-							r.response.output_messages = tool_calls.take_output_messages(None);
+							r.response.output_messages = tool_calls.take_output_messages(&logged, None);
 						}
 					});
 					None
@@ -1060,7 +1051,7 @@ pub mod from_completions {
 							r.response.completion = Some(vec![completion]);
 						}
 						if r.response.output_messages.is_none() {
-							r.response.output_messages = tool_calls.take_output_messages(None);
+							r.response.output_messages = tool_calls.take_output_messages(&logged, None);
 						}
 					});
 					// Send the error instead of ending the stream as a success.
@@ -1189,6 +1180,7 @@ struct PendingStreamingToolCall {
 	arguments: String,
 }
 
+/// The tool calls a stream logs, kept within the stream's `LogBudget`.
 pub(crate) struct StreamingToolCalls {
 	calls: Option<BTreeMap<usize, PendingStreamingToolCall>>,
 }
@@ -1202,6 +1194,7 @@ impl StreamingToolCalls {
 
 	pub(crate) fn start(
 		&mut self,
+		logged: &mut crate::LogBudget,
 		index: usize,
 		id: impl Into<Strng>,
 		name: impl Into<Strng>,
@@ -1210,32 +1203,53 @@ impl StreamingToolCalls {
 		let Some(calls) = self.calls.as_mut() else {
 			return;
 		};
+		if logged.cut() {
+			return;
+		}
+		let (id, name) = (id.into(), name.into());
 		let arguments = match input {
 			serde_json::Value::Null => String::new(),
 			serde_json::Value::Object(input) if input.is_empty() => String::new(),
 			input => input.to_string(),
 		};
+		let entry = std::mem::size_of::<(usize, PendingStreamingToolCall)>();
+		let previous = calls.get(&index).map_or(0, |call| {
+			entry + call.id.len() + call.name.len() + call.arguments.len()
+		});
+		if !logged.replace(previous, entry + id.len() + name.len() + arguments.len()) {
+			return;
+		}
 		calls.insert(
 			index,
 			PendingStreamingToolCall {
-				id: id.into(),
-				name: name.into(),
+				id,
+				name,
 				arguments,
 			},
 		);
 	}
 
-	pub(crate) fn append_arguments(&mut self, index: usize, arguments: &str) {
+	pub(crate) fn append_arguments(
+		&mut self,
+		logged: &mut crate::LogBudget,
+		index: usize,
+		arguments: &str,
+	) {
 		if let Some(call) = self.calls.as_mut().and_then(|calls| calls.get_mut(&index)) {
-			call.arguments.push_str(arguments);
+			logged.append(&mut call.arguments, arguments);
 		}
 	}
 
 	pub(crate) fn take_output_messages(
 		&mut self,
+		logged: &crate::LogBudget,
 		finish_reason: Option<Strng>,
 	) -> Option<Vec<crate::OutputMessage>> {
-		let content: Vec<_> = std::mem::take(self.calls.as_mut()?)
+		let calls = std::mem::take(self.calls.as_mut()?);
+		if logged.cut() {
+			return None;
+		}
+		let content: Vec<_> = calls
 			.into_values()
 			.map(|call| {
 				let arguments = match serde_json::from_str(&call.arguments) {
@@ -1262,15 +1276,36 @@ impl StreamingToolCalls {
 	}
 }
 
+#[test]
+fn completion_and_tool_calls_share_log_space() {
+	let entry = std::mem::size_of::<(usize, PendingStreamingToolCall)>();
+	let mut logged = crate::LogBudget::with_room(entry + "hello".len() + "id".len() + "f".len() + 2);
+	let mut calls = StreamingToolCalls::new(true);
+	let mut text = String::new();
+	logged.append(&mut text, "hello");
+	for _ in 0..2 {
+		calls.start(&mut logged, 0, "id", "f", &serde_json::Value::Null);
+	}
+	calls.append_arguments(&mut logged, 0, "{}");
+	assert_eq!(text, "hello");
+	let messages = calls.take_output_messages(&logged, None).unwrap();
+	assert_eq!(messages[0].content.len(), 1);
+
+	let mut logged = crate::LogBudget::with_room(entry + 4);
+	calls.start(&mut logged, 0, "id", "f", &serde_json::Value::Null);
+	calls.append_arguments(&mut logged, 0, "{}");
+	assert!(calls.take_output_messages(&logged, None).is_none());
+}
+
 pub fn passthrough_stream(
 	b: Body,
 	buffer_limit: usize,
 	log: StreamingUsageGuard,
 	log_content: crate::LogContentFields,
 ) -> Body {
-	let mut saw_token = false;
 	let mut last_token_at: Option<Instant> = None;
 	let mut completion = log_content.completion.then(String::new);
+	let mut logged = crate::LogBudget::default();
 	let mut tool_calls = StreamingToolCalls::new(log_content.tool_calls);
 	let mut usage_acc = crate::types::messages::AccountingUsage::default();
 	// https://platform.claude.com/docs/en/build-with-claude/streaming
@@ -1284,7 +1319,7 @@ pub fn passthrough_stream(
 						r.response.completion = Some(vec![c]);
 					}
 					if r.response.output_messages.is_none() {
-						r.response.output_messages = tool_calls.take_output_messages(None);
+						r.response.output_messages = tool_calls.take_output_messages(&logged, None);
 					}
 				});
 			}
@@ -1314,28 +1349,18 @@ pub fn passthrough_stream(
 				}
 				| messages::ContentBlock::ServerToolUse {
 					id, name, input, ..
-				} => tool_calls.start(index, id.as_str(), name.as_str(), input),
+				} => tool_calls.start(&mut logged, index, id.as_str(), name.as_str(), input),
 				_ => {},
 			},
 			messages::MessagesStreamEvent::ContentBlockDelta { index, delta } => {
-				let now = Instant::now();
-				if !saw_token {
-					saw_token = true;
-					last_token_at = Some(now);
-					log.update(|r| {
-						r.response.first_token = Some(now);
-					});
-				} else if let Some(prev) = last_token_at.replace(now) {
-					let gap = now.duration_since(prev);
-					log.update(|r| r.response.inter_chunk_latencies.record(gap));
-				}
+				log.update(|r| crate::conversion::record_token(&mut last_token_at, &mut r.response));
 				if let Some(c) = completion.as_mut()
 					&& let messages::ContentBlockDelta::TextDelta { text } = &delta
 				{
-					c.push_str(text);
+					logged.append(c, text);
 				}
 				if let messages::ContentBlockDelta::InputJsonDelta { partial_json } = &delta {
-					tool_calls.append_arguments(index, partial_json);
+					tool_calls.append_arguments(&mut logged, index, partial_json);
 				}
 			},
 			messages::MessagesStreamEvent::MessageDelta { usage, delta } => {
@@ -1355,13 +1380,14 @@ pub fn passthrough_stream(
 					if let Some(reason) = &finish_reason {
 						r.response.set_finish_reason(0, reason.clone());
 					}
-					r.response.output_messages = tool_calls.take_output_messages(finish_reason.clone());
+					r.response.output_messages =
+						tool_calls.take_output_messages(&logged, finish_reason.clone());
 				});
 			},
 			messages::MessagesStreamEvent::MessageStop => {
 				log.update(|r| {
 					if r.response.output_messages.is_none() {
-						r.response.output_messages = tool_calls.take_output_messages(None);
+						r.response.output_messages = tool_calls.take_output_messages(&logged, None);
 					}
 				});
 			},

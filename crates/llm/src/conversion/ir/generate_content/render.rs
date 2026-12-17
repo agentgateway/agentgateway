@@ -74,6 +74,7 @@ impl WriteFromIr<ir::Request> for generate_content::GenerateContentRequest {
 		let mut writer = Writer {
 			media_types,
 			result_names,
+			copied_name_bytes: 0,
 			dropped,
 		};
 		let model =
@@ -191,9 +192,14 @@ impl WriteFromIr<ir::Request> for generate_content::GenerateContentRequest {
 	}
 }
 
+/// Each function response repeats the name of the call it answers; bound the total copied so a
+/// small request cannot expand into a huge upstream one.
+const MAX_COPIED_NAME_BYTES: usize = 8 * 1024 * 1024;
+
 struct Writer<'a> {
 	media_types: HashMap<(usize, usize), String>,
 	result_names: HashMap<usize, String>,
+	copied_name_bytes: usize,
 	dropped: &'a mut Drops,
 }
 
@@ -291,7 +297,13 @@ impl Writer<'_> {
 				} => {
 					self.drop_cache(cache.as_ref(), || location.to_string());
 					let (name, position) = match calls.get(&call_id) {
-						Some(call) => call.clone(),
+						Some((name, position)) => {
+							self.copied_name_bytes += name.len();
+							if self.copied_name_bytes > MAX_COPIED_NAME_BYTES {
+								return Err(AIError::RequestTooLarge);
+							}
+							(name.clone(), *position)
+						},
 						None => (
 							self
 								.result_names
@@ -486,6 +498,7 @@ impl Writer<'_> {
 	) -> Result<Vec<generate_content::FunctionDeclaration>, AIError> {
 		let mut out = Vec::with_capacity(tools.len());
 		let mut dropped_names = Vec::new();
+		let mut budget = super::schema::INLINE_BUDGET;
 		for (index, tool) in tools.into_iter().enumerate() {
 			match tool {
 				Tool::Function {
@@ -506,7 +519,11 @@ impl Writer<'_> {
 						description,
 						parameters_json_schema: parameters
 							.filter(|v| !v.is_null())
-							.map(super::schema::normalize),
+							.map(|p| super::schema::normalize(p, &mut budget))
+							.transpose()
+							.map_err(|limit| {
+								AIError::UnsupportedConversion(strng::format!("tools[{index}].parameters {limit}"))
+							})?,
 						rest: Value::default(),
 					});
 				},

@@ -46,18 +46,24 @@ impl BedrockToolNameMap {
 			return mapped.clone();
 		}
 
-		if is_valid_bedrock_tool_name(&original) && !self.forward.values().any(|used| used == &original)
-		{
+		if is_valid_bedrock_tool_name(&original) && !self.is_taken(&original) {
 			self.forward.insert(original.clone(), original.clone());
 			return original;
 		}
 
-		let sanitized = make_valid_bedrock_tool_name(&original, self.forward.values());
+		let sanitized = make_valid_bedrock_tool_name(&original, |name| self.is_taken(name));
 		self.forward.insert(original.clone(), sanitized.clone());
 		if sanitized != original {
 			self.reply.record_tool_name(sanitized.clone(), original);
 		}
 		sanitized
+	}
+
+	/// Whether `register` already handed out `name`, a valid Bedrock tool name. A handed-out name is
+	/// either a key of `forward` kept as itself or a rename recorded in `reply`. A valid key of
+	/// `forward` that was renamed was renamed only because it was already taken, so this is exact.
+	fn is_taken(&self, name: &str) -> bool {
+		self.forward.contains_key(name) || self.reply.has_tool_name(name)
 	}
 
 	/// Restore the client-facing tool name from a Bedrock response.
@@ -90,12 +96,9 @@ fn sanitize_bedrock_tool_name_chars(name: &str) -> String {
 	}
 }
 
-fn make_valid_bedrock_tool_name<'a>(
-	original: &str,
-	used: impl Iterator<Item = &'a String> + Clone,
-) -> String {
+fn make_valid_bedrock_tool_name(original: &str, is_taken: impl Fn(&str) -> bool) -> String {
 	let base = sanitize_bedrock_tool_name_chars(original);
-	if base.len() <= BEDROCK_TOOL_NAME_MAX_LEN && !used.clone().any(|used| used == &base) {
+	if base.len() <= BEDROCK_TOOL_NAME_MAX_LEN && !is_taken(&base) {
 		return base;
 	}
 
@@ -107,7 +110,7 @@ fn make_valid_bedrock_tool_name<'a>(
 	let mut candidate = format!("{prefix}_{hash}");
 
 	let mut counter = 0u32;
-	while used.clone().any(|used| used == &candidate) {
+	while is_taken(&candidate) {
 		counter += 1;
 		let suffix = format!("_{counter:x}");
 		let trim = BEDROCK_TOOL_NAME_MAX_LEN.saturating_sub(suffix.len());
@@ -621,19 +624,21 @@ pub mod from_completions {
 	) -> Body {
 		// This is static for all chunks!
 		let created = chrono::Utc::now().timestamp() as u32;
-		let mut saw_token = false;
 		let mut last_token_at: Option<Instant> = None;
-		// Track tool call arguments by content block index
-		let mut tool_calls: HashMap<i32, String> = HashMap::new();
-		// Bedrock indexes every content block, while OpenAI indexes only tool calls.
+		/// An open tool call. Bedrock indexes every content block, while OpenAI indexes only tool calls.
+		struct OngoingToolCall {
+			tool_index: u32,
+			streamed_arguments: bool,
+		}
+		let mut tool_calls: HashMap<i32, OngoingToolCall> = HashMap::new();
 		let mut next_tool_index = 0u32;
-		let mut tool_index_map: HashMap<i32, u32> = HashMap::new();
 		let mut logged_tool_calls =
 			crate::conversion::messages::StreamingToolCalls::new(log_content.tool_calls);
 		let mut completion = log_content.completion.then(String::new);
+		let mut logged = crate::LogBudget::default();
 		let mut finish_reason = None;
-		let model = model.to_string();
-		let message_id = message_id.to_string();
+		let model = crate::conversion::stream_label(model.to_string());
+		let message_id = crate::conversion::stream_label(message_id.to_string());
 		let body = parse::aws_sse::transform(b, buffer_limit, move |f| {
 			let res = bedrock::ConverseStreamOutput::deserialize(f).ok()?;
 			let mk = |choices: Vec<completions::ChatChoiceStream>, usage: Option<completions::Usage>| {
@@ -653,12 +658,18 @@ pub mod from_completions {
 				bedrock::ConverseStreamOutput::ContentBlockStart(start) => {
 					// Track tool call starts for streaming
 					if let Some(bedrock::ContentBlockStart::ToolUse(tu)) = start.start {
-						tool_calls.insert(start.content_block_index, String::new());
 						let tool_index = next_tool_index;
 						next_tool_index += 1;
-						tool_index_map.insert(start.content_block_index, tool_index);
+						tool_calls.insert(
+							start.content_block_index,
+							OngoingToolCall {
+								tool_index,
+								streamed_arguments: false,
+							},
+						);
 						let name = super::restore_tool_name(tool_name_map.as_ref(), &tu.name);
 						logged_tool_calls.start(
+							&mut logged,
 							start.content_block_index as usize,
 							tu.tool_use_id.as_str(),
 							name.as_str(),
@@ -685,17 +696,7 @@ pub mod from_completions {
 					}
 				},
 				bedrock::ConverseStreamOutput::ContentBlockDelta(d) => {
-					let now = Instant::now();
-					if !saw_token {
-						saw_token = true;
-						last_token_at = Some(now);
-						log.update(|r| {
-							r.response.first_token = Some(now);
-						});
-					} else if let Some(prev) = last_token_at.replace(now) {
-						let gap = now.duration_since(prev);
-						log.update(|r| r.response.inter_chunk_latencies.record(gap));
-					}
+					log.update(|r| crate::conversion::record_token(&mut last_token_at, &mut r.response));
 
 					let delta = d.delta.and_then(|delta| {
 						let mut dr = completions::StreamResponseDelta::default();
@@ -726,20 +727,20 @@ pub mod from_completions {
 							},
 							bedrock::ContentBlockDelta::Text(t) => {
 								if let Some(completion) = completion.as_mut() {
-									completion.push_str(&t);
+									logged.append(completion, &t);
 								}
 								dr.content = Some(t);
 							},
 							bedrock::ContentBlockDelta::ToolUse(tu) => {
-								logged_tool_calls.append_arguments(d.content_block_index as usize, &tu.input);
-								// Accumulate tool call JSON and emit deltas
-								if let (Some(arguments), Some(&tool_index)) = (
-									tool_calls.get_mut(&d.content_block_index),
-									tool_index_map.get(&d.content_block_index),
-								) {
-									arguments.push_str(&tu.input);
+								logged_tool_calls.append_arguments(
+									&mut logged,
+									d.content_block_index as usize,
+									&tu.input,
+								);
+								if let Some(call) = tool_calls.get_mut(&d.content_block_index) {
+									call.streamed_arguments |= !tu.input.is_empty();
 									dr.tool_calls = Some(vec![completions::ChatCompletionMessageToolCallChunk {
-										index: tool_index,
+										index: call.tool_index,
 										id: None, // Only sent in the first chunk
 										r#type: None,
 										function: Some(completions::FunctionCallStream {
@@ -763,11 +764,12 @@ pub mod from_completions {
 				},
 				bedrock::ConverseStreamOutput::ContentBlockStop(stop) => {
 					// Clean up tool call tracking for this content block
-					let arguments = tool_calls.remove(&stop.content_block_index);
-					let tool_index = tool_index_map.remove(&stop.content_block_index);
-					match (arguments, tool_index) {
+					match tool_calls.remove(&stop.content_block_index) {
 						// Bedrock streams an empty input for zero-argument tools; send `{}` so arguments are valid JSON.
-						(Some(arguments), Some(tool_index)) if arguments.is_empty() => {
+						Some(OngoingToolCall {
+							tool_index,
+							streamed_arguments: false,
+						}) => {
 							let d = completions::StreamResponseDelta::with_tool_calls(vec![
 								completions::ChatCompletionMessageToolCallChunk {
 									index: tool_index,
@@ -823,7 +825,7 @@ pub mod from_completions {
 								r.response.completion = Some(vec![completion]);
 							}
 							r.response.output_messages =
-								logged_tool_calls.take_output_messages(finish_reason.take());
+								logged_tool_calls.take_output_messages(&logged, finish_reason.take());
 						});
 
 						let input_tokens = usage.input_tokens
@@ -995,7 +997,6 @@ pub mod from_messages {
 		log_content: crate::LogContentFields,
 		tool_name_map: Option<super::BedrockToolNameMap>,
 	) -> Body {
-		let mut saw_token = false;
 		let mut last_token_at: Option<Instant> = None;
 		let mut seen_blocks: HashSet<i32> = HashSet::new();
 		let mut redacted_blocks: HashMap<i32, Vec<u8>> = HashMap::new();
@@ -1004,6 +1005,7 @@ pub mod from_messages {
 		let mut pending_stop_reason: Option<bedrock::StopReason> = None;
 		let mut pending_usage: Option<bedrock::TokenUsage> = None;
 		let mut completion = log_content.completion.then(String::new);
+		let mut logged = crate::LogBudget::default();
 		let mut tool_calls =
 			crate::conversion::messages::StreamingToolCalls::new(log_content.tool_calls);
 		let model = model.to_string();
@@ -1054,6 +1056,7 @@ pub mod from_messages {
 							let name = super::restore_tool_name(tool_name_map.as_ref(), &s.name);
 							let input = serde_json::json!({});
 							tool_calls.start(
+								&mut logged,
 								start.content_block_index as usize,
 								s.tool_use_id.as_str(),
 								name.as_str(),
@@ -1113,22 +1116,12 @@ pub mod from_messages {
 					}
 
 					if let Some(d) = delta.delta {
-						let now = Instant::now();
-						if !saw_token {
-							saw_token = true;
-							last_token_at = Some(now);
-							log.update(|r| {
-								r.response.first_token = Some(now);
-							});
-						} else if let Some(prev) = last_token_at.replace(now) {
-							let gap = now.duration_since(prev);
-							log.update(|r| r.response.inter_chunk_latencies.record(gap));
-						}
+						log.update(|r| crate::conversion::record_token(&mut last_token_at, &mut r.response));
 
 						let anthropic_delta = match d {
 							bedrock::ContentBlockDelta::Text(text) => {
 								if let Some(c) = completion.as_mut() {
-									c.push_str(&text);
+									logged.append(c, &text);
 								}
 								messages::ContentBlockDelta::TextDelta { text }
 							},
@@ -1171,7 +1164,11 @@ pub mod from_messages {
 								},
 							},
 							bedrock::ContentBlockDelta::ToolUse(tu) => {
-								tool_calls.append_arguments(delta.content_block_index as usize, &tu.input);
+								tool_calls.append_arguments(
+									&mut logged,
+									delta.content_block_index as usize,
+									&tu.input,
+								);
 								messages::ContentBlockDelta::InputJsonDelta {
 									partial_json: tu.input,
 								}
@@ -1255,7 +1252,7 @@ pub mod from_messages {
 						.map(|stop_reason| translate_stop_reason(*stop_reason))
 						.as_ref()
 						.and_then(crate::types::serialize_str);
-					let mut output_messages = tool_calls.take_output_messages(finish_reason);
+					let mut output_messages = tool_calls.take_output_messages(&logged, finish_reason);
 					log.update(|r| {
 						if let Some(output_messages) = output_messages.take() {
 							r.response.output_messages = Some(output_messages);
@@ -1552,15 +1549,19 @@ pub mod from_responses {
 		tool_name_map: Option<super::BedrockToolNameMap>,
 		namespaces: Option<std::sync::Arc<crate::conversion::namespace_tools::NamespaceToolMap>>,
 	) -> Body {
-		let mut saw_token = false;
 		let mut last_token_at: Option<Instant> = None;
 		let mut pending_stop_reason: Option<bedrock::StopReason> = None;
 		let mut pending_usage: Option<bedrock::TokenUsage> = None;
 		// Terminal events must carry the full output even when content logging is disabled.
 		let mut text = String::new();
 		let mut completed_items: Vec<(u32, OutputItem)> = Vec::new();
+		// Past `buffer_limit` held for the terminal events, the response fails instead.
+		let mut held_bytes = 0usize;
+		let mut ended = false;
+		let mut logged_text_len = 0;
 		let mut logged_tool_calls =
 			crate::conversion::messages::StreamingToolCalls::new(log_content.tool_calls);
+		let mut logged = crate::LogBudget::default();
 
 		// Track tool calls for streaming: (content_block_index -> (item_id, name, arguments, output_index))
 		// output_index is the stable position of this tool call in the response output array.
@@ -1597,7 +1598,19 @@ pub mod from_responses {
 				tracing::debug!("AWS event body: {}", body_str);
 			}
 
-			let event = match bedrock::ConverseStreamOutput::deserialize(aws_event) {
+			let event = bedrock::ConverseStreamOutput::deserialize(aws_event);
+			if ended {
+				// Only provider usage matters after the terminal event.
+				if let Ok(bedrock::ConverseStreamOutput::Metadata(bedrock::ConverseStreamMetadataEvent {
+					usage: Some(usage),
+					..
+				})) = &event
+				{
+					log.update(|r| record_usage(&mut r.response, usage));
+				}
+				return Vec::new();
+			}
+			let event = match event {
 				Ok(e) => e,
 				Err(e) => {
 					tracing::error!(error = %e, "failed to deserialize bedrock stream event");
@@ -1614,6 +1627,7 @@ pub mod from_responses {
 				},
 			};
 
+			let mut finish_reason = None;
 			let mut events = match event {
 				bedrock::ConverseStreamOutput::MessageStart(_start) => {
 					let mut events: Vec<(&'static str, ResponseStreamEvent)> = Vec::new();
@@ -1631,7 +1645,9 @@ pub mod from_responses {
 							let output_index = next_output_index;
 							next_output_index += 1;
 							let restored_name = super::restore_tool_name(tool_name_map.as_ref(), &tu.name);
+							held_bytes += crate::conversion::HELD_ITEM_BYTES + restored_name.len();
 							logged_tool_calls.start(
+								&mut logged,
 								start.content_block_index as usize,
 								tu.tool_use_id.as_str(),
 								restored_name.as_str(),
@@ -1673,22 +1689,16 @@ pub mod from_responses {
 				bedrock::ConverseStreamOutput::ContentBlockDelta(delta) => {
 					let mut out: Vec<(&'static str, ResponseStreamEvent)> = Vec::new();
 
-					let now = Instant::now();
-					if !saw_token {
-						saw_token = true;
-						last_token_at = Some(now);
-						log.update(|r| {
-							r.response.first_token = Some(now);
-						});
-					} else if let Some(prev) = last_token_at.replace(now) {
-						let gap = now.duration_since(prev);
-						log.update(|r| r.response.inter_chunk_latencies.record(gap));
-					}
+					log.update(|r| crate::conversion::record_token(&mut last_token_at, &mut r.response));
 
 					if let Some(d) = delta.delta {
 						match d {
 							bedrock::ContentBlockDelta::Text(delta) => {
 								text.push_str(&delta);
+								held_bytes += delta.len();
+								if log_content.completion {
+									logged_text_len += logged.prefix(&delta).len();
+								}
 								let output_index = *message_output_index.get_or_insert_with(|| {
 									let output_index = next_output_index;
 									next_output_index += 1;
@@ -1737,6 +1747,7 @@ pub mod from_responses {
 									reasoning_blocks
 										.entry(delta.content_block_index)
 										.or_insert_with(|| {
+											held_bytes += crate::conversion::HELD_ITEM_BYTES;
 											let item_id = format!("rs_{:016x}", rand::rng().random::<u64>());
 											let output_index = next_output_index;
 											next_output_index += 1;
@@ -1768,6 +1779,7 @@ pub mod from_responses {
 								match rc {
 									bedrock::ReasoningContentBlockDelta::Text(t) => {
 										reasoning_text.push_str(&t);
+										held_bytes += t.len();
 										sequence_number += 1;
 										let delta_event = ResponseStreamEvent::ResponseReasoningTextDelta(
 											ResponseReasoningTextDeltaEvent {
@@ -1781,19 +1793,28 @@ pub mod from_responses {
 										out.push(("event", delta_event));
 									},
 									// Signatures and redacted content are only exposed once complete, on the item done event.
-									bedrock::ReasoningContentBlockDelta::Signature(sig) => signature.push_str(&sig),
+									bedrock::ReasoningContentBlockDelta::Signature(sig) => {
+										signature.push_str(&sig);
+										held_bytes += sig.len();
+									},
 									bedrock::ReasoningContentBlockDelta::RedactedContent(data) => {
+										held_bytes += data.len();
 										redacted_content.extend(data);
 									},
 									bedrock::ReasoningContentBlockDelta::Unknown => {},
 								}
 							},
 							bedrock::ContentBlockDelta::ToolUse(tu) => {
-								logged_tool_calls.append_arguments(delta.content_block_index as usize, &tu.input);
+								logged_tool_calls.append_arguments(
+									&mut logged,
+									delta.content_block_index as usize,
+									&tu.input,
+								);
 								if let Some((item_id, _name, arguments, output_index)) =
 									tool_calls.get_mut(&delta.content_block_index)
 								{
 									arguments.push_str(&tu.input);
+									held_bytes += tu.input.len();
 
 									sequence_number += 1;
 									let delta_event = ResponseStreamEvent::ResponseFunctionCallArgumentsDelta(
@@ -1821,6 +1842,7 @@ pub mod from_responses {
 						// Bedrock streams an empty input for zero-argument tools; send `{}` so arguments are valid JSON.
 						if arguments.is_empty() {
 							arguments.push_str("{}");
+							held_bytes += arguments.len();
 							sequence_number += 1;
 							events.push((
 								"event",
@@ -1880,6 +1902,8 @@ pub mod from_responses {
 								});
 							events.push(("event", text_done_event));
 						}
+						// The completed item keeps the encoded carrier in place of the raw fragments.
+						held_bytes -= signature.len() + redacted_content.len();
 						let (content, encrypted_content) = if redacted_content.is_empty() {
 							let encrypted_content = (!signature.is_empty()).then(|| {
 								ReasoningCarrier::Thinking {
@@ -1897,12 +1921,14 @@ pub mod from_responses {
 								encrypted_content,
 							)
 						} else {
+							held_bytes -= reasoning_text.len();
 							let data = base64::prelude::BASE64_STANDARD.encode(redacted_content);
 							(
 								None,
 								Some(ReasoningCarrier::RedactedThinking { data }.encode()),
 							)
 						};
+						held_bytes += encrypted_content.as_ref().map_or(0, String::len);
 						let item = OutputItem::Reasoning(ReasoningItem {
 							id: Some(item_id),
 							summary: vec![],
@@ -1932,16 +1958,7 @@ pub mod from_responses {
 				},
 				bedrock::ConverseStreamOutput::Metadata(meta) => {
 					if let Some(usage) = meta.usage {
-						log.update(|r| {
-							r.response.output_tokens = Some(usage.output_tokens as u64);
-							r.response.input_tokens = Some(usage.input_tokens as u64);
-							r.response.total_tokens = Some(usage.total_tokens as u64);
-							r.response.cached_input_tokens = usage.cache_read_input_tokens.map(|i| i as u64);
-							r.response.cache_creation_input_tokens =
-								usage.cache_write_input_tokens.map(|i| i as u64);
-							r.response.cache_creation_1h_input_tokens =
-								usage.cache_write_input_tokens_for("1h").map(|i| i as u64);
-						});
+						log.update(|r| record_usage(&mut r.response, &usage));
 						pending_usage = Some(usage);
 					}
 
@@ -2001,13 +2018,8 @@ pub mod from_responses {
 						Some(bedrock::StopReason::ContentFiltered)
 						| Some(bedrock::StopReason::GuardrailIntervened) => responses::Status::Failed,
 					};
-					let finish_reason = crate::types::serialize_str(&response_status);
-					log.update(|r| {
-						r.response.completion = log_content.completion.then(|| vec![text.clone()]);
-						r.response.output_messages =
-							logged_tool_calls.take_output_messages(finish_reason.clone());
-					});
-
+					ended = true;
+					finish_reason = crate::types::serialize_str(&response_status);
 					let usage_obj = usage_data.map(|u| {
 						let input_tokens = u.input_tokens
 							+ u.cache_read_input_tokens.unwrap_or_default()
@@ -2068,6 +2080,41 @@ pub mod from_responses {
 					out
 				},
 			};
+			if held_bytes > buffer_limit {
+				ended = true;
+				sequence_number += 1;
+				events.push((
+					"event",
+					response_builder.failed_event(
+						sequence_number,
+						None,
+						ResponseError {
+							code: ResponseErrorCode::ServerError,
+							message: crate::AIError::ResponseTooLarge.to_string(),
+							misalignment: None,
+							param: None,
+							r#type: None,
+						},
+					),
+				));
+			}
+			if ended {
+				completed_items = Vec::new();
+				tool_calls = HashMap::new();
+				reasoning_blocks = HashMap::new();
+				let mut completion = std::mem::take(&mut text);
+				if logged_text_len < completion.len() {
+					completion.truncate(logged_text_len);
+					completion.shrink_to_fit();
+				}
+				let mut calls = logged_tool_calls.take_output_messages(&logged, finish_reason);
+				log.update(|r| {
+					if log_content.completion {
+						r.response.completion = Some(vec![std::mem::take(&mut completion)]);
+					}
+					r.response.output_messages = calls.take();
+				});
+			}
 			if let Some(namespaces) = &namespaces {
 				for (_, event) in &mut events {
 					namespaces.restore_event(event);
@@ -2075,6 +2122,16 @@ pub mod from_responses {
 			}
 			events
 		})
+	}
+
+	fn record_usage(response: &mut crate::LLMResponse, usage: &bedrock::TokenUsage) {
+		response.output_tokens = Some(usage.output_tokens as u64);
+		response.input_tokens = Some(usage.input_tokens as u64);
+		response.total_tokens = Some(usage.total_tokens as u64);
+		response.cached_input_tokens = usage.cache_read_input_tokens.map(|i| i as u64);
+		response.cache_creation_input_tokens = usage.cache_write_input_tokens.map(|i| i as u64);
+		response.cache_creation_1h_input_tokens =
+			usage.cache_write_input_tokens_for("1h").map(|i| i as u64);
 	}
 }
 

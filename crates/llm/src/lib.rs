@@ -626,6 +626,137 @@ pub struct LogContentFields {
 	pub tool_calls: bool,
 }
 
+/// How much of a stream's completion and tool calls is kept for logging.
+const MAX_LOGGED_BYTES: usize = 32 * 1024 * 1024;
+
+/// Completion and tool calls share one allowance for strings and entries. A partial
+/// completion is useful, but a partial tool call would misstate what was called.
+#[derive(Debug, Default)]
+pub(crate) struct LogBudget {
+	used: usize,
+	cut: bool,
+}
+
+impl LogBudget {
+	#[cfg(test)]
+	pub(crate) fn with_room(bytes: usize) -> Self {
+		Self {
+			used: MAX_LOGGED_BYTES - bytes,
+			cut: false,
+		}
+	}
+
+	pub(crate) fn append(&mut self, logged: &mut String, text: &str) {
+		logged.push_str(self.prefix(text));
+	}
+
+	pub(crate) fn prefix<'a>(&mut self, text: &'a str) -> &'a str {
+		if self.cut {
+			return "";
+		}
+		let fits = text.floor_char_boundary(MAX_LOGGED_BYTES - self.used);
+		self.used += fits;
+		self.cut = fits < text.len();
+		&text[..fits]
+	}
+
+	pub(crate) fn admit(&mut self, bytes: usize) -> bool {
+		self.replace(0, bytes)
+	}
+
+	pub(crate) fn replace(&mut self, old: usize, new: usize) -> bool {
+		if self.cut {
+			return false;
+		}
+		let retained = self.used - old;
+		if new > MAX_LOGGED_BYTES - retained {
+			self.cut = true;
+			return false;
+		}
+		self.used = retained + new;
+		true
+	}
+
+	pub(crate) fn set(&mut self, logged: &mut Option<String>, value: &str) {
+		if logged.as_deref() != Some(value)
+			&& self.replace(logged.as_ref().map_or(0, String::len), value.len())
+		{
+			*logged = Some(value.to_owned());
+		}
+	}
+
+	/// The logged entry for `key`, or a new one while there is room for it.
+	pub(crate) fn entry<'a, K: Eq + std::hash::Hash, V: Default>(
+		&mut self,
+		logged: &'a mut std::collections::HashMap<K, V>,
+		key: K,
+	) -> Option<&'a mut V> {
+		match logged.entry(key) {
+			std::collections::hash_map::Entry::Occupied(entry) => Some(entry.into_mut()),
+			std::collections::hash_map::Entry::Vacant(entry) => self
+				.admit(std::mem::size_of::<(K, V)>())
+				.then(|| entry.insert(V::default())),
+		}
+	}
+
+	/// Whether something offered for logging was left out.
+	pub(crate) fn cut(&self) -> bool {
+		self.cut
+	}
+}
+
+#[cfg(test)]
+mod log_budget_tests {
+	use super::*;
+
+	#[test]
+	fn log_budget_stops_at_the_limit() {
+		let mut budget = LogBudget::with_room(4);
+		let mut exact = String::new();
+		budget.append(&mut exact, "aéa");
+		assert_eq!(exact, "aéa");
+		assert!(!budget.cut());
+		assert!(!budget.admit(1));
+		assert!(budget.cut());
+
+		let mut budget = LogBudget::with_room(4);
+		let mut logged = String::new();
+		// "é" is two bytes, so only "aé" fits in the four left, and the "b" after it is not logged.
+		budget.append(&mut logged, "aéé");
+		assert_eq!(logged, "aé");
+		assert!(budget.cut());
+		budget.append(&mut logged, "b");
+		assert_eq!(logged, "aé");
+		assert!(!budget.admit(1));
+
+		let mut budget = LogBudget::with_room(1);
+		assert!(!budget.admit(2));
+		assert!(!budget.admit(1));
+	}
+
+	#[test]
+	fn log_budget_counts_new_entries_and_changed_values() {
+		let entry_size = std::mem::size_of::<(u32, Option<String>)>();
+		let mut budget = LogBudget::with_room(entry_size + 3);
+		let mut calls = std::collections::HashMap::new();
+		let call = budget.entry(&mut calls, 0).unwrap();
+		for _ in 0..3 {
+			budget.set(call, "id");
+		}
+		assert_eq!(call.as_deref(), Some("id"));
+		assert!(!budget.cut());
+		budget.set(call, "id2");
+		assert_eq!(call.as_deref(), Some("id2"));
+		assert!(!budget.cut());
+		budget.set(call, "long");
+		assert_eq!(call.as_deref(), Some("id2"));
+		assert!(budget.cut());
+		assert!(budget.entry(&mut calls, 0).is_some());
+		assert!(budget.entry(&mut calls, 1).is_none());
+		assert_eq!(calls.len(), 1);
+	}
+}
+
 pub trait StreamingUsageReporter: Send {
 	fn update(&self, f: &mut dyn FnMut(&mut LLMInfo));
 	fn report_usage(&mut self);

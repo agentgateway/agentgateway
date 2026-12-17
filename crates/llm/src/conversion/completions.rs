@@ -121,7 +121,7 @@ pub mod from_messages {
 		log: StreamingUsageGuard,
 		log_content: crate::LogContentFields,
 	) -> Body {
-		#[derive(Debug)]
+		#[derive(Debug, Default)]
 		struct PendingToolCall {
 			id: Option<String>,
 			name: Option<String>,
@@ -132,8 +132,7 @@ pub mod from_messages {
 		#[derive(Debug, Default)]
 		struct StreamState {
 			sent_message_start: bool,
-			sent_message_stop: bool,
-			sent_first_token: bool,
+			ended: bool,
 			last_token_at: Option<Instant>,
 			next_block_index: usize,
 			text_block_index: Option<usize>,
@@ -142,9 +141,12 @@ pub mod from_messages {
 			tool_block_indices: HashMap<u32, usize>,
 			open_tool_blocks: HashSet<u32>,
 			pending_tool_calls: HashMap<u32, PendingToolCall>,
+			/// Call metadata and arguments still waiting for a name.
+			held_bytes: usize,
 			pending_stop_reason: Option<messages::StopReason>,
 			pending_stop_sequence: Option<String>,
 			pending_usage: Option<completions::Usage>,
+			logged: crate::LogBudget,
 		}
 
 		fn push_event(
@@ -259,13 +261,15 @@ pub mod from_messages {
 			index
 		}
 
+		/// Opens the named call's tool-use block, unless it is open already, and returns its index.
 		fn open_tool_block(
 			state: &mut StreamState,
 			events: &mut Vec<(&'static str, messages::MessagesStreamEvent)>,
 			tool_index: u32,
-			id: String,
-			name: String,
 		) -> usize {
+			if state.open_tool_blocks.contains(&tool_index) {
+				return state.tool_block_indices[&tool_index];
+			}
 			close_text_block(state, events);
 			close_thinking_block(state, events);
 			let index = *state
@@ -276,40 +280,29 @@ pub mod from_messages {
 					state.next_block_index += 1;
 					idx
 				});
-
-			// Keep each tool-use block open across interleaved deltas to avoid
-			// emitting duplicate start events for the same block index.
-			if state.open_tool_blocks.insert(tool_index) {
-				push_event(
-					events,
-					messages::MessagesStreamEvent::ContentBlockStart {
-						index,
-						content_block: messages::ContentBlock::ToolUse {
-							id,
-							name,
-							input: Value::Object(serde_json::Map::new()),
-							cache_control: None,
-						},
+			state.open_tool_blocks.insert(tool_index);
+			let call = &state.pending_tool_calls[&tool_index];
+			let id = call
+				.id
+				.clone()
+				.unwrap_or_else(|| format!("tool_call_{tool_index}"));
+			let name = call
+				.name
+				.clone()
+				.expect("a tool call opens once it is named");
+			push_event(
+				events,
+				messages::MessagesStreamEvent::ContentBlockStart {
+					index,
+					content_block: messages::ContentBlock::ToolUse {
+						id,
+						name,
+						input: Value::Object(serde_json::Map::new()),
+						cache_control: None,
 					},
-				);
-			}
+				},
+			);
 			index
-		}
-
-		fn maybe_set_first_token(state: &mut StreamState, log: &StreamingUsageGuard) {
-			let now = Instant::now();
-			if !state.sent_first_token {
-				state.sent_first_token = true;
-				state.last_token_at = Some(now);
-				log.update(|r| {
-					r.response.first_token = Some(now);
-				});
-				return;
-			}
-			if let Some(prev) = state.last_token_at.replace(now) {
-				let gap = now.duration_since(prev);
-				log.update(|r| r.response.inter_chunk_latencies.record(gap));
-			}
 		}
 
 		fn flush_message_end(
@@ -319,9 +312,6 @@ pub mod from_messages {
 			force: bool,
 			log_tool_calls: bool,
 		) {
-			if state.sent_message_stop {
-				return;
-			}
 			let stop_reason = match state.pending_stop_reason.take() {
 				Some(stop_reason) => stop_reason,
 				None if force => messages::StopReason::EndTurn,
@@ -341,20 +331,13 @@ pub mod from_messages {
 			close_text_block(state, events);
 			close_all_tool_blocks(state, events);
 
-			let cache_creation_input_tokens = usage.as_ref().and_then(|u| {
-				u.prompt_tokens_details
-					.as_ref()
-					.and_then(|d| d.cache_write_tokens)
-					.or(u.cache_creation_input_tokens)
-					.map(|tokens| tokens as usize)
-			});
-			let cache_read_input_tokens = usage.as_ref().and_then(|u| {
-				u.prompt_tokens_details
-					.as_ref()
-					.and_then(|d| d.cached_tokens)
-					.or(u.cache_read_input_tokens)
-					.map(|tokens| tokens as usize)
-			});
+			let counts = usage.as_ref().map(ir::Usage::from);
+			let cache_creation_input_tokens = counts
+				.and_then(|c| c.cache_write_tokens)
+				.map(|tokens| tokens as usize);
+			let cache_read_input_tokens = counts
+				.and_then(|c| c.cache_read_tokens)
+				.map(|tokens| tokens as usize);
 			let (input_tokens, output_tokens) = usage
 				.as_ref()
 				.map(|u| {
@@ -384,36 +367,57 @@ pub mod from_messages {
 				},
 			);
 			push_event(events, messages::MessagesStreamEvent::MessageStop);
-			state.sent_message_stop = true;
+			finish_stream(state, log, log_tool_calls, usage, finish_reason);
+		}
 
-			if let Some(usage) = usage {
-				log.update(|r| {
-					r.response.input_tokens = Some(usage.prompt_tokens as u64);
-					r.response.output_tokens = Some(usage.output_tokens() as u64);
-					r.response.total_tokens = Some(usage.total_tokens as u64);
-					r.response.reasoning_tokens = usage
-						.completion_tokens_details
-						.as_ref()
-						.and_then(|d| d.reasoning_tokens);
-					r.response.cache_creation_input_tokens =
-						cache_creation_input_tokens.map(|tokens| tokens as u64);
-					r.response.cached_input_tokens = cache_read_input_tokens.map(|tokens| tokens as u64);
-				});
-			}
-
-			if log_tool_calls
-				&& let Some(tool_parts) = super::finalize_streaming_tool_calls(
-					state
+		fn finish_stream(
+			state: &mut StreamState,
+			log: &StreamingUsageGuard,
+			log_tool_calls: bool,
+			usage: Option<completions::Usage>,
+			finish_reason: Option<agent_core::strng::Strng>,
+		) {
+			let finished = std::mem::take(state);
+			state.ended = true;
+			let mut parts = if log_tool_calls {
+				super::finalize_streaming_tool_calls(
+					&finished.logged,
+					finished
 						.pending_tool_calls
-						.drain()
+						.into_iter()
 						.map(|(idx, call)| (idx, call.id, call.name, call.arguments)),
-				) {
-				let mut tool_parts = Some(tool_parts);
-				let mut finish_reason = finish_reason;
+				)
+			} else {
+				None
+			};
+			let mut finish_reason = finish_reason;
+			if usage.is_some() || parts.is_some() {
 				log.update(|r| {
-					super::build_output_messages(&mut r.response, tool_parts.take(), finish_reason.take());
+					if let Some(usage) = &usage {
+						super::record_completions_usage(&mut r.response, usage);
+					}
+					super::build_output_messages(&mut r.response, parts.take(), finish_reason.take());
 				});
 			}
+		}
+
+		fn fail_too_large(
+			state: &mut StreamState,
+			events: &mut Vec<(&'static str, messages::MessagesStreamEvent)>,
+			log: &StreamingUsageGuard,
+			log_tool_calls: bool,
+		) {
+			let usage = state.pending_usage.take();
+			finish_stream(state, log, log_tool_calls, usage, None);
+			push_event(
+				events,
+				messages::MessagesStreamEvent::Error {
+					error: messages::MessagesError {
+						r#type: "api_error".to_string(),
+						message: AIError::ResponseTooLarge.to_string(),
+					},
+				},
+			);
 		}
 
 		let mut state = StreamState::default();
@@ -424,6 +428,16 @@ pub mod from_messages {
 			_,
 		>(b, buffer_limit, move |evt| {
 			let mut events: Vec<(&'static str, messages::MessagesStreamEvent)> = Vec::new();
+			if state.ended {
+				// Only provider usage matters after the terminal event.
+				if let SseJsonEvent::Data(Ok(completions::StreamResponse {
+					usage: Some(usage), ..
+				})) = &evt
+				{
+					log.update(|r| super::record_completions_usage(&mut r.response, usage));
+				}
+				return events;
+			}
 			match evt {
 				SseJsonEvent::Eof | SseJsonEvent::Error => return events,
 				SseJsonEvent::Done => {
@@ -464,7 +478,9 @@ pub mod from_messages {
 					if let Some(choice) = f.choices.first() {
 						if let Some(thinking) = choice.delta.reasoning() {
 							let index = open_thinking_block(&mut state, &mut events);
-							maybe_set_first_token(&mut state, &log);
+							log.update(|r| {
+								crate::conversion::record_token(&mut state.last_token_at, &mut r.response)
+							});
 							push_event(
 								&mut events,
 								messages::MessagesStreamEvent::ContentBlockDelta {
@@ -490,7 +506,9 @@ pub mod from_messages {
 						}
 						if let Some(content) = choice.delta.content.as_deref().filter(|s| !s.is_empty()) {
 							let index = open_text_block(&mut state, &mut events);
-							maybe_set_first_token(&mut state, &log);
+							log.update(|r| {
+								crate::conversion::record_token(&mut state.last_token_at, &mut r.response)
+							});
 							push_event(
 								&mut events,
 								messages::MessagesStreamEvent::ContentBlockDelta {
@@ -505,60 +523,71 @@ pub mod from_messages {
 						if let Some(tool_calls) = &choice.delta.tool_calls {
 							for tool_call in tool_calls {
 								let tool_index = tool_call.index;
-								let (should_open, id, name, pending_json) = {
-									let entry =
-										state
-											.pending_tool_calls
-											.entry(tool_index)
-											.or_insert(PendingToolCall {
-												id: None,
-												name: None,
-												pending_json: String::new(),
-												arguments: String::new(),
-											});
-									if let Some(id) = &tool_call.id {
-										entry.id = Some(id.clone());
-									}
-									if let Some(function) = &tool_call.function {
-										if let Some(name) = &function.name {
-											entry.name = Some(name.clone());
+								let entry = state
+									.pending_tool_calls
+									.entry(tool_index)
+									.or_insert_with(|| {
+										let bytes = std::mem::size_of::<(u32, PendingToolCall)>();
+										state.held_bytes += bytes;
+										if log_content.tool_calls {
+											state.logged.admit(bytes);
 										}
-										if let Some(args) = &function.arguments {
-											entry.pending_json.push_str(args);
-											if log_content.tool_calls {
-												entry.arguments.push_str(args);
-											}
+										PendingToolCall::default()
+									});
+								let function = tool_call.function.as_ref();
+								for (field, value) in [
+									(&mut entry.id, tool_call.id.as_ref()),
+									(&mut entry.name, function.and_then(|f| f.name.as_ref())),
+								] {
+									if let Some(value) = value
+										&& field.as_ref() != Some(value)
+									{
+										let old = field.as_ref().map_or(0, String::len);
+										state.held_bytes = state.held_bytes - old + value.len();
+										if log_content.tool_calls {
+											state.logged.replace(old, value.len());
 										}
-									}
-
-									let should_open = entry.name.is_some();
-									let id = entry.id.clone();
-									let name = entry.name.clone();
-									let pending_json = if should_open && !entry.pending_json.is_empty() {
-										Some(std::mem::take(&mut entry.pending_json))
-									} else {
-										None
-									};
-									(should_open, id, name, pending_json)
-								};
-
-								if should_open {
-									let id = id.unwrap_or_else(|| format!("tool_call_{tool_index}"));
-									let name = name.unwrap_or_default();
-									let index = open_tool_block(&mut state, &mut events, tool_index, id, name);
-
-									if let Some(pending_json) = pending_json {
-										maybe_set_first_token(&mut state, &log);
-										let delta = messages::ContentBlockDelta::InputJsonDelta {
-											partial_json: pending_json,
-										};
-										push_event(
-											&mut events,
-											messages::MessagesStreamEvent::ContentBlockDelta { index, delta },
-										);
+										*field = Some(value.clone());
 									}
 								}
+								let args = function
+									.and_then(|f| f.arguments.as_deref())
+									.unwrap_or_default();
+								if log_content.tool_calls {
+									state.logged.append(&mut entry.arguments, args);
+								}
+								if entry.name.is_none() {
+									// Arguments wait here only until the call is named.
+									entry.pending_json.push_str(args);
+									state.held_bytes += args.len();
+									continue;
+								}
+								let partial_json = if entry.pending_json.is_empty() {
+									args.to_string()
+								} else {
+									state.held_bytes -= entry.pending_json.len();
+									let mut held = std::mem::take(&mut entry.pending_json);
+									held.push_str(args);
+									held
+								};
+
+								let index = open_tool_block(&mut state, &mut events, tool_index);
+								if !partial_json.is_empty() {
+									log.update(|r| {
+										crate::conversion::record_token(&mut state.last_token_at, &mut r.response)
+									});
+									let delta = messages::ContentBlockDelta::InputJsonDelta { partial_json };
+									push_event(
+										&mut events,
+										messages::MessagesStreamEvent::ContentBlockDelta { index, delta },
+									);
+								}
 							}
+						}
+
+						if state.held_bytes > buffer_limit {
+							fail_too_large(&mut state, &mut events, &log, log_content.tool_calls);
+							return events;
 						}
 
 						if let Some(finish_reason) = &choice.finish_reason {
@@ -652,10 +681,14 @@ pub mod from_messages {
 
 /// Build the observability tool-call content parts from accumulated streaming deltas,
 /// keyed by tool-call index. Synthesizes an id when the provider omitted one,
-/// and returns `None` when there are no tool calls.
+/// and returns `None` when there are no tool calls or `logged` had to cut what it kept.
 pub(crate) fn finalize_streaming_tool_calls(
+	logged: &crate::LogBudget,
 	entries: impl IntoIterator<Item = (u32, Option<String>, Option<String>, String)>,
 ) -> Option<Vec<crate::OutputMessagePart>> {
+	if logged.cut() {
+		return None;
+	}
 	let parts: Vec<crate::OutputMessagePart> = entries
 		.into_iter()
 		.sorted_by_key(|(idx, ..)| *idx)
@@ -690,6 +723,22 @@ pub(crate) fn build_output_messages(
 	}
 }
 
+/// Logs a Chat Completions provider's token counts with its own total, which need not add up.
+pub(crate) fn record_completions_usage(
+	response: &mut crate::LLMResponse,
+	usage: &types::completions::typed::Usage,
+) {
+	let counts = crate::conversion::ir::Usage::from(usage);
+	response.input_tokens = Some(counts.input_tokens);
+	response.input_audio_tokens = counts.input_audio_tokens;
+	response.output_tokens = Some(counts.output_tokens);
+	response.output_audio_tokens = counts.output_audio_tokens;
+	response.total_tokens = Some(u64::from(usage.total_tokens));
+	response.reasoning_tokens = counts.reasoning_tokens;
+	response.cache_creation_input_tokens = counts.cache_write_tokens;
+	response.cached_input_tokens = counts.cache_read_tokens;
+}
+
 pub fn passthrough_stream(
 	mut log: StreamingUsageGuard,
 	log_content: crate::LogContentFields,
@@ -703,9 +752,11 @@ pub fn passthrough_stream(
 	}
 
 	fn finalize_tool_calls(
+		logged: &crate::LogBudget,
 		pending: &mut std::collections::HashMap<u32, PendingPassthroughToolCall>,
 	) -> Option<Vec<crate::OutputMessagePart>> {
 		finalize_streaming_tool_calls(
+			logged,
 			pending
 				.drain()
 				.map(|(idx, call)| (idx, call.id, call.name, call.arguments)),
@@ -713,6 +764,7 @@ pub fn passthrough_stream(
 	}
 
 	let mut completion = log_content.completion.then(String::new);
+	let mut logged = crate::LogBudget::default();
 	let mut finish_reason = None;
 	let mut pending_tool_calls: Option<std::collections::HashMap<u32, PendingPassthroughToolCall>> =
 		log_content.tool_calls.then(std::collections::HashMap::new);
@@ -747,35 +799,30 @@ pub fn passthrough_stream(
 						if let Some(c) = completion.as_mut()
 							&& let Some(delta) = f.choices.first().and_then(|c| c.delta.content.as_deref())
 						{
-							c.push_str(delta);
+							logged.append(c, delta);
 						}
 						if let Some(pending) = pending_tool_calls.as_mut()
 							&& let Some(deltas) = f.choices.first().and_then(|c| c.delta.tool_calls.as_ref())
 						{
 							for chunk in deltas {
-								let entry = pending.entry(chunk.index).or_default();
+								let Some(entry) = logged.entry(pending, chunk.index) else {
+									continue;
+								};
 								if let Some(id) = &chunk.id {
-									entry.id = Some(id.clone());
+									logged.set(&mut entry.id, id);
 								}
 								if let Some(function) = &chunk.function {
 									if let Some(name) = &function.name {
-										entry.name = Some(name.clone());
+										logged.set(&mut entry.name, name);
 									}
 									if let Some(args) = &function.arguments {
-										entry.arguments.push_str(args);
+										logged.append(&mut entry.arguments, args);
 									}
 								}
 							}
 						}
-						let now = Instant::now();
-						let gap = last_token_at
-							.replace(now)
-							.map(|prev| now.duration_since(prev));
 						log.update(|r| {
-							match gap {
-								None => r.response.first_token = Some(now),
-								Some(gap) => r.response.inter_chunk_latencies.record(gap),
-							}
+							crate::conversion::record_token(&mut last_token_at, &mut r.response);
 							if r.response.provider_model.is_none() && !f.model.is_empty() {
 								r.response.provider_model = Some(strng::new(&f.model));
 							}
@@ -790,34 +837,13 @@ pub fn passthrough_stream(
 						});
 						if let Some(u) = f.usage {
 							log.update(|r| {
-								r.response.input_tokens = Some(u.prompt_tokens as u64);
-								r.response.input_audio_tokens = u
-									.prompt_tokens_details
-									.as_ref()
-									.and_then(|d| d.audio_tokens);
-								r.response.output_tokens = Some(u.output_tokens() as u64);
-								r.response.output_audio_tokens = u
-									.completion_tokens_details
-									.as_ref()
-									.and_then(|d| d.audio_tokens);
-								r.response.total_tokens = Some(u.total_tokens as u64);
-								r.response.cached_input_tokens = u
-									.prompt_tokens_details
-									.as_ref()
-									.and_then(|d| d.cached_tokens);
-								r.response.cache_creation_input_tokens = u
-									.prompt_tokens_details
-									.as_ref()
-									.and_then(|d| d.cache_write_tokens)
-									.or(u.cache_creation_input_tokens);
-								r.response.reasoning_tokens = u
-									.completion_tokens_details
-									.as_ref()
-									.and_then(|d| d.reasoning_tokens);
+								record_completions_usage(&mut r.response, &u);
 								if let Some(c) = completion.take() {
 									r.response.completion = Some(vec![c]);
 								}
-								let tool_parts = pending_tool_calls.as_mut().and_then(finalize_tool_calls);
+								let tool_parts = pending_tool_calls
+									.as_mut()
+									.and_then(|pending| finalize_tool_calls(&logged, pending));
 								build_output_messages(&mut r.response, tool_parts, finish_reason.take());
 							});
 
@@ -834,7 +860,9 @@ pub fn passthrough_stream(
 							if let Some(c) = completion.take() {
 								r.response.completion = Some(vec![c]);
 							}
-							let tool_parts = pending_tool_calls.as_mut().and_then(finalize_tool_calls);
+							let tool_parts = pending_tool_calls
+								.as_mut()
+								.and_then(|pending| finalize_tool_calls(&logged, pending));
 							build_output_messages(&mut r.response, tool_parts, finish_reason.take());
 						});
 					},

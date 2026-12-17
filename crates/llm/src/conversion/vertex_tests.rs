@@ -32,6 +32,29 @@ fn test_embeddings_rejects_invalid_input() {
 	}
 }
 
+#[rstest::rstest]
+#[case::at_limit(8, None, true)]
+#[case::with_task_type(8, Some("RETRIEVAL_DOCUMENT"), false)]
+#[case::extra_input(9, None, false)]
+fn test_embeddings_title_copies_are_bounded(
+	#[values("text-embedding-004", "gemini-embedding-2")] model: &str,
+	#[case] inputs: usize,
+	#[case] task_type: Option<&str>,
+	#[case] fits: bool,
+) {
+	let mut req = request(model, json!(vec!["a"; inputs]));
+	req.rest = json!({"title": "t".repeat(1024 * 1024)});
+	if let Some(task_type) = task_type {
+		req.rest["task_type"] = json!(task_type);
+	}
+	let result = from_embeddings::translate(&req, &provider());
+	if fits {
+		result.unwrap();
+	} else {
+		assert!(matches!(result, Err(AIError::RequestTooLarge)));
+	}
+}
+
 #[test]
 fn test_embeddings_response_missing_statistics() {
 	let vertex_resp = json!({
