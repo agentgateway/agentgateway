@@ -437,6 +437,7 @@ pub mod from_messages {
 			}
 		}
 
+		// TODO(mk): Track open tool blocks in the Messages stream writer so closing them skips completed calls.
 		fn close_all_tool_blocks(
 			state: &mut StreamState,
 			events: &mut Vec<(&'static str, messages::MessagesStreamEvent)>,
@@ -457,13 +458,13 @@ pub mod from_messages {
 			events: &mut Vec<(&'static str, messages::MessagesStreamEvent)>,
 			key: (u32, u32),
 		) -> usize {
-			close_all_tool_blocks(state, events);
 			let index = *state.text_blocks.entry(key).or_insert_with(|| {
 				let index = state.next_block_index;
 				state.next_block_index += 1;
 				index
 			});
 			if state.open_text_blocks.insert(key) {
+				close_all_tool_blocks(state, events);
 				push_event(
 					events,
 					messages::MessagesStreamEvent::ContentBlockStart {

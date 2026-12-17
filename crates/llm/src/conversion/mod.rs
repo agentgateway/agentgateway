@@ -15,7 +15,7 @@ pub mod vertex;
 
 /// Bound the id or model name repeated on every translated chunk.
 pub(crate) fn stream_label(value: String) -> String {
-	const MAX_LEN: usize = 256;
+	const MAX_LEN: usize = 1024;
 	if value.len() <= MAX_LEN {
 		return value;
 	}
@@ -372,6 +372,12 @@ mod tests {
 	use serde_json::json;
 
 	use crate::conversion::ir::ToolArguments;
+
+	#[test]
+	fn stream_label_preserves_1024_bytes() {
+		let label = "é".repeat(512);
+		assert_eq!(super::stream_label(label.clone()), label);
+	}
 
 	#[test]
 	fn thinking_budget_buckets() {

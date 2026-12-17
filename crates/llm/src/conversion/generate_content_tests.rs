@@ -1562,26 +1562,26 @@ fn stream_chunk(state: &mut to_completions::StreamState, v: Value) -> Option<Val
 fn streaming_long_reply_id_and_model_are_shortened() {
 	let mut s = to_completions::StreamState::new();
 	let chunk = json!({
-		"responseId": "r".repeat(300),
-		"modelVersion": "m".repeat(300),
+		"responseId": "r".repeat(1025),
+		"modelVersion": "m".repeat(1025),
 		"candidates": [{ "content": { "role": "model", "parts": [{ "text": "a" }] } }]
 	});
 	let first = stream_chunk(&mut s, chunk.clone()).unwrap();
 	let second = stream_chunk(&mut s, chunk).unwrap();
-	assert!(first["id"].as_str().unwrap().len() <= 256);
-	assert!(first["model"].as_str().unwrap().len() <= 256);
+	assert!(first["id"].as_str().unwrap().len() <= 1024);
+	assert!(first["model"].as_str().unwrap().len() <= 1024);
 	assert_eq!(first["id"], second["id"]);
 	assert_eq!(first["model"], second["model"]);
 
 	let mut s = to_completions::StreamState::new();
 	let chunk = json!({
-		"responseId": "r".repeat(256),
-		"modelVersion": "m".repeat(256),
+		"responseId": "r".repeat(1024),
+		"modelVersion": "m".repeat(1024),
 		"candidates": [{ "content": { "role": "model", "parts": [{ "text": "a" }] } }]
 	});
 	let c = stream_chunk(&mut s, chunk).unwrap();
-	assert_eq!(c["id"], "r".repeat(256));
-	assert_eq!(c["model"], "m".repeat(256));
+	assert_eq!(c["id"], "r".repeat(1024));
+	assert_eq!(c["model"], "m".repeat(1024));
 }
 
 #[test]

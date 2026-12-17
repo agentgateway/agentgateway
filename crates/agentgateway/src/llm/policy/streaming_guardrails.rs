@@ -279,7 +279,7 @@ pin_project! {
 		evaluators: Vec<Box<dyn StreamingEvaluator>>,
 		eval_threshold: usize,
 		buffer_limit: usize,
-		held_frames: Vec<Bytes>,
+		held_frames: VecDeque<Bytes>,
 		held_bytes: usize,
 		pending_text: ResponseDelta,
 		overlap_tail: ResponseDelta,
@@ -329,7 +329,7 @@ impl GuardedSseBody {
 			evaluators,
 			eval_threshold,
 			buffer_limit,
-			held_frames: Vec::new(),
+			held_frames: VecDeque::new(),
 			held_bytes: 0,
 			pending_text: ResponseDelta::default(),
 			overlap_tail: ResponseDelta::default(),
@@ -468,7 +468,7 @@ impl http_body::Body for GuardedSseBody {
 						} else {
 							let queue = if *eof {
 								*this.held_bytes = 0;
-								this.held_frames.drain(..).collect()
+								std::mem::take(this.held_frames)
 							} else {
 								take_decoded(this.held_frames, this.held_bytes, this.decode_buffer.len())
 							};
@@ -484,15 +484,13 @@ impl http_body::Body for GuardedSseBody {
 						Poll::Pending => return Poll::Pending,
 						Poll::Ready(Some(Err(e))) => return Poll::Ready(Some(Err(e))),
 						Poll::Ready(Some(Ok(frame))) => {
-							let Some(data) = frame.data_ref() else {
-								return Poll::Ready(Some(Ok(frame)));
+							let data = match frame.into_data() {
+								Ok(data) => data,
+								Err(frame) => return Poll::Ready(Some(Ok(frame))),
 							};
-
-							let raw = data.clone();
-							*this.held_bytes += raw.len();
-							this.held_frames.push(raw.clone());
-
-							this.decode_buffer.extend_from_slice(&raw);
+							*this.held_bytes += data.len();
+							this.decode_buffer.extend_from_slice(&data);
+							this.held_frames.push_back(data);
 							while let Some(sse_frame) = this
 								.sse_decoder
 								.decode(this.decode_buffer)
@@ -503,9 +501,7 @@ impl http_body::Body for GuardedSseBody {
 
 							let over_limit = *this.held_bytes >= *this.buffer_limit;
 							if this.pending_text.len() >= *this.eval_threshold || over_limit {
-								// Having a full buffer but empty text implies that the
-								// buffer is full of non-text frames (e.g. control frames or unsupported SSE formats that fail to decode).
-								// In that case, flush the buffer as-is without evaluation, to avoid stalling on unprocessable content.
+								// An incomplete event can fill the buffer before we have any text to evaluate.
 								if this.pending_text.is_empty() {
 									let queue =
 										take_decoded(this.held_frames, this.held_bytes, this.decode_buffer.len());
@@ -531,7 +527,7 @@ impl http_body::Body for GuardedSseBody {
 							}
 
 							if this.pending_text.is_empty() {
-								let queue: VecDeque<Bytes> = this.held_frames.drain(..).collect();
+								let queue = std::mem::take(this.held_frames);
 								*this.held_bytes = 0;
 								*this.state = GuardedBodyState::Flushing { queue, eof: true };
 								continue;
@@ -552,27 +548,33 @@ impl http_body::Body for GuardedSseBody {
 /// Takes the held frames up to the end of the last decoded event. The `undecoded` bytes at the end
 /// belong to an event not yet evaluated, so they stay held.
 fn take_decoded(
-	held_frames: &mut Vec<Bytes>,
+	held_frames: &mut VecDeque<Bytes>,
 	held_bytes: &mut usize,
 	undecoded: usize,
 ) -> VecDeque<Bytes> {
 	let mut release = *held_bytes - undecoded;
-	*held_bytes = undecoded;
-	let mut queue = VecDeque::new();
-	let mut kept = Vec::new();
-	for mut frame in held_frames.drain(..) {
-		if release >= frame.len() {
-			release -= frame.len();
-			queue.push_back(frame);
-		} else {
-			if release > 0 {
-				queue.push_back(frame.split_to(release));
-				release = 0;
-			}
-			kept.push(frame);
-		}
+	if release == 0 {
+		return VecDeque::new();
 	}
-	*held_frames = kept;
+
+	*held_bytes = undecoded;
+	if undecoded == 0 {
+		return std::mem::take(held_frames);
+	}
+
+	let mut queue = VecDeque::new();
+	while release > 0 {
+		let mut frame = held_frames
+			.pop_front()
+			.expect("held frames cover the decoded bytes");
+		if frame.len() > release {
+			queue.push_back(frame.split_to(release));
+			held_frames.push_front(frame);
+			break;
+		}
+		release -= frame.len();
+		queue.push_back(frame);
+	}
 	queue
 }
 
@@ -1041,6 +1043,19 @@ mod tests {
 		assert!(contains(&bytes, b"this part is fine"));
 		assert!(!contains(&bytes, b"forbidden"));
 		assert!(contains(&bytes, b"guardrail_blocked"));
+	}
+
+	#[test]
+	fn full_release_reuses_the_held_frame_storage() {
+		let mut frames: VecDeque<Bytes> =
+			[Bytes::from_static(b"abc"), Bytes::from_static(b"def")].into();
+		let mut held = 6;
+		let first = std::ptr::from_ref(&frames[0]);
+		let released = take_decoded(&mut frames, &mut held, 0);
+		assert_eq!(held, 0);
+		assert!(frames.is_empty());
+		assert_eq!(released.len(), 2);
+		assert_eq!(first, std::ptr::from_ref(&released[0]));
 	}
 
 	#[tokio::test]

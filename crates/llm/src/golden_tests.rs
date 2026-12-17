@@ -2878,7 +2878,7 @@ data: [DONE]
 	#[tokio::test]
 	async fn messages_to_completions_stream_shortens_a_long_message_id_and_model() {
 		let start = json!({"type": "message_start", "message": {
-			"id": "i".repeat(300), "type": "message", "role": "assistant", "model": "m".repeat(300),
+			"id": "i".repeat(1025), "type": "message", "role": "assistant", "model": "m".repeat(1025),
 			"content": [], "usage": {"input_tokens": 1, "output_tokens": 1}
 		}});
 		let delta = json!({"type": "content_block_delta", "index": 0,
@@ -2901,22 +2901,22 @@ data: [DONE]
 		assert_short_stream_labels(&output.sent);
 		assert_eq!(
 			output.llm_response.provider_model,
-			Some("m".repeat(300).into())
+			Some("m".repeat(1025).into())
 		);
 		assert_eq!(
 			output.llm_response.response_id,
-			Some("i".repeat(300).into())
+			Some("i".repeat(1025).into())
 		);
 	}
 
 	#[rstest::rstest]
 	#[case::requested_model(None)]
-	#[case::provider_model(Some("v".repeat(300)))]
+	#[case::provider_model(Some("v".repeat(1025)))]
 	#[tokio::test]
 	async fn gemini_to_completions_stream_shortens_a_long_response_id_and_model(
 		#[case] version: Option<String>,
 	) {
-		let id = "r".repeat(300);
+		let id = "r".repeat(1025);
 		let mut chunk = json!({
 				"responseId": id,
 				"candidates": [{"content": {"role": "model", "parts": [{"text": "a"}]}}]
@@ -2930,7 +2930,7 @@ data: [DONE]
 				conversion::generate_content::to_completions::translate_stream(
 					body,
 					1024 * 1024,
-					"m".repeat(300).into(),
+					"m".repeat(1025).into(),
 					log,
 					LogContentFields::default(),
 				)
@@ -2957,8 +2957,8 @@ data: [DONE]
 					body,
 					1024 * 1024,
 					log,
-					&"m".repeat(300),
-					&"r".repeat(300),
+					&"m".repeat(1025),
+					&"r".repeat(1025),
 					LogContentFields::default(),
 					None,
 				)
@@ -2968,7 +2968,7 @@ data: [DONE]
 		assert_short_stream_labels(&output.sent);
 	}
 
-	/// Every chunk's id and model are at most 256 bytes and the same as on the first chunk.
+	/// Every chunk's id and model are at most 1024 bytes and the same as on the first chunk.
 	fn assert_short_stream_labels(sent: &[u8]) {
 		let chunks: Vec<Value> = std::str::from_utf8(sent)
 			.unwrap()
@@ -2978,8 +2978,8 @@ data: [DONE]
 			.collect();
 		assert!(chunks.len() > 1, "{chunks:?}");
 		for chunk in &chunks {
-			assert!(chunk["id"].as_str().unwrap().len() <= 256, "{chunk}");
-			assert!(chunk["model"].as_str().unwrap().len() <= 256, "{chunk}");
+			assert!(chunk["id"].as_str().unwrap().len() <= 1024, "{chunk}");
+			assert!(chunk["model"].as_str().unwrap().len() <= 1024, "{chunk}");
 			assert_eq!(chunk["id"], chunks[0]["id"]);
 			assert_eq!(chunk["model"], chunks[0]["model"]);
 		}
