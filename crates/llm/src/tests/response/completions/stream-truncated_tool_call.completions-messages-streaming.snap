@@ -57,7 +57,9 @@ data: {"type":"message_stop"}
 
 {
   "input_tokens": 103,
+  "input_audio_tokens": 0,
   "output_tokens": 12,
+  "output_audio_tokens": 0,
   "total_tokens": 115,
   "reasoning_tokens": 0,
   "cached_input_tokens": 0,

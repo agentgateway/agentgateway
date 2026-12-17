@@ -25,9 +25,9 @@ pub fn passthrough_stream(
 	mut log: StreamingUsageGuard,
 	log_content: crate::LogContentFields,
 ) -> Body {
-	let mut saw_token = false;
 	let mut last_token_at: Option<Instant> = None;
 	let mut completion = log_content.completion.then(String::new);
+	let mut logged = crate::LogBudget::default();
 	let mut tool_calls = log_content.tool_calls.then(BTreeMap::new);
 	parse::sse::json_passthrough::<StreamResponse>(b, buffer_limit, move |event| {
 		let Some(Ok(event)) = event else {
@@ -38,7 +38,7 @@ pub fn passthrough_stream(
 						r.response.completion = Some(vec![c]);
 					}
 					if r.response.output_messages.is_none() {
-						r.response.output_messages = take_output_messages(&mut tool_calls, None);
+						r.response.output_messages = take_output_messages(&logged, &mut tool_calls, None);
 					}
 				});
 			}
@@ -81,23 +81,14 @@ pub fn passthrough_stream(
 				});
 			},
 			types::responses::typed::ResponseStreamEvent::ResponseOutputTextDelta(ref delta) => {
-				let now = Instant::now();
-				if !saw_token {
-					saw_token = true;
-					last_token_at = Some(now);
-					log.update(|r| {
-						r.response.first_token = Some(now);
-					});
-				} else if let Some(prev) = last_token_at.replace(now) {
-					let gap = now.duration_since(prev);
-					log.update(|r| r.response.inter_chunk_latencies.record(gap));
-				}
+				log.update(|r| crate::conversion::record_token(&mut last_token_at, &mut r.response));
 				if let Some(c) = completion.as_mut() {
-					c.push_str(&delta.delta);
+					logged.append(c, &delta.delta);
 				}
 			},
 			types::responses::typed::ResponseStreamEvent::ResponseOutputItemDone(done) => {
 				if let Some(tool_calls) = tool_calls.as_mut()
+					&& logged.admit(logged_tool_call_len(&done.item))
 					&& let Some(part) = types::responses::output_item_tool_call_part(&done.item)
 				{
 					tool_calls.insert(done.output_index, part);
@@ -139,12 +130,51 @@ pub fn passthrough_stream(
 					if let Some(c) = completion.take() {
 						r.response.completion = Some(vec![c]);
 					}
-					r.response.output_messages = take_output_messages(&mut tool_calls, finish_reason.clone());
+					r.response.output_messages =
+						take_output_messages(&logged, &mut tool_calls, finish_reason.clone());
 				});
 			},
 			_ => {},
 		}
 	})
+}
+
+const LOGGED_CALL_BYTES: usize = std::mem::size_of::<(u32, OutputMessagePart)>();
+
+/// What logging a finished tool call item keeps, in bytes.
+fn logged_tool_call_len(item: &types::responses::typed::OutputItem) -> usize {
+	use types::responses::typed::OutputItem;
+	match item {
+		OutputItem::FunctionCall(call) => {
+			LOGGED_CALL_BYTES
+				+ call.call_id.len()
+				+ call.name.len()
+				+ call
+					.namespace
+					.as_ref()
+					.filter(|ns| !ns.is_empty())
+					.map_or(0, |ns| {
+						ns.len() + super::namespace_tools::NAMESPACE_SEPARATOR.len()
+					})
+				+ call.arguments.len()
+		},
+		OutputItem::CustomToolCall(call) => {
+			LOGGED_CALL_BYTES + call.call_id.len() + call.name.len() + call.input.len()
+		},
+		_ => 0,
+	}
+}
+
+#[test]
+fn logged_calls_include_the_entry_and_namespace_separator() {
+	let item = serde_json::from_value(serde_json::json!({
+			"type":"function_call","name":"f","namespace":"ns","call_id":"c","arguments":"{}"
+	}))
+	.unwrap();
+	assert_eq!(
+		logged_tool_call_len(&item),
+		std::mem::size_of::<(u32, OutputMessagePart)>() + "cns__f{}".len()
+	);
 }
 
 pub(crate) fn record_provider_response(
@@ -161,10 +191,15 @@ pub(crate) fn record_provider_response(
 }
 
 fn take_output_messages(
+	logged: &crate::LogBudget,
 	tool_calls: &mut Option<BTreeMap<u32, OutputMessagePart>>,
 	finish_reason: Option<Strng>,
 ) -> Option<Vec<OutputMessage>> {
-	let content: Vec<_> = std::mem::take(tool_calls.as_mut()?).into_values().collect();
+	let calls = tool_calls.take()?;
+	if logged.cut() {
+		return None;
+	}
+	let content: Vec<_> = calls.into_values().collect();
 	(!content.is_empty()).then(|| {
 		vec![OutputMessage {
 			role: strng::literal!("assistant"),
@@ -274,6 +309,7 @@ pub mod from_messages {
 			pending_stop_reason: Option<messages::StopReason>,
 			saw_tool_call: bool,
 			saw_refusal: bool,
+			logged: crate::LogBudget,
 		}
 
 		fn push_event(
@@ -310,19 +346,6 @@ pub mod from_messages {
 			}
 		}
 
-		fn record_token(state: &mut StreamState, log: &StreamingUsageGuard) {
-			let now = Instant::now();
-			if let Some(prev) = state.last_token_at.replace(now) {
-				log.update(|r| {
-					r.response
-						.inter_chunk_latencies
-						.record(now.duration_since(prev))
-				});
-			} else {
-				log.update(|r| r.response.first_token = Some(now));
-			}
-		}
-
 		fn close_text_block(
 			state: &mut StreamState,
 			events: &mut Vec<(&'static str, messages::MessagesStreamEvent)>,
@@ -352,9 +375,9 @@ pub mod from_messages {
 			if !text.is_empty() && state.emitted_refusals.insert(key) {
 				ensure_message_start(state, events, log);
 				let index = open_text_block(state, events, key);
-				record_token(state, log);
+				log.update(|r| crate::conversion::record_token(&mut state.last_token_at, &mut r.response));
 				if let Some(c) = completion.as_mut() {
-					c.push_str(&text);
+					state.logged.append(c, &text);
 				}
 				push_event(
 					events,
@@ -569,9 +592,6 @@ pub mod from_messages {
 			tool_calls: &mut Option<BTreeMap<u32, OutputMessagePart>>,
 			force: bool,
 		) {
-			if state.sent_message_stop {
-				return;
-			}
 			if !state.sent_message_start && !force {
 				return;
 			}
@@ -608,7 +628,8 @@ pub mod from_messages {
 				if let Some(c) = completion.take() {
 					r.response.completion = Some(vec![c]);
 				}
-				r.response.output_messages = super::take_output_messages(tool_calls, finish_reason.clone());
+				r.response.output_messages =
+					super::take_output_messages(&state.logged, tool_calls, finish_reason.clone());
 			});
 		}
 
@@ -622,7 +643,7 @@ pub mod from_messages {
 			_,
 		>(b, buffer_limit, move |evt| {
 			let mut events: Vec<(&'static str, messages::MessagesStreamEvent)> = Vec::new();
-			if state.failed {
+			if state.failed || state.sent_message_stop {
 				return events;
 			}
 			match evt {
@@ -658,7 +679,9 @@ pub mod from_messages {
 								Some(call.call_id),
 								Some(call.name),
 							);
-							record_token(&mut state, &log);
+							log.update(|r| {
+								crate::conversion::record_token(&mut state.last_token_at, &mut r.response)
+							});
 						}
 					},
 					responses::ResponseStreamEvent::ResponseContentPartAdded(added) => {
@@ -693,9 +716,11 @@ pub mod from_messages {
 							&mut events,
 							(delta.output_index, delta.content_index),
 						);
-						record_token(&mut state, &log);
+						log.update(|r| {
+							crate::conversion::record_token(&mut state.last_token_at, &mut r.response)
+						});
 						if let Some(c) = completion.as_mut() {
-							c.push_str(&delta.delta);
+							state.logged.append(c, &delta.delta);
 						}
 						push_event(
 							&mut events,
@@ -719,7 +744,9 @@ pub mod from_messages {
 							.entry(delta.output_index)
 							.or_default()
 							.emitted_arguments = true;
-						record_token(&mut state, &log);
+						log.update(|r| {
+							crate::conversion::record_token(&mut state.last_token_at, &mut r.response)
+						});
 						push_event(
 							&mut events,
 							messages::MessagesStreamEvent::ContentBlockDelta {
@@ -742,7 +769,9 @@ pub mod from_messages {
 						let block = state.tool_blocks.entry(done.output_index).or_default();
 						if !block.emitted_arguments && !done.arguments.is_empty() {
 							block.emitted_arguments = true;
-							record_token(&mut state, &log);
+							log.update(|r| {
+								crate::conversion::record_token(&mut state.last_token_at, &mut r.response)
+							});
 							push_event(
 								&mut events,
 								messages::MessagesStreamEvent::ContentBlockDelta {
@@ -761,9 +790,11 @@ pub mod from_messages {
 						let index = open_text_block(&mut state, &mut events, key);
 						if !delta.delta.is_empty() {
 							state.emitted_refusals.insert(key);
-							record_token(&mut state, &log);
+							log.update(|r| {
+								crate::conversion::record_token(&mut state.last_token_at, &mut r.response)
+							});
 							if let Some(c) = completion.as_mut() {
-								c.push_str(&delta.delta);
+								state.logged.append(c, &delta.delta);
 							}
 							push_event(
 								&mut events,
@@ -822,7 +853,13 @@ pub mod from_messages {
 									},
 								);
 							}
-							if let Some(tool_calls) = tool_calls.as_mut() {
+							if let Some(tool_calls) = tool_calls.as_mut()
+								&& state.logged.admit(
+									super::LOGGED_CALL_BYTES
+										+ call.call_id.len()
+										+ call.name.len()
+										+ call.arguments.len(),
+								) {
 								let arguments = serde_json::from_str(&call.arguments)
 									.unwrap_or_else(|_| Value::Object(Map::new()));
 								tool_calls.insert(
@@ -943,7 +980,8 @@ pub mod from_messages {
 					if let Some(c) = completion.take() {
 						r.response.completion = Some(vec![c]);
 					}
-					r.response.output_messages = super::take_output_messages(&mut tool_calls, None);
+					r.response.output_messages =
+						super::take_output_messages(&state.logged, &mut tool_calls, None);
 				});
 			}
 			events

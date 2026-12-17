@@ -90,7 +90,9 @@ data: {"type":"message_stop"}
 
 {
   "input_tokens": 32,
+  "input_audio_tokens": 0,
   "output_tokens": 40,
+  "output_audio_tokens": 0,
   "total_tokens": 72,
   "reasoning_tokens": 8,
   "cached_input_tokens": 0,

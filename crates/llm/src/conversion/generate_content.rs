@@ -22,6 +22,7 @@ pub fn passthrough_stream(
 ) -> agent_http::Body {
 	use std::time::Instant;
 	let mut saw_token = false;
+	let mut logged = crate::LogBudget::default();
 	crate::parse::sse::json_passthrough::<generate_content::GenerateContentResponse>(
 		b,
 		buffer_limit,
@@ -79,7 +80,7 @@ pub fn passthrough_stream(
 							.completion
 							.get_or_insert_with(|| vec![String::new()]);
 						if let Some(first) = completion.first_mut() {
-							first.push_str(&text);
+							logged.append(first, &text);
 						}
 					});
 				}
@@ -430,12 +431,14 @@ pub mod to_completions {
 		let mut candidates = std::mem::take(&mut resp.candidates).into_iter();
 		resp.candidates.extend(candidates.next());
 		let Ok(reply) = resp.into_ir(&mut dropped);
-		let reply_id = reply.id.clone();
 		let mut typed = completions_reply(reply, &mut dropped);
+		let mut candidate_seed = None;
 		for (index, candidate) in candidates
 			.enumerate()
 			.map(|(index, candidate)| (index + 1, candidate))
 		{
+			let reply_id =
+				candidate_seed.get_or_insert_with(|| ir::generate_content::call_id_seed(&typed.id));
 			let candidate = generate_content::GenerateContentResponse {
 				candidates: vec![candidate],
 				response_id: Some(format!("{reply_id}_{index}")),
@@ -565,12 +568,6 @@ pub mod to_completions {
 		serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string())
 	}
 
-	fn tool_call_id(native: Option<&str>, seed: &str, index: u32) -> String {
-		native
-			.map(str::to_string)
-			.unwrap_or_else(|| format!("call_{seed}_{index}"))
-	}
-
 	fn map_finish_reason(reason: Option<&str>) -> completions::FinishReason {
 		use completions::FinishReason;
 		match reason {
@@ -613,6 +610,7 @@ pub mod to_completions {
 	pub(super) struct StreamState {
 		created: u32,
 		stream_id: Option<String>,
+		call_id_seed: Option<String>,
 		model_version: String,
 		role_emitted: bool,
 		saw_function_call: bool,
@@ -624,6 +622,7 @@ pub mod to_completions {
 			Self {
 				created: chrono::Utc::now().timestamp() as u32,
 				stream_id: None,
+				call_id_seed: None,
 				model_version: String::new(),
 				role_emitted: false,
 				saw_function_call: false,
@@ -637,16 +636,16 @@ pub mod to_completions {
 			let id = self
 				.stream_id
 				.get_or_insert_with(|| {
-					chunk
-						.response_id
-						.clone()
-						.unwrap_or_else(|| format!("vertex-gemini-{}", self.created))
+					chunk.response_id.clone().map_or_else(
+						|| format!("vertex-gemini-{}", self.created),
+						crate::conversion::stream_label,
+					)
 				})
 				.clone();
 			if self.model_version.is_empty()
 				&& let Some(m) = &chunk.model_version
 			{
-				self.model_version = m.clone();
+				self.model_version = crate::conversion::stream_label(m.clone());
 			}
 
 			let mut delta = completions::StreamResponseDelta::default();
@@ -668,7 +667,12 @@ pub mod to_completions {
 				tool_calls.push(completions::ChatCompletionMessageToolCallChunk {
 					index: idx,
 					id: Some(join_tool_call_id(
-						tool_call_id(call.id, &id, idx),
+						call.id.map(str::to_owned).unwrap_or_else(|| {
+							let seed = self
+								.call_id_seed
+								.get_or_insert_with(|| ir::generate_content::call_id_seed(&id).into_owned());
+							format!("call_{seed}_{idx}")
+						}),
 						call.thought_signature,
 					)),
 					r#type: Some(completions::FunctionType::Function),
@@ -760,10 +764,11 @@ pub mod to_completions {
 		log: StreamingUsageGuard,
 		log_content: crate::LogContentFields,
 	) -> Body {
+		let model = crate::conversion::stream_label(model.to_string());
 		let mut state = StreamState::new();
-		let mut saw_token = false;
 		let mut last_token_at: Option<Instant> = None;
 		let mut completion = log_content.completion.then(String::new);
+		let mut logged = crate::LogBudget::default();
 		let mut tool_calls: Option<LoggedToolCalls> = log_content.tool_calls.then(HashMap::new);
 		let body = parse::sse::json_transform_multi::<
 			generate_content::GenerateContentResponse,
@@ -781,15 +786,7 @@ pub mod to_completions {
 				| parse::sse::SseJsonEvent::Error => return vec![],
 			};
 
-			let now = Instant::now();
-			if !saw_token {
-				saw_token = true;
-				last_token_at = Some(now);
-				log.update(|r| r.response.first_token = Some(now));
-			} else if let Some(prev) = last_token_at.replace(now) {
-				let gap = now.duration_since(prev);
-				log.update(|r| r.response.inter_chunk_latencies.record(gap));
-			}
+			log.update(|r| crate::conversion::record_token(&mut last_token_at, &mut r.response));
 			if let Some(m) = &chunk.model_version {
 				log.update(|r| {
 					if r.response.provider_model.is_none() {
@@ -818,27 +815,28 @@ pub mod to_completions {
 				// Gemini may omit modelVersion on a chunk
 				Some(mut sr) => {
 					if sr.model.is_empty() {
-						sr.model = model.to_string();
+						sr.model = model.clone();
 					}
 					if let Some(choice) = sr.choices.first() {
 						if let Some(content) = &choice.delta.content
 							&& let Some(completion) = completion.as_mut()
 						{
-							completion.push_str(content);
+							logged.append(completion, content);
 						}
 						if let Some(calls) = &choice.delta.tool_calls {
 							for call in calls {
-								if let Some(tool_calls) = tool_calls.as_mut() {
-									let entry = tool_calls.entry(call.index).or_default();
+								if let Some(tool_calls) = tool_calls.as_mut()
+									&& let Some(entry) = logged.entry(tool_calls, call.index)
+								{
 									if let Some(id) = &call.id {
-										entry.0 = Some(id.clone());
+										logged.set(&mut entry.0, id);
 									}
 									if let Some(function) = &call.function {
 										if let Some(name) = &function.name {
-											entry.1 = Some(name.clone());
+											logged.set(&mut entry.1, name);
 										}
 										if let Some(arguments) = &function.arguments {
-											entry.2.push_str(arguments);
+											logged.append(&mut entry.2, arguments);
 										}
 									}
 								}
@@ -851,6 +849,7 @@ pub mod to_completions {
 						{
 							let tool_parts = tool_calls.as_mut().and_then(|tool_calls| {
 								crate::conversion::completions::finalize_streaming_tool_calls(
+									&logged,
 									tool_calls
 										.drain()
 										.map(|(idx, (id, name, arguments))| (idx, id, name, arguments)),

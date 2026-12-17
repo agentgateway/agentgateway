@@ -36,21 +36,15 @@ response/completions/stream-gemini_tool_signature.json
 
 response/completions/stream-length.json
   completion[0]: "Paris, a city whose history stretches fr"… (completions-completions, completions-responses) | - (completions-messages)
-  input_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
-  output_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
   service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
 
 response/completions/stream-parallel_tool_calls.json
   completion[0]: "" (completions-completions, completions-responses) | - (completions-messages)
-  input_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
-  output_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
   output_messages[0].finish_reason: "tool_calls" (completions-completions) | "tool_use" (completions-messages) | "completed" (completions-responses)
   service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
 
 response/completions/stream-truncated_tool_call.json
   completion[0]: "" (completions-completions, completions-responses) | - (completions-messages)
-  input_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
-  output_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
   output_messages[0].finish_reason: "length" (completions-completions) | "max_tokens" (completions-messages) | "incomplete" (completions-responses)
   service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
 
@@ -59,8 +53,6 @@ response/completions/stream-vllm_reasoning.json
 
 response/completions/stream.json
   completion[0]: "Hi there! How can I help today? If you’r"… (completions-completions, completions-responses) | - (completions-messages)
-  input_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
-  output_audio_tokens: 0 (completions-completions, completions-detect) | - (completions-messages, completions-responses)
   service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
 
 response/completions/stream_mistral_reasoning.json

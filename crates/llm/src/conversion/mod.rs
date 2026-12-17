@@ -13,6 +13,39 @@ pub mod responses;
 pub mod systemone;
 pub mod vertex;
 
+/// Bound the id or model name repeated on every translated chunk.
+pub(crate) fn stream_label(value: String) -> String {
+	const MAX_LEN: usize = 256;
+	if value.len() <= MAX_LEN {
+		return value;
+	}
+	label_hash(&value)
+}
+
+fn label_hash(value: &str) -> String {
+	let mut hasher = std::hash::DefaultHasher::new();
+	std::hash::Hash::hash(value, &mut hasher);
+	format!("{:016x}", std::hash::Hasher::finish(&hasher))
+}
+
+/// Estimate for a retained tool or reasoning item and its generated IDs, excluding payload strings.
+/// Charging per item also bounds streams of empty calls.
+pub(crate) const HELD_ITEM_BYTES: usize = 512;
+
+/// Records when a stream's first token arrived, or the gap since the token before.
+pub(crate) fn record_token(
+	last_token_at: &mut Option<std::time::Instant>,
+	response: &mut crate::LLMResponse,
+) {
+	let now = std::time::Instant::now();
+	match last_token_at.replace(now) {
+		None => response.first_token = Some(now),
+		Some(previous) => response
+			.inter_chunk_latencies
+			.record(now.duration_since(previous)),
+	}
+}
+
 /// Rough token estimate (words x 1.3) used for the promptCaching policy's minTokens.
 pub(crate) fn estimate_tokens<'a>(texts: impl IntoIterator<Item = &'a str>) -> usize {
 	let word_count: usize = texts

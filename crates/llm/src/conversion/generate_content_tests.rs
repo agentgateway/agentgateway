@@ -1427,6 +1427,45 @@ fn response_synthesizes_tool_call_id_when_absent() {
 	assert_eq!(calls[1]["id"], "call_resp-abc_1");
 }
 
+#[test]
+fn synthesized_tool_call_ids_stay_short_for_long_reply_ids() {
+	let reply_id = "r".repeat(65);
+	let parts = json!([
+		{ "functionCall": { "name": "a", "args": {} } },
+		{ "functionCall": { "name": "a", "args": {} } }
+	]);
+	let r = resp(json!({
+		"responseId": reply_id,
+		"candidates": [{ "content": { "role": "model", "parts": parts }, "finishReason": "STOP" }]
+	}));
+	let calls = r["choices"][0]["message"]["tool_calls"].as_array().unwrap();
+	let buffered: Vec<&str> = calls.iter().map(|c| c["id"].as_str().unwrap()).collect();
+	assert_ne!(buffered[0], buffered[1]);
+
+	let mut s = to_completions::StreamState::new();
+	let c = stream_chunk(
+		&mut s,
+		json!({
+			"responseId": reply_id,
+			"candidates": [{ "content": { "role": "model", "parts": parts } }]
+		}),
+	)
+	.unwrap();
+	let calls = c["choices"][0]["delta"]["tool_calls"].as_array().unwrap();
+	let streamed: Vec<&str> = calls.iter().map(|c| c["id"].as_str().unwrap()).collect();
+	assert_eq!(streamed, buffered);
+	let candidate = json!({"content": {"role":"model","parts":parts},"finishReason":"STOP"});
+	let multi = resp(json!({"responseId":reply_id,"candidates":[candidate,candidate]}));
+	let first = &multi["choices"][0]["message"]["tool_calls"][0]["id"];
+	let second = &multi["choices"][1]["message"]["tool_calls"][0]["id"];
+	assert_eq!(first, buffered[0]);
+	assert_ne!(first, second);
+	assert!(second.as_str().unwrap().len() < reply_id.len());
+	for id in buffered {
+		assert!(id.len() < reply_id.len(), "{id}");
+	}
+}
+
 // ---------- Response: finishReason table / usage ----------
 
 #[test]
@@ -1517,6 +1556,32 @@ fn stream_chunk(state: &mut to_completions::StreamState, v: Value) -> Option<Val
 	state
 		.translate(&chunk)
 		.map(|sr| serde_json::to_value(sr).expect("serialize stream response"))
+}
+
+#[test]
+fn streaming_long_reply_id_and_model_are_shortened() {
+	let mut s = to_completions::StreamState::new();
+	let chunk = json!({
+		"responseId": "r".repeat(300),
+		"modelVersion": "m".repeat(300),
+		"candidates": [{ "content": { "role": "model", "parts": [{ "text": "a" }] } }]
+	});
+	let first = stream_chunk(&mut s, chunk.clone()).unwrap();
+	let second = stream_chunk(&mut s, chunk).unwrap();
+	assert!(first["id"].as_str().unwrap().len() <= 256);
+	assert!(first["model"].as_str().unwrap().len() <= 256);
+	assert_eq!(first["id"], second["id"]);
+	assert_eq!(first["model"], second["model"]);
+
+	let mut s = to_completions::StreamState::new();
+	let chunk = json!({
+		"responseId": "r".repeat(256),
+		"modelVersion": "m".repeat(256),
+		"candidates": [{ "content": { "role": "model", "parts": [{ "text": "a" }] } }]
+	});
+	let c = stream_chunk(&mut s, chunk).unwrap();
+	assert_eq!(c["id"], "r".repeat(256));
+	assert_eq!(c["model"], "m".repeat(256));
 }
 
 #[test]
