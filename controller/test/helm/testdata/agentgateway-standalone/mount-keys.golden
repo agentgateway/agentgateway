@@ -32,10 +32,10 @@ data:
     config:
       oidc:
         cookieSecret:
-          file: /etc/agentgateway/oidc-cookie-secret/key
+          file: /var/run/secrets/agentgateway/oidc-cookie-secret/key
       session:
         key:
-          file: /etc/agentgateway/session-key/key
+          file: /var/run/secrets/agentgateway/session-key/key
       storage:
         mode: file
     gateways:
@@ -95,7 +95,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 3af677072db0bfb69e4ca18a827f2f9d9472c1cfc786674c3480cff938ec3b55
+        checksum/config: 358d0c904dcd21e51b29d4acafac767c23e64ef9170db84d753f9687984fff61
         prometheus.io/path: /metrics
         prometheus.io/port: "15020"
         prometheus.io/scrape: "true"
@@ -149,10 +149,10 @@ spec:
         - name: tmp
           mountPath: /tmp
         - name: session-key
-          mountPath: /etc/agentgateway/session-key
+          mountPath: /var/run/secrets/agentgateway/session-key
           readOnly: true
         - name: oidc-cookie-secret
-          mountPath: /etc/agentgateway/oidc-cookie-secret
+          mountPath: /var/run/secrets/agentgateway/oidc-cookie-secret
           readOnly: true
         resources:
           requests:

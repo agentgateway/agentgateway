@@ -17,10 +17,10 @@ data:
     config:
       oidc:
         cookieSecret:
-          file: /etc/agentgateway/oidc-cookie-key/key
+          file: /var/run/secrets/agentgateway/oidc-cookie-key/key
       session:
         key:
-          file: /etc/agentgateway/session-key/key
+          file: /var/run/secrets/agentgateway/session-key/key
 kind: ConfigMap
 metadata:
   labels:
@@ -78,7 +78,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 00793437088989bf2cc517322a0eb603a5e2bb6952eff39e8ffd3eff0250aa41
+        checksum/config: 42a33182f277e16349433a722bcb5db295e7c3a43ccf778b22e94ac9b4ecab59
         checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         prometheus.io/path: /metrics
@@ -178,10 +178,10 @@ spec:
         - mountPath: /var/run/secrets/xds-tokens
           name: xds-token
           readOnly: true
-        - mountPath: /etc/agentgateway/session-key
+        - mountPath: /var/run/secrets/agentgateway/session-key
           name: session-key
           readOnly: true
-        - mountPath: /etc/agentgateway/oidc-cookie-key
+        - mountPath: /var/run/secrets/agentgateway/oidc-cookie-key
           name: oidc-cookie-key
           readOnly: true
       securityContext:

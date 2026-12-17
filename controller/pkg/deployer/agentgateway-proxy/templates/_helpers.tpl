@@ -283,12 +283,12 @@ spec:
         {{- if $gateway.mountManagedKeys }}
         {{- if $gateway.sessionKeySecretName }}
         - name: session-key
-          mountPath: /etc/agentgateway/session-key
+          mountPath: /var/run/secrets/agentgateway/session-key
           readOnly: true
         {{- end }}
         {{- if $gateway.oidcCookieKeySecretName }}
         - name: oidc-cookie-key
-          mountPath: /etc/agentgateway/oidc-cookie-key
+          mountPath: /var/run/secrets/agentgateway/oidc-cookie-key
           readOnly: true
         {{- end }}
         {{- end }}

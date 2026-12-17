@@ -127,12 +127,12 @@ spec:
         {{- if .Values.mountKeys }}
         {{- if .Values.session.secretName }}
         - name: session-key
-          mountPath: /etc/agentgateway/session-key
+          mountPath: /var/run/secrets/agentgateway/session-key
           readOnly: true
         {{- end }}
         {{- if .Values.oidc.enabled }}
         - name: oidc-cookie-secret
-          mountPath: /etc/agentgateway/oidc-cookie-secret
+          mountPath: /var/run/secrets/agentgateway/oidc-cookie-secret
           readOnly: true
         {{- end }}
         {{- end }}

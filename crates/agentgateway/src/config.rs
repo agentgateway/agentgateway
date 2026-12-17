@@ -2229,8 +2229,10 @@ config:
 			fs_err::create_dir_all(path.parent().unwrap()).unwrap();
 			fs_err::write(path, format!("{key}\n")).unwrap();
 		}
-		let config_yaml =
-			config_yaml.replace("/etc/agentgateway/", &format!("{}/", dir.path().display()));
+		let config_yaml = config_yaml.replace(
+			"/var/run/secrets/agentgateway/",
+			&format!("{}/", dir.path().display()),
+		);
 		let _env = TestEnv::set(&[]);
 
 		let config = parse_config(config_yaml, None).expect("the deployer's config should parse");
