@@ -75,9 +75,11 @@ async fn test_missing_credentials_strict_mode() {
 
 #[tokio::test]
 async fn test_missing_credentials_optional_mode() {
+	use crate::http::require_authentication::{AuthCredential, RequireAuthentication};
+
 	let auth = BasicAuthentication::new(
 		&create_test_htpasswd(),
-		None,
+		Some("staff".into()),
 		Mode::Optional,
 		super::default_authorization_location(),
 	);
@@ -89,8 +91,26 @@ async fn test_missing_credentials_optional_mode() {
 		.unwrap();
 
 	let result = auth.verify(&mut req).await;
-	// Should succeed in optional mode when no credentials provided
-	assert!(result.is_ok());
+	assert!(result.unwrap().is_none());
+
+	let mut policy = RequireAuthentication {
+		accepts: vec![],
+		login_page: None,
+	};
+	let _ = crate::test_helpers::test_policy(&policy, &mut req)
+		.await
+		.unwrap();
+	policy.accepts.push(AuthCredential::BasicAuth);
+	let err = crate::test_helpers::test_policy(&policy, &mut req)
+		.await
+		.err()
+		.unwrap();
+	let response = err.into_response_with_grpc(false);
+	assert_eq!(response.status(), 401);
+	assert_eq!(
+		response.headers()[::http::header::WWW_AUTHENTICATE],
+		r#"Basic realm="staff""#
+	);
 }
 
 #[tokio::test]

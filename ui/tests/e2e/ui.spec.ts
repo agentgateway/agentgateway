@@ -1607,7 +1607,7 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 	});
 
 	await page.goto('/');
-	await expect(page.getByText(/^LLM( and MCP)? (is|are) open to anyone$/)).toBeVisible();
+	await expect(page.getByText(/^LLM( and MCP)? (does|do) not require sign-in$/)).toBeVisible();
 
 	await page.goto('/llm/playground');
 	await page.getByRole('button', { name: 'Apply CORS' }).click();
@@ -1622,6 +1622,7 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 	);
 
 	await page.goto('/access/authentication');
+	await expect(page.locator('#apiKey').getByRole('button', { name: 'Set up' })).toBeDisabled();
 	await page.getByRole('button', { name: 'Edit UI sign-in' }).click();
 	await expect(page.locator('.drawer')).toContainText('UI sign-in · OIDC');
 	await expect(page.getByRole('radio', { name: 'Session or bearer' })).toBeChecked();
@@ -1651,7 +1652,7 @@ test('hybrid pages surface configuration database errors', async ({ page }) => {
 
 	await page.goto('/access/authentication');
 	await expect(page.getByText('Could not load authentication settings')).toBeVisible();
-	await expect(page.getByText('Open to anyone')).toHaveCount(0);
+	await expect(page.getByText('No sign-in required')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Set up' })).toHaveCount(0);
 
 	await page.goto('/llm/playground');
@@ -1974,6 +1975,7 @@ test('MCP playground uses relative requests when UI shares the gateway', async (
 	expect(requestUrl.origin).toBe(pageOrigin);
 	expect(requestUrl.pathname).toBe('/mcp');
 	await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Configuration', exact: true }).click();
 	await page.getByRole('combobox', { name: 'Authentication' }).click();
 	await page.getByRole('option', { name: 'No authentication' }).click();
 	await expect(page.getByRole('button', { name: 'Initialize', exact: true })).toBeVisible();

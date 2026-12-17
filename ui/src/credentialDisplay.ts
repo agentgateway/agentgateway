@@ -3,17 +3,42 @@ import type {
 	LlmSettingsResource,
 	McpSettingsResource
 } from '@/api/configResourcesApi';
-import type { TrafficGateway, VirtualApiKey } from '@/types';
+import { trafficGatewayMap } from '@/traffic';
+import type { VirtualApiKey } from '@/types';
 
-export function httpListeners(gateway: TrafficGateway | undefined, listener?: string) {
-	if (!gateway) return [];
-	const listeners = gateway.listeners?.length ? gateway.listeners : [gateway];
-	return listeners.filter(
-		(item, index) =>
-			item.protocol !== 'TCP' &&
-			item.protocol !== 'TLS' &&
-			(!listener || listener === (gateway.listeners?.[index]?.name ?? `listener${index}`))
+export function gatewayTargets(rows: ConfigResource<'traffic.gateway'>[] = []) {
+	return Object.fromEntries(
+		Object.entries(trafficGatewayMap(rows)).flatMap(([name, gateway]) => {
+			const listeners = gateway.listeners?.length ? gateway.listeners : [gateway];
+			return listeners.flatMap((listener, i) => {
+				if (listener.protocol === 'TCP' || listener.protocol === 'TLS') return [];
+				const index = listener === gateway ? -1 : i;
+				const ref = index < 0 ? name : `${name}/${gateway.listeners?.[i].name ?? `listener${i}`}`;
+				return [[ref, { name, gateway, index, listener }] as const];
+			});
+		})
 	);
+}
+
+type Targets = ReturnType<typeof gatewayTargets>;
+export type HttpListener = Targets[string]['listener'];
+export type FeatureSettings = LlmSettingsResource | McpSettingsResource;
+
+export function featureListenerRefs(settings: FeatureSettings, targets: Targets) {
+	const refs =
+		typeof settings.gateways === 'string' ? [settings.gateways] : (settings.gateways ?? []);
+	if (!refs.length) {
+		if (settings.port != null || ('tls' in settings && settings.tls)) return [];
+		return Object.keys(targets).filter(ref => targets[ref].name === 'default');
+	}
+	// Retain unresolved references so a missing listener cannot silently narrow a feature's scope.
+	const resolved = new Set<string>();
+	for (const ref of refs) {
+		const matches = Object.keys(targets).filter(key => key === ref || targets[key].name === ref);
+		if (!matches.length) resolved.add(ref);
+		for (const key of matches) resolved.add(key);
+	}
+	return [...resolved];
 }
 
 export function apiKeyRef(row: { kind: string; id: string }) {
@@ -21,22 +46,11 @@ export function apiKeyRef(row: { kind: string; id: string }) {
 }
 
 export function featureGatewayListeners(
-	settings: LlmSettingsResource | McpSettingsResource,
+	settings: FeatureSettings,
 	gateways: ConfigResource<'traffic.gateway'>[]
 ) {
-	let refs =
-		typeof settings.gateways === 'string' ? [settings.gateways] : (settings.gateways ?? []);
-	if (!refs.length) {
-		if (settings.port != null || ('tls' in settings && settings.tls)) return [];
-		refs = ['default'];
-	}
-	// Keep unresolved references so callers can check whether every listener accepts a method.
-	return refs.flatMap(ref => {
-		const [name, listener] = ref.split('/');
-		const gateway = gateways.find(row => row.id === name)?.value;
-		const matching = httpListeners(gateway, listener);
-		return matching.length ? matching : [undefined];
-	});
+	const targets = gatewayTargets(gateways);
+	return featureListenerRefs(settings, targets).map(ref => targets[ref]?.listener);
 }
 
 export const keyHintMetadata = 'agentgateway.dev/keyHint';
@@ -76,4 +90,13 @@ export function blocksAnonymous(key: string, value: unknown) {
 		return policy.credentials !== 'passive' && policy.credentials !== 'permissive';
 	if (key === 'mcpAuthentication') return (policy.mode ?? 'strict') === 'strict';
 	return policy.mode === 'strict';
+}
+
+export function requiresMoreThanApiKey(listener: HttpListener | undefined) {
+	return (
+		!listener ||
+		blocksAnonymous('oidc', listener.oidc) ||
+		blocksAnonymous('basicAuth', listener.basicAuth) ||
+		blocksAnonymous('jwtAuth', listener.jwtAuth)
+	);
 }

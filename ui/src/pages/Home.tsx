@@ -71,14 +71,15 @@ export function HomePage() {
 	const mcpSettings = settingsBySource(mcpSettingsQuery.data?.resources);
 	const warnings = configWarnings(models, mcpEndpoints);
 	const authentication = useAuthentication();
-	const openFeatures = authentication.unavailable
-		? []
-		: authentication.features
-				.filter(feature => {
-					const { all, any } = featureAccess(feature);
-					return !all.length && !any.length && !feature.policies.extAuthz;
-				})
-				.map(feature => feature.key.toUpperCase());
+	const openFeatures =
+		authentication.unavailable || authentication.loading
+			? []
+			: authentication.features
+					.filter(feature => {
+						const { all, any, mixed, authorization } = featureAccess(feature);
+						return !all.length && !any.length && !mixed && !authorization;
+					})
+					.map(feature => feature.key.toUpperCase());
 	const uiGateway =
 		firstGatewayRef(rawConfig.data?.ui?.gateways) ??
 		(runtimeConfig?.ui && gateways.default ? 'default' : undefined);
@@ -272,7 +273,7 @@ export function HomePage() {
 			{openFeatures.length ? (
 				<StatusBanner
 					state="warn"
-					title={`${openFeatures.join(' and ')} ${openFeatures.length === 1 ? 'is' : 'are'} open to anyone`}
+					title={`${openFeatures.join(' and ')} ${openFeatures.length === 1 ? 'does' : 'do'} not require sign-in`}
 					action={<ButtonLink to="/access/authentication">Configure authentication</ButtonLink>}
 				/>
 			) : null}

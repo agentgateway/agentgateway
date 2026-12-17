@@ -55,6 +55,19 @@ impl crate::store::RequestPolicyTrait for RequireAuthentication {
 			return Ok(PolicyResponse::default());
 		}
 		let Some(login) = &self.login_page else {
+			match self.accepts.as_slice() {
+				[AuthCredential::BasicAuth] => {
+					if let Some(challenge) = req.extensions_mut().remove::<basicauth::Error>() {
+						return Err(ProxyError::BasicAuthenticationFailure(challenge));
+					}
+				},
+				[AuthCredential::ApiKey] => {
+					return Err(ProxyError::APIKeyAuthenticationFailure(
+						apikey::Error::Missing,
+					));
+				},
+				_ => {},
+			}
 			return Err(crate::mcp::auth::McpResourceChallenge::wrap(
 				req,
 				ProxyError::JwtAuthenticationFailure(jwt::TokenError::Missing),

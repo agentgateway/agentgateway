@@ -119,17 +119,6 @@ policies:
         listenerName: default
     policy:
       traffic:
-        budget: {}
-        phase: gateway
-  - key: gateway/default/2
-    name: ~
-    target:
-      gateway:
-        gatewayName: name
-        gatewayNamespace: ns
-        listenerName: default
-    policy:
-      traffic:
         oidc:
           login:
             path: /api/auth/login

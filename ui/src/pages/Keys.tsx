@@ -39,7 +39,13 @@ import {
 } from '@/components/Primitives';
 import { upsertApiKey } from '@/config';
 import { contentKeys } from '@/contentKeys';
-import { apiKeyRef, hasKeyValue, keyDisplay, keyHintMetadata } from '@/credentialDisplay';
+import {
+	apiKeyRef,
+	hasKeyValue,
+	keyDisplay,
+	keyHintMetadata,
+	requiresMoreThanApiKey
+} from '@/credentialDisplay';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type { AuthCredential } from '@/gateway-config';
 import {
@@ -78,9 +84,32 @@ const featureLabels: Record<FeatureKey, string> = { llm: 'LLM', mcp: 'MCP', ui: 
 
 function keyAccess(feature: Feature) {
 	const { all, any } = featureAccess(feature);
-	if (!all.length && !any.length)
-		return { usable: false, label: 'Open to anyone', color: 'warning', text: 'No sign-in needed.' };
-	const usable = all.includes('apiKey') || any.includes('apiKey');
+	const configured = Boolean(
+		feature.policies.apiKey || feature.listeners.some(listener => listener.apiKey)
+	);
+	if (!configured)
+		return {
+			configured,
+			usable: false,
+			label: 'Not configured',
+			color: 'default',
+			text: 'No API key policy.'
+		};
+	const keyAlone =
+		all.every(value => value === 'apiKey') &&
+		(!feature.saved.length || feature.saved.includes('apiKey'));
+	const available = feature.listeners.filter(
+		listener => (feature.policies.apiKey || listener.apiKey) && !requiresMoreThanApiKey(listener)
+	);
+	if (keyAlone && available.length && available.length < feature.listeners.length)
+		return {
+			configured,
+			usable: false,
+			label: 'Varies by listener',
+			color: 'default',
+			text: 'Only some listeners accept a key on its own.'
+		};
+	const usable = keyAlone && available.length === feature.listeners.length;
 	const needs = [
 		all.map(value => credentialLabels[value]).join(' and '),
 		any.map(value => credentialLabels[value]).join(' or ')
@@ -88,10 +117,16 @@ function keyAccess(feature: Feature) {
 		.filter(Boolean)
 		.join(', and ');
 	return {
+		configured,
 		usable,
-		label: usable ? 'Accepted' : 'Not accepted',
+		label: usable ? 'Accepted' : 'Needs more than a key',
 		color: usable ? 'success' : 'default',
-		text: `Requires ${needs}.`
+		text:
+			keyAlone && !usable
+				? 'The listeners that accept keys also require another sign-in method.'
+				: needs
+					? `Requires ${needs}.`
+					: 'API keys are optional.'
 	};
 }
 
@@ -107,7 +142,7 @@ function useKeyAccess() {
 	return {
 		rows,
 		usableIn: rows.filter(row => row.usable).map(row => featureLabels[row.key]),
-		llmUsable: !known || rows.some(row => row.key === 'llm' && row.usable)
+		llmUsable: !known || rows.some(row => row.key === 'llm' && row.configured)
 	};
 }
 
@@ -118,10 +153,10 @@ function KeyAccess({ access }: { access: ReturnType<typeof useKeyAccess> }) {
 			Change
 		</ButtonLink>
 	);
-	if (!access.usableIn.length)
+	if (!access.rows.some(row => row.configured))
 		return (
-			<StatusBanner state="warn" title="API keys do not work anywhere yet" action={change}>
-				Choose which of LLM, MCP and UI accept them.
+			<StatusBanner state="warn" title="No features accept API keys" action={change}>
+				Enable API keys in Authentication. Individual routes can have their own policies.
 			</StatusBanner>
 		);
 	return (
@@ -433,7 +468,8 @@ export function KeysPage() {
 								`Works with ${access.usableIn.join(' and ')}.`
 							) : (
 								<>
-									API keys do not work anywhere yet.{' '}
+									A key alone won’t work on every listener for{' '}
+									{access.rows.map(row => featureLabels[row.key]).join(', ')}.{' '}
 									<Link to="/access/authentication" hash="apiKey">
 										Change
 									</Link>

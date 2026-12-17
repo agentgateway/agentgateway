@@ -25,7 +25,8 @@ import {
 	blocksAnonymous,
 	featureGatewayListeners,
 	hasKeyValue,
-	keyLabel
+	keyLabel,
+	requiresMoreThanApiKey
 } from '@/credentialDisplay';
 import { type McpServerEndpoint, mcpResourceId, mcpTargetEndpoints } from '@/mcp';
 import { trafficGatewayMap } from '@/traffic';
@@ -165,6 +166,9 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 	const requiresCredential = requiresBasicAuth || strictPolicy('apiKey') || strictPolicy('jwtAuth');
 	const acceptsKeys = Boolean(
 		policyQuery.isSuccess &&
+			!requiresBasicAuth &&
+			!strictPolicy('jwtAuth') &&
+			!listeners.some(requiresMoreThanApiKey) &&
 			(!Array.isArray(required) || !required.length || required.includes('apiKey')) &&
 			(local || gatewayPolicy)
 	);
@@ -289,6 +293,7 @@ export function useMcpPlaygroundAuth(endpoint: McpServerEndpoint | undefined) {
 	const acceptsKeys =
 		policies.isSuccess &&
 		!requiresToken &&
+		!listeners.some(requiresMoreThanApiKey) &&
 		(!Array.isArray(required) || !required.length || required.includes('apiKey')) &&
 		Boolean(
 			policy('apiKey') || (listeners.length && listeners.every(listener => listener?.apiKey))

@@ -173,6 +173,12 @@ export function AuthenticationSettingsPage() {
 		uiPolicies?.some(row => row.id === 'requireAuthentication' && row.source === 'file') === true;
 	const saving =
 		applying || upsertGateway.isPending || upsertPolicy.isPending || deleteResource.isPending;
+	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
+	function readOnlyReason(row: ConfigResource | undefined, allowUnsaved = false) {
+		if (saving) return 'Saving…';
+		if (hybrid && row?.source === 'file') return 'Set in the config file. Change it there.';
+		if (!allowUnsaved && changed.length) return 'Save or discard your changes first.';
+	}
 	const saveError =
 		upsertGateway.error?.message ?? upsertPolicy.error?.message ?? deleteResource.error?.message;
 	const usedGateways = [...new Set(features.flatMap(feature => feature.listenerRefs))];
@@ -277,6 +283,11 @@ export function AuthenticationSettingsPage() {
 	}
 
 	const mcpFeature = features.find(feature => feature.key === 'mcp');
+	const mcpOnlyReason = readOnlyReason(mcpRow) ?? readOnlyReason(mcpFeature?.requirement);
+	const warnings = [];
+	for (const { id, value } of mcpPolicies)
+		if (id.endsWith(':requireAuthentication') && Array.isArray(value) && !value.length)
+			warnings.push(` ${id.slice(0, id.lastIndexOf(':'))} may become public.`);
 	// MCP client sign-in belongs to MCP itself, so it is saved in `mcp.policy` instead of on a gateway.
 	function methodValue(gatewayName: string, key: SignInKey) {
 		if (key === 'mcpAuthentication') return mcpFeature?.policies.mcpAuthentication;
@@ -465,13 +476,21 @@ export function AuthenticationSettingsPage() {
 								const enforcing = !mcpOnly && enforces(method, value);
 								const blocking = blocksAnonymous(method.key, value);
 								const mcpLocked = mcpOnly && blocking;
-								const switchReason = changed.length
-									? 'Save or discard your changes first.'
-									: enforcing
+								const row = mcpOnly
+									? mcpRow
+									: gatewayRows?.find(row => row.id === targets[name].name);
+								const editReason = readOnlyReason(row);
+								const switchReason =
+									editReason ??
+									(enforcing
 										? switchPlan(name, method.key)
-												.protect.map(feature => unavailableReason(feature, method.credential))
+												.protect.map(
+													feature =>
+														readOnlyReason(feature.requirement) ??
+														unavailableReason(feature, method.credential)
+												)
 												.find(Boolean)
-										: undefined;
+										: undefined);
 								const ownConfigs = served.filter(
 									feature =>
 										!mcpOnly &&
@@ -513,22 +532,16 @@ export function AuthenticationSettingsPage() {
 												</strong>
 												<small>{on ? methodSummary(method.key, value) : method.description}</small>
 											</span>
-											<Button
-												type={on ? 'default' : 'primary'}
-												ghost={!on}
-												disabled={saving || changed.length > 0 || !targets[name]}
-												onClick={() =>
-													setEditing({
-														gateway: name,
-														key: method.key,
-														row: mcpOnly
-															? mcpRow
-															: gatewayRows?.find(row => row.id === targets[name].name)
-													})
-												}
-											>
-												{on ? 'Edit' : 'Set up'}
-											</Button>
+											<Tooltip content={editReason}>
+												<Button
+													type={on ? 'default' : 'primary'}
+													ghost={!on}
+													disabled={Boolean(editReason)}
+													onClick={() => setEditing({ gateway: name, key: method.key, row })}
+												>
+													{on ? 'Edit' : 'Set up'}
+												</Button>
+											</Tooltip>
 										</div>
 										{enforcing ? (
 											<div className="auth-method-enforcing">
@@ -540,7 +553,7 @@ export function AuthenticationSettingsPage() {
 												</p>
 												<Tooltip content={switchReason}>
 													<Button
-														disabled={saving || Boolean(switchReason)}
+														disabled={Boolean(switchReason)}
 														onClick={() =>
 															setConfirm({ kind: 'switch', gateway: name, key: method.key })
 														}
@@ -558,12 +571,16 @@ export function AuthenticationSettingsPage() {
 														item => item.credential === method.credential
 													);
 													const checked = locked || current.includes(method.credential);
-													const reason = unavailableReason(feature, method.credential);
+													const reason =
+														readOnlyReason(feature.requirement, true) ??
+														(locked || !checked
+															? unavailableReason(feature, method.credential)
+															: undefined);
 													const box = (
 														<Checkbox
 															key={feature.key}
 															checked={checked}
-															disabled={saving || locked || (Boolean(reason) && !checked)}
+															disabled={locked || Boolean(reason)}
 															onChange={event =>
 																toggle(feature, method.credential, event.target.checked)
 															}
@@ -571,7 +588,7 @@ export function AuthenticationSettingsPage() {
 															{featureInfo[feature.key].label}
 														</Checkbox>
 													);
-													return reason && (locked || !checked) ? (
+													return reason ? (
 														<Tooltip key={feature.key} focusable content={reason}>
 															{box}
 														</Tooltip>
@@ -580,14 +597,10 @@ export function AuthenticationSettingsPage() {
 													);
 												})}
 												{mcpOnly && on ? (
-													<Tooltip
-														content={
-															changed.length ? 'Save or discard your changes first.' : undefined
-														}
-													>
+													<Tooltip content={mcpOnlyReason}>
 														<Checkbox
 															checked={mcpLocked}
-															disabled={saving || changed.length > 0}
+															disabled={Boolean(mcpOnlyReason)}
 															onChange={event =>
 																setConfirm({ kind: 'mcpOnly', only: event.target.checked })
 															}
@@ -604,6 +617,9 @@ export function AuthenticationSettingsPage() {
 										) : null}
 										{ownConfigs.map(feature => {
 											const label = featureInfo[feature.key].label;
+											const uiReason = readOnlyReason(
+												uiPolicies?.find(row => row.id === method.key)
+											);
 											return (
 												<div className="auth-method-own" key={feature.key}>
 													<p>
@@ -612,12 +628,14 @@ export function AuthenticationSettingsPage() {
 															: `${label} has its own ${method.title} settings.`}
 													</p>
 													{feature.key === 'ui' ? (
-														<Button
-															disabled={saving || changed.length > 0}
-															onClick={() => setEditingUi(method.key)}
-														>
-															Edit UI sign-in
-														</Button>
+														<Tooltip content={uiReason}>
+															<Button
+																disabled={Boolean(uiReason)}
+																onClick={() => setEditingUi(method.key)}
+															>
+																Edit UI sign-in
+															</Button>
+														</Tooltip>
 													) : feature.key === 'llm' ? (
 														<ButtonLink to="/llm/policies">LLM policies</ButtonLink>
 													) : (
@@ -652,7 +670,7 @@ export function AuthenticationSettingsPage() {
 									? titles.join(' or ')
 									: credentials.find(item => item.value === value)?.label;
 							};
-							const { all, any } = featureAccess(feature, accepts(feature));
+							const { all, any, mixed, authorization } = featureAccess(feature, accepts(feature));
 							const needs = [all.map(name).join(' and '), any.map(name).join(' or ')]
 								.filter(Boolean)
 								.join(', and ');
@@ -662,10 +680,14 @@ export function AuthenticationSettingsPage() {
 										<strong>{featureInfo[feature.key].label}</strong>
 										<small>{featureInfo[feature.key].description}</small>
 									</span>
-									{needs ? (
+									{mixed ? (
+										<Tag>Varies by listener</Tag>
+									) : needs ? (
 										<Tag color="success">Needs {needs}</Tag>
+									) : authorization ? (
+										<Tag>Authorization rules apply</Tag>
 									) : (
-										<Tag color="warning">Open to anyone</Tag>
+										<Tag color="warning">No sign-in required</Tag>
 									)}
 								</div>
 							);
@@ -680,6 +702,9 @@ export function AuthenticationSettingsPage() {
 					<ConfigDiffSaveActions
 						diffTitle="Authentication changes"
 						saveLabel="Save"
+						saveDisabled={changed.some(feature =>
+							Boolean(readOnlyReason(feature.requirement, true))
+						)}
 						saving={saving}
 						resourceDiff={() => ({
 							original: Object.fromEntries(
@@ -861,11 +886,6 @@ export function AuthenticationSettingsPage() {
 			{confirm?.kind === 'switch'
 				? (() => {
 						const plan = switchPlan(confirm.gateway, confirm.key);
-						const warnings = [];
-						if (mcpFeature?.listenerRefs.includes(confirm.gateway))
-							for (const { id, value } of mcpPolicies)
-								if (id.endsWith(':requireAuthentication') && Array.isArray(value) && !value.length)
-									warnings.push(` ${id.slice(0, id.lastIndexOf(':'))} may become public.`);
 						const label = (list: Feature[]) =>
 							list.map(feature => featureInfo[feature.key].label).join(' and ');
 						return (
@@ -888,7 +908,8 @@ export function AuthenticationSettingsPage() {
 								{!plan.blocking || confirm.key === 'mcpAuthentication' ? null : (
 									<p>
 										Other routes on this gateway will no longer require {plan.method.title} unless
-										they set their own "Require authentication" policy.{warnings}
+										they set their own "Require authentication" policy.
+										{mcpFeature?.listenerRefs.includes(confirm.gateway) && warnings}
 									</p>
 								)}
 							</ConfirmDialog>
@@ -913,8 +934,8 @@ export function AuthenticationSettingsPage() {
 						</p>
 					) : (
 						<p>
-							MCP keeps requiring MCP client sign-in. You can then tick other methods for MCP on
-							their cards, and any one of them will be enough.
+							MCP will require client sign-in by default. You can then allow other sign-in methods
+							for MCP.{warnings}
 						</p>
 					)}
 				</ConfirmDialog>
