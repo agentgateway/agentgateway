@@ -32,33 +32,26 @@ fn test_embeddings_rejects_invalid_input() {
 	}
 }
 
-#[test]
-fn test_embeddings_title_copies_are_bounded() {
-	let title = "t".repeat(1024 * 1024);
-	for model in ["text-embedding-004", "gemini-embedding-2"] {
-		let mut req = request(model, json!(vec!["a"; 8]));
-		req.rest = json!({ "title": title });
-		assert!(
-			from_embeddings::translate(&req, &provider()).is_ok(),
-			"{model}"
-		);
-		req.rest["task_type"] = json!("RETRIEVAL_DOCUMENT");
-		assert!(
-			matches!(
-				from_embeddings::translate(&req, &provider()),
-				Err(AIError::RequestTooLarge)
-			),
-			"{model}"
-		);
-		req.rest = json!({"title": title});
-		req.input = json!(vec!["a"; 9]);
-		assert!(
-			matches!(
-				from_embeddings::translate(&req, &provider()),
-				Err(AIError::RequestTooLarge)
-			),
-			"{model}"
-		);
+#[rstest::rstest]
+#[case::at_limit(8, None, true)]
+#[case::with_task_type(8, Some("RETRIEVAL_DOCUMENT"), false)]
+#[case::extra_input(9, None, false)]
+fn test_embeddings_title_copies_are_bounded(
+	#[values("text-embedding-004", "gemini-embedding-2")] model: &str,
+	#[case] inputs: usize,
+	#[case] task_type: Option<&str>,
+	#[case] fits: bool,
+) {
+	let mut req = request(model, json!(vec!["a"; inputs]));
+	req.rest = json!({"title": "t".repeat(1024 * 1024)});
+	if let Some(task_type) = task_type {
+		req.rest["task_type"] = json!(task_type);
+	}
+	let result = from_embeddings::translate(&req, &provider());
+	if fits {
+		result.unwrap();
+	} else {
+		assert!(matches!(result, Err(AIError::RequestTooLarge)));
 	}
 }
 

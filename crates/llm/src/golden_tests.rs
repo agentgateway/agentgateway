@@ -2656,37 +2656,19 @@ data: [DONE]
 		assert_eq!(logged.total_tokens, Some(19));
 	}
 
+	#[rstest::rstest]
+	#[case::fits(1024, "response.completed")]
+	#[case::overflow(600, "response.failed")]
 	#[tokio::test]
-	async fn bedrock_to_responses_stream_fails_once_held_text_passes_the_buffer_limit() {
+	async fn bedrock_to_responses_stream_limits_held_text(
+		#[case] limit: usize,
+		#[case] terminal: &str,
+	) {
 		// The fixture's largest event is 508 bytes and its text 656 bytes in all.
-		let input = Bytes::from(fs::read(fixture_path("response/bedrock/basic.bin")).unwrap());
-		for (buffer_limit, last) in [(1024, "response.completed"), (600, "response.failed")] {
-			let output = run_stream(vec![input.clone()], |response, log| {
-				response.map(|body| {
-					conversion::bedrock::from_responses::translate_stream(
-						body,
-						buffer_limit,
-						log,
-						"input-model",
-						"message-id",
-						LogContentFields::default(),
-						None,
-						None,
-					)
-				})
-			})
-			.await;
-			assert_eq!(
-				last_sse_event(&output.sent)["type"],
-				last,
-				"buffer limit {buffer_limit}"
-			);
-			assert_eq!(
-				output.llm_response.total_tokens,
-				Some(1657),
-				"buffer limit {buffer_limit}"
-			);
-		}
+		let input = fs::read(fixture_path("response/bedrock/basic.bin")).unwrap();
+		let (events, logged) = bedrock_to_responses(input, limit, None).await;
+		assert_eq!(events.last().unwrap()["type"], terminal);
+		assert_eq!(logged.total_tokens, Some(1657));
 	}
 
 	#[tokio::test]
@@ -2718,84 +2700,78 @@ data: [DONE]
 			json!({"usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2}, "metrics": {"latencyMs": 1}}),
 		));
 
+		// Two restored names fit, but the third exceeds the allowance.
+		let limit = 3 * conversion::HELD_ITEM_BYTES + 2 * original_name.len() + 6;
+		let (events, _) = bedrock_to_responses(input, limit, Some(tool_names)).await;
+		assert_eq!(events.last().unwrap()["type"], "response.failed");
+	}
+
+	#[rstest::rstest]
+	#[case::signed(vec![json!({"text":"x".repeat(300)}), json!({"signature":"sig"})])]
+	#[case::redacted(vec![json!({"redactedContent":"YWFh".repeat(125)})])]
+	#[tokio::test]
+	async fn bedrock_responses_count_completed_reasoning_and_end_once(
+		#[case] deltas: Vec<Value>,
+		#[values((1024, "response.failed"), (2048, "response.completed"))] (limit, terminal): (
+			usize,
+			&str,
+		),
+	) {
+		let metadata = bedrock_event(
+			"metadata",
+			json!({"usage":{"inputTokens":1,"outputTokens":1,"totalTokens":2}}),
+		);
+		let mut input = bedrock_event("messageStart", json!({"role":"assistant"}));
+		for delta in deltas {
+			input.extend(bedrock_event(
+				"contentBlockDelta",
+				json!({"contentBlockIndex":0,"delta":{"reasoningContent":delta}}),
+			));
+		}
+		input.extend(bedrock_event(
+			"contentBlockStop",
+			json!({"contentBlockIndex":0}),
+		));
+		input.extend(bedrock_event(
+			"messageStop",
+			json!({"stopReason":"end_turn"}),
+		));
+		input.extend(&metadata);
+		input.extend(&metadata);
+		let (events, logged) = bedrock_to_responses(input, limit, None).await;
+		assert_eq!(events.last().unwrap()["type"], terminal);
+		assert_eq!(
+			event_types(&events)
+				.into_iter()
+				.filter(|ty| matches!(*ty, "response.failed" | "response.completed"))
+				.count(),
+			1
+		);
+		assert_eq!(logged.total_tokens, Some(2));
+	}
+
+	async fn bedrock_to_responses(
+		input: Vec<u8>,
+		limit: usize,
+		tool_names: Option<conversion::bedrock::BedrockToolNameMap>,
+	) -> (Vec<Value>, LLMResponse) {
 		let output = run_stream(vec![Bytes::from(input)], |response, log| {
 			response.map(|body| {
 				conversion::bedrock::from_responses::translate_stream(
 					body,
-					// Two restored names fit, but the third exceeds the allowance.
-					3 * conversion::HELD_ITEM_BYTES + 2 * original_name.len() + 6,
+					limit,
 					log,
 					"input-model",
 					"message-id",
 					LogContentFields::default(),
-					Some(tool_names),
+					tool_names,
 					None,
 				)
 			})
 		})
 		.await;
-		assert_eq!(last_sse_event(&output.sent)["type"], "response.failed");
-	}
-
-	#[tokio::test]
-	async fn bedrock_responses_count_completed_reasoning_and_end_once() {
-		let metadata = bedrock_event(
-			"metadata",
-			json!({"usage":{"inputTokens":1,"outputTokens":1,"totalTokens":2}}),
-		);
-		for deltas in [
-			vec![json!({"text":"x".repeat(300)}), json!({"signature":"sig"})],
-			vec![json!({"redactedContent":"YWFh".repeat(125)})],
-		] {
-			let mut input = bedrock_event("messageStart", json!({"role":"assistant"}));
-			for delta in deltas {
-				input.extend(bedrock_event(
-					"contentBlockDelta",
-					json!({"contentBlockIndex":0,"delta":{"reasoningContent":delta}}),
-				));
-			}
-			input.extend(bedrock_event(
-				"contentBlockStop",
-				json!({"contentBlockIndex":0}),
-			));
-			input.extend(bedrock_event(
-				"messageStop",
-				json!({"stopReason":"end_turn"}),
-			));
-			input.extend(&metadata);
-			input.extend(&metadata);
-			for (limit, terminal) in [(1024, "response.failed"), (2048, "response.completed")] {
-				let output = run_stream(vec![Bytes::from(input.clone())], |response, log| {
-					response.map(|body| {
-						conversion::bedrock::from_responses::translate_stream(
-							body,
-							limit,
-							log,
-							"m",
-							"id",
-							LogContentFields::default(),
-							None,
-							None,
-						)
-					})
-				})
-				.await;
-				assert!(output.error.is_none());
-				let events = sse_events(&output.sent);
-				assert_eq!(events.last().unwrap()["type"], terminal);
-				assert_eq!(
-					events
-						.iter()
-						.filter(|e| matches!(
-							e["type"].as_str(),
-							Some("response.failed" | "response.completed")
-						))
-						.count(),
-					1
-				);
-				assert_eq!(output.llm_response.total_tokens, Some(2));
-			}
-		}
+		assert!(output.error.is_none());
+		(sse_events(&output.sent), output.llm_response)
 	}
 
 	fn bedrock_event(event_type: &str, payload: Value) -> Vec<u8> {
@@ -2812,10 +2788,6 @@ data: [DONE]
 		let mut encoded = Vec::new();
 		aws_smithy_eventstream::frame::write_message_to(&message, &mut encoded).unwrap();
 		encoded
-	}
-
-	fn last_sse_event(sent: &[u8]) -> Value {
-		sse_events(sent).pop().unwrap()
 	}
 
 	#[tokio::test]
@@ -2858,14 +2830,11 @@ data: [DONE]
 		let arguments = json!({"text": "x".repeat(1178)}).to_string();
 		let (first, rest) = arguments.split_at(400);
 		let (second, third) = rest.split_at(400);
-		let input = [
-			chunk(json!({"index": 0, "function": {"arguments": first}})),
-			chunk(json!({"index": 0, "function": {"arguments": second}})),
-			chunk(json!({"index": 0, "function": {"arguments": third}})),
-			chunk(json!({"index": 0, "id": "call_1", "function": {"name": "f"}})),
-			finish.to_string(),
-		]
-		.concat();
+		let argument_chunk = |part: &str| chunk(json!({"index": 0, "function": {"arguments": part}}));
+		let prefix = argument_chunk(first) + &argument_chunk(second);
+		let last = argument_chunk(third);
+		let name = chunk(json!({"index": 0, "id": "call_1", "function": {"name": "f"}}));
+		let input = format!("{prefix}{last}{name}{finish}");
 		assert_eq!(
 			translate(input.clone(), 2048).await,
 			(json!("message_stop"), arguments.clone(), Some(2))
@@ -2877,29 +2846,16 @@ data: [DONE]
 
 		// Usage that arrives before the failure, or on the chunk that causes it, still counts.
 		let usage = json!({"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 19});
-		let mut overflowing = json!({"id": "c", "model": "m", "choices": [{"index": 0, "delta": {"tool_calls": [
-			{"index": 0, "function": {"arguments": third}}
+		let early = json!({"id": "c", "model": "m", "choices": [], "usage": usage});
+		let overflowing = json!({"id": "c", "model": "m", "usage": usage, "choices": [{"index": 0, "delta": {"tool_calls": [
+				{"index": 0, "function": {"arguments": third}}
 		]}}]});
-		overflowing["usage"] = usage.clone();
 		for input in [
-			[
-				format!(
-					"data: {}\n\n",
-					json!({"id": "c", "model": "m", "choices": [], "usage": usage})
-				),
-				chunk(json!({"index": 0, "function": {"arguments": first}})),
-				chunk(json!({"index": 0, "function": {"arguments": second}})),
-				chunk(json!({"index": 0, "function": {"arguments": third}})),
-			],
-			[
-				chunk(json!({"index": 0, "function": {"arguments": first}})),
-				chunk(json!({"index": 0, "function": {"arguments": second}})),
-				format!("data: {overflowing}\n\n"),
-				String::new(),
-			],
+			format!("data: {early}\n\n{prefix}{last}"),
+			format!("{prefix}data: {overflowing}\n\n"),
 		] {
 			assert_eq!(
-				translate(input.concat() + "data: [DONE]\n\n", 1024).await,
+				translate(input + "data: [DONE]\n\n", 1024).await,
 				(json!("error"), String::new(), Some(19))
 			);
 		}
@@ -2953,44 +2909,37 @@ data: [DONE]
 		);
 	}
 
+	#[rstest::rstest]
+	#[case::requested_model(None)]
+	#[case::provider_model(Some("v".repeat(300)))]
 	#[tokio::test]
-	async fn gemini_to_completions_stream_shortens_a_long_response_id_and_model() {
-		let translate = |chunk: Value| async move {
-			run_stream(
-				vec![Bytes::from(format!("data: {chunk}\n\n").repeat(2))],
-				|response, log| {
-					response.map(|body| {
-						conversion::generate_content::to_completions::translate_stream(
-							body,
-							1024 * 1024,
-							"m".repeat(300).into(),
-							log,
-							LogContentFields::default(),
-						)
-					})
-				},
-			)
-			.await
-		};
-		let text = json!([{"content": {"role": "model", "parts": [{"text": "a"}]}}]);
-
-		// Without `modelVersion`, the chunks name the requested model.
-		let output = translate(json!({"responseId": "r".repeat(300), "candidates": text})).await;
-		assert_short_stream_labels(&output.sent);
-		assert_eq!(
-			output.llm_response.response_id,
-			Some("r".repeat(300).into())
-		);
-
-		let output = translate(
-			json!({"responseId": "r".repeat(300), "modelVersion": "v".repeat(300), "candidates": text}),
-		)
+	async fn gemini_to_completions_stream_shortens_a_long_response_id_and_model(
+		#[case] version: Option<String>,
+	) {
+		let id = "r".repeat(300);
+		let mut chunk = json!({
+				"responseId": id,
+				"candidates": [{"content": {"role": "model", "parts": [{"text": "a"}]}}]
+		});
+		if let Some(version) = &version {
+			chunk["modelVersion"] = json!(version);
+		}
+		let input = format!("data: {chunk}\n\n").repeat(2);
+		let output = run_stream(vec![Bytes::from(input)], |response, log| {
+			response.map(|body| {
+				conversion::generate_content::to_completions::translate_stream(
+					body,
+					1024 * 1024,
+					"m".repeat(300).into(),
+					log,
+					LogContentFields::default(),
+				)
+			})
+		})
 		.await;
 		assert_short_stream_labels(&output.sent);
-		assert_eq!(
-			output.llm_response.provider_model,
-			Some("v".repeat(300).into())
-		);
+		assert_eq!(output.llm_response.response_id, Some(id.into()));
+		assert_eq!(output.llm_response.provider_model, version.map(Into::into));
 	}
 
 	#[tokio::test]
@@ -3371,7 +3320,10 @@ data: {"type":"message_stop"}
 		)
 		.await;
 		assert!(output.error.is_none());
-		assert_eq!(last_sse_event(&output.sent)["type"], "message_stop");
+		assert_eq!(
+			sse_events(&output.sent).last().unwrap()["type"],
+			"message_stop"
+		);
 	}
 
 	#[tokio::test]
