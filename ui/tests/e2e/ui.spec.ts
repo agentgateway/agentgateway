@@ -138,7 +138,8 @@ test('log settings migrate prompt logging to the database LLM mode', async ({ pa
 	const gateway = await mockGateway(page, config);
 
 	await page.goto('/llm/logs');
-	await page.getByRole('button', { name: 'Settings' }).click();
+	const settings = page.getByRole('button', { name: 'Settings', exact: true });
+	await settings.click();
 	const fullLogging = page.getByRole('checkbox', {
 		name: /Include prompts and completions in logs/
 	});
@@ -146,6 +147,7 @@ test('log settings migrate prompt logging to the database LLM mode', async ({ pa
 
 	await fullLogging.uncheck();
 	await page.getByRole('button', { name: 'Save settings' }).click();
+	await expect(fullLogging).toBeHidden();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
 	expect(gateway.postedConfigs[0].frontendPolicies).toEqual({
 		accessLog: {
@@ -161,7 +163,7 @@ test('log settings migrate prompt logging to the database LLM mode', async ({ pa
 		}
 	});
 
-	await page.getByRole('button', { name: 'Settings' }).click();
+	await settings.click();
 	await fullLogging.check();
 	await page.getByRole('button', { name: 'Save settings' }).click();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(2);
@@ -1334,7 +1336,7 @@ test('hybrid MCP settings only lock file-owned fields', async ({ page }) => {
 
 	gateway.useHybridStore();
 	const legacyRequests: string[] = [];
-	await page.route(/\/api\/config(?:\/(?:raw|effective))?$/, route => {
+	await page.route(/\/api\/config(?:\/raw)?(?:\?waitForReload=true)?$/, route => {
 		legacyRequests.push(new URL(route.request().url()).pathname);
 		return route.fulfill({ status: 503 });
 	});

@@ -43,6 +43,9 @@ use crate::types::discovery::{NamespacedHostname, Service};
 use crate::types::{backend, frontend};
 use crate::{agentcore, apply, *};
 
+mod runtime;
+pub(crate) use runtime::RuntimeConfigInfo;
+
 type LocalExtAuthzPolicy = LocalExplicitOrConditional<crate::http::ext_authz::ExtAuthz>;
 type LocalDirectResponsePolicy = LocalExplicitOrConditional<filters::DirectResponse>;
 type LocalExtProcPolicy = LocalExplicitOrConditional<crate::http::ext_proc::ExtProc>;
@@ -341,6 +344,8 @@ fn parse_deprecated_tracing_endpoint(endpoint: &str) -> anyhow::Result<(Target, 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct NormalizedLocalConfig {
 	#[serde(skip)]
+	pub(crate) runtime_config: RuntimeConfigInfo,
+	#[serde(skip)]
 	pub(crate) standard_attributes: Arc<crate::telemetry::log::LoggingFields>,
 	#[serde(skip)]
 	pub(crate) session_attribute: Option<Arc<crate::cel::Expression>>,
@@ -413,18 +418,20 @@ pub struct LocalConfig {
 	route_groups: Vec<LocalRouteGroup>,
 	/// gateways defines the entrypoint to the proxy, setting up ports and listeners that features (LLM, MCP, and UI) and routes can attach to.
 	/// Each gateway defines a port that proxy will listen on, and optionally TLS settings for that port.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	#[cfg_attr(
 		feature = "schema",
 		schemars(with = "std::collections::HashMap<String, LocalGateway>")
 	)]
-	gateways: IndexMap<Strng, LocalGateway>,
+	gateways: Option<IndexMap<Strng, LocalGateway>>,
 	/// routes defines HTTP routes attached to one or more named gateways.
-	#[serde(default)]
-	routes: Vec<LocalAttachedRoute>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "schema", schemars(with = "Vec<LocalAttachedRoute>"))]
+	routes: Option<Vec<LocalAttachedRoute>>,
 	/// tcpRoutes defines TCP routes attached to one or more named TCP/TLS gateways.
-	#[serde(default)]
-	tcp_routes: Vec<LocalAttachedTCPRoute>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "schema", schemars(with = "Vec<LocalAttachedTCPRoute>"))]
+	tcp_routes: Option<Vec<LocalAttachedTCPRoute>>,
 	/// llm defines a set of LLM models to be exposed by the proxy. When configured, LLM models will be
 	/// served under the attached `gateways` using the standard serving paths (`/v1/models`, `/v1/chat/completions`, etc).
 	#[serde(default)]
@@ -3489,17 +3496,28 @@ async fn convert(
 	let mut all_listener_routes = vec![];
 	let mut all_listener_tcp_routes = vec![];
 	let mut all_listener_udp_routes = vec![];
+	let has_binds = !binds.is_empty();
+	let has_traffic = has_binds || gateways.is_some() || routes.is_some() || tcp_routes.is_some();
 	let gateway_refs = Box::pin(convert_gateways(
 		resources,
 		ctx,
 		gateway.clone(),
-		gateways,
+		gateways.unwrap_or_default(),
 		&mut all_binds,
 		&mut all_listener_routes,
 		&mut all_listener_tcp_routes,
 		&mut all_policies,
 	))
 	.await?;
+	let runtime_config = RuntimeConfigInfo::from_converted(
+		has_binds,
+		has_traffic,
+		config.database.is_some(),
+		llm.as_ref(),
+		mcp.as_ref(),
+		ui.as_ref(),
+		&gateway_refs,
+	);
 	for b in binds {
 		let (bind_name, bind_port) = b.key_and_port()?;
 		let is_udp = b.is_udp();
@@ -3619,7 +3637,7 @@ async fn convert(
 		all_backends.extend(bws);
 	}
 
-	for route in routes {
+	for route in routes.unwrap_or_default() {
 		if route.gateways.is_empty() {
 			bail!(
 				"routes.{} must set gateways",
@@ -3643,7 +3661,7 @@ async fn convert(
 		}
 	}
 
-	for route in tcp_routes {
+	for route in tcp_routes.unwrap_or_default() {
 		if route.gateways.is_empty() {
 			bail!(
 				"tcpRoutes.{} must set gateways",
@@ -3803,6 +3821,7 @@ async fn convert(
 	// Add frontend policies targeted to this listener
 	all_policies.extend_from_slice(&split_frontend_policies(gateway, frontend_policies).await?);
 	let normalized = NormalizedLocalConfig {
+		runtime_config,
 		standard_attributes,
 		session_attribute,
 		budget_registration: Default::default(),
@@ -3859,7 +3878,7 @@ fn apply_ui_gateway_login(config: &mut LocalConfig) -> anyhow::Result<()> {
 		});
 		Ok(())
 	};
-	for (name, gateway) in &mut config.gateways {
+	for (name, gateway) in config.gateways.iter_mut().flatten() {
 		let whole_gateway = ui.gateways.contains(name);
 		if gateway.listeners.is_empty() {
 			if whole_gateway {
@@ -3883,18 +3902,22 @@ fn apply_ui_gateway_login(config: &mut LocalConfig) -> anyhow::Result<()> {
 
 fn apply_implicit_default_gateway(config: &mut LocalConfig) {
 	let default_gateway = strng::literal!("default");
-	let Some(gateway) = config.gateways.get(&default_gateway) else {
+	let Some(gateway) = config
+		.gateways
+		.as_ref()
+		.and_then(|g| g.get(&default_gateway))
+	else {
 		return;
 	};
 	let default_has_http = gateway_config_has_route_kind(gateway, GatewayRouteKind::Http);
 	let default_has_tcp = gateway_config_has_route_kind(gateway, GatewayRouteKind::Tcp);
 
-	for route in &mut config.routes {
+	for route in config.routes.iter_mut().flatten() {
 		if default_has_http && route.gateways.is_empty() {
 			route.gateways.push(default_gateway.clone());
 		}
 	}
-	for route in &mut config.tcp_routes {
+	for route in config.tcp_routes.iter_mut().flatten() {
 		if default_has_tcp && route.gateways.is_empty() {
 			route.gateways.push(default_gateway.clone());
 		}
@@ -3971,7 +3994,7 @@ fn validate_local_listener_ports(config: &LocalConfig) -> anyhow::Result<()> {
 		}
 	}
 	let mut gateway_ports = HashMap::<u16, String>::new();
-	for (gateway_name, gateway_config) in &config.gateways {
+	for (gateway_name, gateway_config) in config.gateways.iter().flatten() {
 		let Some(port) = gateway_config.port else {
 			bail!("gateways.{gateway_name}.port is required");
 		};
@@ -4109,6 +4132,8 @@ impl GatewayRouteKind {
 struct LocalGatewayReference {
 	listener: ListenerKey,
 	kind: GatewayRouteKind,
+	port: u16,
+	tls: bool,
 }
 
 type LocalGatewayReferences = HashMap<Strng, Vec<LocalGatewayReference>>;
@@ -4151,6 +4176,8 @@ async fn convert_gateways(
 				vec![LocalGatewayReference {
 					listener: listener.key.clone(),
 					kind: gateway_listener_route_kind(&listener.protocol),
+					port,
+					tls: matches!(listener.protocol, ListenerProtocol::HTTPS(_)),
 				}],
 			);
 			all_listener_routes.push((listener.key.clone(), Vec::new()));
@@ -4172,6 +4199,8 @@ async fn convert_gateways(
 				let gateway_ref = LocalGatewayReference {
 					listener: listener.key.clone(),
 					kind: gateway_listener_route_kind(&listener.protocol),
+					port,
+					tls: matches!(listener.protocol, ListenerProtocol::HTTPS(_)),
 				};
 				refs.insert(reference, vec![gateway_ref.clone()]);
 				listener_keys.push(gateway_ref);

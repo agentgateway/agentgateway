@@ -87,7 +87,7 @@ export function useRawConfigText(options?: { enabled?: boolean }) {
 	});
 }
 
-/** Set when the runtime info loaded without `config`: the config could not be read or merged. */
+/** Set when the gateway has no loaded local configuration. */
 export function runtimeConfigError(runtime: RuntimeInfo | undefined) {
 	if (!runtime || runtime.config) return null;
 	return new Error(
@@ -345,9 +345,9 @@ function invalidateConfigViews(queryClient: ReturnType<typeof useQueryClient>) {
 	void queryClient.invalidateQueries({ queryKey: ['configResources'] });
 	void queryClient.invalidateQueries({ queryKey: ['config'] });
 	void queryClient.invalidateQueries({ queryKey: ['rawConfigText'] });
-	void queryClient.invalidateQueries({ queryKey: ['runtime'] });
 	void queryClient.invalidateQueries({ queryKey: ['config_dump'] });
 	void queryClient.invalidateQueries({ queryKey: ['config_dump_mode'] });
+	return queryClient.invalidateQueries({ queryKey: ['runtime'] });
 }
 
 async function requireWritableConfigFile(queryClient: ReturnType<typeof useQueryClient>) {
@@ -371,7 +371,7 @@ export function useUpdateRawConfig() {
 		},
 		onSuccess: text => {
 			queryClient.setQueryData(['rawConfigText'], text);
-			invalidateConfigViews(queryClient);
+			return invalidateConfigViews(queryClient);
 		}
 	});
 }
@@ -391,7 +391,7 @@ export function useUpdateConfig() {
 		},
 		onSuccess: next => {
 			queryClient.setQueryData(['config'], next);
-			invalidateConfigViews(queryClient);
+			return invalidateConfigViews(queryClient);
 		}
 	});
 }
@@ -525,7 +525,7 @@ async function withStaleWriteRefresh<T>(
 		return await write();
 	} catch (err) {
 		if (!(err instanceof ApiError && err.status === 412)) throw err;
-		invalidateConfigViews(queryClient);
+		void invalidateConfigViews(queryClient);
 		throw new Error(
 			'This resource changed after you opened it. Reopen it to load the latest version, then reapply your changes.'
 		);

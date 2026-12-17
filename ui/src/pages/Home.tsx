@@ -89,7 +89,6 @@ export function HomePage() {
 	const enable = useEnableSurface();
 	const upsertResource = useUpsertConfigResource();
 	const help = useSchemaHelp();
-	const [locallyEnabled, setLocallyEnabled] = useState<Set<StartupSurface>>(() => new Set());
 	const hasLlm = Boolean(runtimeConfig?.llm);
 	const hasMcp = Boolean(runtimeConfig?.mcp);
 	const hasTraffic = Boolean(runtimeConfig?.traffic);
@@ -118,11 +117,9 @@ export function HomePage() {
 	const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
 	const [mcpSettingsOpen, setMcpSettingsOpen] = useState(false);
 	const showStartup = Boolean(runtimeConfig && startupFlow);
-	const startup = useStartupModels(
-		showStartup && (hasLlm || locallyEnabled.has('llm')) ? runtime.data?.modelHints : undefined
-	);
+	const startup = useStartupModels(showStartup && hasLlm ? runtime.data?.modelHints : undefined);
 	const createModels = useCreateModels();
-	const anySurfaceEnabled = hasLlm || hasMcp || hasTraffic || locallyEnabled.size > 0;
+	const anySurfaceEnabled = hasLlm || hasMcp || hasTraffic;
 
 	// Traffic that is only the `default` gateway the UI is served on is the startup scaffold.
 	const defaultUiGatewayScaffold =
@@ -148,15 +145,8 @@ export function HomePage() {
 		startupEvaluated
 	]);
 
-	async function enableSurface(surface: StartupSurface) {
-		try {
-			await enable.mutateAsync({
-				surface: surface === 'apis' ? 'traffic' : surface
-			});
-			setLocallyEnabled(current => new Set(current).add(surface));
-		} catch {
-			// The enable mutation exposes the save error.
-		}
+	function enableSurface(surface: StartupSurface) {
+		enable.mutate({ surface: surface === 'apis' ? 'traffic' : surface });
 	}
 
 	if (mode.isLoading || (!dumpMode && pageDataLoading)) {
@@ -231,27 +221,27 @@ export function HomePage() {
 					<StartupChip
 						label="LLM"
 						description="Models, providers, and routing."
-						enabled={hasLlm || locallyEnabled.has('llm')}
+						enabled={hasLlm}
 						disabled={enable.isPending || update.isPending || createModels.isPending}
 						icon={<Bot size={24} />}
-						onClick={() => void enableSurface('llm')}
+						onClick={() => enableSurface('llm')}
 					/>
 					{startup.picker}
 					<StartupChip
 						label="MCP"
 						description="MCP servers and tools."
-						enabled={hasMcp || locallyEnabled.has('mcp')}
+						enabled={hasMcp}
 						disabled={enable.isPending || update.isPending || createModels.isPending}
 						icon={<Server size={24} />}
-						onClick={() => void enableSurface('mcp')}
+						onClick={() => enableSurface('mcp')}
 					/>
 					<StartupChip
 						label="Traffic"
 						description="HTTP and TCP routes and backends."
-						enabled={hasTraffic || locallyEnabled.has('apis')}
+						enabled={hasTraffic}
 						disabled={enable.isPending || update.isPending || createModels.isPending}
 						icon={<Network size={24} />}
-						onClick={() => void enableSurface('apis')}
+						onClick={() => enableSurface('apis')}
 					/>
 				</div>
 			</Modal>
@@ -308,7 +298,7 @@ export function HomePage() {
 						icon={<Bot size={18} />}
 						enabled={hasLlm}
 						disabled={enable.isPending || update.isPending}
-						onEnable={() => void enableSurface('llm')}
+						onEnable={() => enableSurface('llm')}
 						setupNeeded={!modelsUnknown && callableModels === 0}
 						setupText="Add a model before LLM traffic can be served."
 						setupTo="/llm/models"
@@ -346,7 +336,7 @@ export function HomePage() {
 						icon={<Server size={18} />}
 						enabled={hasMcp}
 						disabled={enable.isPending || update.isPending}
-						onEnable={() => void enableSurface('mcp')}
+						onEnable={() => enableSurface('mcp')}
 						setupNeeded={!mcpServersHidden && mcpServers.length === 0}
 						setupText="Add an MCP target before tools are available."
 						setupTo="/mcp/servers"
@@ -376,7 +366,7 @@ export function HomePage() {
 						icon={<Network size={18} />}
 						enabled={hasTraffic}
 						disabled={enable.isPending || update.isPending}
-						onEnable={() => void enableSurface('apis')}
+						onEnable={() => enableSurface('apis')}
 						setupNeeded={
 							hasBinds ? traffic.listeners === 0 : !gatewaysHidden && traffic.gateways === 0
 						}

@@ -602,7 +602,7 @@ export async function mockGateway(page: Page, initialConfig: TestConfig = popula
 		});
 	});
 
-	await page.route('**/config', async route => {
+	await page.route(/\/api\/config(?:\?waitForReload=true)?$/, async route => {
 		if (route.request().method() === 'GET') {
 			await json(route, config);
 			return;
@@ -618,7 +618,7 @@ export async function mockGateway(page: Page, initialConfig: TestConfig = popula
 	});
 
 	// The raw editor reads and writes the file text; the gateway validates it before saving.
-	await page.route('**/api/config/raw', async route => {
+	await page.route(/\/api\/config\/raw(?:\?waitForReload=true)?$/, async route => {
 		if (route.request().method() === 'GET') {
 			await route.fulfill({
 				status: 200,
