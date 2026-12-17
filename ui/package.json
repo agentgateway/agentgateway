@@ -7,7 +7,7 @@
 		"#*": "./src/*"
 	},
 	"scripts": {
-		"build": "node scripts/generate-schema.mjs && tsc -b && vite build",
+		"build": "node scripts/build.mjs",
 		"check": "biome check .",
 		"check:fix": "biome check --write .",
 		"dev": "pnpm build && VITE_AGENTGATEWAY_API=http://localhost:15000 vite",
