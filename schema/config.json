@@ -2365,6 +2365,17 @@
           ],
           "default": null
         },
+        "requireAuthentication": {
+          "description": "Credentials this traffic accepts, as established by authentication policies on the gateway or\nroute; at least one must be present, or the request is rejected with 401. An empty list allows\nunauthenticated requests.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/AuthCredential"
+          },
+          "default": null
+        },
         "mcpAuthentication": {
           "description": "Authenticate MCP clients.",
           "anyOf": [
@@ -5770,6 +5781,31 @@
     "Authorization": {
       "$ref": "#/$defs/RuleSet"
     },
+    "AuthCredential": {
+      "description": "A credential type that a feature or route accepts, established by an authentication policy on the\ngateway or route.",
+      "oneOf": [
+        {
+          "description": "A browser session or ID token from an `oidc` policy.",
+          "type": "string",
+          "const": "oidc"
+        },
+        {
+          "description": "A JWT from a `jwtAuth` or `mcpAuthentication` policy.",
+          "type": "string",
+          "const": "jwtAuth"
+        },
+        {
+          "description": "An API key from an `apiKey` policy.",
+          "type": "string",
+          "const": "apiKey"
+        },
+        {
+          "description": "Basic Auth credentials from a `basicAuth` policy.",
+          "type": "string",
+          "const": "basicAuth"
+        }
+      ]
+    },
     "LocalMcpAuthentication": {
       "type": "object",
       "properties": {
@@ -8177,6 +8213,11 @@
           "description": "Like `sessionOrBearer`, but lets unauthenticated non-navigation requests continue to later\npolicies with their credentials intact. Browser navigations retain the normal login behavior.\n\n**Warning:** Pair this mode with `authorization` or another enforcement point.",
           "type": "string",
           "const": "permissive"
+        },
+        {
+          "description": "Identify requests from a browser session or bearer JWT when present, but never reject or\nredirect them. Login starts only at the configured `login.path`.\n\nUse this on a gateway, with features choosing accepted credentials through\n`requireAuthentication`.",
+          "type": "string",
+          "const": "passive"
         }
       ]
     },
@@ -15133,6 +15174,17 @@
             }
           ],
           "default": null
+        },
+        "requireAuthentication": {
+          "description": "Credentials the LLM routes accept; at least one must be present. An empty list allows\nunauthenticated requests.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/AuthCredential"
+          },
+          "default": null
         }
       },
       "additionalProperties": false
@@ -15435,6 +15487,17 @@
             }
           ],
           "default": null
+        },
+        "requireAuthentication": {
+          "description": "Credentials the UI accepts; at least one must be present. Unauthenticated browsers are sent to\nthe UI login page. With `oidc`, the gateway's OIDC policy serves the UI login and logout\nendpoints.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/AuthCredential"
+          },
+          "default": null
         }
       },
       "additionalProperties": false
@@ -15550,6 +15613,10 @@
         {
           "$ref": "#/$defs/LocalLLMPolicy/properties/retry",
           "title": "retry"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/requireAuthentication",
+          "title": "requireAuthentication"
         }
       ],
       "description": "`llm.policies.<id>`. Manage `apiKey.keys` through `llm.apiKey`. ID: Field name, such as `apiKey`."
@@ -15599,6 +15666,10 @@
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/authorization",
           "title": "authorization"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/requireAuthentication",
+          "title": "requireAuthentication"
         },
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/mcpAuthentication",
@@ -16135,6 +16206,10 @@
         {
           "$ref": "#/$defs/LocalUIPolicy/properties/csrf",
           "title": "csrf"
+        },
+        {
+          "$ref": "#/$defs/LocalUIPolicy/properties/requireAuthentication",
+          "title": "requireAuthentication"
         }
       ],
       "description": "`ui.policies.<id>`. ID: Field name."

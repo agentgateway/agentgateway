@@ -28,6 +28,7 @@ import { McpServersPage } from '@/pages/McpServers';
 import { ModelsPage } from '@/pages/Models';
 import { PlaygroundPage } from '@/pages/Playground';
 import { McpPoliciesPage, PoliciesPage } from '@/pages/Policies';
+import { AuthenticationSettingsPage } from '@/pages/settings/AuthenticationSettings';
 import { ObservabilitySettingsPage } from '@/pages/settings/ObservabilitySettings';
 import { SettingsLayout, settingsTabs } from '@/pages/settings/Settings';
 import { UiSettingsPage } from '@/pages/settings/UiSettings';
@@ -138,9 +139,16 @@ const costsRoute = createRoute({
 	component: CostsPage
 });
 
-const keysRoute = createRoute({
+const legacyKeysRoute = createRoute({
 	getParentRoute: () => appRoute,
 	path: '/llm/keys',
+	beforeLoad: () => {
+		throw redirect({ to: '/access/api-keys', replace: true });
+	}
+});
+const keysRoute = createRoute({
+	getParentRoute: () => appRoute,
+	path: '/access/api-keys',
 	component: KeysPage
 });
 
@@ -236,6 +244,12 @@ const settingsIndexRoute = createRoute({
 	}
 });
 
+const authenticationSettingsRoute = createRoute({
+	getParentRoute: () => appRoute,
+	path: '/access/authentication',
+	component: AuthenticationSettingsPage
+});
+
 const uiSettingsRoute = createRoute({
 	getParentRoute: () => settingsRoute,
 	path: '/ui',
@@ -277,6 +291,7 @@ const router = createRouter({
 			costsRoute,
 			logsRoute,
 			analyticsRoute,
+			legacyKeysRoute,
 			keysRoute,
 			playgroundRoute,
 			clientSetupRoute,
@@ -290,6 +305,7 @@ const router = createRouter({
 			trafficListenersRoute,
 			trafficRoutesRoute,
 			celRoute,
+			authenticationSettingsRoute,
 			settingsRoute.addChildren([settingsIndexRoute, uiSettingsRoute, observabilitySettingsRoute]),
 			rawConfigRoute
 		])

@@ -18,6 +18,7 @@ use secrecy::SecretString;
 use crate::http::auth::jwt_sign::LocalJwtSignAuth;
 use crate::http::auth::{BackendAuth, BackendAuthKind};
 use crate::http::backendtls::{LocalBackendTLS, ResolvedBackendTLS};
+use crate::http::require_authentication::{AuthCredential, RequireAuthentication};
 use crate::http::transformation_cel::{Transformation, TransformerConfig};
 use crate::http::{filters, health, retry, timeout};
 use crate::llm::policy::{PromptCachingConfig, PromptGuard};
@@ -1301,6 +1302,15 @@ struct LocalGatewayListener {
 	tls: Option<LocalTLSServerConfig>,
 	#[serde(flatten)]
 	policies: LocalGatewayPolicy,
+}
+
+impl LocalGatewayListener {
+	fn reference(&self, gateway: &str, index: usize) -> Strng {
+		match &self.name {
+			Some(name) => strng::format!("{gateway}/{name}"),
+			None => strng::format!("{gateway}/listener{index}"),
+		}
+	}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -2825,6 +2835,10 @@ struct LocalLLMPolicy {
 	/// Retry matching failed upstream requests.
 	#[serde(default)]
 	retry: Option<retry::Policy>,
+	/// Credentials the LLM routes accept; at least one must be present. An empty list allows
+	/// unauthenticated requests.
+	#[serde(default)]
+	require_authentication: Option<Vec<AuthCredential>>,
 }
 
 #[apply(schema_de!)]
@@ -2932,6 +2946,11 @@ struct LocalUIPolicy {
 	/// Handle CSRF protection by validating request origins against configured allowed origins.
 	#[serde(default)]
 	csrf: Option<http::csrf::Csrf>,
+	/// Credentials the UI accepts; at least one must be present. Unauthenticated browsers are sent to
+	/// the UI login page. With `oidc`, the gateway's OIDC policy serves the UI login and logout
+	/// endpoints.
+	#[serde(default)]
+	require_authentication: Option<Vec<AuthCredential>>,
 }
 
 impl From<LocalUIPolicy> for FilterOrPolicy {
@@ -2945,12 +2964,14 @@ impl From<LocalUIPolicy> for FilterOrPolicy {
 			basic_auth,
 			api_key,
 			csrf,
+			require_authentication,
 		} = val;
 		FilterOrPolicy {
 			cors,
 			oidc,
 			jwt_auth,
 			authorization,
+			require_authentication,
 			ext_authz,
 			basic_auth,
 			api_key,
@@ -3261,6 +3282,13 @@ struct LocalFrontendPolicies {
 	pub tracing: Option<TracingConfig>,
 }
 
+fn auth_policy(auth: Vec<AuthCredential>, login_page: Option<::http::Uri>) -> TrafficPolicy {
+	TrafficPolicy::RequireAuthentication(RequestPolicy::single(RequireAuthentication {
+		accepts: auth,
+		login_page,
+	}))
+}
+
 #[apply(schema_de!)]
 #[derive(Default)]
 pub struct FilterOrPolicy {
@@ -3303,6 +3331,11 @@ pub struct FilterOrPolicy {
 	/// Authorization rules for incoming HTTP requests.
 	#[serde(default)]
 	authorization: Option<Authorization>,
+	/// Credentials this traffic accepts, as established by authentication policies on the gateway or
+	/// route; at least one must be present, or the request is rejected with 401. An empty list allows
+	/// unauthenticated requests.
+	#[serde(default)]
+	require_authentication: Option<Vec<AuthCredential>>,
 	/// Authenticate MCP clients.
 	#[serde(default)]
 	mcp_authentication: Option<LocalMcpAuthentication>,
@@ -3400,6 +3433,7 @@ async fn convert(
 	mut i: LocalConfig,
 ) -> anyhow::Result<NormalizedLocalConfig> {
 	apply_implicit_default_gateway(&mut i);
+	apply_ui_gateway_login(&mut i)?;
 	validate_local_listener_ports(&i)?;
 	let LocalConfig {
 		config: local_runtime_config,
@@ -3786,6 +3820,67 @@ async fn convert(
 	Ok(normalized)
 }
 
+/// When the UI accepts the gateway's OIDC session, that gateway's OIDC policy serves the UI login
+/// and logout endpoints.
+fn apply_ui_gateway_login(config: &mut LocalConfig) -> anyhow::Result<()> {
+	let Some(ui) = &config.ui else {
+		return Ok(());
+	};
+	let accepts = ui
+		.policies
+		.as_ref()
+		.and_then(|p| p.require_authentication.as_deref())
+		.unwrap_or_default();
+	// Without oidc the UI has no login page, and requests without credentials get a 401.
+	if !accepts.contains(&AuthCredential::Oidc) {
+		return Ok(());
+	}
+	if ui.base_path.is_some() {
+		bail!("ui.basePath is not supported with ui.policies.requireAuthentication: [oidc]");
+	}
+	let configure = |reference: &str, policies: &mut LocalGatewayPolicy| -> anyhow::Result<()> {
+		let Some(oidc) = policies.oidc.as_mut() else {
+			bail!(
+				"ui.policies.requireAuthentication includes oidc, but gateways.{reference} has no oidc policy"
+			);
+		};
+		if oidc.login.is_some() || oidc.logout.is_some() {
+			bail!(
+				"gateways.{reference}.oidc.login and logout are managed by the built-in UI and must be omitted"
+			);
+		}
+		oidc.login = Some(crate::http::oidc::OidcLogin {
+			path: "/api/auth/login".into(),
+			redirect: Some("/ui/login".into()),
+		});
+		oidc.logout = Some(crate::http::oidc::OidcLogout {
+			path: "/api/auth/logout".into(),
+			redirect: Some("/ui/login".into()),
+		});
+		Ok(())
+	};
+	for (name, gateway) in &mut config.gateways {
+		let whole_gateway = ui.gateways.contains(name);
+		if gateway.listeners.is_empty() {
+			if whole_gateway {
+				configure(name, &mut gateway.policies)?;
+			}
+			continue;
+		}
+		for (idx, listener) in gateway.listeners.iter_mut().enumerate() {
+			let reference = listener.reference(name, idx);
+			if !whole_gateway && !ui.gateways.contains(&reference) {
+				continue;
+			}
+			let protocol = effective_gateway_protocol(listener.protocol, listener.tls.is_some())?;
+			if gateway_route_kind(protocol) == GatewayRouteKind::Http {
+				configure(&reference, &mut listener.policies)?;
+			}
+		}
+	}
+	Ok(())
+}
+
 fn apply_implicit_default_gateway(config: &mut LocalConfig) {
 	let default_gateway = strng::literal!("default");
 	let Some(gateway) = config.gateways.get(&default_gateway) else {
@@ -4065,11 +4160,7 @@ async fn convert_gateways(
 		} else {
 			let mut listener_keys = Vec::new();
 			for (idx, listener_config) in gateway_config.listeners.into_iter().enumerate() {
-				let listener_name = listener_config
-					.name
-					.clone()
-					.unwrap_or_else(|| strng::format!("listener{}", idx));
-				let reference = strng::format!("{gateway_name}/{listener_name}");
+				let reference = listener_config.reference(&gateway_name, idx);
 				let (listener, policies) = Box::pin(convert_gateway_listener(
 					resources,
 					ctx,
@@ -4596,7 +4687,9 @@ async fn convert_attached_ui(
 		ui_oidc_redirect_path(ui_config.policies.as_ref())?
 			.map(|path| strng::new(strip_ui_base_path(&path, &base_path))),
 	);
+	let mut ui_auth = None;
 	let mut resolved_policies = if let Some(mut pol) = ui_config.policies {
+		ui_auth = pol.require_authentication.take();
 		// The UI's API is also used by CLI clients, which authenticate with bearer tokens.
 		if let Some(oidc) = pol.oidc.as_mut() {
 			oidc
@@ -4610,6 +4703,15 @@ async fn convert_attached_ui(
 	// The built-in UI has a public login page; regular OIDC routes retain automatic login.
 	// Login and logout send the browser here, so add the stripped prefix.
 	let login_page = format!("{base_path}/ui/login");
+	if let Some(auth) = ui_auth {
+		let login = auth
+			.contains(&AuthCredential::Oidc)
+			.then(|| login_page.parse())
+			.transpose()?;
+		resolved_policies
+			.route_policies
+			.push(auth_policy(auth, login));
+	}
 	for policy in &mut resolved_policies.route_policies {
 		if let TrafficPolicy::Oidc(oidc) = policy {
 			*oidc = RequestPolicy::from_policy_inners(
@@ -5055,6 +5157,7 @@ async fn convert_llm_config(
 			remote_rate_limit,
 			timeout,
 			retry,
+			require_authentication,
 		} = pol;
 		// Guardrail is per-model config, but we let users configure it top level. Pull it out here.
 		if let Some(guard) = &guardrails {
@@ -5071,6 +5174,7 @@ async fn convert_llm_config(
 				remote_rate_limit: remote_rate_limit.map(LocalExplicitOrConditional::Explicit),
 				timeout,
 				retry,
+				require_authentication,
 				..Default::default()
 			},
 			ctx.as_policy_context("listener/llm"),
@@ -6142,6 +6246,7 @@ pub(crate) async fn split_policies_for_target(
 		backend_tunnel,
 		backend_auth,
 		authorization,
+		require_authentication,
 		local_rate_limit,
 		concurrency_limit,
 		remote_rate_limit,
@@ -6318,6 +6423,12 @@ pub(crate) async fn split_policies_for_target(
 		} else {
 			route_policies.push(TrafficPolicy::Authorization(p));
 		}
+	}
+	if let Some(auth) = require_authentication {
+		if backend_target {
+			bail!("requireAuthentication is not supported on backend-targeted policies");
+		}
+		route_policies.push(auth_policy(auth, None));
 	}
 	if let Some(p) = ext_authz {
 		if backend_target {

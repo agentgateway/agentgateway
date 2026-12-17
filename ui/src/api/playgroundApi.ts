@@ -2,6 +2,7 @@ export async function sendChatCompletion(args: {
 	baseUrl: string;
 	model: string;
 	apiKey?: string;
+	useSession?: boolean;
 	messages: Array<Record<string, unknown>>;
 	tools?: unknown[];
 	stream?: boolean;
@@ -15,7 +16,7 @@ export async function sendChatCompletion(args: {
 	if (args.apiKey) headers.Authorization = `Bearer ${args.apiKey}`;
 	const response = await fetch(url, {
 		method: 'POST',
-		credentials: 'omit',
+		credentials: args.useSession ? 'same-origin' : 'omit',
 		headers,
 		body: JSON.stringify({
 			model: args.model,
@@ -39,10 +40,12 @@ function parseJsonOrText(text: string) {
 	}
 }
 
+export type McpAuth = 'session' | 'none' | { bearerToken: string };
+
 export async function sendMcpJsonRpc(args: {
 	baseUrl: string;
 	sessionId?: string;
-	bearerToken?: string;
+	auth: McpAuth;
 	body: unknown;
 }) {
 	const headers: Record<string, string> = {
@@ -50,12 +53,13 @@ export async function sendMcpJsonRpc(args: {
 		'Content-Type': 'application/json'
 	};
 	if (args.sessionId) headers['mcp-session-id'] = args.sessionId;
-	if (args.bearerToken?.trim()) headers.Authorization = `Bearer ${args.bearerToken.trim()}`;
+	if (typeof args.auth === 'object' && args.auth.bearerToken.trim())
+		headers.Authorization = `Bearer ${args.auth.bearerToken.trim()}`;
 	let response: Response;
 	try {
 		response = await fetch(args.baseUrl, {
 			method: 'POST',
-			credentials: 'omit',
+			credentials: args.auth === 'session' ? 'same-origin' : 'omit',
 			headers,
 			body: JSON.stringify(args.body)
 		});

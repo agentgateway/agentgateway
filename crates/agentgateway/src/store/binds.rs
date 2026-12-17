@@ -410,6 +410,7 @@ pub struct RoutePolicies {
 	pub concurrency_limit: RequestPolicy<http::concurrencylimit::ConcurrencyLimits>,
 	pub remote_rate_limit: RequestPolicy<remoteratelimit::RemoteRateLimit>,
 	pub authorization: RequestPolicy<HTTPAuthorizationSet>,
+	pub require_authentication: RequestPolicy<http::require_authentication::RequireAuthentication>,
 	pub jwt: RequestPolicy<JwtAuthentication>,
 	pub oidc: RequestPolicy<oidc::OidcAuthentication>,
 	pub basic_auth: RequestPolicy<http::basicauth::BasicAuthentication>,
@@ -446,6 +447,7 @@ pub struct GatewayPolicies {
 	pub oidc: RequestPolicy<oidc::OidcAuthentication>,
 	pub jwt: RequestPolicy<JwtAuthentication>,
 	pub authorization: RequestPolicy<HTTPAuthorizationSet>,
+	pub require_authentication: RequestPolicy<http::require_authentication::RequireAuthentication>,
 	pub ext_authz: RequestPolicy<ext_authz::ExtAuthz>,
 	pub transformation: RequestPolicy<http::transformation_cel::Transformation>,
 	pub basic_auth: RequestPolicy<http::basicauth::BasicAuthentication>,
@@ -461,6 +463,7 @@ impl GatewayPolicies {
 			&self.oidc as &dyn PolicyExpressions,
 			&self.jwt as &dyn PolicyExpressions,
 			&self.authorization as &dyn PolicyExpressions,
+			&self.require_authentication as &dyn PolicyExpressions,
 			&self.ext_authz as &dyn PolicyExpressions,
 			&self.transformation as &dyn PolicyExpressions,
 			&self.basic_auth as &dyn PolicyExpressions,
@@ -483,6 +486,7 @@ impl RoutePolicies {
 			&self.concurrency_limit as &dyn PolicyExpressions,
 			&self.remote_rate_limit as &dyn PolicyExpressions,
 			&self.authorization as &dyn PolicyExpressions,
+			&self.require_authentication as &dyn PolicyExpressions,
 			&self.jwt as &dyn PolicyExpressions,
 			&self.oidc as &dyn PolicyExpressions,
 			&self.basic_auth as &dyn PolicyExpressions,
@@ -1173,6 +1177,11 @@ impl Store {
 				TrafficPolicy::Csrf(p) => {
 					pol.csrf.merge_with_inheritance(p, lock_inheritance);
 				},
+				TrafficPolicy::RequireAuthentication(p) => {
+					pol
+						.require_authentication
+						.merge_with_inheritance(p, lock_inheritance);
+				},
 
 				TrafficPolicy::Timeout(p) => {
 					pol
@@ -1302,6 +1311,9 @@ impl Store {
 				},
 				TrafficPolicy::APIKey(p) => {
 					pol.api_key.set_if_unset(p);
+				},
+				TrafficPolicy::RequireAuthentication(p) => {
+					pol.require_authentication.set_if_unset(p);
 				},
 				TrafficPolicy::Authorization(p) => {
 					authz.push(p.clone().0);

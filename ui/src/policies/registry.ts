@@ -23,6 +23,7 @@ import {
 	Server,
 	ShieldAlert,
 	ShieldCheck,
+	ShieldUser,
 	SlidersHorizontal,
 	Timer,
 	UserLock,
@@ -59,6 +60,7 @@ export const policyUi: Partial<
 				| 'extProc'
 				| 'headerModifier'
 				| 'health'
+				| 'apiKey'
 				| 'jwtAuth'
 				| 'localRateLimit'
 				| 'mcpAuthentication'
@@ -66,6 +68,7 @@ export const policyUi: Partial<
 				| 'mcpGuardrails'
 				| 'oidc'
 				| 'remoteRateLimit'
+				| 'requireAuthentication'
 				| 'retry'
 				| 'timeout'
 				| 'tracing'
@@ -74,7 +77,7 @@ export const policyUi: Partial<
 	>
 > = {
 	accessLog: { title: 'Access logs', icon: ScrollText, customEditor: 'accessLog' },
-	apiKey: { title: 'API keys', icon: KeyRound },
+	apiKey: { title: 'API keys', icon: KeyRound, customEditor: 'apiKey' },
 	authorization: {
 		title: 'Authorization',
 		icon: ShieldCheck,
@@ -134,6 +137,11 @@ export const policyUi: Partial<
 		title: 'Remote rate limit',
 		icon: Braces,
 		customEditor: 'remoteRateLimit'
+	},
+	requireAuthentication: {
+		title: 'Require authentication',
+		icon: ShieldUser,
+		customEditor: 'requireAuthentication'
 	},
 	retry: { title: 'Retry', icon: Repeat, customEditor: 'retry' },
 	sessionAffinity: { title: 'Session affinity', icon: Magnet, customEditor: 'sessionAffinity' },

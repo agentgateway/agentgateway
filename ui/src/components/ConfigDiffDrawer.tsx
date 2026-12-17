@@ -1,4 +1,4 @@
-import { Button } from 'antd';
+import { Button, message } from 'antd';
 import { FileText, Save } from 'lucide-react';
 import { type ReactNode, useContext, useId, useState } from 'react';
 
@@ -189,7 +189,12 @@ export function ConfigDiffSaveActions(props: {
 		}
 		if (!props.config || !props.applyDiff) return;
 		const modified = cloneConfig(props.config);
-		props.applyDiff(modified);
+		try {
+			props.applyDiff(modified);
+		} catch (error) {
+			void message.error(error instanceof Error ? error.message : 'Could not preview changes.');
+			return;
+		}
 		setDiff(configDiffText(props.config, modified));
 	}
 

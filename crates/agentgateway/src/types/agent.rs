@@ -3208,6 +3208,7 @@ pub enum TrafficPolicy {
 	#[serde(rename = "ai")]
 	AI(Arc<llm::Policy>),
 	Authorization(Authorization),
+	RequireAuthentication(RequestPolicy<crate::http::require_authentication::RequireAuthentication>),
 	LocalRateLimit(RequestPolicy<crate::http::localratelimit::RateLimits>),
 	ConcurrencyLimit(RequestPolicy<crate::http::concurrencylimit::ConcurrencyLimits>),
 	RemoteRateLimit(RequestPolicy<remoteratelimit::RemoteRateLimit>),

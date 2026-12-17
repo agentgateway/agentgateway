@@ -20,16 +20,7 @@ const noneGateway = '__none__';
 const uiPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 	{
 		title: 'UI access policies',
-		keys: [
-			'oidc',
-			'jwtAuth',
-			'authorization',
-			'extAuthz',
-			'basicAuth',
-			'apiKey',
-			'csrf',
-			'cors'
-		] as PolicyKey[]
+		keys: ['authorization', 'extAuthz', 'csrf', 'cors'] as PolicyKey[]
 	}
 ];
 
@@ -49,10 +40,11 @@ export function UiSettingsPage() {
 	return (
 		<PolicyCatalogPage
 			title="UI"
-			description="Expose the UI on a traffic gateway and configure policies that protect the UI."
+			description="Choose which gateway serves the UI and configure access to the UI and its configuration API."
 			schemaRoot="LocalUIPolicy"
 			resourceKind="ui.policy"
 			sections={uiPolicySections}
+			policyKeys={uiPolicySections.flatMap(section => section.keys)}
 			yamlDescription="Read-only view of UI policies, including database-backed resources in hybrid mode."
 			policiesDisabled={!selectedGateway}
 			policiesDisabledReason="UI policies require the UI to be exposed on a gateway."

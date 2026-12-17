@@ -340,9 +340,9 @@ export function PageHeader(props: { title: string; description?: string; actions
 	);
 }
 
-export function Panel(props: { children: ReactNode; className?: string }) {
+export function Panel(props: { children: ReactNode; className?: string; id?: string }) {
 	return (
-		<section className={props.className ? `panel ${props.className}` : 'panel'}>
+		<section id={props.id} className={props.className ? `panel ${props.className}` : 'panel'}>
 			{props.children}
 		</section>
 	);

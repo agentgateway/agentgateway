@@ -525,6 +525,11 @@ async fn test_ui_oidc_config() {
 }
 
 #[tokio::test]
+async fn test_ui_gateway_auth_config() {
+	test_config_parsing("ui_gateway_auth").await;
+}
+
+#[tokio::test]
 async fn test_spiffe_tls_config_normalizes() {
 	// A SPIFFE-sourced HTTPS listener needs no cert/key files and should normalize without
 	// contacting the Workload API (the connection is established lazily at runtime). SPIFFE must be enabled

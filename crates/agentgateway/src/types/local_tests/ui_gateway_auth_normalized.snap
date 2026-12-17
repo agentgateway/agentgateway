@@ -1,0 +1,224 @@
+---
+source: crates/agentgateway/src/types/local_tests.rs
+description: "Config normalization test for ui_gateway_auth: YAML -> LocalConfig -> NormalizedLocalConfig -> YAML"
+---
+binds:
+  - key: bind/3000
+    address: "[::]:3000"
+    protocol: http
+    tunnelProtocol: direct
+    mode: standard
+    listeners:
+      gateway/default:
+        gatewayName: name
+        gatewayNamespace: ns
+        hostname: "*"
+        key: gateway/default
+        listenerName: default
+        protocol: HTTP
+listener_routes:
+  - - gateway/default
+    - - inlinePolicies:
+          - directResponse:
+              body: b2s=
+              status: 200
+          - requireAuthentication:
+              accepts: []
+              loginPage: ~
+        key: gateway/default/default/public
+        matches:
+          - path:
+              pathPrefix: /public
+        name: public
+        namespace: default
+      - backends:
+          - backend: "/llm:router"
+            weight: 1
+        inlinePolicies:
+          - requireAuthentication:
+              accepts:
+                - oidc
+                - apiKey
+              loginPage: ~
+        key: "gateway/default/llm:request"
+        matches:
+          - path:
+              pathPrefix: /
+        name: "llm:request"
+        namespace: internal
+      - backends:
+          - backend: /ui
+            weight: 1
+        inlinePolicies:
+          - requireAuthentication:
+              accepts:
+                - oidc
+              loginPage: /ui/login
+        key: gateway/default/ui
+        matches:
+          - path:
+              exact: /
+          - path:
+              pathPrefix: /api/auth
+          - path:
+              pathPrefix: /ui
+          - path:
+              pathPrefix: /api/runtime
+          - path:
+              pathPrefix: /api/config
+          - path:
+              pathPrefix: /api/cel
+          - path:
+              pathPrefix: /api/logs
+          - path:
+              pathPrefix: /api/costs
+          - path:
+              pathPrefix: /api/budgets
+        name: ui
+        namespace: internal
+      - backends:
+          - backend: /ui
+            weight: 1
+        key: "gateway/default/ui:login"
+        matches:
+          - path:
+              exact: /ui/login
+          - path:
+              pathPrefix: /ui/assets
+          - path:
+              exact: /ui/favicon.svg
+        name: ui-login
+        namespace: internal
+listener_tcp_routes:
+  - - gateway/default
+    - []
+policies:
+  - key: gateway/default/0
+    name: ~
+    target:
+      gateway:
+        gatewayName: name
+        gatewayNamespace: ns
+        listenerName: default
+    policy:
+      traffic:
+        apiKey:
+          users: "<redacted>"
+          mode: permissive
+          location:
+            header:
+              name: authorization
+              prefix: "Bearer "
+        phase: gateway
+  - key: gateway/default/1
+    name: ~
+    target:
+      gateway:
+        gatewayName: name
+        gatewayNamespace: ns
+        listenerName: default
+    policy:
+      traffic:
+        oidc:
+          login:
+            path: /api/auth/login
+            redirect: /ui/login
+          logout:
+            path: /api/auth/logout
+            redirect: /ui/login
+          policyId: policy/gateway/default
+          provider:
+            issuer: "https://issuer.example.com"
+            authorizationEndpoint: "https://issuer.example.com/authorize"
+            tokenEndpoint: "https://issuer.example.com/token"
+            idTokenValidator:
+              mode: strict
+              providers:
+                - issuer: "https://issuer.example.com"
+                  keys:
+                    - kid-1
+              location:
+                header:
+                  name: authorization
+                  prefix: "Bearer "
+          client:
+            clientId: client-id
+            clientSecret: "<redacted>"
+            method: clientSecretBasic
+          redirectUri: "http://localhost:3000/oauth/callback"
+          session:
+            cookieName: agw_oidc_s_79c027fe7625d961
+            refreshCookieName: agw_oidc_r_79c027fe7625d961
+            transactionCookiePrefix: agw_oidc_t_79c027fe7625d961
+            sameSite: lax
+            secure: auto
+            ttl: 168h0m0s
+            transactionTtl: 5m0s
+            encoder: aes
+          scopes:
+            - openid
+          credentials: passive
+        phase: gateway
+backends:
+  - backend:
+      ai:
+        name: "llm:model:gpt-4o:0"
+        namespace: ""
+        target:
+          providers:
+            - active:
+                gpt-4o:
+                  endpoint:
+                    name: gpt-4o
+                    provider:
+                      openAI: {}
+                    hostOverride: ~
+                    pathOverride: ~
+                    pathPrefix: ~
+                    tokenize: false
+                    inlinePolicies:
+                      - backendAuth:
+                          key:
+                            value: "<redacted>"
+                  info:
+                    health: 1
+                    requestLatency: 0
+                    pendingRequests: 0
+                    totalRequests: 0
+                    consecutiveFailures: 0
+                    timesEjected: 0
+                    evictedUntil: ~
+                  capacity: 1
+              rejected: {}
+    inlinePolicies:
+      - ai: {}
+  - backend:
+      llmRouter:
+        name: "llm:router"
+        namespace: ""
+        target:
+          discovery: catalog
+          models:
+            - discovery:
+                provider: openai
+                transformation: identity
+              name: gpt-4o
+              created: 0
+              visibility: public
+              headerMatches: []
+              backend:
+                backend: "/llm:model:gpt-4o:0"
+                weight: 1
+              policies:
+                llm: {}
+                authorization: ~
+              backendPolicies: []
+          virtualModels: []
+  - backend:
+      internal:
+        name: ui
+        namespace: ""
+        target: forward
+route_groups: []
+workloads: []
+services: []
