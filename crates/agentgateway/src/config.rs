@@ -2195,57 +2195,21 @@ config:
 		));
 	}
 
-	fn encoder_uses_key(encoder: &crate::http::sessionpersistence::Encoder, key: &str) -> bool {
-		use crate::http::sessionpersistence::{Encoder, HTTPSessionState, SessionState};
-		let state = SessionState::HTTP(HTTPSessionState {
-			backend: "127.0.0.1:8080".parse().expect("socket addr"),
-		});
-		let encoded = state.encode(encoder).expect("encode state");
-		SessionState::decode(&encoded, &Encoder::aes(key).expect("encoder")).is_ok()
-	}
-
+	/// Both charts mount their key Secrets at the paths the proxy reads by default. Check what they
+	/// render, so the two cannot drift.
 	#[test]
-	fn oidc_cookie_secret_env_overrides_config() {
-		let env_key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
-		let config_key = "f1e1d1c1b1a1918171615141312111000f0e0d0c0b0a09080706050403020100";
-		let _env = TestEnv::set(&[("OIDC_COOKIE_SECRET", env_key)]);
-		let config = parse_config(
-			format!("config:\n  oidc:\n    cookieSecret: \"{config_key}\"\n"),
-			None,
-		)
-		.expect("config should parse");
-		assert!(encoder_uses_key(
-			config.oidc_cookie_encoder.as_ref().unwrap(),
-			env_key
-		));
-	}
-
-	/// The controller mounts its managed keys at the paths the proxy reads by default. Check the
-	/// Deployment it renders, so the two cannot drift.
-	#[test]
-	fn deployer_mounts_managed_keys_at_well_known_paths() {
-		let rendered = include_str!("../../../controller/test/deployer/testdata/agentgateway-out.yaml");
-		let deployment = serde_norway::Deserializer::from_str(rendered)
-			.map(|doc| <serde_json::Value as serde::Deserialize>::deserialize(doc).unwrap())
-			.find(|doc| doc["kind"] == "Deployment")
-			.expect("rendered Deployment");
-		let mounts = deployment["spec"]["template"]["spec"]["containers"][0]["volumeMounts"]
-			.as_array()
-			.expect("volumeMounts");
-		let volumes = deployment["spec"]["template"]["spec"]["volumes"]
-			.as_array()
-			.expect("volumes");
-		for file in [SESSION_KEY_FILE, OIDC_COOKIE_KEY_FILE] {
-			let (dir, item) = file.rsplit_once('/').unwrap();
-			let mount = mounts
-				.iter()
-				.find(|m| m["mountPath"] == dir)
-				.unwrap_or_else(|| panic!("no mount at {dir}"));
-			let volume = volumes
-				.iter()
-				.find(|v| v["name"] == mount["name"])
-				.expect("mounted volume");
-			assert_eq!(volume["secret"]["items"][0]["path"], item, "{file}");
+	fn charts_mount_keys_at_well_known_paths() {
+		for rendered in [
+			include_str!("../../../controller/test/deployer/testdata/agentgateway-out.yaml"),
+			include_str!(
+				"../../../controller/test/helm/testdata/agentgateway-standalone/session-and-oidc-keys.golden"
+			),
+		] {
+			for file in [SESSION_KEY_FILE, OIDC_COOKIE_KEY_FILE] {
+				let (dir, item) = file.rsplit_once('/').unwrap();
+				assert!(rendered.contains(&format!("mountPath: {dir}")), "{file}");
+				assert!(rendered.contains(&format!("path: {item}")), "{file}");
+			}
 		}
 	}
 

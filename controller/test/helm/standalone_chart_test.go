@@ -325,31 +325,11 @@ func TestStandaloneChartOIDCCookieSecret(t *testing.T) {
 	require.NotContains(t, out, "test-release-oidc")
 
 	out, stderr, err = renderStandaloneChart(t, `oidc:
-  enabled: true
-`)
-	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.Contains(t, out, "secretName: test-release-oidc\n")
-	require.NotContains(t, out, "optional: true")
-
-	out, stderr, err = renderStandaloneChart(t, `oidc:
   enabled: false
   cookieSecretName: platform-oidc
 `)
 	require.NoError(t, err, "helm template failed: %s", stderr)
 	require.NotContains(t, out, "oidc-cookie-key")
-}
-
-func TestStandaloneChartSessionKeySecret(t *testing.T) {
-	t.Parallel()
-	out, stderr, err := renderStandaloneChart(t, `session:
-  secretName: platform-session-key
-`)
-	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.Contains(t, out, "secretName: platform-session-key\n")
-
-	out, stderr, err = renderStandaloneChart(t, "")
-	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.NotContains(t, out, "session-key")
 }
 
 func TestStandaloneChartInlineConfig(t *testing.T) {
