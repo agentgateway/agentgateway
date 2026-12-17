@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use ::cel::types::dynamic::DynamicType;
-use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, JwkSet, KeyAlgorithm};
+use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, JwkSet, KeyAlgorithm, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use secrecy::SecretString;
 use serde_json::{Map, Value};
@@ -428,6 +428,16 @@ impl Provider {
 					continue;
 				},
 			};
+			// Keys published for another use do not verify signatures (RFC 7517 §4.2).
+			if jwk
+				.common
+				.public_key_use
+				.as_ref()
+				.is_some_and(|key_use| *key_use != PublicKeyUse::Signature)
+			{
+				tracing::warn!(issuer, kid, "skipping JWK: its use is not sig");
+				continue;
+			}
 
 			let supported_algorithms = match to_supported_alg(jwk.common.key_algorithm) {
 				None => {
