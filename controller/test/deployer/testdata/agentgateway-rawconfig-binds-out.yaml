@@ -27,13 +27,6 @@ data:
               body: hello!
               status: 200
       port: 3000
-    config:
-      oidc:
-        cookieSecret:
-          file: /var/run/secrets/agentgateway/oidc-cookie-key/key
-      session:
-        key:
-          file: /var/run/secrets/agentgateway/session-key/key
 kind: ConfigMap
 metadata:
   labels:
@@ -91,7 +84,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 74338681a3f7c62a18f346b12dce5ae2233e05f8e634191dbda26aa44acbca43
+        checksum/config: df9e12e1a566dfa3aa0e05688d93b82daa72f7a626904cfd04ed4e0e4932ce52
         checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         prometheus.io/path: /metrics

@@ -17,12 +17,6 @@ data:
     config:
       logging:
         format: text
-      oidc:
-        cookieSecret:
-          file: /var/run/secrets/agentgateway/oidc-cookie-key/key
-      session:
-        key:
-          file: /var/run/secrets/agentgateway/session-key/key
       tracing:
         otlpEndpoint: http://jaeger:4317
 kind: ConfigMap
@@ -82,7 +76,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: a2572b8f794f768865edf0c6db914f47e7de30a8c4a96b5c3342fc06c5c0d785
+        checksum/config: 56ec61e7777294f1df64b92915249d63d75df9449f7ebcd76d1cfd4835104b22
         checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         prometheus.io/path: /metrics

@@ -422,45 +422,31 @@ pub fn parse_config(
 		ThreadingMode::default()
 	};
 
-	let session_key_env = parse::<String>("SESSION_KEY")?;
-	let session_key_unset = session_key_env.is_none() && raw.session.is_none();
-	let session_encoder = if let Some(key) = session_key_env {
-		if key.trim() == "disabled" {
-			crate::http::sessionpersistence::Encoder::base64()
-		} else {
-			crate::http::sessionpersistence::Encoder::aes(key.trim())
-				.ctx("invalid session persistence key SESSION_KEY")?
-		}
-	} else {
-		match raw.session.as_ref() {
-			None => crate::http::sessionpersistence::Encoder::base64(),
-			Some(session) if session.key.expose_secret() == "disabled" => {
-				crate::http::sessionpersistence::Encoder::base64()
-			},
-			Some(session) => {
-				let key = session.key.expose_secret();
-				crate::http::sessionpersistence::Encoder::aes(key)
-					.ctx("invalid session persistence key config.session.key")?
-			},
-		}
+	let session_key = resolve_key(
+		"SESSION_KEY",
+		raw.session.as_ref().map(|s| &s.key),
+		"config.session.key",
+		Path::new(SESSION_KEY_FILE),
+	)?;
+	let session_key_unset = session_key.is_none();
+	let session_encoder = match session_key {
+		None => crate::http::sessionpersistence::Encoder::base64(),
+		Some((key, _)) if key == "disabled" => crate::http::sessionpersistence::Encoder::base64(),
+		Some((key, source)) => crate::http::sessionpersistence::Encoder::aes(&key)
+			.with_context(|| format!("invalid session persistence key {source}"))?,
 	};
 	// Browser OIDC cookie crypto is core gateway runtime config, not per-policy input.
-	// OIDC_COOKIE_SECRET takes precedence over `config.oidc.cookieSecret`.
-	let oidc_cookie_encoder = if let Some(key) = parse::<String>("OIDC_COOKIE_SECRET")? {
-		Some(
-			crate::http::sessionpersistence::Encoder::aes(key.trim())
-				.ctx("invalid OIDC session cookie key OIDC_COOKIE_SECRET")?,
-		)
-	} else {
-		raw
-			.oidc
-			.as_ref()
-			.map(|oidc| {
-				crate::http::sessionpersistence::Encoder::aes(oidc.cookie_secret.expose_secret())
-					.ctx("invalid OIDC session cookie key config.oidc.cookieSecret")
-			})
-			.transpose()?
-	};
+	let oidc_cookie_encoder = resolve_key(
+		"OIDC_COOKIE_SECRET",
+		raw.oidc.as_ref().map(|o| &o.cookie_secret),
+		"config.oidc.cookieSecret",
+		Path::new(OIDC_COOKIE_KEY_FILE),
+	)?
+	.map(|(key, source)| {
+		crate::http::sessionpersistence::Encoder::aes(&key)
+			.with_context(|| format!("invalid OIDC session cookie key {source}"))
+	})
+	.transpose()?;
 	let dynamic_ca_cert_cache =
 		parse_dynamic_ca_cert_cache_config(ecc_curve).ctx("invalid dynamic CA cert cache config")?;
 
@@ -1225,6 +1211,37 @@ mod parse_headers_tests {
 		let err = parse_headers("TEST_PARSE_HEADERS_").expect_err("invalid header value should fail");
 
 		assert!(err.to_string().contains("invalid header value: bad\nvalue"));
+	}
+}
+
+/// Where the deployer and standalone charts mount the session key, read when neither
+/// `SESSION_KEY` nor `config.session.key` is set.
+pub const SESSION_KEY_FILE: &str = "/var/run/secrets/agentgateway/session-key/key";
+/// Where the deployer and standalone charts mount the OIDC cookie key, read when neither
+/// `OIDC_COOKIE_SECRET` nor `config.oidc.cookieSecret` is set.
+pub const OIDC_COOKIE_KEY_FILE: &str = "/var/run/secrets/agentgateway/oidc-cookie-key/key";
+
+/// Returns a key and where it came from: the env var, else the config field, else the
+/// well-known file if it exists.
+fn resolve_key(
+	env: &str,
+	config: Option<&secrecy::SecretString>,
+	config_field: &str,
+	file: &Path,
+) -> anyhow::Result<Option<(String, String)>> {
+	if let Some(key) = parse::<String>(env)? {
+		return Ok(Some((key.trim().to_string(), env.to_string())));
+	}
+	if let Some(key) = config {
+		return Ok(Some((
+			key.expose_secret().to_string(),
+			config_field.to_string(),
+		)));
+	}
+	match fs_err::read_to_string(file) {
+		Ok(key) => Ok(Some((key.trim().to_string(), file.display().to_string()))),
+		Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+		Err(err) => Err(err.into()),
 	}
 }
 
@@ -2203,42 +2220,60 @@ config:
 		));
 	}
 
-	/// The controller mounts its managed keys as files and points the config at them. Parse the
-	/// config it renders, so its keys cannot drift from the fields read here.
+	/// The controller mounts its managed keys at the paths the proxy reads by default. Check the
+	/// Deployment it renders, so the two cannot drift.
 	#[test]
-	fn deployer_managed_keys_config_parses() {
+	fn deployer_mounts_managed_keys_at_well_known_paths() {
 		let rendered = include_str!("../../../controller/test/deployer/testdata/agentgateway-out.yaml");
-		let config_map = serde_norway::Deserializer::from_str(rendered)
+		let deployment = serde_norway::Deserializer::from_str(rendered)
 			.map(|doc| <serde_json::Value as serde::Deserialize>::deserialize(doc).unwrap())
-			.find(|doc| doc["kind"] == "ConfigMap")
-			.expect("rendered ConfigMap");
-		let config_yaml = config_map["data"]["config.yaml"]
-			.as_str()
-			.expect("config.yaml");
-
-		let session_key = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
-		let cookie_key = "f1e1d1c1b1a1918171615141312111000f0e0d0c0b0a09080706050403020100";
-		let dir = tempfile::tempdir().unwrap();
-		for (path, key) in [
-			("session-key/key", session_key),
-			("oidc-cookie-key/key", cookie_key),
-		] {
-			let path = dir.path().join(path);
-			fs_err::create_dir_all(path.parent().unwrap()).unwrap();
-			fs_err::write(path, format!("{key}\n")).unwrap();
+			.find(|doc| doc["kind"] == "Deployment")
+			.expect("rendered Deployment");
+		let mounts = deployment["spec"]["template"]["spec"]["containers"][0]["volumeMounts"]
+			.as_array()
+			.expect("volumeMounts");
+		let volumes = deployment["spec"]["template"]["spec"]["volumes"]
+			.as_array()
+			.expect("volumes");
+		for file in [SESSION_KEY_FILE, OIDC_COOKIE_KEY_FILE] {
+			let (dir, item) = file.rsplit_once('/').unwrap();
+			let mount = mounts
+				.iter()
+				.find(|m| m["mountPath"] == dir)
+				.unwrap_or_else(|| panic!("no mount at {dir}"));
+			let volume = volumes
+				.iter()
+				.find(|v| v["name"] == mount["name"])
+				.expect("mounted volume");
+			assert_eq!(volume["secret"]["items"][0]["path"], item, "{file}");
 		}
-		let config_yaml = config_yaml.replace(
-			"/var/run/secrets/agentgateway/",
-			&format!("{}/", dir.path().display()),
-		);
+	}
+
+	#[test]
+	fn resolve_key_precedence() {
+		let dir = tempfile::tempdir().unwrap();
+		let file = dir.path().join("key");
+		let config = secrecy::SecretString::from("from-config");
 		let _env = TestEnv::set(&[]);
 
-		let config = parse_config(config_yaml, None).expect("the deployer's config should parse");
-		assert!(encoder_uses_key(&config.session_encoder, session_key));
-		assert!(encoder_uses_key(
-			config.oidc_cookie_encoder.as_ref().unwrap(),
-			cookie_key
-		));
+		assert_eq!(
+			resolve_key("TEST_KEY", None, "config.key", &file).unwrap(),
+			None
+		);
+		fs_err::write(&file, "from-file\n").unwrap();
+		assert_eq!(
+			resolve_key("TEST_KEY", None, "config.key", &file).unwrap(),
+			Some(("from-file".to_string(), file.display().to_string()))
+		);
+		assert_eq!(
+			resolve_key("TEST_KEY", Some(&config), "config.key", &file).unwrap(),
+			Some(("from-config".to_string(), "config.key".to_string()))
+		);
+		let _env = TestEnv::set(&[("TEST_KEY", " from-env ")]);
+		assert_eq!(
+			resolve_key("TEST_KEY", Some(&config), "config.key", &file).unwrap(),
+			Some(("from-env".to_string(), "TEST_KEY".to_string()))
+		);
 	}
 
 	#[test]

@@ -30,12 +30,6 @@ data:
   config.yaml: |
 
     config:
-      oidc:
-        cookieSecret:
-          file: /var/run/secrets/agentgateway/oidc-cookie-secret/key
-      session:
-        key:
-          file: /var/run/secrets/agentgateway/session-key/key
       storage:
         mode: file
     gateways:
@@ -95,7 +89,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 358d0c904dcd21e51b29d4acafac767c23e64ef9170db84d753f9687984fff61
+        checksum/config: 8e07586cd2989abccf598c2095a30480f054b0c428d194b2aee2139263d130f7
         prometheus.io/path: /metrics
         prometheus.io/port: "15020"
         prometheus.io/scrape: "true"
@@ -151,8 +145,8 @@ spec:
         - name: session-key
           mountPath: /var/run/secrets/agentgateway/session-key
           readOnly: true
-        - name: oidc-cookie-secret
-          mountPath: /var/run/secrets/agentgateway/oidc-cookie-secret
+        - name: oidc-cookie-key
+          mountPath: /var/run/secrets/agentgateway/oidc-cookie-key
           readOnly: true
         resources:
           requests:
@@ -170,7 +164,7 @@ spec:
           items:
           - key: key
             path: key
-      - name: oidc-cookie-secret
+      - name: oidc-cookie-key
         secret:
           secretName: test-release-oidc
           items:

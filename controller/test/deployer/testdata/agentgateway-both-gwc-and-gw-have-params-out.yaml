@@ -14,13 +14,7 @@ metadata:
 apiVersion: v1
 data:
   config.yaml: |
-    config:
-      oidc:
-        cookieSecret:
-          file: /var/run/secrets/agentgateway/oidc-cookie-key/key
-      session:
-        key:
-          file: /var/run/secrets/agentgateway/session-key/key
+    config: {}
 kind: ConfigMap
 metadata:
   labels:
@@ -79,7 +73,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 11d1fb9831fbcf2138c07cc672a1f5b7bc7d9385be479ef3fee98f44fbe807d6
+        checksum/config: 3b147c894ccfa5cb9abc47bdb21afb256662329ff45df69fb94c24cb120ec5fe
         checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         prometheus.io/path: /metrics

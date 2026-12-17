@@ -20,13 +20,7 @@ metadata:
 apiVersion: v1
 data:
   config.yaml: |
-    config:
-      oidc:
-        cookieSecret:
-          file: /var/run/secrets/agentgateway/oidc-cookie-key/key
-      session:
-        key:
-          file: /var/run/secrets/agentgateway/session-key/key
+    config: {}
 kind: ConfigMap
 metadata:
   annotations:
@@ -104,7 +98,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: f8cb1247b778dce7730d62b0547fc64b03c7b22a90d412124026c3724afb49df
+        checksum/config: 650cfeba82381eced8ff731b651eff91df8f8c83cbe66f107fe828795123c76d
         checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         extra-annotation: v1

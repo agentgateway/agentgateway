@@ -17,12 +17,6 @@ data:
     config:
       logging:
         format: json
-      oidc:
-        cookieSecret:
-          file: /var/run/secrets/agentgateway/oidc-cookie-key/key
-      session:
-        key:
-          file: /var/run/secrets/agentgateway/session-key/key
 kind: ConfigMap
 metadata:
   labels:
@@ -80,7 +74,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: e342aa52f019f847abcf4cb49e5f2047b31a2a14e92238580e13c3f720cadd74
+        checksum/config: 766b9b52749dcc87cb457bac3ac0ad91680378794196926029711c1347eb0662
         checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         prometheus.io/path: /metrics

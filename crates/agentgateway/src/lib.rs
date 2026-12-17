@@ -474,7 +474,8 @@ pub struct RawHBONE {
 #[apply(schema_de!)]
 pub struct RawSession {
 	/// The AES-256-GCM session protection key to be used for session tokens.
-	/// If not set, a key is generated when the config file or database is writable.
+	/// If not set, the key is read from `/var/run/secrets/agentgateway/session-key/key` when that
+	/// file exists, else a key is generated when the config file or database is writable.
 	/// Set to `disabled` to leave sessions unencrypted.
 	/// For example, generated via `openssl rand -hex 32`.
 	/// The `SESSION_KEY` environment variable takes precedence over this value.
@@ -489,7 +490,8 @@ pub struct RawSession {
 #[apply(schema_de!)]
 pub struct RawOidc {
 	/// The AES-256-GCM key used to protect browser OIDC session cookies. Required when an
-	/// `oidc` policy is configured, unless the `OIDC_COOKIE_SECRET` environment variable is set.
+	/// `oidc` policy is configured, unless the `OIDC_COOKIE_SECRET` environment variable is set or
+	/// `/var/run/secrets/agentgateway/oidc-cookie-key/key` exists.
 	/// For example, generated via `openssl rand -hex 32`.
 	/// The `OIDC_COOKIE_SECRET` environment variable takes precedence over this value.
 	#[cfg_attr(feature = "schema", schemars(with = "FileOrInline"))]

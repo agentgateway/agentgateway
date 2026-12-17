@@ -170,14 +170,14 @@ database:
 
 # OIDC secret that agentgateway uses to sign the Admin UI session cookie.
 oidc:
-  # -- Mount the OIDC cookie secret into the proxy as a file and reference it from 'config.oidc.cookieSecret', replacing any 'oidc' section in 'config.config'. Enable this when configuring OIDC authentication.
+  # -- Mount the OIDC cookie secret into the proxy as a file. Enable this when configuring OIDC authentication. 'config.oidc.cookieSecret' takes precedence over the mounted secret.
   enabled: false
   # -- The name of an existing secret that has the 'OIDC_COOKIE_SECRET' key. Defaults to '<release name>-oidc'. The secret is required when 'oidc.enabled' is true.
   cookieSecretName: ""
 
 # Agentgateway session configuration.
 session:
-  # -- The name of an existing secret that has the 'key' entry used for the session key. The chart mounts it into the proxy as a file and references it from 'config.session.key', replacing any 'session' section in 'config.config'.
+  # -- The name of an existing secret that has the 'key' entry used for the session key. The chart mounts it into the proxy as a file. 'config.session.key' takes precedence over the mounted secret.
   secretName: ""
 
 # -- Additional containers to run in the agentgateway proxy pod, such as a sidecar.

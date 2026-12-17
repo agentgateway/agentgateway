@@ -6237,7 +6237,7 @@ pub(crate) async fn split_policies_for_target(
 		};
 		let Some(oidc_cookie_encoder) = oidc_cookie_encoder else {
 			return Err(Error::msg(
-				"OIDC_COOKIE_SECRET or config.oidc.cookieSecret is required when oidc is configured",
+				"OIDC_COOKIE_SECRET, config.oidc.cookieSecret or /var/run/secrets/agentgateway/oidc-cookie-key/key is required when oidc is configured",
 			));
 		};
 		Some(TrafficPolicy::Oidc(RequestPolicy::single(

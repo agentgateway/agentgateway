@@ -336,7 +336,7 @@ func TestStandaloneChartOIDCCookieSecret(t *testing.T) {
   cookieSecretName: platform-oidc
 `)
 	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.NotContains(t, out, "oidc-cookie-secret")
+	require.NotContains(t, out, "oidc-cookie-key")
 }
 
 func TestStandaloneChartSessionKeySecret(t *testing.T) {
