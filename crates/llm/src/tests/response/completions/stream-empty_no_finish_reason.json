@@ -1,0 +1,4 @@
+data: {"id":"chatcmpl_empty","object":"chat.completion.chunk","created":123,"model":"gpt-5","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}}
+
+data: [DONE]
+
