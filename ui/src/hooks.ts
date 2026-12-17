@@ -131,15 +131,7 @@ export function useConfigResourcesByKind<K extends ConfigResourceKind>(
 	return { ...query, forbidden, error: forbidden ? null : query.error };
 }
 
-/**
- * What a client needs to send requests to the LLM gateway. A hidden kind is left empty;
- * `modelsHidden` tells no visible models apart from no models.
- */
-export function useLlmClientData(options?: { enabled?: boolean }) {
-	const modelQuery = useConfigResourcesByKind('llm.model', options);
-	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel', options);
-	const providerQuery = useConfigResourcesByKind('llm.provider', options);
-	const apiKeyQuery = useConfigResourcesByKind('llm.apiKey', options);
+export function useLlmClientAuth(options?: { enabled?: boolean }) {
 	const policyQuery = useConfigResourcesByKind('llm.policy', options);
 	const settingsQuery = useConfigResourcesByKind('llm.settings', options);
 	const gateways = useConfigResourcesByKind('traffic.gateway', options);
@@ -164,15 +156,45 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 		strictPolicy('basicAuth') ||
 		(Array.isArray(required) && required.length === 1 && required[0] === 'basicAuth');
 	const requiresCredential = requiresBasicAuth || strictPolicy('apiKey') || strictPolicy('jwtAuth');
+	const requiresOidc = blocksAnonymous('oidc', policies?.find(row => row.id === 'oidc')?.value);
 	const acceptsKeys = Boolean(
 		policyQuery.isSuccess &&
 			!requiresBasicAuth &&
 			!strictPolicy('jwtAuth') &&
-			!blocksAnonymous('oidc', policies?.find(row => row.id === 'oidc')?.value) &&
+			!requiresOidc &&
 			!listeners.some(requiresMoreThanApiKey) &&
 			(!Array.isArray(required) || !required.length || required.includes('apiKey')) &&
 			(local || gatewayPolicy)
 	);
+	return {
+		queries: [policyQuery, settingsQuery, gateways],
+		readyForTest:
+			policyQuery.isSuccess && settingsQuery.isSuccess && gateways.isSuccess && !requiresOidc,
+		local,
+		acceptsKeys,
+		acceptsSession: !requiresCredential && Array.isArray(required) && required.includes('oidc'),
+		requiresCredential: requiresCredential || (Array.isArray(required) && required.length > 0),
+		requiresBasicAuth
+	};
+}
+
+/**
+ * What a client needs to send requests to the LLM gateway. A hidden kind is left empty;
+ * `modelsHidden` tells no visible models apart from no models.
+ */
+export function useLlmClientData(options?: { enabled?: boolean }) {
+	const modelQuery = useConfigResourcesByKind('llm.model', options);
+	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel', options);
+	const providerQuery = useConfigResourcesByKind('llm.provider', options);
+	const apiKeyQuery = useConfigResourcesByKind('llm.apiKey', options);
+	const {
+		queries: authQueries,
+		local,
+		acceptsKeys,
+		acceptsSession,
+		requiresCredential,
+		requiresBasicAuth
+	} = useLlmClientAuth(options);
 	const globalApiKeyQuery = useConfigResourcesByKind('identity.apiKey', {
 		enabled: options?.enabled !== false && acceptsKeys
 	});
@@ -212,9 +234,7 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 		virtualModelQuery,
 		providerQuery,
 		apiKeyQuery,
-		policyQuery,
-		settingsQuery,
-		gateways,
+		...authQueries,
 		...(acceptsKeys ? [globalApiKeyQuery] : [])
 	];
 	return {
@@ -222,8 +242,8 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 		virtualModels,
 		providers,
 		apiKeys,
-		acceptsSession: !requiresCredential && Array.isArray(required) && required.includes('oidc'),
-		requiresCredential: requiresCredential || (Array.isArray(required) && required.length > 0),
+		acceptsSession,
+		requiresCredential,
 		requiresBasicAuth,
 		modelsHidden: modelQuery.forbidden && virtualModelQuery.forbidden,
 		isLoading: queries.some(query => query.isLoading),

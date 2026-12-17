@@ -173,6 +173,10 @@ export function PlaygroundPage() {
 	const apiKeys = configuredUrl ? savedKeys : [];
 	const llmSameOrigin = isSameOriginUrl(llmBaseUrl);
 	const [specificModel, setSpecificModel] = useStoredStringState(storageKeys.specificModel, '');
+	useEffect(() => {
+		const requested = new URLSearchParams(window.location.search).get('specificModel');
+		if (requested) setSpecificModel(requested);
+	}, [setSpecificModel]);
 	const [authMode, setAuthMode] = useState(() => {
 		const stored = localStorage.getItem(storageKeys.apiKeyMode);
 		// Older versions persisted 'saved' even when no key was selected.

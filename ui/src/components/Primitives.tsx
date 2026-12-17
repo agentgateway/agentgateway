@@ -585,7 +585,9 @@ function checkRaw(text: string, raw: DrawerRaw): { value?: unknown; error: strin
 export function Drawer(props: {
 	title: string;
 	children: ReactNode;
-	footer?: ReactNode | ((requestClose: () => void, dirty: boolean) => ReactNode);
+	footer?:
+		| ReactNode
+		| ((requestClose: () => void, dirty: boolean, markRawSaved: () => void) => ReactNode);
 	headerActions?: ReactNode;
 	onClose: () => void;
 	// Nested drawers with onBack show a back button that returns to the drawer below.
@@ -603,7 +605,8 @@ export function Drawer(props: {
 	// Raw mode was asked for while the form had no value to show.
 	const [rawBlocked, setRawBlocked] = useState(false);
 	// Raw edits can change fields an editor's own `dirty` check does not see.
-	const [rawEdited, setRawEdited] = useState(false);
+	const [rawRevision, setRawRevision] = useState(0);
+	const [savedRawRevision, setSavedRawRevision] = useState(0);
 	const schemaHelp = useSchemaHelp();
 	const rawRef = useRef(props.raw);
 	rawRef.current = props.raw;
@@ -691,7 +694,7 @@ export function Drawer(props: {
 
 	function editRaw(text: string) {
 		setRawText(text);
-		setRawEdited(true);
+		setRawRevision(revision => revision + 1);
 		if (!props.raw) return;
 		const checked = checkRaw(text, props.raw);
 		if (checked.error) return;
@@ -702,7 +705,7 @@ export function Drawer(props: {
 	const [formChanged, setFormChanged] = useState(false);
 	const markChanged = useCallback(() => setFormChanged(true), []);
 	const [confirmClose, setConfirmClose] = useState(false);
-	const dirty = (props.dirty ?? formChanged) || rawEdited;
+	const dirty = (props.dirty ?? formChanged) || rawRevision !== savedRawRevision;
 
 	// Closing and going back both ask before discarding edits.
 	const pendingExit = useRef<(() => void) | null>(null);
@@ -820,7 +823,7 @@ export function Drawer(props: {
 						<fieldset className="drawer-footer-actions" disabled={Boolean(rawError)}>
 							<DrawerCheckContext.Provider value={props.raw ? check : null}>
 								{typeof props.footer === 'function'
-									? props.footer(requestClose, dirty)
+									? props.footer(requestClose, dirty, () => setSavedRawRevision(rawRevision))
 									: props.footer}
 							</DrawerCheckContext.Provider>
 						</fieldset>
