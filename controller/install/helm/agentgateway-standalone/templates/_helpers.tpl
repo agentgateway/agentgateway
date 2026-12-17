@@ -165,13 +165,11 @@ mcp:
 {{- else -}}
 {{- $_ := set $config "storage" (dict "mode" "file") -}}
 {{- end }}
-{{- if .Values.mountKeys -}}
 {{- if .Values.session.secretName -}}
 {{- $_ := set $config "session" (dict "key" (dict "file" "/var/run/secrets/agentgateway/session-key/key")) -}}
 {{- end -}}
 {{- if .Values.oidc.enabled -}}
 {{- $_ := set $config "oidc" (dict "cookieSecret" (dict "file" "/var/run/secrets/agentgateway/oidc-cookie-secret/key")) -}}
-{{- end -}}
 {{- end -}}
 {{- $_ := set $renderedConfig "config" $config -}}
 {{ toYaml $renderedConfig }}

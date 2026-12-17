@@ -941,21 +941,18 @@ func TestAddSessionKeyChecksum(t *testing.T) {
 }
 
 func TestSessionKeysApply_UsesRenderedWorkload(t *testing.T) {
-	managedEnv := corev1.EnvVar{
-		Name: sessionKeyEnvVar,
-		ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
-			Name: "gw-session-key",
-			Key:  "key",
-		}},
+	managedVolume := corev1.Volume{
+		Name:         "session-key",
+		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "gw-session-key"}},
 	}
 
 	for _, test := range []struct {
 		name        string
-		env         corev1.EnvVar
+		volumes     []corev1.Volume
 		wantManaged bool
 	}{
-		{name: "managed reference", env: managedEnv, wantManaged: true},
-		{name: "explicit key", env: corev1.EnvVar{Name: sessionKeyEnvVar, Value: "explicit"}},
+		{name: "managed reference", volumes: []corev1.Volume{managedVolume}, wantManaged: true},
+		{name: "explicit key"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			kube := k8sfake.NewClientset()
@@ -963,7 +960,8 @@ func TestSessionKeysApply_UsesRenderedWorkload(t *testing.T) {
 			gw := &gwv1.Gateway{Name: "gw", Namespace: "default"}
 			deployment := &appsv1.Deployment{Spec: appsv1.DeploymentSpec{
 				Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
-					Containers: []corev1.Container{{Name: "agentgateway", Env: []corev1.EnvVar{test.env}}},
+					Containers: []corev1.Container{{Name: "agentgateway"}},
+					Volumes:    test.volumes,
 				}},
 			}}
 

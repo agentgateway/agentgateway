@@ -54,9 +54,8 @@ func TestStandaloneChartGoldenTemplate(t *testing.T) {
 			valuesYAML: "",
 		},
 		{
-			name: "mount-keys",
-			valuesYAML: `mountKeys: true
-oidc:
+			name: "session-and-oidc-keys",
+			valuesYAML: `oidc:
   enabled: true
 session:
   secretName: platform-session-key
@@ -321,15 +320,15 @@ func TestStandaloneChartOIDCCookieSecret(t *testing.T) {
   cookieSecretName: platform-oidc
 `)
 	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.Contains(t, out, "name: platform-oidc\n              key: OIDC_COOKIE_SECRET")
+	require.Contains(t, out, "secretName: platform-oidc\n")
 	require.NotContains(t, out, "optional: true")
-	require.NotContains(t, out, "name: test-release-oidc")
+	require.NotContains(t, out, "test-release-oidc")
 
 	out, stderr, err = renderStandaloneChart(t, `oidc:
   enabled: true
 `)
 	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.Contains(t, out, "name: test-release-oidc\n              key: OIDC_COOKIE_SECRET")
+	require.Contains(t, out, "secretName: test-release-oidc\n")
 	require.NotContains(t, out, "optional: true")
 
 	out, stderr, err = renderStandaloneChart(t, `oidc:
@@ -337,7 +336,7 @@ func TestStandaloneChartOIDCCookieSecret(t *testing.T) {
   cookieSecretName: platform-oidc
 `)
 	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.NotContains(t, out, "name: OIDC_COOKIE_SECRET")
+	require.NotContains(t, out, "oidc-cookie-secret")
 }
 
 func TestStandaloneChartSessionKeySecret(t *testing.T) {
@@ -346,11 +345,11 @@ func TestStandaloneChartSessionKeySecret(t *testing.T) {
   secretName: platform-session-key
 `)
 	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.Contains(t, out, "name: SESSION_KEY\n          valueFrom:\n            secretKeyRef:\n              name: platform-session-key\n              key: key")
+	require.Contains(t, out, "secretName: platform-session-key\n")
 
 	out, stderr, err = renderStandaloneChart(t, "")
 	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.NotContains(t, out, "name: SESSION_KEY")
+	require.NotContains(t, out, "session-key")
 }
 
 func TestStandaloneChartInlineConfig(t *testing.T) {

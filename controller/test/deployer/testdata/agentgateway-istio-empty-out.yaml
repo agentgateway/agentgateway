@@ -14,7 +14,13 @@ metadata:
 apiVersion: v1
 data:
   config.yaml: |
-    config: {}
+    config:
+      oidc:
+        cookieSecret:
+          file: /var/run/secrets/agentgateway/oidc-cookie-key/key
+      session:
+        key:
+          file: /var/run/secrets/agentgateway/session-key/key
 kind: ConfigMap
 metadata:
   labels:
@@ -72,7 +78,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 1ba4a6c3d80203b5516e4846aa5794e97a7fa3da1e9b30e6284c82555f7aaeab
+        checksum/config: 42a33182f277e16349433a722bcb5db295e7c3a43ccf778b22e94ac9b4ecab59
         checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         prometheus.io/path: /metrics
@@ -111,16 +117,6 @@ spec:
           value: "1"
         - name: RUST_LOG
           value: info
-        - name: SESSION_KEY
-          valueFrom:
-            secretKeyRef:
-              key: key
-              name: gw-session-key
-        - name: OIDC_COOKIE_SECRET
-          valueFrom:
-            secretKeyRef:
-              key: key
-              name: gw-oidc-cookie-key
         - name: XDS_ADDRESS
           value: http://xds.cluster.local:9978
         - name: NAMESPACE
@@ -194,6 +190,12 @@ spec:
         - mountPath: /var/run/secrets/tokens
           name: istio-token
           readOnly: true
+        - mountPath: /var/run/secrets/agentgateway/session-key
+          name: session-key
+          readOnly: true
+        - mountPath: /var/run/secrets/agentgateway/oidc-cookie-key
+          name: oidc-cookie-key
+          readOnly: true
       securityContext:
         seccompProfile:
           type: RuntimeDefault
@@ -225,4 +227,16 @@ spec:
               audience: istio-ca
               expirationSeconds: 43200
               path: istio-token
+      - name: session-key
+        secret:
+          items:
+          - key: key
+            path: key
+          secretName: gw-session-key
+      - name: oidc-cookie-key
+        secret:
+          items:
+          - key: key
+            path: key
+          secretName: gw-oidc-cookie-key
 status: {}

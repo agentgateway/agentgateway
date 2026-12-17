@@ -80,7 +80,6 @@ func watchGw(
 		ImageDefaults:              cfg.ImageDefaults,
 		ControlPlane:               cfg.ControlPlane,
 		NoListenersDummyPort:       cfg.AgwCollections.Settings.NoListenersDummyPort,
-		MountManagedKeys:           cfg.AgwCollections.Settings.MountManagedKeys,
 		AgwCollections:             cfg.AgwCollections,
 		AgentgatewayClassName:      cfg.AgentgatewayClassName,
 		AgentgatewayControllerName: cfg.AgwControllerName,

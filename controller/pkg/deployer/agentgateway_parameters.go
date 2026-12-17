@@ -328,7 +328,6 @@ func (g *agentgatewayParametersHelmValuesGenerator) GetValues(ctx context.Contex
 
 	applyManagedSessionKeyDefaults(vals.Agentgateway, gw.Name)
 	applyManagedOIDCCookieKeyDefaults(vals.Agentgateway, gw.Name)
-	vals.Agentgateway.MountManagedKeys = g.inputs.MountManagedKeys
 
 	if g.inputs.ControlPlane.XdsTLS {
 		caCert := g.inputs.ControlPlane.XdsTlsCaCert
@@ -635,13 +634,12 @@ func validateSessionKey(key string) error {
 	return nil
 }
 
-// SessionKeys manages a per-Gateway Secret holding a generated key that the proxy reads from an
-// environment variable, or from a mounted file when Inputs.MountManagedKeys is set.
+// SessionKeys manages a per-Gateway Secret holding a generated key that the proxy reads from a
+// mounted file.
 type SessionKeys struct {
 	secrets            kclient.Client[*corev1.Secret]
 	kube               kubernetes.Interface
 	generate           func() (string, error)
-	envVar             string
 	secretName         func(gatewayName string) string
 	checksumAnnotation string
 }
@@ -652,7 +650,6 @@ func NewSessionKeys(secrets kclient.Client[*corev1.Secret], kube kubernetes.Inte
 		secrets:            secrets,
 		kube:               kube,
 		generate:           generateSessionKey,
-		envVar:             sessionKeyEnvVar,
 		secretName:         SessionKeySecretName,
 		checksumAnnotation: sessionKeyChecksumAnnotation,
 	}
@@ -664,7 +661,6 @@ func NewOIDCCookieKeys(secrets kclient.Client[*corev1.Secret], kube kubernetes.I
 		secrets:            secrets,
 		kube:               kube,
 		generate:           generateSessionKey,
-		envVar:             oidcCookieKeyEnvVar,
 		secretName:         OIDCCookieKeySecretName,
 		checksumAnnotation: oidcCookieKeyChecksumAnnotation,
 	}

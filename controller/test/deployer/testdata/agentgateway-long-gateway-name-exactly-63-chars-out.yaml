@@ -14,7 +14,13 @@ metadata:
 apiVersion: v1
 data:
   config.yaml: |
-    config: {}
+    config:
+      oidc:
+        cookieSecret:
+          file: /var/run/secrets/agentgateway/oidc-cookie-key/key
+      session:
+        key:
+          file: /var/run/secrets/agentgateway/session-key/key
 kind: ConfigMap
 metadata:
   labels:
@@ -72,7 +78,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: dcbb5e342424001b401b05200b9823c0dcfe84b2221101ef47a89c842955a879
+        checksum/config: d1147ec33e1b9fb191cff11dbd3b027fdd5766f8f5bd1b1e96893bf68bab4b94
         checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         prometheus.io/path: /metrics
@@ -109,16 +115,6 @@ spec:
           value: "1"
         - name: RUST_LOG
           value: info
-        - name: SESSION_KEY
-          valueFrom:
-            secretKeyRef:
-              key: key
-              name: very-long-gateway-name-that-is-exactly-sixty-three-b1cae6b4f8d3
-        - name: OIDC_COOKIE_SECRET
-          valueFrom:
-            secretKeyRef:
-              key: key
-              name: very-long-gateway-name-that-is-exactly-sixty-three-d032dcc6140a
         - name: XDS_ADDRESS
           value: http://xds.cluster.local:9978
         - name: NAMESPACE
@@ -182,6 +178,12 @@ spec:
         - mountPath: /var/run/secrets/xds-tokens
           name: xds-token
           readOnly: true
+        - mountPath: /var/run/secrets/agentgateway/session-key
+          name: session-key
+          readOnly: true
+        - mountPath: /var/run/secrets/agentgateway/oidc-cookie-key
+          name: oidc-cookie-key
+          readOnly: true
       securityContext:
         seccompProfile:
           type: RuntimeDefault
@@ -203,4 +205,16 @@ spec:
               path: xds-token
       - emptyDir: {}
         name: tmp
+      - name: session-key
+        secret:
+          items:
+          - key: key
+            path: key
+          secretName: very-long-gateway-name-that-is-exactly-sixty-three-b1cae6b4f8d3
+      - name: oidc-cookie-key
+        secret:
+          items:
+          - key: key
+            path: key
+          secretName: very-long-gateway-name-that-is-exactly-sixty-three-d032dcc6140a
 status: {}

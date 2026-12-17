@@ -2203,13 +2203,11 @@ config:
 		));
 	}
 
-	/// The controller can mount its managed keys as files and point the config at them. Parse the
+	/// The controller mounts its managed keys as files and points the config at them. Parse the
 	/// config it renders, so its keys cannot drift from the fields read here.
 	#[test]
 	fn deployer_managed_keys_config_parses() {
-		let rendered = include_str!(
-			"../../../controller/test/deployer/testdata/agentgateway-mount-managed-keys-out.yaml"
-		);
+		let rendered = include_str!("../../../controller/test/deployer/testdata/agentgateway-out.yaml");
 		let config_map = serde_norway::Deserializer::from_str(rendered)
 			.map(|doc| <serde_json::Value as serde::Deserialize>::deserialize(doc).unwrap())
 			.find(|doc| doc["kind"] == "ConfigMap")
