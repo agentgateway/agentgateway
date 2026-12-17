@@ -10,6 +10,7 @@ import {
 	Download,
 	Ellipsis,
 	List,
+	Loader2,
 	MessageSquare,
 	RefreshCw,
 	Settings,
@@ -139,13 +140,12 @@ export function LogsPage() {
 	const [response, setResponse] = useState<SearchLogsResponse>({ logs: [] });
 	const [expanded, setExpanded] = useState<LogEntry | null>(null);
 	const [expandedId, setExpandedId] = useState<string | null>(null);
-	const [expandedLoading, setExpandedLoading] = useState(false);
+	const [payloadState, setPayloadState] = useState<PayloadState>('ready');
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const abortRef = useRef<AbortController | null>(null);
 	const loadSeqRef = useRef(0);
 	const detailSeqRef = useRef(0);
-	const detailLoadingTimerRef = useRef<number | null>(null);
 	const filterOptionsSeqRef = useRef(0);
 	const filters = useMemo(
 		() => ({
@@ -262,62 +262,43 @@ export function LogsPage() {
 		});
 	}
 
-	const stopDeferredExpandedLoading = useCallback(() => {
-		if (detailLoadingTimerRef.current != null) {
-			window.clearTimeout(detailLoadingTimerRef.current);
-			detailLoadingTimerRef.current = null;
+	const loadExpandedLog = useCallback(async (logId: string, fallback?: LogEntry) => {
+		const detailSeq = detailSeqRef.current + 1;
+		detailSeqRef.current = detailSeq;
+		setExpandedId(logId);
+		setExpanded(fallback ?? null);
+		setPayloadState('loading');
+		try {
+			const detail = await getLog(logId);
+			if (detailSeq !== detailSeqRef.current) return;
+			const nextLog = detail.log ?? fallback ?? null;
+			setExpanded(nextLog);
+			setPayloadState('ready');
+		} catch (err) {
+			if (detailSeq !== detailSeqRef.current) return;
+			setPayloadState('failed');
+			setError(err instanceof Error ? err.message : 'Failed to load log detail');
 		}
-		setExpandedLoading(false);
 	}, []);
-
-	const startDeferredExpandedLoading = useCallback(() => {
-		stopDeferredExpandedLoading();
-		detailLoadingTimerRef.current = window.setTimeout(() => {
-			detailLoadingTimerRef.current = null;
-			setExpandedLoading(true);
-		}, 180);
-	}, [stopDeferredExpandedLoading]);
-
-	const loadExpandedLog = useCallback(
-		async (logId: string, fallback?: LogEntry) => {
-			const detailSeq = detailSeqRef.current + 1;
-			detailSeqRef.current = detailSeq;
-			setExpandedId(logId);
-			setExpanded(fallback ?? null);
-			startDeferredExpandedLoading();
-			try {
-				const detail = await getLog(logId);
-				if (detailSeq !== detailSeqRef.current) return;
-				const nextLog = detail.log ?? fallback ?? null;
-				setExpanded(nextLog);
-			} catch (err) {
-				if (detailSeq !== detailSeqRef.current) return;
-				setError(err instanceof Error ? err.message : 'Failed to load log detail');
-			} finally {
-				if (detailSeq === detailSeqRef.current) stopDeferredExpandedLoading();
-			}
-		},
-		[startDeferredExpandedLoading, stopDeferredExpandedLoading]
-	);
 
 	useEffect(() => {
 		if (!linkedLogId) {
 			setExpandedId(null);
 			setExpanded(null);
-			stopDeferredExpandedLoading();
+			detailSeqRef.current++;
 			return;
 		}
 		if (linkedLogId === expandedId) return;
 		const fallback = response.logs.find(entry => entry.id === linkedLogId);
 		void loadExpandedLog(linkedLogId, fallback);
-	}, [linkedLogId, expandedId, response.logs, loadExpandedLog, stopDeferredExpandedLoading]);
+	}, [linkedLogId, expandedId, response.logs, loadExpandedLog]);
 
 	async function expand(entry: LogEntry) {
 		if (expandedId === entry.id) {
 			setLinkedLogQuery(null);
 			setExpandedId(null);
 			setExpanded(null);
-			stopDeferredExpandedLoading();
+			detailSeqRef.current++;
 			return;
 		}
 		setLinkedLogQuery(entry.id);
@@ -465,11 +446,9 @@ export function LogsPage() {
 							expandedRowRender: entry =>
 								entry.id !== expandedId ? null : (
 									<div className="expanded-log">
-										{expandedLoading ? (
-											<StatusBanner state="loading" title="Loading log payload" />
-										) : null}
 										<LogDetailView
 											entry={expanded ?? entry}
+											payloadState={payloadState}
 											promptLoggingEnabled={promptLoggingEnabled}
 											onOpenSettings={() => setSettings('logs')}
 										/>
@@ -1601,7 +1580,10 @@ function logUsageDetail(entry: LogEntry): LogUsageDetail {
 	};
 }
 
+type PayloadState = 'loading' | 'ready' | 'failed';
+
 type LogDetailViewProps = {
+	payloadState: PayloadState;
 	entry: LogEntry;
 	promptLoggingEnabled: boolean;
 	onOpenSettings?: () => void;
@@ -1768,7 +1750,11 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 				) : null}
 			</div>
 
-			{trajectory.length ? <LogTrajectory events={trajectory} onJump={jumpToConversation} /> : null}
+			<LogTrajectory
+				events={trajectory}
+				loading={props.payloadState === 'loading'}
+				onJump={jumpToConversation}
+			/>
 
 			<div className="log-detail-grid">
 				<section className="log-detail-section">
@@ -1828,7 +1814,7 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 						))}
 					</div>
 				</details>
-			) : props.promptLoggingEnabled ? (
+			) : props.payloadState !== 'ready' ? null : props.promptLoggingEnabled ? (
 				<StatusBanner state="info" title="No prompt or completion content recorded">
 					Prompt logging is enabled, but no content was captured for this request. This can happen
 					in passthrough mode.
@@ -1871,9 +1857,13 @@ const TRAJECTORY_LANES: Array<{ lane: TrajectoryLane; label: string }> = [
 	{ lane: 'tool-result', label: 'Tool result' }
 ];
 
-function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: string) => void }) {
+function LogTrajectory(props: {
+	loading: boolean;
+	events: TrajectoryEvent[];
+	onJump: (anchorId: string) => void;
+}) {
 	const [selected, setSelected] = useState<number | null>(null);
-	if (!props.events.length) return null;
+	if (!props.loading && !props.events.length) return null;
 
 	const selectedEvent = selected == null ? null : props.events[selected];
 	const chartStyle = {
@@ -1889,9 +1879,15 @@ function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: st
 		<section className="log-trajectory" aria-labelledby="log-trajectory-title">
 			<div className="log-trajectory-header">
 				<h3 id="log-trajectory-title">Trajectory</h3>
-				<span>
-					{formatNumber(props.events.length)} step{props.events.length === 1 ? '' : 's'}
-				</span>
+				{props.loading ? (
+					<span className="log-trajectory-loading" role="status">
+						<Loader2 size={13} className="spin" aria-hidden="true" /> Loading…
+					</span>
+				) : (
+					<span>
+						{formatNumber(props.events.length)} step{props.events.length === 1 ? '' : 's'}
+					</span>
+				)}
 			</div>
 			<div className="log-trajectory-scroll">
 				<div className="log-trajectory-chart" style={chartStyle}>
