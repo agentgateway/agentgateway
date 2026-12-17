@@ -4436,6 +4436,169 @@
 |`gateways.*.tls.maxTLSVersion`|enum|Maximum supported TLS version (only TLS 1.2 and 1.3 are supported).<br>Possible values: `TLS_V1_0`, `TLS_V1_1`, `TLS_V1_2`, `TLS_V1_3`.|
 |`gateways.*.tls.maxTlsVersion`|enum|Maximum supported TLS version (only TLS 1.2 and 1.3 are supported).<br>Possible values: `TLS_V1_0`, `TLS_V1_1`, `TLS_V1_2`, `TLS_V1_3`.|
 |`gateways.*.tls.keyExchangeGroups`|[]string|Key exchange groups allowed for negotiating TLS.|
+|`gateways.*.frontendPolicies`|object|frontendPolicies overrides the top-level `frontendPolicies` for connections to the port of<br>this gateway. A policy that is not set here is taken from the top level.|
+|`gateways.*.frontendPolicies.http`|object|Settings for handling incoming HTTP requests.|
+|`gateways.*.frontendPolicies.http.maxBufferSize`|integer|Maximum request or response body size buffered by the frontend.<br>Defaults to 2 MiB, or 32 MiB once the request enters LLM processing.|
+|`gateways.*.frontendPolicies.http.http1MaxHeaders`|integer|Maximum number of headers allowed in an HTTP/1 request. Changing this value causes a<br>performance degradation, even when set lower than the default of 100.|
+|`gateways.*.frontendPolicies.http.http1IdleTimeout`|string|How long an idle HTTP/1 connection may stay open.|
+|`gateways.*.frontendPolicies.http.http1HeaderCase`|enum|Header casing behavior for HTTP/1 responses.<br>Possible values: `lowercase`, `preserve`.|
+|`gateways.*.frontendPolicies.http.http2WindowSize`|integer|HTTP/2 stream flow-control window size.|
+|`gateways.*.frontendPolicies.http.http2ConnectionWindowSize`|integer|HTTP/2 connection flow-control window size.|
+|`gateways.*.frontendPolicies.http.http2FrameSize`|integer|Maximum HTTP/2 frame size.|
+|`gateways.*.frontendPolicies.http.http2MaxHeaderSize`|integer|Maximum size of HTTP/2 request headers.|
+|`gateways.*.frontendPolicies.http.http2KeepaliveInterval`|string|Interval between HTTP/2 keepalive pings.|
+|`gateways.*.frontendPolicies.http.http2KeepaliveTimeout`|string|Time to wait for an HTTP/2 keepalive ping response.|
+|`gateways.*.frontendPolicies.http.maxConnectionDuration`|string|Maximum time a connection may stay open. After this duration, the connection is gracefully<br>closed after the current in-flight request completes. Useful for even traffic distribution<br>behind load balancers during scaling events.|
+|`gateways.*.frontendPolicies.http.maxConcurrentRequests`|integer|Maximum number of in-flight HTTP requests across this bind. This includes HTTP/1 requests<br>and HTTP/2 streams. Requests over the limit are rejected immediately.|
+|`gateways.*.frontendPolicies.http.normalize`|[]enum|Path normalization rules applied before route matching. The normalized path is used for<br>routing, policies and the upstream request. Access logs keep the original path.<br>Possible values: `mergeSlash`, `dotSegment`, `decodeUnreserved`, `rejectEscapedSlash`, `unescapeSlash`.|
+|`gateways.*.frontendPolicies.tls`|object|Settings for handling incoming TLS connections.|
+|`gateways.*.frontendPolicies.tls.handshakeTimeout`|string|Maximum time allowed to complete the downstream TLS handshake.|
+|`gateways.*.frontendPolicies.tls.alpn`|array|ALPN protocols advertised to downstream clients.|
+|`gateways.*.frontendPolicies.tls.minVersion`|enum|Minimum TLS version accepted from downstream clients.<br>Possible values: `TLS_V1_0`, `TLS_V1_1`, `TLS_V1_2`, `TLS_V1_3`.|
+|`gateways.*.frontendPolicies.tls.maxVersion`|enum|Maximum TLS version accepted from downstream clients.<br>Possible values: `TLS_V1_0`, `TLS_V1_1`, `TLS_V1_2`, `TLS_V1_3`.|
+|`gateways.*.frontendPolicies.tls.cipherSuites`|[]string|Cipher suites allowed for downstream TLS.|
+|`gateways.*.frontendPolicies.tls.keyExchangeGroups`|[]string|Key exchange groups allowed for negotiating TLS.|
+|`gateways.*.frontendPolicies.tcp`|object|Settings for handling incoming TCP connections.|
+|`gateways.*.frontendPolicies.tcp.keepalives`|object|TCP keepalive settings for downstream connections.|
+|`gateways.*.frontendPolicies.tcp.keepalives.enabled`|boolean|Enable TCP keepalive probes on backend connections. Defaults to true.|
+|`gateways.*.frontendPolicies.tcp.keepalives.time`|string|Idle time before the first keepalive probe is sent.|
+|`gateways.*.frontendPolicies.tcp.keepalives.interval`|string|Time between successive keepalive probes.|
+|`gateways.*.frontendPolicies.tcp.keepalives.retries`|integer|Number of unacknowledged probes before the connection is considered dead.|
+|`gateways.*.frontendPolicies.tcp.maxConnections`|integer|Maximum number of active downstream connections on this bind. Connections over the limit<br>are closed immediately.|
+|`gateways.*.frontendPolicies.networkAuthorization`|object|CEL authorization for downstream network connections.|
+|`gateways.*.frontendPolicies.networkAuthorization.rules`|[]object|CEL authorization rules to evaluate for a request.|
+|`gateways.*.frontendPolicies.networkAuthorization.rules[].allow`|string|Allow the request when this CEL expression is true.|
+|`gateways.*.frontendPolicies.networkAuthorization.rules[].deny`|string|Deny the request when this CEL expression is true. This mode is not<br>recommended because expression failures fail to deny; prefer `Allow` or<br>`Require`. If used, design expressions defensively against evaluation errors.|
+|`gateways.*.frontendPolicies.networkAuthorization.rules[].require`|string|Require this CEL expression to be true.|
+|`gateways.*.frontendPolicies.networkExtAuthz`|object|HTTP external authorization performed once for each downstream network connection.|
+|`gateways.*.frontendPolicies.networkExtAuthz.service`|object|Service reference. Service must be defined in the top level services list.|
+|`gateways.*.frontendPolicies.networkExtAuthz.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`gateways.*.frontendPolicies.networkExtAuthz.service.port`|integer|Port on the target Service to route to.|
+|`gateways.*.frontendPolicies.networkExtAuthz.host`|string|Hostname or IP address|
+|`gateways.*.frontendPolicies.networkExtAuthz.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`gateways.*.frontendPolicies.networkExtAuthz.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol`|object|Protocol used to call the authorization service. Use gRPC unless the service only supports HTTP.<br>Exactly one of grpc or http may be set.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.grpc`|object|Call the authorization service using the gRPC authorization protocol.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.grpc.context`|object|Static context values to send to the authorization service.<br>Maps to the `context_extensions` field in the request.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.grpc.metadata`|object|Metadata values to send to the authorization service, computed from CEL expressions.<br>Maps to the `metadata_context.filter_metadata` field in the request.<br>If unset, `envoy.filters.http.jwt_authn` is set when JWT auth is also used, for compatibility.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http`|object|Call the authorization service using HTTP.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http.path`|string|CEL expression that computes the authorization request path.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http.redirect`|string|CEL expression that computes a redirect URL when authorization fails.<br>When the authorization service returns unauthorized, this redirects instead of returning the error directly.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http.body`|string|CEL expression that computes the authorization request body.<br>Strings and bytes are used directly; other values are JSON-encoded.<br>If set, this replaces forwarding the incoming request body.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http.includeResponseHeaders`|[]string|Authorization response headers to copy into the backend request.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http.addRequestHeaders`|object|Headers to add to the authorization request using CEL expressions. Empty means all headers.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http.metadata`|object|Metadata values to expose under the `extauthz` variable after authorization.|
+|`gateways.*.frontendPolicies.networkExtAuthz.failureMode`|object|Behavior when the authorization service is unavailable or returns an error.|
+|`gateways.*.frontendPolicies.networkExtAuthz.failureMode.denyWithStatus`|integer|Deny the request with the configured HTTP status code.|
+|`gateways.*.frontendPolicies.networkExtAuthz.includeRequestHeaders`|[]string|Request headers to send to the authorization service.<br>If unset, gRPC sends all request headers and HTTP sends only `Authorization`.|
+|`gateways.*.frontendPolicies.networkExtAuthz.includeRequestBody`|object|Options for sending the request body to the authorization service.|
+|`gateways.*.frontendPolicies.networkExtAuthz.includeRequestBody.maxRequestBytes`|integer|Maximum request body size to send to the authorization service. Defaults to 8192 bytes.|
+|`gateways.*.frontendPolicies.networkExtAuthz.includeRequestBody.allowPartialMessage`|boolean|Whether to send a partial body when the request exceeds `maxRequestBytes`.|
+|`gateways.*.frontendPolicies.networkExtAuthz.includeRequestBody.packAsBytes`|boolean|Whether to send the body as raw bytes for gRPC authorization checks.|
+|`gateways.*.frontendPolicies.networkExtAuthz.cache`|object|Cache authorization results using CEL expressions as the cache key.<br>Warning: the safety of this feature depends on the cache key accurately capturing the fields<br>the server operates on. For example, if you return a different result based on header A but only<br>cache header B, users may get incorrect cache hits.<br>The TTL is evaluated after the authorization response has been applied to the request.|
+|`gateways.*.frontendPolicies.networkExtAuthz.cache.key`|[]string|CEL expressions that make up the cache key. Empty keys are accepted, but do not produce cache hits.|
+|`gateways.*.frontendPolicies.networkExtAuthz.cache.ttl`|string|CEL expression that returns how long cached results are reused.<br>Must return either a duration or timestamp.|
+|`gateways.*.frontendPolicies.networkExtAuthz.cache.maxEntries`|integer|Maximum number of results to keep in the cache.|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution`|object|Validate the originating actor before accepting a CONNECT tunnel.|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution.service`|object|Service reference. Service must be defined in the top level services list.|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution.service.port`|integer|Port on the target Service to route to.|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution.host`|string|Hostname or IP address|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.frontendPolicies.proxy`|object|Enable downstream PROXY protocol handling on this gateway or port, including<br>version matching and whether PROXY headers are required or optional.|
+|`gateways.*.frontendPolicies.proxy.version`|enum|PROXY protocol versions accepted from downstream clients.<br>Possible values: `v1`, `v2`, `all`.|
+|`gateways.*.frontendPolicies.proxy.mode`|enum|Whether downstream connections must include a PROXY protocol header.<br>Possible values: `strict`, `optional`.|
+|`gateways.*.frontendPolicies.proxyProtocol`|object|Enable downstream PROXY protocol handling on this gateway or port, including<br>version matching and whether PROXY headers are required or optional.|
+|`gateways.*.frontendPolicies.proxyProtocol.version`|enum|PROXY protocol versions accepted from downstream clients.<br>Possible values: `v1`, `v2`, `all`.|
+|`gateways.*.frontendPolicies.proxyProtocol.mode`|enum|Whether downstream connections must include a PROXY protocol header.<br>Possible values: `strict`, `optional`.|
+|`gateways.*.frontendPolicies.connect`|object|Enable or disable downstream HTTP CONNECT handling.|
+|`gateways.*.frontendPolicies.connect.mode`|enum|How downstream HTTP CONNECT requests are handled.<br>Possible values: `deny`, `route`, `tunnel`.|
+|`gateways.*.frontendPolicies.accessLog`|object|Settings for request access logs.|
+|`gateways.*.frontendPolicies.accessLog.preset`|enum|Selects the built-in fields for stdout access logs.<br>If unset, human-oriented legacy fields are used.<br>Possible values: `otel`.|
+|`gateways.*.frontendPolicies.accessLog.filter`|string|CEL expression that decides whether a request is logged.|
+|`gateways.*.frontendPolicies.accessLog.add`|object|Access log fields to add, computed from CEL expressions.|
+|`gateways.*.frontendPolicies.accessLog.remove`|[]string|Access log field names to remove.|
+|`gateways.*.frontendPolicies.accessLog.otlp`|object|OTLP log export settings.|
+|`gateways.*.frontendPolicies.accessLog.otlp.service`|object|Service reference. Service must be defined in the top level services list.|
+|`gateways.*.frontendPolicies.accessLog.otlp.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`gateways.*.frontendPolicies.accessLog.otlp.service.port`|integer|Port on the target Service to route to.|
+|`gateways.*.frontendPolicies.accessLog.otlp.host`|string|Hostname or IP address|
+|`gateways.*.frontendPolicies.accessLog.otlp.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`gateways.*.frontendPolicies.accessLog.otlp.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.frontendPolicies.accessLog.otlp.filter`|string|CEL expression that decides whether a request is exported over OTLP.|
+|`gateways.*.frontendPolicies.accessLog.otlp.fields`|object|OTLP-specific access log fields. If unset, the parent access log fields are used.|
+|`gateways.*.frontendPolicies.accessLog.otlp.fields.remove`|[]string|Access log field names to remove.|
+|`gateways.*.frontendPolicies.accessLog.otlp.fields.add`|object|Access log fields to add, computed from CEL expressions.|
+|`gateways.*.frontendPolicies.accessLog.otlp.protocol`|enum|OTLP protocol used to export logs.<br>Possible values: `grpc`, `http`.|
+|`gateways.*.frontendPolicies.accessLog.otlp.path`|string|OTLP HTTP path used to export logs.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export`|object|Batching and queueing of exported logs.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.batch`|object|Limits on a single export request.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.batch.maxRecords`|integer|Maximum number of records in one export request. Defaults to 512.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.batch.maxBytes`|integer|Maximum encoded size of one export request, in bytes. A single larger record is sent alone.<br>Defaults to 4MiB.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.batch.interval`|string|Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s<br>for traces.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.queue`|object|Limits on records waiting or being exported. Records over these limits are dropped.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.queue.maxRecords`|integer|Maximum number of records waiting or being exported. Defaults to 65536.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.queue.maxBytes`|integer|Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.concurrency`|integer|Maximum number of export requests in flight. Defaults to 1.|
+|`gateways.*.frontendPolicies.accessLog.database`|object|Database-specific access log settings.|
+|`gateways.*.frontendPolicies.accessLog.database.llm`|enum|LLM detail stored in the database. `metadata` stores request metadata, usage, timing, and<br>cost without prompt or completion content in the dedicated payload table. `full`<br>additionally captures and stores prompt and completion content there. When omitted, legacy<br>behavior is preserved: content captured by CEL expressions is also stored in the payload.<br>Possible values: `metadata`, `full`.|
+|`gateways.*.frontendPolicies.accessLog.database.add`|object|Database-only fields to add, computed from CEL expressions.|
+|`gateways.*.frontendPolicies.logging`|object|Settings for request access logs.|
+|`gateways.*.frontendPolicies.logging.preset`|enum|Selects the built-in fields for stdout access logs.<br>If unset, human-oriented legacy fields are used.<br>Possible values: `otel`.|
+|`gateways.*.frontendPolicies.logging.filter`|string|CEL expression that decides whether a request is logged.|
+|`gateways.*.frontendPolicies.logging.add`|object|Access log fields to add, computed from CEL expressions.|
+|`gateways.*.frontendPolicies.logging.remove`|[]string|Access log field names to remove.|
+|`gateways.*.frontendPolicies.logging.otlp`|object|OTLP log export settings.|
+|`gateways.*.frontendPolicies.logging.otlp.service`|object|Service reference. Service must be defined in the top level services list.|
+|`gateways.*.frontendPolicies.logging.otlp.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`gateways.*.frontendPolicies.logging.otlp.service.port`|integer|Port on the target Service to route to.|
+|`gateways.*.frontendPolicies.logging.otlp.host`|string|Hostname or IP address|
+|`gateways.*.frontendPolicies.logging.otlp.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`gateways.*.frontendPolicies.logging.otlp.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.frontendPolicies.logging.otlp.filter`|string|CEL expression that decides whether a request is exported over OTLP.|
+|`gateways.*.frontendPolicies.logging.otlp.fields`|object|OTLP-specific access log fields. If unset, the parent access log fields are used.|
+|`gateways.*.frontendPolicies.logging.otlp.fields.remove`|[]string|Access log field names to remove.|
+|`gateways.*.frontendPolicies.logging.otlp.fields.add`|object|Access log fields to add, computed from CEL expressions.|
+|`gateways.*.frontendPolicies.logging.otlp.protocol`|enum|OTLP protocol used to export logs.<br>Possible values: `grpc`, `http`.|
+|`gateways.*.frontendPolicies.logging.otlp.path`|string|OTLP HTTP path used to export logs.|
+|`gateways.*.frontendPolicies.logging.otlp.export`|object|Batching and queueing of exported logs.|
+|`gateways.*.frontendPolicies.logging.otlp.export.batch`|object|Limits on a single export request.|
+|`gateways.*.frontendPolicies.logging.otlp.export.batch.maxRecords`|integer|Maximum number of records in one export request. Defaults to 512.|
+|`gateways.*.frontendPolicies.logging.otlp.export.batch.maxBytes`|integer|Maximum encoded size of one export request, in bytes. A single larger record is sent alone.<br>Defaults to 4MiB.|
+|`gateways.*.frontendPolicies.logging.otlp.export.batch.interval`|string|Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s<br>for traces.|
+|`gateways.*.frontendPolicies.logging.otlp.export.queue`|object|Limits on records waiting or being exported. Records over these limits are dropped.|
+|`gateways.*.frontendPolicies.logging.otlp.export.queue.maxRecords`|integer|Maximum number of records waiting or being exported. Defaults to 65536.|
+|`gateways.*.frontendPolicies.logging.otlp.export.queue.maxBytes`|integer|Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.|
+|`gateways.*.frontendPolicies.logging.otlp.export.concurrency`|integer|Maximum number of export requests in flight. Defaults to 1.|
+|`gateways.*.frontendPolicies.logging.database`|object|Database-specific access log settings.|
+|`gateways.*.frontendPolicies.logging.database.llm`|enum|LLM detail stored in the database. `metadata` stores request metadata, usage, timing, and<br>cost without prompt or completion content in the dedicated payload table. `full`<br>additionally captures and stores prompt and completion content there. When omitted, legacy<br>behavior is preserved: content captured by CEL expressions is also stored in the payload.<br>Possible values: `metadata`, `full`.|
+|`gateways.*.frontendPolicies.logging.database.add`|object|Database-only fields to add, computed from CEL expressions.|
+|`gateways.*.frontendPolicies.tracing`|object|Settings for exporting request traces.|
+|`gateways.*.frontendPolicies.tracing.service`|object|Service reference. Service must be defined in the top level services list.|
+|`gateways.*.frontendPolicies.tracing.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`gateways.*.frontendPolicies.tracing.service.port`|integer|Port on the target Service to route to.|
+|`gateways.*.frontendPolicies.tracing.host`|string|Hostname or IP address|
+|`gateways.*.frontendPolicies.tracing.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`gateways.*.frontendPolicies.tracing.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.frontendPolicies.tracing.attributes`|object|Span attributes to add, keyed by attribute name.|
+|`gateways.*.frontendPolicies.tracing.resources`|object|Resource attributes to add to the tracer provider (OTel `Resource`).<br>This can be used to set things like `service.name` dynamically.|
+|`gateways.*.frontendPolicies.tracing.remove`|[]string|Attribute keys to remove from the emitted span attributes.<br><br>This is applied before `attributes` are evaluated/added, so it can be used to drop<br>default attributes or avoid duplication.|
+|`gateways.*.frontendPolicies.tracing.randomSampling`|string|Optional per-policy override for random sampling. If set, overrides global config for<br>requests that use this frontend policy.|
+|`gateways.*.frontendPolicies.tracing.clientSampling`|string|Optional per-policy override for client sampling. If set, overrides global config for<br>requests that use this frontend policy. Only applies to requests arriving with a sampled<br>`traceparent` (`-01`); use `parentNotSampled` for requests whose trace is not sampled.|
+|`gateways.*.frontendPolicies.tracing.parentNotSampled`|string|Whether to trace a request that arrives with a `traceparent` whose sampled flag is unset<br>(`-00`), meaning the client asked for it not to be traced. When this is `true` the request<br>is traced anyway, and `-01` is sent upstream so downstream services trace it too. If<br>unspecified, the client's choice is honored and the request is not traced.<br><br>Only one of `randomSampling`, `clientSampling` and `parentNotSampled` applies to any given<br>request; the incoming `traceparent` decides which.|
+|`gateways.*.frontendPolicies.tracing.filter`|string|Optional CEL filter with KEEP semantics. When set, only requests for which the expression<br>evaluates to `true` have their trace span(s) exported; all other spans are dropped. When<br>unset, no filtering is applied (all sampled spans are exported). Composes after sampling<br>(only sampled spans are evaluated). This matches `accessLog.filter` (keep-semantics):<br>`true` keeps. Missing/errored fields evaluate to `false`, so on eval error the span is<br>dropped (fail closed).|
+|`gateways.*.frontendPolicies.tracing.path`|string|OTLP HTTP path used to export traces.|
+|`gateways.*.frontendPolicies.tracing.protocol`|enum|OTLP protocol used to export traces. Defaults to HTTP.<br>Possible values: `grpc`, `http`.|
+|`gateways.*.frontendPolicies.tracing.export`|object|Batching and queueing of exported spans.|
+|`gateways.*.frontendPolicies.tracing.export.batch`|object|Limits on a single export request.|
+|`gateways.*.frontendPolicies.tracing.export.batch.maxRecords`|integer|Maximum number of records in one export request. Defaults to 512.|
+|`gateways.*.frontendPolicies.tracing.export.batch.maxBytes`|integer|Maximum encoded size of one export request, in bytes. A single larger record is sent alone.<br>Defaults to 4MiB.|
+|`gateways.*.frontendPolicies.tracing.export.batch.interval`|string|Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s<br>for traces.|
+|`gateways.*.frontendPolicies.tracing.export.queue`|object|Limits on records waiting or being exported. Records over these limits are dropped.|
+|`gateways.*.frontendPolicies.tracing.export.queue.maxRecords`|integer|Maximum number of records waiting or being exported. Defaults to 65536.|
+|`gateways.*.frontendPolicies.tracing.export.queue.maxBytes`|integer|Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.|
+|`gateways.*.frontendPolicies.tracing.export.concurrency`|integer|Maximum number of export requests in flight. Defaults to 1.|
 |`gateways.*.oidc`|object|Authenticate browser requests with OIDC authorization code flow.|
 |`gateways.*.oidc.issuer`|string|Issuer used for discovery and ID token validation.|
 |`gateways.*.oidc.discovery`|object|Optional discovery document override. If omitted, discovery uses<br>`${issuer}/.well-known/openid-configuration`.|

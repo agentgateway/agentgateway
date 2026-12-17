@@ -1258,6 +1258,10 @@ struct LocalGateway {
 	/// tls enables HTTPS for this gateway. Maybe not be set with `listeners`
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	tls: Option<LocalTLSServerConfig>,
+	/// frontendPolicies overrides the top-level `frontendPolicies` for connections to the port of
+	/// this gateway. A policy that is not set here is taken from the top level.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	frontend_policies: Option<LocalFrontendPolicies>,
 	#[serde(flatten)]
 	policies: LocalGatewayPolicy,
 }
@@ -3498,7 +3502,7 @@ async fn convert(
 	let mut all_listener_udp_routes = vec![];
 	let has_binds = !binds.is_empty();
 	let has_traffic = has_binds || gateways.is_some() || routes.is_some() || tcp_routes.is_some();
-	let gateway_refs = Box::pin(convert_gateways(
+	let mut gateway_refs = Box::pin(convert_gateways(
 		resources,
 		ctx,
 		gateway.clone(),
@@ -3523,6 +3527,7 @@ async fn convert(
 		let is_udp = b.is_udp();
 		let mut ls = ListenerSet::default();
 		for (idx, l) in b.listeners.into_iter().enumerate() {
+			let reference = l.name.name.clone();
 			let (l, routes, tcp_routes, udp_routes, pol, backends) = Box::pin(convert_listener(
 				resources,
 				ctx,
@@ -3532,6 +3537,21 @@ async fn convert(
 				gateway.clone(),
 			))
 			.await?;
+			// A named listener can be referenced by `gateways`, like a gateway.
+			if let Some(reference) = reference {
+				let gateway_ref = LocalGatewayReference {
+					listener: l.key.clone(),
+					kind: gateway_listener_route_kind(&l.protocol),
+					port: bind_port,
+					tls: matches!(l.protocol, ListenerProtocol::HTTPS(_)),
+				};
+				if gateway_refs
+					.insert(reference.clone(), vec![gateway_ref])
+					.is_some()
+				{
+					bail!("listener name {reference} is also the name of a gateway or of another listener");
+				}
+			}
 			all_listener_routes.push((l.key.clone(), routes));
 			all_listener_tcp_routes.push((l.key.clone(), tcp_routes));
 			if !udp_routes.is_empty() {
@@ -3819,7 +3839,8 @@ async fn convert(
 	}
 
 	// Add frontend policies targeted to this listener
-	all_policies.extend_from_slice(&split_frontend_policies(gateway, frontend_policies).await?);
+	all_policies
+		.extend_from_slice(&split_frontend_policies("frontend", gateway, frontend_policies).await?);
 	let normalized = NormalizedLocalConfig {
 		runtime_config,
 		standard_attributes,
@@ -4150,10 +4171,19 @@ async fn convert_gateways(
 	all_policies: &mut Vec<TargetedPolicy>,
 ) -> anyhow::Result<LocalGatewayReferences> {
 	let mut refs = LocalGatewayReferences::new();
-	for (gateway_name, gateway_config) in gateways {
+	for (gateway_name, mut gateway_config) in gateways {
 		let port = gateway_config
 			.port
 			.with_context(|| format!("gateways.{gateway_name}.port is required"))?;
+		if let Some(frontend_policies) = gateway_config.frontend_policies.take() {
+			let port_target = ListenerTarget {
+				port: Some(port),
+				..gateway.clone()
+			};
+			let key_prefix = format!("frontend/gateways/{gateway_name}");
+			all_policies
+				.extend(split_frontend_policies(&key_prefix, port_target, frontend_policies).await?);
+		}
 		let mut listeners = ListenerSet::default();
 		if gateway_config.listeners.is_empty() {
 			let listener = LocalGatewayListener {
@@ -6146,13 +6176,14 @@ pub(crate) struct AttachedPolicyContext<'a> {
 }
 
 async fn split_frontend_policies(
+	key_prefix: &str,
 	gateway: ListenerTarget,
 	pol: LocalFrontendPolicies,
 ) -> Result<Vec<TargetedPolicy>, Error> {
 	let mut pols = Vec::new();
 
 	let mut add = |p: FrontendPolicy, name: &str| {
-		let key = strng::format!("frontend/{name}");
+		let key = strng::format!("{key_prefix}/{name}");
 		pols.push(TargetedPolicy {
 			key: key.clone(),
 			name: None,
