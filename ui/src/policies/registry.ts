@@ -1,5 +1,7 @@
 import {
 	Activity,
+	ArrowDown,
+	ArrowUp,
 	Braces,
 	Cable,
 	CircuitBoard,
@@ -21,6 +23,7 @@ import {
 	Server,
 	ShieldAlert,
 	ShieldCheck,
+	ShieldUser,
 	SlidersHorizontal,
 	Timer,
 	UserLock,
@@ -55,7 +58,9 @@ export const policyUi: Partial<
 				| 'directResponse'
 				| 'extAuthz'
 				| 'extProc'
+				| 'headerModifier'
 				| 'health'
+				| 'apiKey'
 				| 'jwtAuth'
 				| 'localRateLimit'
 				| 'mcpAuthentication'
@@ -63,6 +68,7 @@ export const policyUi: Partial<
 				| 'mcpGuardrails'
 				| 'oidc'
 				| 'remoteRateLimit'
+				| 'requireAuthentication'
 				| 'retry'
 				| 'timeout'
 				| 'tracing'
@@ -71,7 +77,7 @@ export const policyUi: Partial<
 	>
 > = {
 	accessLog: { title: 'Access logs', icon: ScrollText, customEditor: 'accessLog' },
-	apiKey: { title: 'API keys', icon: KeyRound },
+	apiKey: { title: 'API keys', icon: KeyRound, customEditor: 'apiKey' },
 	authorization: {
 		title: 'Authorization',
 		icon: ShieldCheck,
@@ -132,11 +138,26 @@ export const policyUi: Partial<
 		icon: Braces,
 		customEditor: 'remoteRateLimit'
 	},
+	requireAuthentication: {
+		title: 'Require authentication',
+		icon: ShieldUser,
+		customEditor: 'requireAuthentication'
+	},
 	retry: { title: 'Retry', icon: Repeat, customEditor: 'retry' },
 	sessionAffinity: { title: 'Session affinity', icon: Magnet, customEditor: 'sessionAffinity' },
 	tcp: { title: 'TCP', icon: Plug, customEditor: 'tcp' },
 	timeout: { title: 'Timeout', icon: Clock3, customEditor: 'timeout' },
 	tracing: { title: 'Tracing', icon: Activity, customEditor: 'tracing' },
+	requestHeaderModifier: {
+		title: 'Request headers',
+		icon: ArrowUp,
+		customEditor: 'headerModifier'
+	},
+	responseHeaderModifier: {
+		title: 'Response headers',
+		icon: ArrowDown,
+		customEditor: 'headerModifier'
+	},
 	transformations: {
 		title: 'Transformations',
 		icon: Wand,

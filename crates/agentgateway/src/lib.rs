@@ -59,7 +59,6 @@ use telemetry::{metrics, trc};
 use crate::control::{AuthSource, RootCert};
 use crate::telemetry::trc::Protocol;
 use crate::types::agent::{ListenerTarget, PolicyTargetRef};
-use crate::types::local;
 
 #[derive(serde::Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -847,11 +846,13 @@ pub struct StorageConfig {
 	pub mode: ConfigStoreMode,
 }
 
-/// Outcome of standalone configuration reloads. `Config` carries this so the
-/// admin API (`/api/runtime`) can report whether the on-disk configuration
-/// was rejected during a reload, mirroring the `config_synchronized` metric.
+type ReloadWaiters = Vec<tokio::sync::oneshot::Sender<Result<(), String>>>;
+
+/// Tracks the latest standalone reload outcome for `/api/runtime` and the
+/// config writes waiting for the next local reload to complete.
 #[derive(Debug, Default)]
 pub struct ConfigReloadStatus {
+	waiters: tokio::sync::Mutex<ReloadWaiters>,
 	/// Error of the most recent failed reload, if any.
 	last_error: std::sync::RwLock<Option<String>>,
 }
@@ -921,17 +922,6 @@ impl Config {
 			listener_name: None,
 			port: Some(port),
 		}
-	}
-	pub fn as_policy_context(
-		&self,
-		policy_key: impl std::fmt::Display,
-	) -> Option<local::AttachedPolicyContext> {
-		Some(local::AttachedPolicyContext {
-			oidc_policy_id: crate::http::oidc::PolicyId::policy(&policy_key),
-			oidc_cookie_encoder: self.oidc_cookie_encoder.as_ref(),
-			budget_policy: &self.budget_policy,
-			database_configured: self.database.is_some(),
-		})
 	}
 }
 

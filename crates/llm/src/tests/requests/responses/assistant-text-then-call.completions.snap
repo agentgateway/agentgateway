@@ -98,6 +98,15 @@ info:
         "role": "user",
         "content": [
           {
+            "type": "text",
+            "text": "orphaned output"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
             "type": "image_url",
             "image_url": {
               "url": "https://example.com/radar.png",
@@ -148,11 +157,6 @@ info:
         "role": "assistant",
         "content": "Let me check."
       }
-    ]
-  },
-  "translation": {
-    "unread": [
-      "input[4]"
     ]
   }
 }

@@ -171,6 +171,7 @@ async fn normalize_test_policies(
 			llm: None,
 			mcp: None,
 			ui: None,
+			api_keys: vec![],
 		},
 	)
 	.await
@@ -521,6 +522,11 @@ async fn test_basic_config() {
 #[tokio::test]
 async fn test_ui_oidc_config() {
 	test_config_parsing("ui_oidc").await;
+}
+
+#[tokio::test]
+async fn test_ui_gateway_auth_config() {
+	test_config_parsing("ui_gateway_auth").await;
 }
 
 #[tokio::test]

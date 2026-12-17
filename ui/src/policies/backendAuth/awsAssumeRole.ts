@@ -7,8 +7,8 @@ export type AssumeRoleDraft = {
 	sessionMode: SessionNameMode;
 	sessionName: string;
 	externalId: string;
-	staticTags: Record<string, string>;
-	celTags: Record<string, string>;
+	staticTags: [string, string][];
+	celTags: [string, string][];
 };
 
 // The one rule worth checking in the form; the gateway validates everything else on save.
@@ -20,18 +20,18 @@ export function emptyAssumeRoleDraft(): AssumeRoleDraft {
 		sessionMode: 'auto',
 		sessionName: '',
 		externalId: '',
-		staticTags: {},
-		celTags: {}
+		staticTags: [],
+		celTags: []
 	};
 }
 
 export function assumeRoleDraftFrom(value: AwsAssumeRole): AssumeRoleDraft {
 	const session = value.sessionName;
-	const staticTags: Record<string, string> = {};
-	const celTags: Record<string, string> = {};
+	const staticTags: [string, string][] = [];
+	const celTags: [string, string][] = [];
 	for (const tag of value.tags ?? []) {
-		if (tag.expression != null) celTags[tag.key] = tag.expression;
-		else staticTags[tag.key] = tag.value ?? '';
+		if (tag.expression != null) celTags.push([tag.key, tag.expression]);
+		else staticTags.push([tag.key, tag.value ?? '']);
 	}
 	return {
 		roleArn: value.roleArn ?? '',
@@ -47,8 +47,12 @@ export function assumeRoleDraftToValue(draft: AssumeRoleDraft): AwsAssumeRole {
 	const sessionName = draft.sessionName.trim();
 	const externalId = draft.externalId.trim();
 	const tags = [
-		...Object.entries(draft.staticTags).map(([key, value]) => ({ key, value })),
-		...Object.entries(draft.celTags).map(([key, expression]) => ({ key, expression }))
+		...draft.staticTags
+			.filter(([key]) => key.trim())
+			.map(([key, value]) => ({ key: key.trim(), value })),
+		...draft.celTags
+			.filter(([key]) => key.trim())
+			.map(([key, expression]) => ({ key: key.trim(), expression }))
 	];
 	const value: AwsAssumeRole = { roleArn: draft.roleArn.trim() };
 	if (sessionName && draft.sessionMode === 'fixed') value.sessionName = sessionName;

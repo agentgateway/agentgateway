@@ -693,7 +693,13 @@ impl Transport {
 		};
 		let (mut parts, body) = resp.into_parts();
 		parts.extensions.clear();
-		let collected = match body.collect().await {
+		let collected = match body.deadline() {
+			Some(deadline) => tokio::time::timeout_at(deadline, body.collect())
+				.await
+				.unwrap_or_else(|e| Err(crate::http::Error::new(e))),
+			None => body.collect().await,
+		};
+		let collected = match collected {
 			Ok(collected) => collected,
 			Err(e) => {
 				return Outcome::Retry {

@@ -1919,7 +1919,7 @@ impl Policy {
 			GuardrailPhase::Response => "response",
 		};
 
-		for r in &rgx.rules {
+		for r in rgx.rules.iter() {
 			match r {
 				RegexRule::Builtin { builtin } => {
 					let rec = match builtin {
@@ -2261,7 +2261,7 @@ pub struct RegexRules {
 	#[serde(default)]
 	pub action: Action,
 	/// Regex or built-in patterns to evaluate.
-	pub rules: Vec<RegexRule>,
+	pub rules: Arc<Vec<RegexRule>>,
 }
 
 #[apply(schema!)]
@@ -2994,7 +2994,7 @@ fn test_apply_prompt_guard_regex_mask(
 		input,
 		&RegexRules {
 			action: Action::Mask,
-			rules,
+			rules: rules.into(),
 		},
 		GuardrailPhase::Request,
 	);
@@ -3013,7 +3013,7 @@ fn test_apply_prompt_guard_regex_reject(#[case] rules: Vec<RegexRule>, #[case] i
 		input,
 		&RegexRules {
 			action: Action::Reject,
-			rules,
+			rules: rules.into(),
 		},
 		GuardrailPhase::Request,
 	);

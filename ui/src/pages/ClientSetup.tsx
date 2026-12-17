@@ -29,7 +29,7 @@ import { ProviderIcon } from '@/components/ProviderIcon';
 import { WildcardModelSelector } from '@/components/WildcardModelSelector';
 import { providerLabel } from '@/config';
 import { contentKeys } from '@/contentKeys';
-import { hasKeyValue, keyLabel, maskKey } from '@/credentialDisplay';
+import { maskKey } from '@/credentialDisplay';
 import { llmGatewayOrigin } from '@/gatewayUrls';
 import { useConfigDumpMode, useLlmClientData, useRuntimeInfo } from '@/hooks';
 import { modelLabel, modelMatchHeaders, modelOptionValue, modelSubtitle } from '@/modelLabel';
@@ -86,7 +86,7 @@ export function ClientSetupPage() {
 		models,
 		virtualModels,
 		providers,
-		apiKeys,
+		apiKeys: savedKeys,
 		modelsHidden,
 		isLoading: modelsLoading,
 		error: configDataError
@@ -117,7 +117,7 @@ export function ClientSetupPage() {
 		],
 		[models, providers, virtualModels]
 	);
-	const rawVirtualKeys = useMemo(() => apiKeys.filter(hasKeyValue), [apiKeys]);
+
 	// The proxy does not know its externally reachable URL in XDS mode, so there is nothing to derive.
 	const derivedBaseUrl = dumpMode ? '' : llmGatewayOrigin(runtime.data?.config?.endpoints.llm);
 	const [baseUrl, setBaseUrl] = useState(derivedBaseUrl);
@@ -144,12 +144,13 @@ export function ClientSetupPage() {
 	const selectedCatalogProvider = selectedModelConfig
 		? catalogProviderName(selectedModelConfig.provider, providers)
 		: null;
+	const effectiveBaseUrl = baseUrlTouched ? baseUrl : derivedBaseUrl;
+	const apiKeys = effectiveBaseUrl === derivedBaseUrl ? savedKeys : [];
 	const selectedVirtualKey =
 		apiKeyMode === 'saved'
-			? (rawVirtualKeys.find(item => item.key === selectedKey) ?? rawVirtualKeys[0])
+			? (apiKeys.find(item => item.ref === selectedKey) ?? apiKeys[0])
 			: undefined;
 	const apiKey = selectedVirtualKey?.key ?? rawKey;
-	const effectiveBaseUrl = baseUrlTouched ? baseUrl : derivedBaseUrl;
 	// In XDS mode the name is typed or picked directly, so there is no model config to resolve.
 	const requestModel = dumpMode
 		? dumpRequestModel(selectedModel, specificModel)
@@ -306,16 +307,16 @@ export function ClientSetupPage() {
 							)}
 						</Field>
 					) : null}
-					<FieldGroup label="Virtual API key">
+					<FieldGroup label="API key">
 						<Dropdown
-							ariaLabel="Virtual API key"
+							ariaLabel="API key"
 							value={
-								apiKeyMode === 'saved' && selectedVirtualKey ? selectedVirtualKey.key : '__raw__'
+								apiKeyMode === 'saved' && selectedVirtualKey ? selectedVirtualKey.ref : '__raw__'
 							}
 							options={[
-								...rawVirtualKeys.map(item => ({
-									value: item.key,
-									label: keyLabel(item),
+								...apiKeys.map(item => ({
+									value: item.ref,
+									label: item.label + (item.kind === 'llm.apiKey' ? ' (LLM only)' : ''),
 									icon: <KeyRound size={16} />
 								})),
 								{
@@ -334,7 +335,7 @@ export function ClientSetupPage() {
 							}}
 						/>
 					</FieldGroup>
-					{apiKeyMode === 'raw' || rawVirtualKeys.length === 0 ? (
+					{apiKeyMode === 'raw' || apiKeys.length === 0 ? (
 						<Field label="Raw API key">
 							<Input
 								value={rawKey}
@@ -540,7 +541,7 @@ claude --model ${JSON.stringify(args.model)}`
 					<strong>Gateway</strong>.
 				</Fragment>,
 				<Fragment key="enter-key">
-					Enter the gateway URL and virtual API key, save, then restart Claude Desktop.
+					Enter the gateway URL and API key, save, then restart Claude Desktop.
 				</Fragment>
 			],
 			language: 'text',

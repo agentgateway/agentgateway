@@ -17,6 +17,7 @@ export type ConfigResourceKind =
 	| 'llm.model'
 	| 'llm.virtualModel'
 	| 'llm.apiKey'
+	| 'identity.apiKey'
 	| 'llm.policy'
 	| 'mcp.target'
 	| 'mcp.policy'
@@ -51,7 +52,7 @@ export type ConfigResourceValue<K extends ConfigResourceKind> = K extends 'model
 				? LlmModel
 				: K extends 'llm.virtualModel'
 					? LlmVirtualModel
-					: K extends 'llm.apiKey'
+					: K extends 'llm.apiKey' | 'identity.apiKey'
 						? VirtualApiKey
 						: K extends 'mcp.target'
 							? McpTargetResource
@@ -80,6 +81,16 @@ export interface ConfigResource<K extends ConfigResourceKind = ConfigResourceKin
 
 export interface ConfigResourcesResponse<K extends ConfigResourceKind = ConfigResourceKind> {
 	resources: ConfigResource<K>[];
+}
+
+/** The shared (`default`) settings from the file and the database; file fields win. */
+export function settingsBySource<K extends 'llm.settings' | 'mcp.settings'>(
+	resources: ConfigResource<K>[] | undefined
+) {
+	const shared = (resources ?? []).filter(resource => resource.id === 'default');
+	const file = shared.find(resource => resource.source === 'file')?.value;
+	const database = shared.find(resource => resource.source === 'database')?.value;
+	return { file, merged: { ...database, ...file } as ConfigResourceValue<K> };
 }
 
 export function listConfigResources() {

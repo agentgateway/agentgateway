@@ -3,11 +3,20 @@ import { dump, load } from 'js-yaml';
 import type { LocalRateLimitConfig, SchemaNode } from '@/policies/types';
 import type { CorsPolicy, LlmPolicy } from '@/types';
 
+const credentialLabels: Record<string, string> = {
+	oidc: 'SSO',
+	apiKey: 'API key',
+	jwtAuth: 'JWT',
+	basicAuth: 'Basic auth'
+};
+
 export function policyEnabled(
 	policies: (LlmPolicy | Record<string, unknown>) | null | undefined,
 	key: string
 ) {
 	const value = (policies as Record<string, unknown> | null | undefined)?.[key];
+	// An empty list is an explicit choice to allow unauthenticated requests.
+	if (key === 'requireAuthentication') return Array.isArray(value);
 	if (Array.isArray(value)) return value.length > 0;
 	return value !== undefined && value !== null;
 }
@@ -31,13 +40,18 @@ export function policySummary(
 		const jwt = value as { mode?: string; issuer?: string };
 		return `${jwt.mode ?? 'optional'}${jwt.issuer ? `, ${jwt.issuer}` : ''}`;
 	}
+	if (key === 'requireAuthentication') {
+		const accepts = value as string[];
+		if (accepts.length === 0) return 'Public';
+		return accepts.map(credential => credentialLabels[credential] ?? credential).join(' or ');
+	}
 	if (key === 'oidc') {
 		const oidc = value as { issuer?: string; clientId?: string };
 		return [oidc.clientId, oidc.issuer].filter(Boolean).join(', ') || 'Browser login configured';
 	}
 	if (key === 'apiKey') {
 		const apiKey = value as { keys?: unknown[]; mode?: string };
-		return `${apiKey.keys?.length ?? 0} keys, ${apiKey.mode ?? 'optional'}`;
+		return `Global keys${apiKey.keys?.length ? ` + ${apiKey.keys.length} local` : ''}, ${apiKey.mode ?? 'optional'}`;
 	}
 	if (key === 'localRateLimit') {
 		const limits = value as LocalRateLimitConfig;
@@ -149,10 +163,6 @@ export function lines(values: string[] | undefined) {
 	return values?.join('\n') ?? '';
 }
 
-export function toText(value: unknown) {
-	return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-}
-
 export function toYamlText(value: unknown) {
 	return dump(value, { noRefs: true, lineWidth: 100 });
 }
@@ -222,6 +232,7 @@ function backendAuthSummary(value: unknown) {
 		return target ? `OAuth token exchange to ${target}` : 'OAuth token exchange';
 	}
 	if ('crossAppAccess' in value) return 'Cross App Access';
+	if ('workloadAuthorizationGrant' in value) return 'Workload Authorization Grant';
 	if ('passthrough' in value) return 'Passthrough';
 	if ('key' in value) return 'Static key';
 	if ('gcp' in value) return 'Google Cloud';

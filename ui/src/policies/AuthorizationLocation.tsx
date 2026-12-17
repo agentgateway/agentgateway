@@ -1,5 +1,6 @@
 import { Button, Input } from 'antd';
 import { KeyRound, SlidersHorizontal, X } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
@@ -91,6 +92,7 @@ export function authorizationLocationToValue(
 }
 
 export function CredentialLocationSetting(props: {
+	title?: ReactNode;
 	value: AuthorizationLocationDraft;
 	onChange: (value: AuthorizationLocationDraft) => void;
 	help: SchemaHelp;
@@ -102,7 +104,7 @@ export function CredentialLocationSetting(props: {
 		return (
 			<AdvancedSettingRow
 				icon={<KeyRound size={17} />}
-				title="Credential location"
+				title={props.title ?? 'Credential location'}
 				description={
 					props.defaultDescription ?? 'By default, callers send Authorization: Bearer token.'
 				}
@@ -122,7 +124,7 @@ export function CredentialLocationSetting(props: {
 	return (
 		<AdvancedSettingPanel
 			icon={<KeyRound size={17} />}
-			title="Credential location"
+			title={props.title ?? 'Credential location'}
 			description={props.description ?? 'Override where this policy reads the credential.'}
 			action={
 				<Button

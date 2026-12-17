@@ -207,10 +207,15 @@ fn gemini_signature_replay(api: &str, model: &str) -> (&'static str, Value) {
 }
 
 #[rstest::rstest]
-#[case::messages_to_openai("messages", false)]
-#[case::responses_to_gemini("responses", true)]
+#[case::messages_to_openai("messages", false, false)]
+#[case::responses_to_gemini("responses", true, false)]
+#[case::streamed_responses_to_gemini_compat("responses", true, true)]
 #[tokio::test]
-async fn llm_gemini_thought_signature_follows_provider(#[case] api: &str, #[case] is_gemini: bool) {
+async fn llm_gemini_thought_signature_follows_provider(
+	#[case] api: &str,
+	#[case] is_gemini: bool,
+	#[case] stream: bool,
+) {
 	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
 	let provider = if is_gemini {
 		AIProvider::Gemini(gemini::Provider {
@@ -238,7 +243,8 @@ async fn llm_gemini_thought_signature_follows_provider(#[case] api: &str, #[case
 	} else {
 		"gpt-4o"
 	};
-	let (path, body) = gemini_signature_replay(api, model);
+	let (path, mut body) = gemini_signature_replay(api, model);
+	body["stream"] = json!(stream);
 
 	let res = send_request_body(
 		io,
@@ -258,7 +264,16 @@ async fn llm_gemini_thought_signature_follows_provider(#[case] api: &str, #[case
 		!upstream_text.contains(GEMINI_SIGNATURE_CARRIER_PREFIX),
 		"carrier leaked upstream: {upstream_text}"
 	);
-	if is_gemini {
+	if is_gemini && !stream {
+		let call = upstream["contents"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.flat_map(|content| content["parts"].as_array().unwrap())
+			.find(|part| part.get("functionCall").is_some())
+			.unwrap_or_else(|| panic!("no replayed function call: {upstream_text}"));
+		assert_eq!(call["thoughtSignature"], GEMINI_SIGNATURE);
+	} else if is_gemini {
 		let tool_call = upstream["messages"]
 			.as_array()
 			.unwrap()
@@ -369,14 +384,21 @@ async fn llm_token_budget_persists_and_blocks_requests() {
 	let config = agentgateway::config::parse_config("{}".to_string(), None).unwrap();
 	config.budget_policy.initialize(pool).await.unwrap();
 	let (mock, mut bind, io) = setup_llm_named_provider_mock_with_config(mock, provider, config);
-	bind.attach_route_policy(policy).await;
+	bind.attach_gateway_policy(policy).await;
+	bind
+		.attach_route(json!({
+			"name": "plain",
+			"matches": [{"path": {"pathPrefix": "/plain"}}],
+			"backends": [{"host": mock.address().to_string()}]
+		}))
+		.await;
 
 	let response = RequestBuilder::new(Method::POST, "http://lo/v1/chat/completions")
 		.header("authorization", "Bearer sk-budget")
 		.body(Body::from(
 			include_bytes!("../../../llm/src/tests/requests/completions/basic.json").to_vec(),
 		))
-		.send(io)
+		.send(io.clone())
 		.await
 		.unwrap();
 	assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
@@ -389,6 +411,13 @@ async fn llm_token_budget_persists_and_blocks_requests() {
 			.is_some_and(|seconds| seconds > 0)
 	);
 	assert_eq!(mock.received_requests().await.unwrap().len(), 0);
+
+	let response = RequestBuilder::new(Method::GET, "http://lo/plain")
+		.header("authorization", "Bearer sk-budget")
+		.send(io)
+		.await
+		.unwrap();
+	assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test]

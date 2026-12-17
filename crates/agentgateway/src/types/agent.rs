@@ -3208,6 +3208,7 @@ pub enum TrafficPolicy {
 	#[serde(rename = "ai")]
 	AI(Arc<llm::Policy>),
 	Authorization(Authorization),
+	RequireAuthentication(RequestPolicy<crate::http::require_authentication::RequireAuthentication>),
 	LocalRateLimit(RequestPolicy<crate::http::localratelimit::RateLimits>),
 	ConcurrencyLimit(RequestPolicy<crate::http::concurrencylimit::ConcurrencyLimits>),
 	RemoteRateLimit(RequestPolicy<remoteratelimit::RemoteRateLimit>),
@@ -3220,7 +3221,6 @@ pub enum TrafficPolicy {
 	BasicAuth(RequestPolicy<crate::http::basicauth::BasicAuthentication>),
 	#[serde(rename = "apiKey")]
 	APIKey(RequestPolicy<crate::http::apikey::APIKeyAuthentication>),
-	Budget(RequestPolicy<crate::http::budget::BudgetPolicy>),
 	Transformation(RequestPolicy<crate::http::transformation_cel::Transformation>),
 	Csrf(RequestPolicy<crate::http::csrf::Csrf>),
 

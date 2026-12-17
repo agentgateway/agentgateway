@@ -1,0 +1,25 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/previous-response-id.json
+info:
+  model: gpt-4o
+  previous_response_id: resp_abc123
+  input: And what about tomorrow?
+---
+{
+  "error": "unsupported conversion: responses previous_response_id refers to a response stored by OpenAI; send the full history in input",
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "gemini",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "And what about tomorrow?"
+      }
+    ]
+  }
+}

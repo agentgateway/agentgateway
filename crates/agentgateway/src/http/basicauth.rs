@@ -11,7 +11,7 @@ use crate::{apply, *};
 #[path = "basicauth_tests.rs"]
 mod tests;
 
-#[derive(thiserror::Error, Debug)]
+#[derive(thiserror::Error, Debug, Clone)]
 pub enum Error {
 	#[error("no basic authentication credentials found")]
 	Missing { realm: String, proxy: bool },
@@ -105,19 +105,20 @@ impl BasicAuthentication {
 	async fn verify(&self, req: &mut Request) -> Result<Option<Claims>, ProxyError> {
 		let proxy = self.authorization_location.is_proxy_header();
 		let Some(encoded_credentials) = self.authorization_location.extract(req) else {
-			// In strict mode, we require credentials
+			let missing = Error::Missing {
+				realm: self.realm.clone().unwrap_or_else(default_realm),
+				proxy,
+			};
 			if self.mode == Mode::Strict {
 				dtrace::pol_result!(
 					dtrace::Error,
 					Apply,
 					"rejected request because basic auth credentials are required but missing"
 				);
-				return Err(ProxyError::BasicAuthenticationFailure(Error::Missing {
-					realm: self.realm.clone().unwrap_or_else(default_realm),
-					proxy,
-				}));
+				return Err(ProxyError::BasicAuthenticationFailure(missing));
 			}
-			// Otherwise without credentials, don't attempt to authenticate
+			// Preserve the challenge in case a later route requires Basic auth.
+			req.extensions_mut().insert(missing);
 			dtrace::pol_result!(
 				dtrace::Info,
 				Skip,

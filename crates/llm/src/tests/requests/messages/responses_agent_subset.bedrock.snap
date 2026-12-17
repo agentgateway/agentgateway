@@ -106,7 +106,7 @@ info:
   },
   "translation": {
     "unsupported": [
-      "parallel_tool_calls"
+      "tool_choice.disable_parallel_tool_use"
     ]
   }
 }

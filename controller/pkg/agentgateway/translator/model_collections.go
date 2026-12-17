@@ -115,13 +115,19 @@ func extractModelAncestorBackends(ctx RouteContext, model *agentgateway.Agentgat
 		if custom := concrete.Spec.Custom; custom != nil && custom.BackendRef != nil {
 			backends.Insert(backendRefToTypedNamespacedName(concrete.Namespace, custom.BackendRef))
 		}
+		add := func(ref gwv1.BackendObjectReference) {
+			collectBackendRef(concrete, ref)
+		}
 		if policies := modelBackendPolicy(concrete.Spec.Policies); policies != nil {
-			plugins.BackendReferencesFromBackendPolicy(policies, func(ref gwv1.BackendObjectReference) {
-				collectBackendRef(concrete, ref)
-			})
+			plugins.BackendReferencesFromBackendPolicy(policies, add)
+		}
+		if source, ok := ctx.modelSource(modelGVK(concrete).GroupKind()); ok && source.BackendReferences != nil {
+			source.BackendReferences(ctx.Krt, concrete, add)
 		}
 	}
-	collectConcreteModelBackends(model)
+	if model.Spec.Provider != nil {
+		collectConcreteModelBackends(model)
+	}
 
 	if vm := model.Spec.VirtualModel; vm != nil && vm.Callout != nil && vm.Callout.BackendRef != nil {
 		collectBackendRef(model, *vm.Callout.BackendRef)
@@ -724,6 +730,13 @@ func translateModelLLMProvider(ctx RouteContext, owner *agentgateway.Agentgatewa
 	if err != nil {
 		return nil, err
 	}
+	if source, ok := ctx.modelSource(modelGVK(owner).GroupKind()); ok && source.Policies != nil {
+		extra, err := source.Policies(modelPolicyCtx(ctx, owner), owner)
+		if err != nil {
+			return nil, err
+		}
+		inlinePolicies = append(inlinePolicies, extra...)
+	}
 	provider := &api.AIBackend_Provider{Name: providerName, InlinePolicies: inlinePolicies}
 	if model.BaseURL != nil {
 		provider.BaseUrl = new(*model.BaseURL)
@@ -799,6 +812,7 @@ func translateModelLLMProvider(ctx RouteContext, owner *agentgateway.Agentgatewa
 			Region:              ptr.NonEmptyOrDefault(llm.Bedrock.Region, "us-east-1"),
 			GuardrailIdentifier: guardrailIdentifier,
 			GuardrailVersion:    guardrailVersion,
+			EndpointPreference:  TranslateBedrockEndpointPreference(llm.Bedrock.EndpointPreference),
 		}}
 	case llm.Custom != nil:
 		formats, err := plugins.TranslateCustomProviderFormats(llm.Custom.Formats)
@@ -821,6 +835,19 @@ func translateModelLLMProvider(ctx RouteContext, owner *agentgateway.Agentgatewa
 		return nil, fmt.Errorf("no supported LLM provider configured")
 	}
 	return provider, nil
+}
+
+func TranslateBedrockEndpointPreference(preference agentgateway.BedrockEndpointPreference) api.AIBackend_BedrockEndpointPreference {
+	switch preference {
+	case agentgateway.BedrockEndpointPreferenceMantlePreferred:
+		return api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_MANTLE_PREFERRED
+	case agentgateway.BedrockEndpointPreferenceMantleOnly:
+		return api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_MANTLE_ONLY
+	case agentgateway.BedrockEndpointPreferenceRuntimeOnly:
+		return api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_RUNTIME_ONLY
+	default:
+		return api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_RUNTIME_PREFERRED
+	}
 }
 
 func translateModelPolicies(ctx RouteContext, model *agentgateway.AgentgatewayModel) ([]*api.BackendPolicySpec, error) {

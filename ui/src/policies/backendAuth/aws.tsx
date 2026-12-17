@@ -1,5 +1,6 @@
 import { Input } from 'antd';
 
+import { CloudRegionCombobox } from '@/components/CloudRegionCombobox';
 import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
 import { SecretInput } from '@/components/SecretInput';
 import type { AwsAssumeRole } from '@/gateway-config';
@@ -57,7 +58,10 @@ export function AwsFields(props: {
 		<>
 			<FieldGroup
 				label="Credentials"
-				hint={props.help.variant('AwsAuth', draft.mode === 'keys' ? 'accessKeyId' : 'assumeRole')}
+				tooltip={props.help.variant(
+					'AwsAuth',
+					draft.mode === 'keys' ? 'accessKeyId' : 'assumeRole'
+				)}
 			>
 				<SegmentedControl<AwsDraft['mode']>
 					ariaLabel="Credentials"
@@ -72,7 +76,12 @@ export function AwsFields(props: {
 			{draft.mode === 'keys' ? (
 				<>
 					<div className="form-grid">
-						<Field label="Access key ID" path="aws.accessKeyId" tooltip={tip('accessKeyId')}>
+						<Field
+							label="Access key ID"
+							missing={!draft.accessKeyId.trim()}
+							path="aws.accessKeyId"
+							tooltip={tip('accessKeyId')}
+						>
 							<Input
 								value={draft.accessKeyId}
 								onChange={event => patch({ accessKeyId: event.target.value })}
@@ -81,6 +90,7 @@ export function AwsFields(props: {
 						</Field>
 						<Field
 							label="Secret access key"
+							missing={!draft.secretAccessKey.trim()}
 							path="aws.secretAccessKey"
 							tooltip={tip('secretAccessKey')}
 						>
@@ -113,9 +123,11 @@ export function AwsFields(props: {
 						"AWS SigV4 signing region. Unset uses the backend's region, or the ambient one."
 					)}
 				>
-					<Input
+					<CloudRegionCombobox
+						cloud="aws"
+						ariaLabel="Region"
 						value={draft.region}
-						onChange={event => patch({ region: event.target.value })}
+						onChange={region => patch({ region })}
 						placeholder="us-east-1"
 					/>
 				</Field>

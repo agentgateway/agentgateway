@@ -11,6 +11,7 @@ async fn hybrid_resources_reload_and_survive_restart() -> anyhow::Result<()> {
 	let dir = tempfile::tempdir()?;
 	let database_url = format!("sqlite://{}", dir.path().join("config.db").display());
 	let config = hybrid_config(&database_url);
+	// TODO(mk): Close the race between unused_port() releasing the port and the database gateway binding it.
 	let traffic_gateway_port = unused_port()?;
 
 	let gateway = AgentGateway::new(config.clone()).await?;

@@ -21,7 +21,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/api"
@@ -30,6 +29,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/translator"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/deployer"
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
@@ -42,8 +42,8 @@ import (
 )
 
 var (
-	logger                                = logging.New("agentgateway/syncer")
-	_      manager.LeaderElectionRunnable = &Syncer{}
+	logger                               = logging.New("agentgateway/syncer")
+	_      common.LeaderElectionRunnable = &Syncer{}
 )
 
 // Syncer synchronizes Kubernetes Gateway API resources with xDS for agentgateway proxies.
@@ -911,9 +911,8 @@ func defaultBuildAddressCollections(cols *plugins.AgwCollections, krtopts krtuti
 	}
 	serviceEntryVisibility := model.ServiceEntryVisibilityCollection(meshConfig.AsCollection(), opts)
 
-	waypoints := builder.WaypointsCollection(clusterId, cols.Gateways, cols.GatewayClasses, cols.Pods, opts)
+	waypoints := builder.WaypointsCollection(cols.Gateways, cols.GatewayClasses, cols.Pods, opts)
 	services := builder.ServicesCollection(
-		clusterId,
 		cols.Services,
 		cols.ServiceEntries,
 		waypoints,

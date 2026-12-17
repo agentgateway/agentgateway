@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import { Button, Checkbox, Input, InputNumber, Table, Tag } from 'antd';
 import {
 	Bot,
@@ -10,40 +11,43 @@ import {
 	Pencil,
 	Plus,
 	Search,
-	ShieldCheck,
-	SlidersHorizontal,
 	Tags,
 	Trash2,
-	TriangleAlert,
 	X
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import type { BudgetStatus, BudgetStatusResponse } from '@/api/budgetsApi';
+import type { ConfigResource } from '@/api/configResourcesApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
 import { LostFieldsWarning, useMergedEdits, useRowKeys } from '@/components/EditorContracts';
-import { EnumSelector } from '@/components/EnumSelector';
 import {
+	ButtonLink,
 	ConfirmDialog,
 	Drawer,
 	Dropdown,
-	EmptyState,
 	Field,
 	FieldGroup,
 	formatNumber,
 	formatRelativeTime,
 	PageHeader,
 	Panel,
-	ReasonButton,
 	SegmentedControl,
 	StatusBanner,
 	Tooltip
 } from '@/components/Primitives';
-import { getApiKeyPolicy, upsertVirtualKey } from '@/config';
+import { upsertApiKey } from '@/config';
 import { contentKeys } from '@/contentKeys';
-import { hasKeyValue, keyDisplay, keyHintMetadata, keyValue } from '@/credentialDisplay';
+import {
+	apiKeyRef,
+	hasKeyValue,
+	keyDisplay,
+	keyHintMetadata,
+	requiresMoreThanApiKey
+} from '@/credentialDisplay';
 import { useStickyQueryParam } from '@/drawerRouteState';
+import type { AuthCredential } from '@/gateway-config';
 import {
 	useBudgetStatus,
 	useConfigResourcesByKind,
@@ -51,35 +55,140 @@ import {
 	useLoadedRow,
 	useRawGatewayConfig,
 	useRuntimeInfo,
-	useUpsertConfigResource,
-	useUpsertPolicyResource
+	useUpsertConfigResource
 } from '@/hooks';
-import {
-	authorizationLocationFrom,
-	authorizationLocationToValue,
-	CredentialLocationSetting
-} from '@/policies/AuthorizationLocation';
 import { ListEditor } from '@/policies/ListEditor';
 import { KeyValueEditor } from '@/policies/PolicyFormControls';
-import { AdvancedSettingRow, CollapsiblePolicySection } from '@/policies/PolicyLayout';
+import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
 import { type SchemaHelp, useSchemaHelp } from '@/schemaHelp';
-import type { GatewayConfig, LlmApiKeyPolicy, VirtualApiKey, VirtualApiKeyBudget } from '@/types';
+import type { GatewayConfig, VirtualApiKey, VirtualApiKeyBudget } from '@/types';
+import {
+	type Feature,
+	type FeatureKey,
+	featureAccess,
+	useAuthentication
+} from '@/useAuthentication';
 
-const fileOwnedPolicyMessage =
-	'This API key policy is file-owned and cannot be modified in hybrid mode.';
+type KeyResource = ConfigResource<'identity.apiKey' | 'llm.apiKey'>;
 const managedMetadataPrefix = 'agentgateway.dev/';
-const apiKeyIdMetadata = 'agentgateway.dev/id';
+
 const keyHashSupported = Boolean(globalThis.crypto?.subtle);
+
+const credentialLabels: Record<AuthCredential, string> = {
+	oidc: 'SSO',
+	apiKey: 'an API key',
+	jwtAuth: 'a JWT',
+	basicAuth: 'basic auth'
+};
+const featureLabels: Record<FeatureKey, string> = { llm: 'LLM', mcp: 'MCP', ui: 'UI' };
+
+function keyAccess(feature: Feature) {
+	const { all, any } = featureAccess(feature);
+	const configured = Boolean(
+		feature.policies.apiKey || feature.listeners.some(listener => listener.apiKey)
+	);
+	if (!configured)
+		return {
+			configured,
+			usable: false,
+			label: 'Not configured',
+			color: 'default',
+			text: 'No API key policy.'
+		};
+	const keyAlone =
+		all.every(value => value === 'apiKey') &&
+		(!feature.saved.length || feature.saved.includes('apiKey'));
+	const available = feature.listeners.filter(
+		listener => (feature.policies.apiKey || listener.apiKey) && !requiresMoreThanApiKey(listener)
+	);
+	if (keyAlone && available.length && available.length < feature.listeners.length)
+		return {
+			configured,
+			usable: false,
+			label: 'Varies by listener',
+			color: 'default',
+			text: 'Only some listeners accept a key on its own.'
+		};
+	const usable = keyAlone && available.length === feature.listeners.length;
+	const needs = [
+		all.map(value => credentialLabels[value]).join(' and '),
+		any.map(value => credentialLabels[value]).join(' or ')
+	]
+		.filter(Boolean)
+		.join(', and ');
+	return {
+		configured,
+		usable,
+		label: usable ? 'Accepted' : 'Needs more than a key',
+		color: usable ? 'success' : 'default',
+		text:
+			keyAlone && !usable
+				? 'The listeners that accept keys also require another sign-in method.'
+				: needs
+					? `Requires ${needs}.`
+					: 'API keys are optional.'
+	};
+}
+
+function useKeyAccess() {
+	const { features, loading, unavailable } = useAuthentication();
+	const known = !loading && !unavailable;
+	const rows = known
+		? (['llm', 'mcp', 'ui'] as const).flatMap(key => {
+				const feature = features.find(item => item.key === key);
+				return feature ? [{ key, ...keyAccess(feature) }] : [];
+			})
+		: [];
+	return {
+		rows,
+		usableIn: rows.filter(row => row.usable).map(row => featureLabels[row.key]),
+		llmUsable: !known || rows.some(row => row.key === 'llm' && row.configured)
+	};
+}
+
+function KeyAccess({ access }: { access: ReturnType<typeof useKeyAccess> }) {
+	if (!access.rows.length) return null;
+	const change = (
+		<ButtonLink to="/access/authentication" hash="apiKey">
+			Change
+		</ButtonLink>
+	);
+	if (!access.rows.some(row => row.configured))
+		return (
+			<StatusBanner state="warn" title="No features accept API keys" action={change}>
+				Enable API keys in Authentication. Individual routes can have their own policies.
+			</StatusBanner>
+		);
+	return (
+		<Panel className="auth-summary key-access">
+			<span className="key-access-title">Where keys work</span>
+			{access.rows.map(row => (
+				<span className="auth-summary-item" key={row.key}>
+					<strong>{featureLabels[row.key]}</strong>
+					<Tooltip focusable content={row.text}>
+						<Tag color={row.color}>{row.label}</Tag>
+					</Tooltip>
+				</span>
+			))}
+			{change}
+		</Panel>
+	);
+}
 
 export function KeysPage() {
 	const runtime = useRuntimeInfo();
+	const access = useKeyAccess();
+	const llmEnabled = access.llmUsable;
 	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
-	const keyQuery = useConfigResourcesByKind('llm.apiKey');
-	const policyQuery = useConfigResourcesByKind('llm.policy');
+	const keyQuery = useConfigResourcesByKind('identity.apiKey');
+	const llmQuery = useConfigResourcesByKind('llm.apiKey');
 	const modelQuery = useConfigResourcesByKind('llm.model');
 	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel');
-	const keyResources = useMemo(() => keyQuery.data?.resources ?? [], [keyQuery.data]);
-	const keys = useMemo(() => keyResources.map(resource => resource.value), [keyResources]);
+	const keys = useMemo(
+		(): KeyResource[] => [...(keyQuery.data?.resources ?? []), ...(llmQuery.data?.resources ?? [])],
+		[keyQuery.data, llmQuery.data]
+	);
+	const showModels = llmEnabled || keys.some(row => row.kind === 'llm.apiKey');
 	const modelSuggestions = useMemo(
 		() =>
 			[...(modelQuery.data?.resources ?? []), ...(virtualModelQuery.data?.resources ?? [])]
@@ -90,87 +199,42 @@ export function KeysPage() {
 	const [search, setSearch] = useState('');
 	const query = normalizeKeyName(search);
 	const filteredKeys = query
-		? keys.filter(key => normalizeKeyName(keyName(key)).includes(query))
+		? keys.filter(({ value }) => normalizeKeyName(keyName(value)).includes(query))
 		: keys;
-	const policyResource = policyQuery.data?.resources.find(resource => resource.id === 'apiKey');
-	const isLoading = runtime.isLoading || keyQuery.isLoading || policyQuery.isLoading;
-	const error = runtime.error ?? keyQuery.error ?? policyQuery.error;
-	const policyHidden = policyQuery.forbidden;
+	const isLoading = runtime.isLoading || keyQuery.isLoading || llmQuery.isLoading;
+	const error = runtime.error ?? keyQuery.error ?? llmQuery.error;
 	const upsertResource = useUpsertConfigResource();
-	const upsertPolicy = useUpsertPolicyResource();
 	const deleteResource = useDeleteConfigResource();
 	const budgetStatus = useBudgetStatus({
-		enabled: keys.some(key => key.budgets?.length)
+		enabled: keys.some(({ value }) => value.budgets?.length)
 	});
 	const help = useSchemaHelp();
-	const policy = policyHidden ? null : ((policyResource?.value ?? null) as LlmApiKeyPolicy | null);
-	const showKeys = policyHidden || Boolean(policy);
-	const filePolicyOwned = policyResource?.source === 'file';
-	const policyReadOnly = hybrid && filePolicyOwned;
-	const [editing, setEditing] = useState<{
-		previousKey?: string;
-		key: VirtualApiKey;
-	} | null>(null);
-	const [deleteKey, setDeleteKey] = useState<VirtualApiKey | null>(null);
+	const [deleteKey, setDeleteKey] = useState<KeyResource | null>(null);
 	const [createdKey, setCreatedKey] = useState<string | null>(null);
-	const [disablePolicyOpen, setDisablePolicyOpen] = useState(false);
 	const [keyDrawer, setKeyDrawer] = useStickyQueryParam('key');
-	const linkedKey = linkedVirtualKey(keyDrawer, keys);
-	const activeEditing =
-		editing ??
-		(keyDrawer === 'new' && showKeys
-			? { key: newVirtualKey() }
-			: linkedKey
-				? { previousKey: keyValue(linkedKey), key: structuredClone(linkedKey) }
-				: null);
-	const advancedOpen = !policyHidden && keyDrawer === 'settings';
-	const saving = upsertResource.isPending || upsertPolicy.isPending || deleteResource.isPending;
-	const saveError =
-		upsertResource.error?.message ??
-		upsertPolicy.error?.message ??
-		deleteResource.error?.message ??
-		null;
-	const unavailable = isLoading || Boolean(error) || keyQuery.forbidden;
-	const keyEditorOpen = Boolean(activeEditing) || advancedOpen;
-	const fileOwnedEditing = activeEditing
-		? !hybrid || (Boolean(activeEditing.previousKey) && !databaseKeyId(activeEditing.key))
-		: advancedOpen && !(hybrid && !filePolicyOwned);
-	const diffConfig = useRawGatewayConfig({ enabled: keyEditorOpen && fileOwnedEditing });
-
-	function keyResource(key: VirtualApiKey) {
-		return keyResources.find(resource => keyValue(resource.value) === keyValue(key));
+	const kind = keyDrawer?.startsWith('llm.apiKey:') ? 'llm.apiKey' : 'identity.apiKey';
+	const current = useLoadedRow(
+		keys,
+		kind,
+		keyDrawer?.startsWith(`${kind}:`) ? keyDrawer.slice(kind.length + 1) : undefined
+	);
+	const creating = keyDrawer === 'new' && !keyQuery.forbidden;
+	const saving = upsertResource.isPending || deleteResource.isPending;
+	const saveError = upsertResource.error?.message ?? deleteResource.error?.message;
+	const databaseBacked = hybrid && (!current || current.source === 'database');
+	const diffConfig = useRawGatewayConfig({
+		enabled: (creating || Boolean(current)) && !databaseBacked
+	});
+	function closeKeyDrawer() {
+		setKeyDrawer(null, 'replace');
 	}
-
-	function databaseKeyId(key: VirtualApiKey) {
-		const resource = keyResource(key);
-		return hybrid && resource?.source === 'database' ? resource.id : undefined;
-	}
-
-	const editingRow = useLoadedRow(
-		keyResources,
-		'llm.apiKey',
-		keyResources.find(resource => keyValue(resource.value) === activeEditing?.previousKey)?.id
-	);
-	const deletingRow = useLoadedRow(
-		keyResources,
-		'llm.apiKey',
-		deleteKey ? keyResource(deleteKey)?.id : undefined
-	);
-	const policyRow = useLoadedRow(
-		policyQuery.data?.resources,
-		'llm.policy',
-		advancedOpen || (!policyHidden && disablePolicyOpen) ? 'apiKey' : undefined
-	);
-
-	function saveKey(key: VirtualApiKey, previousKey?: string, createdRawKey?: string) {
-		const previous = previousKey ? keys.find(item => keyValue(item) === previousKey) : undefined;
-		const previousId = previous ? keyResource(previous)?.id : undefined;
+	function saveKey(key: VirtualApiKey, createdRawKey?: string) {
 		const value = structuredClone(key);
 		if (value.metadata && typeof value.metadata === 'object') {
 			value.metadata = withoutServerMetadata(metadataObject(value.metadata));
 		}
 		upsertResource.mutate(
-			{ kind: 'llm.apiKey', value, previousId, row: editingRow },
+			{ kind: current?.kind ?? 'identity.apiKey', value, previousId: current?.id, row: current },
 			{
 				onSuccess: response => {
 					setSearch('');
@@ -186,98 +250,41 @@ export function KeysPage() {
 		);
 	}
 
-	function removeKey(key: VirtualApiKey) {
-		const id = keyResource(key)?.id;
-		if (!id) return;
-		deleteResource.mutate(
-			{ kind: 'llm.apiKey', id, row: deletingRow },
-			{
-				onSuccess: () => setDeleteKey(null)
-			}
-		);
-	}
-
-	function openNewKey() {
-		setEditing(null);
-		setKeyDrawer('new');
-	}
-
-	function openEditKey(key: VirtualApiKey, index: number) {
-		setEditing(null);
-		setKeyDrawer(virtualKeyUrlRef(key, index));
-	}
-
-	function closeKeyDrawer() {
-		setEditing(null);
-		setKeyDrawer(null, 'replace');
-	}
-
-	function disablePolicy() {
-		if (policyReadOnly) return;
-		const onSuccess = () => {
-			setDisablePolicyOpen(false);
-			closeKeyDrawer();
-		};
-		deleteResource.mutate({ kind: 'llm.policy', id: 'apiKey', row: policyRow }, { onSuccess });
-	}
-
+	const newButton = (
+		<Button
+			type="primary"
+			icon={<Plus size={16} />}
+			disabled={saving || isLoading || !!error || keyQuery.forbidden}
+			onClick={() => setKeyDrawer('new')}
+		>
+			New key
+		</Button>
+	);
 	return (
 		<div className="page-stack">
 			<PageHeader
-				title="Virtual API Keys"
-				description="Manage caller access to models and set spending limits."
-				actions={
-					<div className="button-row">
-						{policy && !unavailable ? (
-							policy.mode === 'strict' ? (
-								<span className="key-validation">
-									<ShieldCheck size={16} />
-									Strict validation
-								</span>
-							) : (
-								<Tooltip focusable content="Use strict mode when keys should be mandatory.">
-									<span className="key-validation warn">
-										<TriangleAlert size={16} />
-										{modeLabel(policy.mode ?? 'optional')} validation
-									</span>
-								</Tooltip>
-							)
-						) : null}
-						{showKeys ? (
-							<>
-								{!policyHidden ? (
-									<Button
-										icon={<SlidersHorizontal size={16} />}
-										disabled={unavailable || saving}
-										onClick={() => setKeyDrawer('settings')}
-									>
-										Settings
-									</Button>
-								) : null}
-								{keys.length > 0 ? (
-									<Button
-										type="primary"
-										icon={<Plus size={16} />}
-										disabled={unavailable || saving}
-										onClick={openNewKey}
-									>
-										New key
-									</Button>
-								) : null}
-							</>
-						) : null}
-					</div>
-				}
+				title="API Keys"
+				description="Manage keys for apps and scripts."
+				actions={keys.length ? newButton : null}
 			/>
-
-			{saveError && !activeEditing && !advancedOpen ? (
+			<KeyAccess access={access} />
+			{(keyQuery.forbidden || llmQuery.forbidden) && (
+				<StatusBanner state="warn" title="Some keys are hidden">
+					You do not have access to view{' '}
+					{[keyQuery.forbidden && 'global', llmQuery.forbidden && 'LLM-only']
+						.filter(Boolean)
+						.join(' or ')}{' '}
+					keys.
+				</StatusBanner>
+			)}
+			{saveError && !current && !creating ? (
 				<StatusBanner state="bad" title="Save failed">
 					{saveError}
 				</StatusBanner>
 			) : null}
 
 			<Panel>
-				{!unavailable && showKeys && keys.length > 0 ? (
+				{!isLoading && !error && keys.length > 0 ? (
 					<div className="key-toolbar">
 						<strong>
 							{query ? `${filteredKeys.length} of ` : ''}
@@ -299,65 +306,17 @@ export function KeysPage() {
 					<StatusBanner state="bad" title="Configuration API unavailable">
 						{error.message}
 					</StatusBanner>
-				) : keyQuery.forbidden ? (
-					<StatusBanner state="warn" title="Keys are hidden">
-						Your access does not include viewing virtual API keys.
-					</StatusBanner>
-				) : !showKeys ? (
-					<div className="key-empty">
-						<KeyRound size={24} />
-						<EmptyState
-							title="API key authentication is disabled"
-							description="Enable API key authentication before provisioning virtual keys."
-							action={
-								<Button
-									type="primary"
-									icon={<KeyRound size={16} />}
-									disabled={saving}
-									onClick={() => setKeyDrawer('settings')}
-								>
-									Enable API key auth
-								</Button>
-							}
-						/>
-					</div>
 				) : keys.length === 0 ? (
 					<div className="key-empty">
 						<KeyRound size={24} />
-						<EmptyState
-							title="No virtual API keys"
-							description="Create a key so callers can authenticate without exposing provider credentials."
-							action={
-								<div className="button-row">
-									{!policyHidden ? (
-										<Tooltip
-											content={policyReadOnly ? fileOwnedPolicyMessage : 'Disable API key policy'}
-										>
-											<Button
-												danger
-												icon={<X size={16} />}
-												disabled={saving || policyReadOnly}
-												onClick={() => setDisablePolicyOpen(true)}
-											>
-												Disable API Key Policy
-											</Button>
-										</Tooltip>
-									) : null}
-									<Button
-										type="primary"
-										icon={<Plus size={16} />}
-										disabled={saving}
-										onClick={openNewKey}
-									>
-										New key
-									</Button>
-								</div>
-							}
-						/>
+						<div className="empty-state">
+							<h3>No API keys</h3>
+							{newButton}
+						</div>
 					</div>
 				) : (
-					<Table<VirtualApiKey>
-						rowKey={item => keyValue(item)}
+					<Table<KeyResource>
+						rowKey={apiKeyRef}
 						dataSource={filteredKeys}
 						locale={{ emptyText: 'No keys match your search' }}
 						tableLayout="fixed"
@@ -370,9 +329,12 @@ export function KeysPage() {
 								key: 'key',
 								width: '28%',
 								className: 'key-cell',
-								render: (_, item) => (
+								render: (_, { value: item, kind }) => (
 									<>
-										<strong>{keyName(item) || <span className="muted">Unnamed key</span>}</strong>
+										<strong>
+											{keyName(item) || <span className="muted">Unnamed key</span>}
+											{kind === 'llm.apiKey' && <Tag>LLM only</Tag>}
+										</strong>
 										<VirtualKeyValue apiKey={item} compact />
 									</>
 								)
@@ -380,20 +342,27 @@ export function KeysPage() {
 							{
 								title: 'Model access',
 								key: 'models',
+								hidden: !showModels,
 								width: '18%',
-								render: (_, item) => <AllowedModelsSummary value={item.allowedModels} />
+								render: (_, { kind, value: item }) =>
+									llmEnabled || kind === 'llm.apiKey' ? (
+										<AllowedModelsSummary value={item.allowedModels} />
+									) : (
+										'—'
+									)
 							},
 							{
 								title: 'Metadata',
 								key: 'metadata',
 								width: '18%',
-								render: (_, item) => <MetadataSummary value={item.metadata} />
+								render: (_, { value: item }) => <MetadataSummary value={item.metadata} />
 							},
 							{
 								title: 'Budget usage',
 								key: 'budgets',
+								hidden: !showModels && !keys.some(row => row.value.budgets?.length),
 								width: '25%',
-								render: (_, item) => (
+								render: (_, { value: item }) => (
 									<BudgetSummary
 										apiKeyName={keyName(item)}
 										value={item.budgets}
@@ -414,12 +383,12 @@ export function KeysPage() {
 												size="small"
 												aria-label="Edit key"
 												icon={<Pencil size={14} />}
-												onClick={() => openEditKey(item, keys.indexOf(item))}
+												onClick={() => setKeyDrawer(apiKeyRef(item))}
 											/>
 										</Tooltip>
 										<Tooltip
 											content={
-												hybrid && !databaseKeyId(item)
+												hybrid && item.source === 'file'
 													? 'File-owned keys cannot be deleted here'
 													: 'Delete key'
 											}
@@ -430,7 +399,7 @@ export function KeysPage() {
 												size="small"
 												aria-label="Delete key"
 												icon={<Trash2 size={14} />}
-												disabled={saving || (hybrid && !databaseKeyId(item))}
+												disabled={saving || (hybrid && item.source === 'file')}
 												onClick={() => setDeleteKey(item)}
 											/>
 										</Tooltip>
@@ -442,19 +411,18 @@ export function KeysPage() {
 				)}
 			</Panel>
 
-			{activeEditing ? (
+			{creating || current ? (
 				<KeyEditor
-					key={activeEditing.previousKey ?? 'new'}
-					initial={activeEditing.key}
+					key={keyDrawer}
+					initial={current?.value ?? newVirtualKey()}
 					config={diffConfig.data}
 					databaseConfigured={Boolean(runtime.data?.config?.database)}
 					modelSuggestions={modelSuggestions}
-					previousKey={activeEditing.previousKey}
+					previousId={current?.id}
+					llmOnly={current?.kind === 'llm.apiKey'}
 					help={help}
-					existingKeys={keys}
-					databaseBacked={
-						hybrid && (!activeEditing.previousKey || Boolean(databaseKeyId(activeEditing.key)))
-					}
+					existingKeys={(keyQuery.data?.resources ?? []).map(row => row.value)}
+					databaseBacked={databaseBacked}
 					saving={saving}
 					saveError={saveError}
 					onCancel={closeKeyDrawer}
@@ -463,17 +431,24 @@ export function KeysPage() {
 			) : null}
 			{deleteKey ? (
 				<ConfirmDialog
-					title="Delete virtual API key?"
+					title="Delete API key?"
 					destructive
 					confirmLabel="Delete key"
 					confirmDisabled={saving}
 					onCancel={() => setDeleteKey(null)}
 					onConfirm={() => {
-						removeKey(deleteKey);
+						deleteResource.mutate(
+							{ kind: deleteKey.kind, id: deleteKey.id, row: deleteKey },
+							{ onSuccess: () => setDeleteKey(null) }
+						);
 					}}
 				>
 					<p>
-						Delete <strong>{virtualKeyDeleteLabel(deleteKey)}</strong>? This cannot be undone.
+						Delete <strong>{virtualKeyDeleteLabel(deleteKey.value)}</strong>?{' '}
+						{deleteKey.kind === 'llm.apiKey'
+							? 'This affects LLM requests only.'
+							: 'This affects every policy using this global key.'}{' '}
+						This cannot be undone.
 					</p>
 				</ConfirmDialog>
 			) : null}
@@ -487,194 +462,26 @@ export function KeysPage() {
 				>
 					<p>This key will not be shown again. Copy it now.</p>
 					<VirtualKeyValue apiKey={{ key: createdKey }} revealed />
+					{access.rows.length ? (
+						<p>
+							{access.usableIn.length ? (
+								`Works with ${access.usableIn.join(' and ')}.`
+							) : (
+								<>
+									A key alone won’t work on every listener for{' '}
+									{access.rows.map(row => featureLabels[row.key]).join(', ')}.{' '}
+									<Link to="/access/authentication" hash="apiKey">
+										Change
+									</Link>
+								</>
+							)}
+						</p>
+					) : null}
 				</ConfirmDialog>
-			) : null}
-			{!policyHidden && disablePolicyOpen ? (
-				<ConfirmDialog
-					title="Disable API key policy?"
-					destructive
-					confirmLabel="Disable API Key Policy"
-					confirmDisabled={saving}
-					onCancel={() => setDisablePolicyOpen(false)}
-					onConfirm={disablePolicy}
-				>
-					<p>
-						Disable virtual API key validation? Requests will no longer be validated against virtual
-						API keys.
-					</p>
-				</ConfirmDialog>
-			) : null}
-			{advancedOpen && !unavailable ? (
-				<AdvancedSettingsDrawer
-					config={diffConfig.data}
-					policy={policy}
-					databaseBacked={hybrid && !filePolicyOwned}
-					readOnly={policyReadOnly}
-					keyCount={keys.length}
-					help={help}
-					saving={saving}
-					saveError={saveError}
-					onClose={closeKeyDrawer}
-					onDisable={disablePolicy}
-					onSave={nextPolicy => {
-						if (policyReadOnly) return;
-						upsertPolicy.mutate(
-							{
-								kind: 'llm.policy',
-								id: 'apiKey',
-								value: nextPolicy,
-								row: policyRow
-							},
-							{ onSuccess: closeKeyDrawer }
-						);
-					}}
-				/>
 			) : null}
 		</div>
 	);
 }
-
-function AdvancedSettingsDrawer(props: {
-	config?: GatewayConfig | null;
-	policy?: LlmApiKeyPolicy | null;
-	databaseBacked?: boolean;
-	readOnly?: boolean;
-	keyCount: number;
-	help: SchemaHelp;
-	saving: boolean;
-	saveError?: string | null;
-	onClose: () => void;
-	onDisable: () => void;
-	onSave: (policy: Partial<LlmApiKeyPolicy>) => void;
-}) {
-	const [mode, setMode] = useState(props.policy?.mode ?? 'optional');
-	const [location, setLocation] = useState(() => authorizationLocationFrom(props.policy?.location));
-	const patch: Partial<LlmApiKeyPolicy> = {
-		mode,
-		location: authorizationLocationToValue(location)
-	};
-	return (
-		<Drawer
-			title={props.policy ? 'Settings' : 'Enable API key auth'}
-			onClose={props.onClose}
-			error={props.saveError}
-			footer={requestClose => (
-				<ConfigDiffSaveActions
-					config={props.config}
-					resourceDiff={
-						props.databaseBacked
-							? () => ({
-									original: props.policy ? apiKeyPolicyResourceValue(props.policy) : {},
-									modified: patch
-								})
-							: undefined
-					}
-					diffTitle={props.policy ? 'API key policy config diff' : 'Enable API key authentication'}
-					saveLabel={props.policy ? 'Save policy' : 'Enable API key auth'}
-					saving={props.saving}
-					saveDisabled={props.readOnly}
-					hybridFileWriteMessage={fileOwnedPolicyMessage}
-					onCancel={requestClose}
-					onSave={() => props.onSave(patch)}
-					applyDiff={next => {
-						Object.assign(getApiKeyPolicy(next), patch);
-					}}
-				/>
-			)}
-		>
-			<PolicyControls
-				policy={props.policy}
-				readOnly={props.readOnly}
-				keyCount={props.keyCount}
-				help={props.help}
-				saving={props.saving}
-				mode={mode}
-				location={location}
-				onModeChange={setMode}
-				onLocationChange={setLocation}
-				onDisable={props.onDisable}
-			/>
-		</Drawer>
-	);
-}
-
-function PolicyControls(props: {
-	policy?: LlmApiKeyPolicy | null;
-	readOnly?: boolean;
-	keyCount: number;
-	help: SchemaHelp;
-	saving: boolean;
-	mode: NonNullable<LlmApiKeyPolicy['mode']>;
-	location: ReturnType<typeof authorizationLocationFrom>;
-	onModeChange: (mode: NonNullable<LlmApiKeyPolicy['mode']>) => void;
-	onLocationChange: (location: ReturnType<typeof authorizationLocationFrom>) => void;
-	onDisable: () => void;
-}) {
-	return (
-		<div className="policy-controls api-key-policy-controls">
-			<FieldGroup
-				label="Validation mode"
-				tooltip={props.help.field<LlmApiKeyPolicy>(
-					'LocalAPIKeys',
-					'mode',
-					'Controls whether incoming requests must present a configured virtual API key.'
-				)}
-			>
-				<EnumSelector
-					ariaLabel="Validation mode"
-					value={props.mode}
-					schema={props.help.fieldNode<LlmApiKeyPolicy>('LocalAPIKeys', 'mode')}
-					labels={{ strict: 'Strict', optional: 'Optional', permissive: 'Permissive' }}
-					onChange={value => props.onModeChange(value as 'strict' | 'optional' | 'permissive')}
-				/>
-			</FieldGroup>
-			<CredentialLocationSetting
-				help={props.help}
-				value={props.location}
-				defaultDescription={
-					props.help.field<LlmApiKeyPolicy>(
-						'LocalAPIKeys',
-						'location',
-						'By default, callers send Authorization: Bearer key.'
-					) ?? 'By default, callers send Authorization: Bearer key.'
-				}
-				description={
-					props.help.definition(
-						'AuthorizationLocation',
-						'Customize where virtual API keys are read from the request.'
-					) ?? 'Customize where virtual API keys are read from the request.'
-				}
-				onChange={props.onLocationChange}
-			/>
-			{props.policy && props.keyCount === 0 ? (
-				<AdvancedSettingRow
-					className="api-key-location-row"
-					icon={<X size={17} />}
-					title="Disable API key policy"
-					description="Remove the API key policy entirely. Requests will not be validated against virtual API keys."
-					action={
-						<ReasonButton
-							danger
-							disabled={props.saving || props.readOnly}
-							reason={props.readOnly ? fileOwnedPolicyMessage : undefined}
-							tooltip="Disable API key policy"
-							onClick={props.onDisable}
-						>
-							Disable
-						</ReasonButton>
-					}
-				/>
-			) : null}
-		</div>
-	);
-}
-
-function apiKeyPolicyResourceValue(policy: LlmApiKeyPolicy) {
-	const value: Partial<LlmApiKeyPolicy> = { ...policy };
-	delete value.keys;
-	return value;
-}
-
 type KeyFields = ReturnType<typeof keyFieldsFrom>;
 
 // The gateway's format for `keyHash` (see APIKeyHash::parse).
@@ -705,7 +512,8 @@ function keyFieldsFrom(key: VirtualApiKey) {
 function KeyEditor(props: {
 	initial: VirtualApiKey;
 	config?: GatewayConfig | null;
-	previousKey?: string;
+	previousId?: string;
+	llmOnly: boolean;
 	help: SchemaHelp;
 	existingKeys: VirtualApiKey[];
 	databaseConfigured: boolean;
@@ -714,9 +522,9 @@ function KeyEditor(props: {
 	saving: boolean;
 	saveError?: string | null;
 	onCancel: () => void;
-	onSave: (key: VirtualApiKey, previousKey?: string, createdRawKey?: string) => void;
+	onSave: (key: VirtualApiKey, createdRawKey?: string) => void;
 }) {
-	const isNew = !props.previousKey;
+	const isNew = !props.previousId;
 	const initialMetadata = metadataObject(props.initial.metadata);
 	const [fields, setFields] = useState(() => keyFieldsFrom(props.initial));
 	const { name, metadataValues, modelAccess, allowedModels, budgets } = fields;
@@ -785,7 +593,7 @@ function KeyEditor(props: {
 				budget.limit.amount < 0 ||
 				(budget.limit.unit === 'Tokens' && !Number.isInteger(budget.limit.amount))
 		) || new Set(budgetNames).size !== budgetNames.length;
-	const merged = useMergedEdits(props.previousKey ? props.initial : undefined, virtualKey(), [
+	const merged = useMergedEdits(props.previousId ? props.initial : undefined, virtualKey(), [
 		'$defs',
 		'LocalAPIKey'
 	]);
@@ -843,7 +651,7 @@ function KeyEditor(props: {
 			virtualKey.keyHash === hashed?.hash
 				? rawKey
 				: undefined;
-		props.onSave(virtualKey, props.previousKey, created);
+		props.onSave(virtualKey, created);
 	}
 
 	const keyInput = (
@@ -865,7 +673,13 @@ function KeyEditor(props: {
 
 	return (
 		<Drawer
-			title={props.previousKey ? 'Edit virtual key' : 'Create virtual key'}
+			title={
+				props.llmOnly
+					? 'Edit LLM-only API key'
+					: props.previousId
+						? 'Edit global API key'
+						: 'Create global API key'
+			}
 			onClose={props.onCancel}
 			error={props.saveError}
 			dirty={draft !== initialDraft}
@@ -893,14 +707,12 @@ function KeyEditor(props: {
 					resourceDiff={
 						props.databaseBacked
 							? {
-									original: props.previousKey ? keyResourceForDisplay(props.initial) : {},
+									original: props.previousId ? keyResourceForDisplay(props.initial) : {},
 									modified: keyResourceForDisplay(merged.value)
 								}
 							: undefined
 					}
-					diffTitle={
-						props.databaseBacked ? 'Virtual API key resource diff' : 'Virtual API key config diff'
-					}
+					diffTitle={props.databaseBacked ? 'API key resource diff' : 'API key config diff'}
 					saveLabel="Save key"
 					saving={props.saving}
 					saveDisabled={hashPending}
@@ -910,7 +722,7 @@ function KeyEditor(props: {
 					applyDiff={next => {
 						const virtualKey = nextVirtualKey();
 						if (virtualKey) {
-							upsertVirtualKey(next, virtualKey, props.previousKey);
+							upsertApiKey(next, virtualKey, props.llmOnly, props.previousId);
 						}
 					}}
 				/>
@@ -931,12 +743,12 @@ function KeyEditor(props: {
 			) : null}
 			{submitted && nameRequired ? (
 				<StatusBanner state="bad" title="Name is required">
-					Add a metadata name before saving this virtual API key.
+					Add a metadata name before saving this API key.
 				</StatusBanner>
 			) : null}
 			{duplicateName ? (
 				<StatusBanner state="warn" title="Name already exists">
-					Another virtual key already uses this name. The key will still be created with a unique
+					Another global key already uses this name. The key will still be created with a unique
 					metadata id.
 				</StatusBanner>
 			) : null}
@@ -1000,7 +812,11 @@ function KeyEditor(props: {
 			<CollapsiblePolicySection
 				icon={<CircleDollarSign size={17} />}
 				title="Budgets"
-				description="Cap how much this key can spend or consume, per rolling window or in total."
+				description={
+					props.llmOnly
+						? 'Limit spending or tokens per rolling window or in total.'
+						: 'A budget applies everywhere this key authenticates. Reaching the limit can block other requests, including MCP and UI access.'
+				}
 				summary={
 					submitted && invalidBudgets ? (
 						<Tag color="error">Invalid</Tag>
@@ -1344,15 +1160,6 @@ async function sha256KeyHash(value: string) {
 	return `sha256:${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')}`;
 }
 
-function modeLabel(mode: string) {
-	const labels: Record<string, string> = {
-		strict: 'Strict',
-		optional: 'Optional',
-		permissive: 'Permissive'
-	};
-	return labels[mode] ?? mode;
-}
-
 function keyName(key: VirtualApiKey) {
 	const metadata = metadataObject(key.metadata);
 	return typeof metadata.name === 'string' ? metadata.name : '';
@@ -1373,42 +1180,12 @@ function normalizeKeyName(name: string) {
 	return name.trim().toLowerCase();
 }
 
-function keyId(key: VirtualApiKey) {
-	const metadata = metadataObject(key.metadata);
-	const id = metadata[apiKeyIdMetadata];
-	return typeof id === 'string' && id.trim() ? id.trim() : '';
-}
-
 function keyResourceForDisplay(key: VirtualApiKey) {
 	const value = structuredClone(key);
 	if (value.metadata && typeof value.metadata === 'object') {
 		value.metadata = withoutServerMetadata(metadataObject(value.metadata));
 	}
 	return value;
-}
-
-function virtualKeyUrlRef(key: VirtualApiKey, index: number) {
-	const id = keyId(key);
-	if (id) return `id:${id}`;
-	const name = keyName(key).trim();
-	return name ? `name:${name}` : `index:${index}`;
-}
-
-function linkedVirtualKey(value: string | null, keys: VirtualApiKey[]) {
-	if (!value || value === 'new' || value === 'settings') return null;
-	if (value.startsWith('id:')) {
-		const id = value.slice('id:'.length);
-		return keys.find(key => keyId(key) === id) ?? null;
-	}
-	if (value.startsWith('name:')) {
-		const name = value.slice('name:'.length);
-		return keys.find(key => keyName(key) === name) ?? null;
-	}
-	if (value.startsWith('index:')) {
-		const index = Number(value.slice('index:'.length));
-		return Number.isInteger(index) ? (keys[index] ?? null) : null;
-	}
-	return null;
 }
 
 function VirtualKeyValue(props: { apiKey: VirtualApiKey; revealed?: boolean; compact?: boolean }) {

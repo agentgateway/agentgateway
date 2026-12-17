@@ -3525,6 +3525,7 @@ fn traffic_policy_from_proto(
 				.collect::<Result<Vec<_>, _>>()?;
 			TrafficPolicy::APIKey(RequestPolicy::single(http::apikey::APIKeyAuthentication {
 				users: Arc::new(keys.into_iter().collect()),
+				globals: Default::default(),
 				mode,
 				location: authorization_location(
 					diagnostics,
@@ -4530,6 +4531,7 @@ fn traffic_policy_kind_name(policy: &TrafficPolicy) -> &'static str {
 		TrafficPolicy::Delay(_) => "delay",
 		TrafficPolicy::AI(_) => "ai",
 		TrafficPolicy::Authorization(_) => "authorization",
+		TrafficPolicy::RequireAuthentication(_) => "requireAuthentication",
 		TrafficPolicy::LocalRateLimit(_) => "localRateLimit",
 		TrafficPolicy::ConcurrencyLimit(_) => "concurrencyLimit",
 		TrafficPolicy::RemoteRateLimit(_) => "remoteRateLimit",
@@ -4541,7 +4543,6 @@ fn traffic_policy_kind_name(policy: &TrafficPolicy) -> &'static str {
 		TrafficPolicy::Oidc(_) => "oidc",
 		TrafficPolicy::BasicAuth(_) => "basicAuth",
 		TrafficPolicy::APIKey(_) => "apiKey",
-		TrafficPolicy::Budget(_) => "budget",
 		TrafficPolicy::Transformation(_) => "transformation",
 		TrafficPolicy::Csrf(_) => "csrf",
 		TrafficPolicy::RequestHeaderModifier(_) => "requestHeaderModifier",
@@ -4784,7 +4785,7 @@ fn convert_regex_rules(
 		Some(ActionKind::Reject) => llm::policy::Action::Reject,
 		Some(ActionKind::Audit) => llm::policy::Action::Audit,
 	};
-	let rules = rr
+	let rules: Vec<llm::policy::RegexRule> = rr
 		.rules
 		.iter()
 		.filter_map(|r| match &r.kind {
@@ -4832,7 +4833,10 @@ fn convert_regex_rules(
 			None => None,
 		})
 		.collect();
-	llm::policy::RegexRules { action, rules }
+	llm::policy::RegexRules {
+		action,
+		rules: rules.into(),
+	}
 }
 
 fn resolve_reference(target: Option<&proto::agent::BackendReference>) -> BackendReference {

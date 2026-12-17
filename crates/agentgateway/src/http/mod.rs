@@ -30,6 +30,7 @@ pub(crate) mod oauth;
 pub mod oidc;
 pub mod outlierdetection;
 pub mod remoteratelimit;
+pub mod require_authentication;
 pub mod session;
 pub mod sessionaffinity;
 pub mod sessionpersistence;

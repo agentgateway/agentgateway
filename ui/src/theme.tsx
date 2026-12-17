@@ -77,7 +77,7 @@ function themeConfig(mode: ThemeMode): ThemeConfig {
 		token: {
 			// Dialogs, drawers and popups appear instantly, as the old ones did.
 			motion: false,
-			// Selects, menus, pickers and tooltips share the old popover shadow.
+			// Selects, menus and pickers share the old popover shadow.
 			boxShadowSecondary: c.popoverShadow,
 			// Drawer and dialog backdrops, as the old ones.
 			colorBgMask: 'rgb(3 7 18 / 0.35)',
@@ -117,12 +117,6 @@ function themeConfig(mode: ThemeMode): ThemeConfig {
 				defaultPadding: '12px 14px',
 				withDescriptionPadding: '12px 14px',
 				withDescriptionIconSize: 18
-			},
-			Breadcrumb: {
-				itemColor: c.muted,
-				separatorColor: c.muted,
-				lastItemColor: c.text,
-				separatorMargin: 6
 			},
 			Button: {
 				fontWeight: 500,
@@ -208,10 +202,10 @@ function themeConfig(mode: ThemeMode): ThemeConfig {
 				borderRadiusLG: 8
 			},
 			Tooltip: {
-				colorBgSpotlight: c.surface,
-				colorTextLightSolid: c.text,
+				colorBgSpotlight: c.text,
+				colorTextLightSolid: c.surface,
 				fontSize: 12,
-				maxWidth: 260
+				maxWidth: 300
 			},
 			Tabs: {
 				itemSelectedColor: c.primaryText,
@@ -270,6 +264,7 @@ export function ThemeProvider(props: { children: ReactNode }) {
 	const [theme, setTheme] = useState(initialTheme);
 	useEffect(() => {
 		document.documentElement.dataset.theme = theme;
+		document.documentElement.style.setProperty('--control-border', palettes[theme].lineStrong);
 	}, [theme]);
 	function toggleTheme() {
 		const next = theme === 'dark' ? 'light' : 'dark';

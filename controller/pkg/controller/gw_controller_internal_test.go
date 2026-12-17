@@ -22,12 +22,12 @@ import (
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	agwplugins "github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient/fake"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/deployer"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/collections"
 	"github.com/agentgateway/agentgateway/controller/pkg/reports"
@@ -141,7 +141,7 @@ type unavailableResourcePostProcessor struct {
 	err error
 }
 
-func (p unavailableResourcePostProcessor) PostProcessObjects(context.Context, client.Object, []client.Object) ([]client.Object, error) {
+func (p unavailableResourcePostProcessor) PostProcessObjects(context.Context, common.KubeObject, []common.KubeObject) ([]common.KubeObject, error) {
 	return nil, p.err
 }
 

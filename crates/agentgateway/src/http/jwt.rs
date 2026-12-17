@@ -643,13 +643,16 @@ impl Jwt {
 				.remove(req)
 				.map_err(|e| TokenError::CredentialRemoval(e.to_string()))?;
 		}
-		// Insert the claims into extensions so we can reference it later
 		dtrace::pol_result!(
 			dtrace::Severity::Info,
 			Apply,
 			"authenticated request with JWT claims {}",
 			serde_json::to_string(&claims).unwrap_or_else(|_| "invalid claims".to_string())
 		);
+		// The OIDC marker describes the source of the current claims.
+		req
+			.extensions_mut()
+			.remove::<crate::http::oidc::Authenticated>();
 		req.extensions_mut().insert(claims);
 		Ok(())
 	}

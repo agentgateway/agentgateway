@@ -13,7 +13,6 @@ import (
 	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/remotehttp"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
@@ -231,8 +230,6 @@ func (r *persistedKeysetReader) LoadPersistedKeysets(ctx context.Context) ([]Key
 		return nil, nil
 	}
 
-	log := log.FromContext(ctx)
-
 	kube.WaitForCacheSync("JWKS persisted keysets", ctx.Done(), r.persisted.entries.HasSynced)
 
 	allPersistedEntries := r.persisted.entries.List()
@@ -246,7 +243,7 @@ func (r *persistedKeysetReader) LoadPersistedKeysets(ctx context.Context) ([]Key
 		requestKey, ok := entry.RequestKey()
 		if !ok {
 			err := fmt.Errorf("error deserializing jwks ConfigMap %s: %s", entry.NamespacedName.String(), entry.ParseError)
-			log.Error(err, "error deserializing jwks ConfigMap", "ConfigMap", entry.NamespacedName.String())
+			logger.ErrorContext(ctx, "error deserializing jwks ConfigMap", "config_map", entry.NamespacedName.String(), "error", err)
 			errs = append(errs, err)
 			continue
 		}

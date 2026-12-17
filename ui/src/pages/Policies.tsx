@@ -1,12 +1,13 @@
 import { Link } from '@tanstack/react-router';
 import { Button, Collapse, Tag } from 'antd';
-import { Shield } from 'lucide-react';
+import { Shield, TriangleAlert } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import type { PolicyResourceKind } from '@/api/configResourcesApi';
-import { Dropdown, PageHeader, StatusBanner, YamlBlock } from '@/components/Primitives';
+import { type PolicyResourceKind, settingsBySource } from '@/api/configResourcesApi';
+import { Dropdown, PageHeader, StatusBanner, Tooltip, YamlBlock } from '@/components/Primitives';
 import { ensureLlm, ensureMcpPolicies } from '@/config';
+import { blocksAnonymous, featureGatewayListeners } from '@/credentialDisplay';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import {
 	resetFinishedSaves,
@@ -25,10 +26,15 @@ import type { PolicyKey } from '@/policies/types';
 import { useSchemaHelp } from '@/schemaHelp';
 import type { GatewayConfig } from '@/types';
 
+const trafficShaping = {
+	title: 'Traffic Shaping',
+	keys: ['localRateLimit', 'remoteRateLimit', 'concurrencyLimit', 'retry', 'timeout'] as PolicyKey[]
+};
 const llmPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 	{
 		title: 'Access',
 		keys: [
+			'requireAuthentication',
 			'cors',
 			'apiKey',
 			'basicAuth',
@@ -39,10 +45,7 @@ const llmPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 		] as PolicyKey[]
 	},
 	{ title: 'Safety', keys: ['guardrails'] as PolicyKey[] },
-	{
-		title: 'Traffic Shaping',
-		keys: ['localRateLimit', 'remoteRateLimit'] as PolicyKey[]
-	},
+	trafficShaping,
 	{ title: 'Mutation', keys: ['transformations', 'extProc'] as PolicyKey[] }
 ];
 
@@ -56,11 +59,12 @@ export function PoliciesPage() {
 			sections={llmPolicySections}
 			yamlDescription="Read-only view of LLM policies, including database-backed resources in hybrid mode."
 			managedLinks={{
-				apiKey: { to: '/llm/keys', summary: 'Managed on Virtual API Keys' },
 				guardrails: { to: '/llm/guardrails', summary: 'Managed on Guardrails' }
 			}}
 			onSavePolicy={(next, key, value) => {
 				const llm = ensureLlm(next);
+				if (key === 'apiKey' && value && llm.policies?.apiKey?.keys)
+					value = { ...(value as object), keys: llm.policies.apiKey.keys };
 				llm.policies ??= {};
 				(llm.policies as Record<string, unknown>)[key] = value;
 			}}
@@ -75,12 +79,9 @@ const mcpPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 	},
 	{
 		title: 'Access',
-		keys: ['authorization', 'cors', 'extAuthz', 'jwtAuth'] as PolicyKey[]
+		keys: ['requireAuthentication', 'authorization', 'cors', 'extAuthz', 'jwtAuth'] as PolicyKey[]
 	},
-	{
-		title: 'Traffic Shaping',
-		keys: ['localRateLimit', 'remoteRateLimit'] as PolicyKey[]
-	},
+	trafficShaping,
 	{ title: 'Mutation', keys: ['transformations', 'extProc'] as PolicyKey[] }
 ];
 
@@ -166,6 +167,17 @@ export function McpPoliciesPage() {
 	);
 }
 
+// Policies that can reject unauthenticated requests on their own.
+const authenticationPolicyKeys = [
+	'apiKey',
+	'basicAuth',
+	'jwtAuth',
+	'oidc',
+	'mcpAuthentication',
+	'extAuthz',
+	'authorization'
+];
+
 export function PolicyCatalogPage(props: {
 	title: string;
 	description: string;
@@ -196,6 +208,15 @@ export function PolicyCatalogPage(props: {
 		policyDataLoading || Boolean(policyDataError) || policyQuery.forbidden;
 	const policiesDisabled = props.policiesDisabled ?? false;
 	const [selected, setSelected] = useState<PolicyKey | null>(() => policyKeyFromHash());
+	const llmKeyPolicy = props.resourceKind === 'llm.policy' && selected === 'apiKey';
+	const legacyKeys = useConfigResourcesByKind('llm.apiKey', { enabled: llmKeyPolicy });
+	const disableReason = !llmKeyPolicy
+		? undefined
+		: !legacyKeys.data
+			? 'Cannot verify whether this policy has LLM-only keys.'
+			: legacyKeys.data.resources.length
+				? 'Remove the LLM-only keys on the API Keys page before deleting this policy.'
+				: undefined;
 	const pendingScrollRestore = useRef<{ x: number; y: number } | null>(null);
 	const help = useSchemaHelp();
 	const policyCatalog = useMemo(() => {
@@ -233,6 +254,48 @@ export function PolicyCatalogPage(props: {
 			) as Record<string, unknown>,
 		[policyResources]
 	);
+	const llm = props.resourceKind === 'llm.policy';
+	const mcp = props.resourceKind === 'mcp.policy';
+	const gateways = useConfigResourcesByKind('traffic.gateway', { enabled: llm || mcp });
+	const settings = useConfigResourcesByKind(llm ? 'llm.settings' : 'mcp.settings', {
+		enabled: llm || mcp
+	});
+	const authenticationWarning = useMemo(() => {
+		if (policyDataUnavailable) return null;
+		if (!policyCatalog.some(policy => policy.key === 'requireAuthentication')) return null;
+		if (llm || mcp) {
+			if (!settings.data || !gateways.data) return null;
+			const listeners = featureGatewayListeners(
+				settingsBySource(settings.data.resources).merged,
+				gateways.data.resources
+			);
+			if (
+				listeners.length &&
+				listeners.every(
+					listener =>
+						listener &&
+						authenticationPolicyKeys.some(key =>
+							blocksAnonymous(key, (listener as Record<string, unknown>)[key])
+						)
+				)
+			)
+				return null;
+		}
+		if (authenticationPolicyKeys.some(key => blocksAnonymous(key, policies[key]))) return null;
+		const accepts = policies.requireAuthentication;
+		if (Array.isArray(accepts) && accepts.length > 0) return null;
+		if (Array.isArray(accepts)) {
+			return {
+				label: 'Public',
+				tooltip: 'Require authentication allows unauthenticated requests.'
+			};
+		}
+		if (authenticationPolicyKeys.some(key => policyEnabled(policies, key))) return null;
+		return {
+			label: 'No authentication',
+			tooltip: 'Set Require authentication so requests must carry credentials.'
+		};
+	}, [policies, policyCatalog, policyDataUnavailable, llm, mcp, settings.data, gateways.data]);
 	const selectedMeta = policyCatalog.find(policy => policy.key === selected);
 	const selectedFileOwned = Boolean(selected && policyResources.get(selected)?.source === 'file');
 	const diffConfig = useRawGatewayConfig({
@@ -311,7 +374,23 @@ export function PolicyCatalogPage(props: {
 
 	return (
 		<div className="page-stack">
-			<PageHeader title={props.title} description={props.description} actions={props.actions} />
+			<PageHeader
+				title={props.title}
+				description={props.description}
+				actions={
+					<>
+						{authenticationWarning ? (
+							<Tooltip focusable content={authenticationWarning.tooltip}>
+								<span className="key-validation warn">
+									<TriangleAlert size={16} />
+									{authenticationWarning.label}
+								</span>
+							</Tooltip>
+						) : null}
+						{props.actions}
+					</>
+				}
+			/>
 			{policyDataError ? (
 				<StatusBanner state="bad" title="Configuration API unavailable">
 					{policyDataError.message}
@@ -380,6 +459,7 @@ export function PolicyCatalogPage(props: {
 			{selected && selectedMeta && !policiesDisabled && !policyDataUnavailable ? (
 				<PolicyDrawer
 					key={selected}
+					disableReason={disableReason}
 					policyKey={selected}
 					title={selectedMeta.title}
 					customEditor={selectedMeta.customEditor}

@@ -18,6 +18,8 @@ info:
         properties:
           q:
             type: string
+    - type: function
+      name: get_time
   input:
     - role: system
       content: "case: system easy message"
@@ -58,8 +60,6 @@ info:
     - type: function_call_output
       call_id: ""
       output: "case: output without a call id"
-    - type: item_reference
-      id: msg_previous
     - role: user
       content: Summarize.
 ---
@@ -136,6 +136,9 @@ info:
             }
           },
           {
+            "text": "case: output without a call id"
+          },
+          {
             "text": "Summarize."
           }
         ]
@@ -166,6 +169,18 @@ info:
                     "type": "string"
                   }
                 }
+              }
+            }
+          }
+        },
+        {
+          "toolSpec": {
+            "name": "get_time",
+            "description": null,
+            "inputSchema": {
+              "json": {
+                "type": "object",
+                "properties": {}
               }
             }
           }
@@ -211,10 +226,6 @@ info:
   "translation": {
     "unsupported": [
       "input[4].content[1]"
-    ],
-    "unread": [
-      "input[5]",
-      "input[6]"
     ]
   }
 }

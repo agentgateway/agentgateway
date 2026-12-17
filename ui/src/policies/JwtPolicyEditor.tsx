@@ -1,25 +1,28 @@
-import { Button, Input } from 'antd';
-import { DatabaseZap, FileKey2, Globe2, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { Button } from 'antd';
+import { useContext, useState } from 'react';
 
 import { LostFieldsWarning, UnsupportedInForm, useMergedEdits } from '@/components/EditorContracts';
-import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
-import { Field, FieldGroup } from '@/components/Primitives';
+import { FieldGroup } from '@/components/Primitives';
 import type { JWTValidationOptions, LocalJwtConfig } from '@/gateway-config';
+import {
+	AuthList,
+	authListValues,
+	IssuerField,
+	useSigningKeys,
+	ValidationMode
+} from '@/policies/AuthenticationFields';
 import {
 	authorizationLocationFrom,
 	authorizationLocationToValue,
 	CredentialLocationSetting
 } from '@/policies/AuthorizationLocation';
-import { ListEditor } from '@/policies/ListEditor';
-import { OptionCards } from '@/policies/PolicyFormControls';
-import { PolicySection } from '@/policies/PolicyLayout';
-import { cleanEmpty, toText } from '@/policies/policyUtils';
+import { IdentifyOnlyContext } from '@/policies/IdentifyOnly';
+import { PolicySteps } from '@/policies/PolicyLayout';
+import { cleanEmpty } from '@/policies/policyUtils';
 import type { JwtPolicy } from '@/policies/types';
 import type { SchemaHelp } from '@/schemaHelp';
 
 type JwtMode = 'strict' | 'optional' | 'permissive';
-type JwksMode = 'file' | 'url' | 'inline';
 
 type JwtDraft = Omit<JwtPolicy, 'location' | 'jwtValidationOptions'> & {
 	location?: unknown;
@@ -30,50 +33,6 @@ type JwtDraft = Omit<JwtPolicy, 'location' | 'jwtValidationOptions'> & {
 
 const commonClaims = ['exp', 'nbf', 'aud', 'iss', 'sub'] as const;
 
-const modeOptions: Array<{
-	value: JwtMode;
-	label: string;
-	description: string;
-}> = [
-	{
-		value: 'strict',
-		label: 'Strict',
-		description: 'Reject requests that do not carry a valid token.'
-	},
-	{
-		value: 'optional',
-		label: 'Optional',
-		description: 'Validate a token when one is present.'
-	},
-	{
-		value: 'permissive',
-		label: 'Permissive',
-		description: 'Keep serving traffic while surfacing JWT data when possible.'
-	}
-];
-
-const jwksOptions: Array<{
-	value: JwksMode;
-	label: string;
-	description: string;
-}> = [
-	{
-		value: 'url',
-		label: 'Remote URL',
-		description: 'Fetch signing keys from the issuer JWKS endpoint.'
-	},
-	{
-		value: 'file',
-		label: 'Local file',
-		description: 'Read signing keys from a file on the gateway host.'
-	},
-	{
-		value: 'inline',
-		label: 'Inline JSON',
-		description: 'Paste a JWKS document directly into the policy.'
-	}
-];
-
 export function JwtPolicyEditor(props: {
 	formId?: string;
 	jwt: JwtDraft | null | undefined;
@@ -81,34 +40,16 @@ export function JwtPolicyEditor(props: {
 	saving: boolean;
 	onSave: (jwt: JwtPolicy) => void;
 }) {
-	const initialJwks = props.jwt?.jwks;
-	const initialJwksMode: JwksMode =
-		isRecord(initialJwks) && typeof initialJwks.url === 'string'
-			? 'url'
-			: isRecord(initialJwks) && typeof initialJwks.file === 'string'
-				? 'file'
-				: initialJwks
-					? 'inline'
-					: 'url';
-
+	const identifyOnly = useContext(IdentifyOnlyContext);
+	const keys = useSigningKeys(props.jwt?.jwks);
+	const [step, setStep] = useState<number | null>(0);
 	const [mode, setMode] = useState<JwtMode>(props.jwt?.mode ?? 'optional');
 	const [location, setLocation] = useState(() => authorizationLocationFrom(props.jwt?.location));
 	const [issuer, setIssuer] = useState(props.jwt?.issuer ?? '');
 	const [audiences, setAudiences] = useState(props.jwt?.audiences ?? []);
-	const [jwksMode, setJwksMode] = useState<JwksMode>(initialJwksMode);
-	const [jwksFile, setJwksFile] = useState(
-		isRecord(initialJwks) && typeof initialJwks.file === 'string' ? initialJwks.file : ''
-	);
-	const [jwksUrl, setJwksUrl] = useState(
-		isRecord(initialJwks) && typeof initialJwks.url === 'string' ? initialJwks.url : ''
-	);
-	const [jwksInline, setJwksInline] = useState(
-		initialJwksMode === 'inline' ? toText(initialJwks ?? { keys: [] }) : '{\n  "keys": []\n}'
-	);
 	const [requiredClaims, setRequiredClaims] = useState(
 		() => new Set(props.jwt?.jwtValidationOptions?.requiredClaims ?? ['exp'])
 	);
-	const [inlineError, setInlineError] = useState<string | null>(null);
 
 	const preview = buildJwtPolicy();
 	const merged = useMergedEdits(props.jwt, preview);
@@ -123,8 +64,8 @@ export function JwtPolicyEditor(props: {
 				mode,
 				location: authorizationLocationToValue(location),
 				issuer,
-				audiences,
-				jwks: buildJwks()
+				audiences: authListValues(audiences),
+				jwks: keys.value
 			}) as JwtPolicy),
 			jwtValidationOptions: {
 				requiredClaims: Array.from(requiredClaims)
@@ -132,20 +73,10 @@ export function JwtPolicyEditor(props: {
 		} as JwtPolicy;
 	}
 
-	function buildJwks() {
-		if (jwksMode === 'file') return jwksFile.trim() ? { file: jwksFile.trim() } : undefined;
-		if (jwksMode === 'url') return jwksUrl.trim() ? { url: jwksUrl.trim() } : undefined;
-		return jwksInline.trim() ? jwksInline : undefined;
-	}
-
 	function save() {
-		if (jwksMode === 'inline') {
-			try {
-				JSON.parse(jwksInline);
-			} catch {
-				setInlineError('Inline JWKS must be valid JSON.');
-				return;
-			}
+		if (!keys.validate()) {
+			setStep(1);
+			return;
 		}
 		props.onSave(merged.value);
 	}
@@ -160,127 +91,80 @@ export function JwtPolicyEditor(props: {
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<PolicySection
-				icon={<ShieldCheck size={17} />}
-				title="Enforcement"
-				description="Choose how the gateway behaves when a request has no token or a token cannot be verified."
-			>
-				<FieldGroup
-					label="Validation mode"
+			{identifyOnly ? null : (
+				<ValidationMode
+					value={mode}
+					onChange={setMode}
 					tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'mode')}
-				>
-					<OptionCards value={mode} options={modeOptions} onChange={setMode} />
-				</FieldGroup>
-			</PolicySection>
-
-			<PolicySection
-				icon={jwksMode === 'url' ? <DatabaseZap size={17} /> : <FileKey2 size={17} />}
-				title="Signing keys"
-				description="Configure the JWKS source used to verify token signatures."
-			>
-				<FieldGroup
-					label="JWKS source"
-					tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'jwks')}
-				>
-					<OptionCards value={jwksMode} options={jwksOptions} onChange={setJwksMode} />
-				</FieldGroup>
-				{jwksMode === 'file' ? (
-					<Field
-						label="JWKS file"
-						tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'jwks')}
-						path="jwks.file"
-					>
-						<Input
-							value={jwksFile}
-							onChange={event => setJwksFile(event.target.value)}
-							placeholder="./manifests/jwt/pub-key"
-						/>
-					</Field>
-				) : jwksMode === 'url' ? (
-					<Field
-						label="JWKS URL"
-						tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'jwks')}
-						path="jwks.url"
-					>
-						<Input
-							value={jwksUrl}
-							onChange={event => setJwksUrl(event.target.value)}
-							placeholder="https://issuer.example.com/.well-known/jwks.json"
-						/>
-					</Field>
-				) : (
-					<FieldGroup
-						label="Inline JWKS"
-						tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'jwks')}
-						className={inlineError ? 'invalid' : undefined}
-						hint={inlineError ?? undefined}
-						path="jwks"
-					>
-						<MiniMonacoEditor
-							language="json"
-							value={jwksInline}
-							invalid={Boolean(inlineError)}
-							onChange={value => {
-								setJwksInline(value);
-								setInlineError(null);
-							}}
-						/>
-					</FieldGroup>
-				)}
-			</PolicySection>
-
-			<PolicySection
-				icon={<Globe2 size={17} />}
-				title="Token validation"
-				description="Restrict accepted tokens by issuer, audience, and required claims."
-			>
-				<Field
-					label="Issuer"
-					tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'issuer')}
-					path="issuer"
-				>
-					<Input
-						value={issuer}
-						onChange={event => setIssuer(event.target.value)}
-						placeholder="https://issuer.example.com"
-					/>
-				</Field>
-
-				<ListEditor
-					label="Audiences"
-					tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'audiences')}
-					values={audiences}
-					placeholder="api://gateway"
-					emptyText="No audience restriction configured."
-					onChange={setAudiences}
 				/>
-
-				<FieldGroup
-					label="Required claims"
-					tooltip={props.help.field<JWTValidationOptions>('JWTValidationOptions', 'requiredClaims')}
-				>
-					<div className="method-grid">
-						{commonClaims.map(claim => (
-							<Button
-								shape="round"
-								type={requiredClaims.has(claim) ? 'primary' : 'default'}
-								aria-pressed={requiredClaims.has(claim)}
-								key={claim}
-								onClick={() => setRequiredClaims(current => toggleClaim(current, claim))}
-							>
-								{claim}
-							</Button>
-						))}
-					</div>
-				</FieldGroup>
-			</PolicySection>
-
-			<CredentialLocationSetting
-				value={location}
-				help={props.help}
-				defaultDescription="Default: Authorization: Bearer token"
-				description="Override where this policy reads the JWT from."
-				onChange={setLocation}
+			)}
+			<PolicySteps
+				active={step}
+				onChange={setStep}
+				steps={[
+					{
+						title: 'Issuer and audiences',
+						summary: issuer,
+						content: (
+							<>
+								<IssuerField
+									value={issuer}
+									onChange={setIssuer}
+									tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'issuer')}
+								/>
+								<AuthList
+									label="Audiences"
+									noun="audience"
+									tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'audiences')}
+									values={audiences}
+									placeholder="api://gateway"
+									onChange={setAudiences}
+								/>
+							</>
+						)
+					},
+					{
+						title: 'Signing keys',
+						summary: keys.value ? keys.summary : 'Required',
+						content: keys.fields(props.help.field<LocalJwtConfig>('LocalJwtConfig', 'jwks'))
+					},
+					{
+						title: 'Advanced',
+						summary: location.mode === 'default' ? '' : 'Custom credential location',
+						content: (
+							<>
+								<FieldGroup
+									label="Required claims"
+									tooltip={props.help.field<JWTValidationOptions>(
+										'JWTValidationOptions',
+										'requiredClaims'
+									)}
+								>
+									<div className="method-grid">
+										{commonClaims.map(claim => (
+											<Button
+												shape="round"
+												type={requiredClaims.has(claim) ? 'primary' : 'default'}
+												aria-pressed={requiredClaims.has(claim)}
+												key={claim}
+												onClick={() => setRequiredClaims(current => toggleClaim(current, claim))}
+											>
+												{claim}
+											</Button>
+										))}
+									</div>
+								</FieldGroup>
+								<CredentialLocationSetting
+									value={location}
+									help={props.help}
+									defaultDescription="Default: Authorization: Bearer token"
+									description="Override where this policy reads the JWT from."
+									onChange={setLocation}
+								/>
+							</>
+						)
+					}
+				]}
 			/>
 		</form>
 	);
@@ -294,8 +178,4 @@ function toggleClaim(values: Set<string>, value: string) {
 		next.add(value);
 	}
 	return next;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }

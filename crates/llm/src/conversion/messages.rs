@@ -10,21 +10,6 @@ use crate::types::completions::typed as completions;
 use crate::types::messages::typed as messages;
 use crate::{AIError, StreamingUsageGuard, parse, types};
 
-const ANTHROPIC_MIN_THINKING_BUDGET_TOKENS: u64 = 1024;
-
-pub(crate) fn cap_thinking_budget_to_max_tokens(
-	budget_tokens: u64,
-	max_tokens: usize,
-) -> Option<u64> {
-	let max_tokens = u64::try_from(max_tokens).unwrap_or(u64::MAX);
-	if budget_tokens < ANTHROPIC_MIN_THINKING_BUDGET_TOKENS
-		|| max_tokens <= ANTHROPIC_MIN_THINKING_BUDGET_TOKENS
-	{
-		return None;
-	}
-	Some(budget_tokens.min(max_tokens - 1))
-}
-
 /// Client cache marks take precedence: when the request already has any, the policy adds none, so
 /// it can never place a default TTL mark ahead of a longer client TTL.
 pub fn apply_prompt_caching(
@@ -243,18 +228,6 @@ mod tests {
 	}
 
 	#[rstest::rstest]
-	#[case::previous_response(
-		serde_json::json!({"previous_response_id": "resp_1"}),
-		"responses previous_response_id cannot be represented by messages"
-	)]
-	#[case::conversation(
-		serde_json::json!({"conversation": "conv_1"}),
-		"responses conversation cannot be represented by messages"
-	)]
-	#[case::prompt(
-		serde_json::json!({"prompt": {"id": "pmpt_1"}}),
-		"responses prompt template cannot be represented by messages"
-	)]
 	#[case::background(
 		serde_json::json!({"background": true}),
 		"responses background cannot be represented by messages"
@@ -308,13 +281,6 @@ mod tests {
 			{"type": "custom_tool_call_output", "id": "ctco_1", "call_id": "call_1", "output": "Done."}
 		]}),
 		"responses custom tool call history cannot be represented by messages"
-	)]
-	#[case::item_reference(
-		serde_json::json!({"input": [
-			{"type": "item_reference", "id": "msg_previous"},
-			{"role": "user", "content": "Summarize."}
-		]}),
-		"responses item_reference cannot be represented by messages"
 	)]
 	#[case::required_built_in_tool(
 		serde_json::json!({"tools": [{"type": "web_search"}], "tool_choice": "required"}),
@@ -389,14 +355,6 @@ mod tests {
 			{"type": "function_call", "call_id": "call_1", "name": "lookup", "arguments": "{}"},
 			{"type": "function_call_output", "call_id": "call_1", "output": output}
 		]})
-	}
-
-	#[test]
-	fn cap_thinking_budget_enforces_anthropic_bounds() {
-		assert_eq!(cap_thinking_budget_to_max_tokens(1, 4096), None);
-		assert_eq!(cap_thinking_budget_to_max_tokens(1024, 1024), None);
-		assert_eq!(cap_thinking_budget_to_max_tokens(1024, 1025), Some(1024));
-		assert_eq!(cap_thinking_budget_to_max_tokens(8192, 4096), Some(4095));
 	}
 
 	fn apply(req: serde_json::Value, caching: &crate::PromptCachingConfig) -> serde_json::Value {
@@ -897,7 +855,7 @@ pub mod from_completions {
 						messages::Role::System => completions::Role::System,
 					});
 					model = message.model.clone();
-					service_tier = ir::completions::reply::write_service_tier(
+					service_tier = ir::completions::write_service_tier(
 						ir::messages::read_served_speed(message.usage.speed.as_ref()),
 						message.usage.service_tier.clone(),
 					);
@@ -1180,23 +1138,10 @@ pub mod from_responses {
 	}
 
 	fn refuse_what_messages_cannot_honor(req: &responses::CreateResponse) -> Result<(), AIError> {
-		// Messages cannot resolve OpenAI-managed state.
-		let refused = if req.previous_response_id.is_some() {
-			"responses previous_response_id cannot be represented by messages"
-		} else if req.conversation.is_some() {
-			"responses conversation cannot be represented by messages"
-		} else if req.prompt.is_some() {
-			"responses prompt template cannot be represented by messages"
-		} else if req.background == Some(true) {
+		let refused = if req.background == Some(true) {
 			"responses background cannot be represented by messages"
 		} else if req.moderation.is_some() {
 			"responses moderation cannot be represented by messages"
-		} else if let responses::InputParam::Items(items) = &req.input
-			&& items
-				.iter()
-				.any(|item| matches!(item, responses::InputItem::ItemReference(_)))
-		{
-			"responses item_reference cannot be represented by messages"
 		} else if let responses::InputParam::Items(items) = &req.input
 			&& items.iter().any(|item| {
 				matches!(

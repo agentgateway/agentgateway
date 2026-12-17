@@ -18,6 +18,8 @@ pub(crate) const TOKEN_TYPE_ACCESS: &str = "urn:ietf:params:oauth:token-type:acc
 pub(crate) const TOKEN_TYPE_ID: &str = "urn:ietf:params:oauth:token-type:id_token";
 pub(crate) const TOKEN_TYPE_ID_JAG: &str = "urn:ietf:params:oauth:token-type:id-jag";
 pub(crate) const TOKEN_TYPE_JWT: &str = "urn:ietf:params:oauth:token-type:jwt";
+/// Workload Authorization Grant (draft-carleton-workload-authz-grant).
+pub(crate) const TOKEN_TYPE_WAG: &str = "urn:ietf:params:oauth:token-type:wag";
 
 #[apply(schema!)]
 #[derive(Copy, Default, PartialEq, Eq, PartialOrd, Ord)]

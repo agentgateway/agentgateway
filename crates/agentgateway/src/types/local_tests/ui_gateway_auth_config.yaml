@@ -1,0 +1,41 @@
+# The gateway identifies callers (passive OIDC, permissive API keys) and each feature chooses the
+# credentials it accepts. The UI's login and logout are served by the gateway's OIDC policy.
+gateways:
+  default:
+    port: 3000
+    oidc:
+      issuer: https://issuer.example.com
+      authorizationEndpoint: https://issuer.example.com/authorize
+      tokenEndpoint: https://issuer.example.com/token
+      jwks: '{"keys":[{"use":"sig","kty":"EC","kid":"kid-1","crv":"P-256","alg":"ES256","x":"WM7udBHga09KxC5kxq6GhrZ9M3Y8S9ZThq_XxsOcDhk","y":"xc7T4afkXmwjEbJMzQXCdQcU3PZKiLFlHl23GE1z4ug"}]}'
+      clientId: client-id
+      clientSecret: client-secret
+      redirectURI: http://localhost:3000/oauth/callback
+      credentials: passive
+    apiKey:
+      mode: permissive
+      keys:
+      - key: sk-test-1
+        metadata:
+          name: alice
+ui:
+  policies:
+    requireAuthentication: [oidc]
+llm:
+  policies:
+    requireAuthentication: [oidc, apiKey]
+  models:
+  - name: gpt-4o
+    provider: openAI
+    params:
+      apiKey: sk-upstream
+routes:
+- name: public
+  matches:
+  - path:
+      pathPrefix: /public
+  policies:
+    requireAuthentication: []
+    directResponse:
+      body: ok
+      status: 200

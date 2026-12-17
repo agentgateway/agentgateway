@@ -1,7 +1,7 @@
-import { Input } from 'antd';
 import { useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
+import { FreeformCombobox } from '@/components/FreeformCombobox';
 import { Field } from '@/components/Primitives';
 import type { TimeoutPolicy } from '@/gateway-config';
 import { cleanEmpty } from '@/policies/policyUtils';
@@ -33,7 +33,7 @@ export function TimeoutPolicyEditor(props: {
 	return (
 		<form
 			id={props.formId}
-			className="policy-editor-stack"
+			className="policy-editor-stack timeout-policy"
 			onSubmit={event => {
 				event.preventDefault();
 				props.onSave(merged.value);
@@ -44,11 +44,13 @@ export function TimeoutPolicyEditor(props: {
 				label="Request timeout"
 				path="requestTimeout"
 				tooltip={props.help.field<TimeoutPolicy>('TimeoutPolicy', 'requestTimeout')}
-				hint="From the start of the request until response headers arrive."
+				hint="Total time to receive response headers, including retries."
 			>
-				<Input
+				<FreeformCombobox
+					ariaLabel="Request timeout"
+					options={['1s', '5s', '10s', '30s', '60s', '2m', '5m']}
 					value={requestTimeout}
-					onChange={event => setRequestTimeout(event.target.value)}
+					onChange={setRequestTimeout}
 					placeholder="30s"
 				/>
 			</Field>
@@ -56,11 +58,13 @@ export function TimeoutPolicyEditor(props: {
 				label="Backend request timeout"
 				path="backendRequestTimeout"
 				tooltip={props.help.field<TimeoutPolicy>('TimeoutPolicy', 'backendRequestTimeout')}
-				hint="Per upstream attempt, so each retry gets its own budget."
+				hint="Time allowed for each upstream attempt."
 			>
-				<Input
+				<FreeformCombobox
+					ariaLabel="Backend request timeout"
+					options={['1s', '5s', '10s', '30s', '60s', '2m', '5m']}
 					value={backendRequestTimeout}
-					onChange={event => setBackendRequestTimeout(event.target.value)}
+					onChange={setBackendRequestTimeout}
 					placeholder="10s"
 				/>
 			</Field>
@@ -68,11 +72,13 @@ export function TimeoutPolicyEditor(props: {
 				label="Response idle timeout"
 				path="responseIdleTimeout"
 				tooltip={props.help.field<TimeoutPolicy>('TimeoutPolicy', 'responseIdleTimeout')}
-				hint="Longest gap between response body frames. Unset or 0 disables it."
+				hint="Longest wait for more response data. Leave blank or set to 0 to disable."
 			>
-				<Input
+				<FreeformCombobox
+					ariaLabel="Response idle timeout"
+					options={['1s', '5s', '10s', '30s', '60s', '2m', '5m']}
 					value={responseIdleTimeout}
-					onChange={event => setResponseIdleTimeout(event.target.value)}
+					onChange={setResponseIdleTimeout}
 					placeholder="60s"
 				/>
 			</Field>

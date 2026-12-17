@@ -295,7 +295,8 @@ fn reasoning_signature_round_trips_through_responses_reasoning_item(
 
 #[test]
 fn gemini_thought_signature_pairs_with_the_next_call_when_call_ids_repeat() {
-	let carrier = |sig: &str| crate::conversion::GeminiThoughtSignature::encode("call_dup", sig);
+	let carrier =
+		|sig: &str| crate::conversion::ir::ToolCallSignatureCarrier::encode("call_dup", sig);
 	let turn = |sig: &str| {
 		vec![
 			json!({"type":"reasoning","id":"rs","summary":[],"encrypted_content": carrier(sig)}),
@@ -325,8 +326,43 @@ fn gemini_thought_signature_pairs_with_the_next_call_when_call_ids_repeat() {
 }
 
 #[test]
+fn gemini_thought_signature_prefers_the_next_call_over_an_earlier_detached_one() {
+	let carrier =
+		|sig: &str| crate::conversion::ir::ToolCallSignatureCarrier::encode("call_dup", sig);
+	let call =
+		json!({"type": "function_call", "call_id": "call_dup", "name": "f", "arguments": "{}"});
+	let request: crate::types::responses::Request = serde_json::from_value(json!({
+		"model": "gemini-3.8-flash",
+		"input": [
+			{"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": carrier("sig_detached")},
+			{
+				"type": "message",
+				"role": "assistant",
+				"content": [{"type": "output_text", "text": "Checking."}],
+			},
+			call,
+			call,
+			{"type": "reasoning", "id": "rs_2", "summary": [], "encrypted_content": carrier("sig_adjacent")},
+			call,
+		],
+	}))
+	.unwrap();
+	let translated = from_responses::translate_request(&request).unwrap();
+	let wire = serde_json::to_value(&translated.request).unwrap();
+	let sigs: Vec<_> = wire["messages"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.filter_map(|message| message["tool_calls"].as_array())
+		.flatten()
+		.map(|call| call["extra_content"]["google"]["thought_signature"].as_str())
+		.collect();
+	assert_eq!(sigs, [Some("sig_detached"), None, Some("sig_adjacent")]);
+}
+
+#[test]
 fn gemini_thought_signature_reaches_its_call_across_an_assistant_message() {
-	let carrier = crate::conversion::GeminiThoughtSignature::encode("call_a", "sig_a");
+	let carrier = crate::conversion::ir::ToolCallSignatureCarrier::encode("call_a", "sig_a");
 	let request: crate::types::responses::Request = serde_json::from_value(json!({
 		"model": "gemini-3.8-flash",
 		"input": [

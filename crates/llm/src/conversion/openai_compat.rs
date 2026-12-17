@@ -79,7 +79,7 @@ pub mod from_responses {
 		if speed.is_some() || service_tier.is_some() {
 			dropped.unread("service_tier");
 		}
-		let options = ir::completions::request::RequestOptions {
+		let options = ir::completions::RequestOptions {
 			keep_cache_breakpoints: true,
 			separate_assistant_messages: true,
 			keep_reasoning_effort: true,
@@ -546,7 +546,9 @@ pub mod to_responses {
 													summary: vec![],
 													content: None,
 													encrypted_content: Some(
-														crate::conversion::GeminiThoughtSignature::encode(&item_id, signature),
+														crate::conversion::ir::ToolCallSignatureCarrier::encode(
+															&item_id, signature,
+														),
 													),
 													status: Some(status),
 												})

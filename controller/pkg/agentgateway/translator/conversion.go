@@ -45,7 +45,7 @@ func ConvertHTTPRouteToAgw(ctx RouteContext, r gwv1.HTTPRouteRule,
 ) (*api.Route, *reporter.RouteCondition) {
 	res := &api.Route{
 		// unique for route rule
-		Key:  utils.InternalRouteRuleKey(obj.Namespace, obj.Name, pos),
+		Key:  internalRouteRuleKey(obj, pos),
 		Name: utils.RouteName(wellknown.HTTPRouteKind, obj.Namespace, obj.Name, r.Name),
 		// filled in later
 		ListenerKey: "",
@@ -156,7 +156,7 @@ func ConvertTCPRouteToAgw(ctx RouteContext, r gwv1.TCPRouteRule,
 ) (*api.TCPRoute, *reporter.RouteCondition) {
 	res := &api.TCPRoute{
 		// unique for route rule
-		Key:         internalL4RouteRuleKey(obj, pos),
+		Key:         internalRouteRuleKey(obj, pos),
 		Name:        utils.RouteName(wellknown.TCPRouteKind, obj.Namespace, obj.Name, r.Name),
 		ListenerKey: "",
 	}
@@ -178,7 +178,7 @@ func ConvertUDPRouteToAgw(ctx RouteContext, r gwv1.UDPRouteRule,
 ) (*api.UDPRoute, *reporter.RouteCondition) {
 	res := &api.UDPRoute{
 		// unique for route rule
-		Key:  internalL4RouteRuleKey(obj, pos),
+		Key:  internalRouteRuleKey(obj, pos),
 		Name: utils.RouteName(wellknown.UDPRouteKind, obj.Namespace, obj.Name, r.Name),
 	}
 
@@ -210,7 +210,7 @@ func ConvertGRPCRouteToAgw(ctx RouteContext, r gwv1.GRPCRouteRule,
 	res := &api.Route{
 		// unique for route rule
 		// Add .grpc suffix to distinguish from HTTP
-		Key:         utils.InternalRouteRuleKey(obj.Namespace, obj.Name, pos) + ".grpc",
+		Key:         internalRouteRuleKey(obj, pos) + ".grpc",
 		Name:        utils.RouteName(wellknown.GRPCRouteKind, obj.Namespace, obj.Name, r.Name),
 		ListenerKey: "",
 	}
@@ -287,7 +287,7 @@ func ConvertTLSRouteToAgw(ctx RouteContext, r gwv1.TLSRouteRule,
 ) (*api.TCPRoute, *reporter.RouteCondition) {
 	res := &api.TCPRoute{
 		// unique for route rule
-		Key:         internalL4RouteRuleKey(obj, pos) + ".tls",
+		Key:         internalRouteRuleKey(obj, pos) + ".tls",
 		Name:        utils.RouteName(wellknown.TLSRouteKind, obj.Namespace, obj.Name, r.Name),
 		ListenerKey: "",
 	}
@@ -308,7 +308,7 @@ func ConvertTLSRouteToAgw(ctx RouteContext, r gwv1.TLSRouteRule,
 	return res, backendErr
 }
 
-func internalL4RouteRuleKey(obj controllers.Object, pos int) string {
+func internalRouteRuleKey(obj controllers.Object, pos int) string {
 	key := utils.InternalRouteRuleKey(obj.GetNamespace(), obj.GetName(), pos)
 	created := obj.GetCreationTimestamp()
 	if created.IsZero() {
