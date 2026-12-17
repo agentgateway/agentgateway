@@ -129,6 +129,8 @@ pub enum ConfigResourceKind {
 	TrafficTcpRoute,
 	#[serde(rename = "ui.policy")]
 	UiPolicy,
+	#[serde(rename = "ui.settings")]
+	UiSettings,
 	#[serde(rename = "frontend.policy")]
 	FrontendPolicy,
 	#[serde(rename = "session.key")]
@@ -136,7 +138,7 @@ pub enum ConfigResourceKind {
 }
 
 impl ConfigResourceKind {
-	pub const ALL: [Self; 16] = [
+	pub const ALL: [Self; 17] = [
 		Self::ModelCatalog,
 		Self::LlmProvider,
 		Self::LlmModel,
@@ -152,6 +154,7 @@ impl ConfigResourceKind {
 		Self::TrafficRoute,
 		Self::TrafficTcpRoute,
 		Self::UiPolicy,
+		Self::UiSettings,
 		Self::FrontendPolicy,
 	];
 
@@ -159,6 +162,7 @@ impl ConfigResourceKind {
 		match self {
 			Self::LlmSettings => Some(("llm", &["gateways", "port", "tls"])),
 			Self::McpSettings => Some(("mcp", &MCP_SETTINGS_FIELDS)),
+			Self::UiSettings => Some(("ui", &["clientSetup"])),
 			_ => None,
 		}
 	}
@@ -180,6 +184,7 @@ impl ConfigResourceKind {
 			Self::TrafficRoute => "traffic.route",
 			Self::TrafficTcpRoute => "traffic.tcpRoute",
 			Self::UiPolicy => "ui.policy",
+			Self::UiSettings => "ui.settings",
 			Self::FrontendPolicy => "frontend.policy",
 			Self::SessionKey => "session.key",
 		}
@@ -212,6 +217,7 @@ impl FromStr for ConfigResourceKind {
 			"traffic.route" => Ok(Self::TrafficRoute),
 			"traffic.tcpRoute" => Ok(Self::TrafficTcpRoute),
 			"ui.policy" => Ok(Self::UiPolicy),
+			"ui.settings" => Ok(Self::UiSettings),
 			"frontend.policy" => Ok(Self::FrontendPolicy),
 			"session.key" => Ok(Self::SessionKey),
 			_ => Err(ConfigResourceError::InvalidRequest(format!(
@@ -621,6 +627,7 @@ fn file_resource_collection(kind: ConfigResourceKind) -> Option<FileResourceColl
 		| ConfigResourceKind::McpPolicy
 		| ConfigResourceKind::McpSettings
 		| ConfigResourceKind::LlmSettings
+		| ConfigResourceKind::UiSettings
 		| ConfigResourceKind::SessionKey => None,
 	}
 }
@@ -1016,9 +1023,9 @@ pub(crate) fn upsert_file_config_resource(
 		ConfigResourceKind::McpTarget | ConfigResourceKind::McpPolicy => {
 			upsert_file_mcp_resource(config, prepared, previous_id)
 		},
-		ConfigResourceKind::McpSettings | ConfigResourceKind::LlmSettings => {
-			upsert_file_settings(config, prepared)
-		},
+		ConfigResourceKind::McpSettings
+		| ConfigResourceKind::LlmSettings
+		| ConfigResourceKind::UiSettings => upsert_file_settings(config, prepared),
 		ConfigResourceKind::SessionKey => Err(session_key_file_error()),
 		ConfigResourceKind::LlmProvider
 		| ConfigResourceKind::LlmModel
@@ -1051,9 +1058,9 @@ pub(crate) fn delete_file_config_resource(
 		ConfigResourceKind::McpTarget | ConfigResourceKind::McpPolicy => {
 			delete_file_mcp_resource(config, kind, id)
 		},
-		ConfigResourceKind::McpSettings | ConfigResourceKind::LlmSettings => {
-			delete_file_settings(config, kind, id)
-		},
+		ConfigResourceKind::McpSettings
+		| ConfigResourceKind::LlmSettings
+		| ConfigResourceKind::UiSettings => delete_file_settings(config, kind, id),
 		ConfigResourceKind::SessionKey => Err(session_key_file_error()),
 		ConfigResourceKind::LlmProvider
 		| ConfigResourceKind::LlmModel
@@ -1653,9 +1660,12 @@ fn overlay_config_resources(
 				| ConfigResourceKind::LlmPolicy
 		)
 	});
-	let has_ui_resources = resources
-		.iter()
-		.any(|resource| resource.kind == ConfigResourceKind::UiPolicy);
+	let has_ui_resources = resources.iter().any(|resource| {
+		matches!(
+			resource.kind,
+			ConfigResourceKind::UiPolicy | ConfigResourceKind::UiSettings
+		)
+	});
 	let has_frontend_resources = resources
 		.iter()
 		.any(|resource| resource.kind == ConfigResourceKind::FrontendPolicy);
@@ -1797,7 +1807,7 @@ fn overlay_config_resources(
 		let Some(ui) = root.get_mut("ui") else {
 			return Err(
 				ConfigResourceError::Conflict(
-					"DB-backed UI policies require ui in the file config".to_string(),
+					"DB-backed UI resources require ui in the file config".to_string(),
 				)
 				.into(),
 			);
@@ -1805,11 +1815,12 @@ fn overlay_config_resources(
 		let Some(ui) = ui.as_object_mut() else {
 			return Err(
 				ConfigResourceError::Conflict(
-					"DB-backed UI policies require ui to be an object in the file config".to_string(),
+					"DB-backed UI resources require ui to be an object in the file config".to_string(),
 				)
 				.into(),
 			);
 		};
+		append_settings(ui, resources, ConfigResourceKind::UiSettings)?;
 		append_policy_kind(
 			ui,
 			"policies",
@@ -2187,7 +2198,7 @@ pub(crate) fn prepare_resource(
 fn resource_id(kind: ConfigResourceKind, value: &Value) -> anyhow::Result<String> {
 	match kind {
 		ConfigResourceKind::ModelCatalog | ConfigResourceKind::SessionKey => Ok("default".to_string()),
-		ConfigResourceKind::LlmSettings => Ok("default".to_string()),
+		ConfigResourceKind::LlmSettings | ConfigResourceKind::UiSettings => Ok("default".to_string()),
 		ConfigResourceKind::McpSettings => match value.get("endpoint").and_then(Value::as_str) {
 			Some(endpoint) => {
 				validate_mcp_endpoint_path(endpoint)?;

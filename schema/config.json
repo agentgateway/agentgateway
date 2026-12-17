@@ -8004,7 +8004,7 @@
           "default": null
         },
         "jwks": {
-          "description": "JWKS source used to validate returned ID tokens.",
+          "description": "JWKS source used to validate ID tokens and bearer JWTs.",
           "anyOf": [
             {
               "$ref": "#/$defs/FileInlineOrRemote"
@@ -8100,6 +8100,17 @@
             }
           ],
           "default": null
+        },
+        "bearer": {
+          "description": "Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.\nWhen omitted, bearer tokens must include `clientId` in their audience.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OidcBearer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -8229,7 +8240,7 @@
           "const": "session"
         },
         {
-          "description": "Browser sessions, or a JWT sent as `Authorization: Bearer <token>`.\nThis lets non-browser clients authenticate with a token obtained from the provider directly.\nAny token signed by the issuer whose `aud` includes this client is accepted, including access\ntokens. To accept fewer tokens, check claims in `authorization` rules, for example\n`!has(jwt.azp) || jwt.azp == \"<client-id>\"`.",
+          "description": "Browser sessions, or a JWT sent as `Authorization: Bearer <token>`.\nThis lets non-browser clients authenticate with a token obtained from the provider directly.\nBearer tokens must be signed by the issuer and have an `aud` matching one of\n`bearer.audiences` (default: `clientId`). To restrict claims, use `authorization`, for example\n`!has(jwt.azp) || jwt.azp == \"<client-id>\"`.",
           "type": "string",
           "const": "sessionOrBearer"
         },
@@ -8243,6 +8254,25 @@
           "type": "string",
           "const": "passive"
         }
+      ]
+    },
+    "OidcBearer": {
+      "description": "Validation settings for JWTs sent in the Authorization header.",
+      "type": "object",
+      "properties": {
+        "audiences": {
+          "description": "Accepted bearer token audiences.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "audiences"
       ]
     },
     "LocalBasicAuth": {
@@ -15419,6 +15449,17 @@
     "LocalUIConfig": {
       "type": "object",
       "properties": {
+        "clientSetup": {
+          "description": "Public defaults for Client Setup and the playgrounds, exposed through /api/runtime.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClientSetup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "gateways": {
           "description": "gateways attaches the UI and UI backend routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.\nWhen omitted and a gateway named `default` exists, the UI routes attach to it.",
           "$ref": "#/$defs/LocalGatewayRefs",
@@ -15437,6 +15478,115 @@
         },
         "basePath": {
           "description": "basePath is the prefix a reverse proxy in front of the gateway strips before forwarding (e.g. `/agentgateway`).\nIt is added to UI links, assets and login redirects.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ClientSetup": {
+      "type": "object",
+      "properties": {
+        "llm": {
+          "description": "LLM client and playground defaults.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LlmClientSetup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mcp": {
+          "description": "MCP client and playground defaults.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpClientSetup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "LlmClientSetup": {
+      "type": "object",
+      "properties": {
+        "baseUrl": {
+          "description": "External LLM gateway URL, including any proxy prefix but excluding the API path (/v1).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "oauth": {
+          "description": "Public OAuth client settings for generated snippets.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClientOAuth"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ClientOAuth": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "description": "Public client ID registered for native clients.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "issuer": {
+          "description": "OAuth issuer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scopes": {
+          "description": "Scopes requested by the client.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "authorizationUrl": {
+          "description": "Explicit authorization endpoint for clients that require it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokenUrl": {
+          "description": "Explicit token endpoint for clients that require it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "McpClientSetup": {
+      "type": "object",
+      "properties": {
+        "baseUrl": {
+          "description": "External MCP gateway URL, excluding the configured MCP endpoint path.",
           "type": [
             "string",
             "null"
@@ -16275,6 +16425,24 @@
         }
       ],
       "description": "`ui.policies.<id>`. ID: Field name."
+    },
+    "ui.settings": {
+      "type": "object",
+      "properties": {
+        "clientSetup": {
+          "description": "Public defaults for Client Setup and the playgrounds, exposed through /api/runtime.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClientSetup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "`ui.clientSetup`. ID: `default`."
     },
     "frontend.policy": {
       "anyOf": [

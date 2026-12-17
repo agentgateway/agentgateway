@@ -2997,6 +2997,7 @@ fn oidc_from_proto(
 		http::oidc::validate_endpoints(oidc.redirect_uri.clone(), login.as_ref(), logout.as_ref())
 			.map_err(config_err)?;
 	http::oidc::PreparedOidcPolicy {
+		bearer_audiences: None,
 		provider: http::oidc::PreparedOidcProvider {
 			issuer: oidc.issuer.clone(),
 			authorization_endpoint: endpoint("authorization endpoint", &oidc.authorization_endpoint)?,

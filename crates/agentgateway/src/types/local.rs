@@ -41,8 +41,8 @@ use crate::types::agent::{
 };
 use crate::types::discovery::{NamespacedHostname, Service};
 use crate::types::{backend, frontend};
+use crate::ui::client_setup;
 use crate::{agentcore, apply, *};
-
 mod runtime;
 pub(crate) use runtime::RuntimeConfigInfo;
 
@@ -683,6 +683,9 @@ pub struct LocalMcpEndpoint {
 
 #[apply(schema_de!)]
 pub struct LocalUIConfig {
+	/// Public defaults for Client Setup and the playgrounds, exposed through /api/runtime.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	client_setup: Option<client_setup::ClientSetup>,
 	/// gateways attaches the UI and UI backend routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.
 	/// When omitted and a gateway named `default` exists, the UI routes attach to it.
 	#[serde(default, deserialize_with = "de_gateway_refs")]
@@ -3449,6 +3452,10 @@ async fn convert(
 	config: &crate::Config,
 	mut i: LocalConfig,
 ) -> anyhow::Result<NormalizedLocalConfig> {
+	let client_setup = i.ui.as_mut().and_then(|ui| ui.client_setup.take());
+	if let Some(setup) = &client_setup {
+		setup.validate()?;
+	}
 	apply_implicit_default_gateway(&mut i);
 	apply_ui_gateway_login(&mut i)?;
 	validate_local_listener_ports(&i)?;
@@ -3519,7 +3526,7 @@ async fn convert(
 		&mut all_policies,
 	))
 	.await?;
-	let runtime_config = RuntimeConfigInfo::from_converted(
+	let mut runtime_config = RuntimeConfigInfo::from_converted(
 		has_binds,
 		has_traffic,
 		config.database.is_some(),
@@ -3528,6 +3535,7 @@ async fn convert(
 		ui.as_ref(),
 		&gateway_refs,
 	);
+	runtime_config.client_setup = client_setup;
 	for b in binds {
 		let (bind_name, bind_port) = b.key_and_port()?;
 		let is_udp = b.is_udp();
@@ -3847,6 +3855,17 @@ async fn convert(
 	// Add frontend policies targeted to this listener
 	all_policies
 		.extend_from_slice(&split_frontend_policies("frontend", gateway, frontend_policies).await?);
+	if let Some(setup) = &mut runtime_config.client_setup {
+		let targeted = all_policies.iter().filter_map(|p| match &p.policy {
+			PolicyType::Traffic(t) => Some(&t.policy),
+			_ => None,
+		});
+		let inline = all_listener_routes
+			.iter()
+			.flat_map(|(_, routes)| routes)
+			.flat_map(|route| &route.inline_policies);
+		setup.fill_oidc_endpoints(targeted.chain(inline));
+	}
 	let normalized = NormalizedLocalConfig {
 		runtime_config,
 		standard_attributes,

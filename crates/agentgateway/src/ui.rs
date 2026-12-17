@@ -28,6 +28,7 @@ use crate::llm::catalog::ModelCatalog;
 use crate::types::local::RuntimeConfigInfo;
 use crate::{Config, ConfigSource, ConfigStoreMode, yaml};
 
+pub(crate) mod client_setup;
 mod model_hints;
 
 const BASE_COSTS_FILE: &str = "base-costs.json";
@@ -353,6 +354,8 @@ struct RuntimeBuildInfo {
 struct RuntimeUiInfo {
 	gateway_mode: GatewayRuntimeMode,
 	config_store_mode: ConfigStoreMode,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	client_setup: Option<client_setup::ClientSetup>,
 }
 
 #[derive(Serialize)]
@@ -526,6 +529,10 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 					GatewayRuntimeMode::Standalone
 				},
 				config_store_mode: app.state.storage.mode,
+				client_setup: reload
+					.config
+					.as_ref()
+					.and_then(|config| config.client_setup.clone()),
 			},
 			model_hints,
 			config: reload.config.clone(),

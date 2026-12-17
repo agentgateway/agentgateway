@@ -174,7 +174,8 @@ export function useLlmClientAuth(options?: { enabled?: boolean }) {
 		acceptsKeys,
 		acceptsSession: !requiresCredential && Array.isArray(required) && required.includes('oidc'),
 		requiresCredential: requiresCredential || (Array.isArray(required) && required.length > 0),
-		requiresBasicAuth
+		requiresBasicAuth,
+		policiesHidden: policyQuery.forbidden
 	};
 }
 
@@ -182,21 +183,23 @@ export function useLlmClientAuth(options?: { enabled?: boolean }) {
  * What a client needs to send requests to the LLM gateway. A hidden kind is left empty;
  * `modelsHidden` tells no visible models apart from no models.
  */
-export function useLlmClientData(options?: { enabled?: boolean }) {
+export function useLlmClientData(options?: { enabled?: boolean; loadKeys?: boolean }) {
 	const modelQuery = useConfigResourcesByKind('llm.model', options);
 	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel', options);
 	const providerQuery = useConfigResourcesByKind('llm.provider', options);
-	const apiKeyQuery = useConfigResourcesByKind('llm.apiKey', options);
+	const loadKeys = options?.enabled !== false && options?.loadKeys !== false;
+	const apiKeyQuery = useConfigResourcesByKind('llm.apiKey', { enabled: loadKeys });
 	const {
 		queries: authQueries,
 		local,
 		acceptsKeys,
 		acceptsSession,
 		requiresCredential,
-		requiresBasicAuth
+		requiresBasicAuth,
+		policiesHidden
 	} = useLlmClientAuth(options);
 	const globalApiKeyQuery = useConfigResourcesByKind('identity.apiKey', {
-		enabled: options?.enabled !== false && acceptsKeys
+		enabled: loadKeys && acceptsKeys
 	});
 	const models = useMemo(
 		() => modelQuery.data?.resources.map(resource => resource.value) ?? [],
@@ -211,7 +214,7 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 		[providerQuery.data]
 	);
 	const apiKeys = useMemo(() => {
-		if (!acceptsKeys) return [];
+		if (!loadKeys || !acceptsKeys) return [];
 		const rows = [
 			...(local ? (apiKeyQuery.data?.resources ?? []) : []),
 			...(globalApiKeyQuery.data?.resources ?? [])
@@ -228,23 +231,25 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 					]
 				: []
 		);
-	}, [acceptsKeys, local, apiKeyQuery.data, globalApiKeyQuery.data]);
+	}, [loadKeys, acceptsKeys, local, apiKeyQuery.data, globalApiKeyQuery.data]);
 	const queries = [
 		modelQuery,
 		virtualModelQuery,
 		providerQuery,
-		apiKeyQuery,
+		...(loadKeys ? [apiKeyQuery] : []),
 		...authQueries,
-		...(acceptsKeys ? [globalApiKeyQuery] : [])
+		...(loadKeys && acceptsKeys ? [globalApiKeyQuery] : [])
 	];
 	return {
 		models,
 		virtualModels,
 		providers,
 		apiKeys,
+		acceptsKeys,
 		acceptsSession,
 		requiresCredential,
 		requiresBasicAuth,
+		policiesHidden,
 		modelsHidden: modelQuery.forbidden && virtualModelQuery.forbidden,
 		isLoading: queries.some(query => query.isLoading),
 		error: queries.find(query => query.error)?.error ?? null
@@ -283,7 +288,7 @@ export function useMcpEndpoints() {
 	};
 }
 
-export function useMcpPlaygroundAuth(endpoint: McpServerEndpoint | undefined) {
+export function useMcpClientAuth(endpoint: McpServerEndpoint | undefined) {
 	const policies = useConfigResourcesByKind('mcp.policy');
 	const settings = useConfigResourcesByKind('mcp.settings');
 	const gateways = useConfigResourcesByKind('traffic.gateway');
@@ -320,7 +325,14 @@ export function useMcpPlaygroundAuth(endpoint: McpServerEndpoint | undefined) {
 		Boolean(
 			policy('apiKey') || (listeners.length && listeners.every(listener => listener?.apiKey))
 		);
-	return { acceptsSession, acceptsKeys };
+	return {
+		acceptsSession,
+		acceptsKeys,
+		/** Clients discover OAuth sign-in from the endpoint itself. */
+		negotiatesAuth: Boolean(policy('mcpAuthentication')),
+		requiresBearer: strict('jwtAuth') || blocksAnonymous('oidc', policy('oidc')),
+		policiesKnown: policies.isSuccess
+	};
 }
 
 export function useBudgetStatus(options?: { enabled?: boolean }) {
@@ -556,7 +568,8 @@ async function withStaleWriteRefresh<T>(
 const singletonKinds = new Set<ConfigResourceKind>([
 	'modelCatalog',
 	'llm.settings',
-	'mcp.settings'
+	'mcp.settings',
+	'ui.settings'
 ]);
 
 export function useUpsertConfigResource() {
