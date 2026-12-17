@@ -168,6 +168,7 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 		policyQuery.isSuccess &&
 			!requiresBasicAuth &&
 			!strictPolicy('jwtAuth') &&
+			!blocksAnonymous('oidc', policies?.find(row => row.id === 'oidc')?.value) &&
 			!listeners.some(requiresMoreThanApiKey) &&
 			(!Array.isArray(required) || !required.length || required.includes('apiKey')) &&
 			(local || gatewayPolicy)
@@ -293,6 +294,7 @@ export function useMcpPlaygroundAuth(endpoint: McpServerEndpoint | undefined) {
 	const acceptsKeys =
 		policies.isSuccess &&
 		!requiresToken &&
+		!blocksAnonymous('oidc', policy('oidc')) &&
 		!listeners.some(requiresMoreThanApiKey) &&
 		(!Array.isArray(required) || !required.length || required.includes('apiKey')) &&
 		Boolean(

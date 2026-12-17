@@ -355,19 +355,16 @@ export function AuthenticationSettingsPage() {
 		setConfirm(null);
 		setApplying(true);
 		try {
-			if (only) {
-				await upsertPolicy.mutateAsync({ kind: 'mcp.policy', id: 'mcpAuthentication', value });
-				if (mcp.policies.requireAuthentication !== undefined) {
-					await deleteResource.mutateAsync({ kind: 'mcp.policy', id: 'requireAuthentication' });
-				}
-			} else {
-				await upsertPolicy.mutateAsync({
-					kind: 'mcp.policy',
-					id: 'requireAuthentication',
-					value: ordered([...mcp.saved, 'jwtAuth'])
-				});
-				await upsertPolicy.mutateAsync({ kind: 'mcp.policy', id: 'mcpAuthentication', value });
-			}
+			const method = { kind: 'mcp.policy' as const, id: 'mcpAuthentication', value, row: mcpRow };
+			// Establish the new requirement before relaxing the previous one.
+			if (only) await upsertPolicy.mutateAsync(method);
+			await upsertPolicy.mutateAsync({
+				kind: 'mcp.policy',
+				id: 'requireAuthentication',
+				value: only ? ['jwtAuth'] : ordered([...mcp.saved, 'jwtAuth']),
+				row: mcp.requirement
+			});
+			if (!only) await upsertPolicy.mutateAsync(method);
 		} catch {
 			// The error is shown from the mutation state.
 		} finally {
@@ -929,8 +926,8 @@ export function AuthenticationSettingsPage() {
 				>
 					{confirm.only ? (
 						<p>
-							Every MCP request will need a token from MCP client sign-in. API keys, SSO and other
-							methods will stop working for MCP.
+							MCP will require a client token by default. Endpoints with their own authentication
+							policies keep those settings.
 						</p>
 					) : (
 						<p>

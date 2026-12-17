@@ -125,7 +125,7 @@ export function PlaygroundPage() {
 		models,
 		virtualModels,
 		providers,
-		apiKeys,
+		apiKeys: savedKeys,
 		acceptsSession,
 		requiresCredential,
 		requiresBasicAuth,
@@ -169,6 +169,8 @@ export function PlaygroundPage() {
 	const [baseUrlOverride, setBaseUrlOverride] = useState('');
 	const [baseUrlTouched, setBaseUrlTouched] = useState(false);
 	const llmBaseUrl = (baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl).trim();
+	const configuredUrl = llmBaseUrl === derivedLlmBaseUrl;
+	const apiKeys = configuredUrl ? savedKeys : [];
 	const llmSameOrigin = isSameOriginUrl(llmBaseUrl);
 	const [specificModel, setSpecificModel] = useStoredStringState(storageKeys.specificModel, '');
 	const [authMode, setAuthMode] = useState(() => {
@@ -178,7 +180,9 @@ export function PlaygroundPage() {
 		return stored === 'session' || stored === 'raw' ? stored : null;
 	});
 	const email = runtime.data?.user?.email?.trim();
-	const canUseSession = Boolean(runtime.data?.user && llmSameOrigin && acceptsSession);
+	const canUseSession = Boolean(
+		configuredUrl && runtime.data?.user && llmSameOrigin && acceptsSession
+	);
 	const [selectedKeyRef, setSelectedKeyRef] = useStoredStringState(storageKeys.selectedKey, '');
 	const [apiKey, setApiKey] = useState('');
 	const [system, setSystem] = useState('You are a concise assistant.');
@@ -223,10 +227,15 @@ export function PlaygroundPage() {
 	const selectedKeyValue = usingSession ? '' : usingSaved ? selectedKey.key : apiKey;
 	const mcpAccess = useMcpPlaygroundAuth(firstMcpEndpoint);
 	const mcpToken =
-		usingSaved && (selectedKey.kind === 'llm.apiKey' || !mcpAccess.acceptsKeys)
+		!configuredUrl || (usingSaved && (selectedKey.kind === 'llm.apiKey' || !mcpAccess.acceptsKeys))
 			? ''
 			: selectedKeyValue;
-	const usingMcpSession = usingSession && mcpEndpoint.sameOrigin && mcpAccess.acceptsSession;
+	const usingMcpSession = Boolean(
+		runtime.data?.user &&
+			mcpEndpoint.sameOrigin &&
+			mcpAccess.acceptsSession &&
+			(usingSession || (usingSaved && !mcpToken))
+	);
 	const mcpAuth: McpAuth = usingMcpSession
 		? 'session'
 		: mcpToken
@@ -258,9 +267,10 @@ export function PlaygroundPage() {
 	const fileCorsOwned = llmCorsResource?.source === 'file';
 	const mcpCors = mcp.corsFor(firstMcpEndpoint);
 	const needsCors =
-		applyCors.isPending ||
-		applyCors.isError ||
-		(llmPolicyQuery.data && !llmSameOrigin ? corsNeedsUpdate(llmCors, 'llm') : false);
+		configuredUrl &&
+		(applyCors.isPending ||
+			applyCors.isError ||
+			(llmPolicyQuery.data && !llmSameOrigin ? corsNeedsUpdate(llmCors, 'llm') : false));
 	const needsMcpCors =
 		mcpEnabled && mcpCors && !mcpEndpoint.sameOrigin
 			? corsNeedsUpdate(mcpCors.policy, 'mcp')
@@ -271,18 +281,18 @@ export function PlaygroundPage() {
 		prompt,
 		modelOptionsCount: modelOptions.length
 	});
-	if (requiresBasicAuth)
+	if (configuredUrl && requiresBasicAuth)
 		sendBlockers.push(
 			'This LLM endpoint requires Basic auth. Playground cannot send a username and password.'
 		);
-	else if (requiresCredential && !usingSession && !selectedKeyValue.trim())
+	else if (configuredUrl && requiresCredential && !usingSession && !selectedKeyValue.trim())
 		sendBlockers.push(
 			canUseSession
 				? 'Select a key or your signed-in session.'
 				: 'Select a key or enter a bearer token.'
 		);
 	if (!llmBaseUrl) sendBlockers.push('Enter a gateway base URL');
-	if (applyCors.isPending || applyCors.isError)
+	if (configuredUrl && (applyCors.isPending || applyCors.isError))
 		sendBlockers.push('Waiting for the LLM CORS policy.');
 	const corsSaving = upsertPolicy.isPending || applyCors.isPending;
 	const corsSaveError = applyCors.error?.message ?? upsertPolicy.error?.message ?? null;
@@ -718,6 +728,7 @@ export function PlaygroundPage() {
 								onChange={event => {
 									setBaseUrlTouched(true);
 									setBaseUrlOverride(event.target.value);
+									setApiKey('');
 								}}
 								placeholder={derivedLlmBaseUrl}
 							/>

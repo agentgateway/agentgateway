@@ -86,7 +86,7 @@ export function ClientSetupPage() {
 		models,
 		virtualModels,
 		providers,
-		apiKeys,
+		apiKeys: savedKeys,
 		modelsHidden,
 		isLoading: modelsLoading,
 		error: configDataError
@@ -144,12 +144,13 @@ export function ClientSetupPage() {
 	const selectedCatalogProvider = selectedModelConfig
 		? catalogProviderName(selectedModelConfig.provider, providers)
 		: null;
+	const effectiveBaseUrl = baseUrlTouched ? baseUrl : derivedBaseUrl;
+	const apiKeys = effectiveBaseUrl === derivedBaseUrl ? savedKeys : [];
 	const selectedVirtualKey =
 		apiKeyMode === 'saved'
 			? (apiKeys.find(item => item.ref === selectedKey) ?? apiKeys[0])
 			: undefined;
 	const apiKey = selectedVirtualKey?.key ?? rawKey;
-	const effectiveBaseUrl = baseUrlTouched ? baseUrl : derivedBaseUrl;
 	// In XDS mode the name is typed or picked directly, so there is no model config to resolve.
 	const requestModel = dumpMode
 		? dumpRequestModel(selectedModel, specificModel)
