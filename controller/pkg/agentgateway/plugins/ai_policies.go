@@ -48,11 +48,11 @@ func processRequestGuard(ctx PolicyCtx, namespace string, reqs []agentgateway.Pr
 		}
 
 		if req.CustomResponse != nil {
-			pgReq.Rejection = &api.BackendPolicySpec_Ai_RequestRejection{
-				Body:    []byte(ptr.OrDefault(req.CustomResponse.Message, "The request was rejected due to inappropriate content")),
-				Status:  uint32(ptr.NonEmptyOrDefault(req.CustomResponse.StatusCode, 403)), // nolint:gosec // G115: kubebuilder validation ensures safe for uint32
-				Headers: processRejectionHeaders(req.CustomResponse.Headers),
+			rejection, err := processRejection(req.CustomResponse)
+			if err != nil {
+				errs = append(errs, err)
 			}
+			pgReq.Rejection = rejection
 		}
 		for _, scope := range req.Scope {
 			pgReq.Scope = append(pgReq.Scope, processContentScope(scope))
@@ -110,11 +110,11 @@ func processResponseGuard(ctx PolicyCtx, namespace string, resps []agentgateway.
 		}
 
 		if resp.CustomResponse != nil {
-			pgResp.Rejection = &api.BackendPolicySpec_Ai_RequestRejection{
-				Body:    []byte(ptr.OrDefault(resp.CustomResponse.Message, "The request was rejected due to inappropriate content")),
-				Status:  uint32(ptr.NonEmptyOrDefault(resp.CustomResponse.StatusCode, 403)), // nolint:gosec // G115: kubebuilder validation ensures safe for uint32
-				Headers: processRejectionHeaders(resp.CustomResponse.Headers),
+			rejection, err := processRejection(resp.CustomResponse)
+			if err != nil {
+				errs = append(errs, err)
 			}
+			pgResp.Rejection = rejection
 		}
 		for _, scope := range resp.Scope {
 			pgResp.Scope = append(pgResp.Scope, processContentScope(scope))
@@ -123,6 +123,25 @@ func processResponseGuard(ctx PolicyCtx, namespace string, resps []agentgateway.
 	}
 
 	return res, errors.Join(errs...)
+}
+
+func processRejection(response *agentgateway.CustomResponse) (*api.BackendPolicySpec_Ai_RequestRejection, error) {
+	rejection := &api.BackendPolicySpec_Ai_RequestRejection{
+		Status:  uint32(ptr.NonEmptyOrDefault(response.StatusCode, 403)), // nolint:gosec // G115: kubebuilder validation ensures safe for uint32
+		Headers: processRejectionHeaders(response.Headers),
+	}
+	if response.BodyExpression == nil {
+		rejection.Body = []byte(ptr.OrDefault(response.Message, "The request was rejected due to inappropriate content"))
+		return rejection, nil
+	}
+	rejection.BodyExpression = string(*response.BodyExpression)
+	if response.Message != nil {
+		return rejection, errors.New("guardrail response message and bodyExpression may not both be set")
+	}
+	if !isCEL(*response.BodyExpression) {
+		return rejection, fmt.Errorf("guardrail response bodyExpression is not a valid CEL expression: %s", *response.BodyExpression)
+	}
+	return rejection, nil
 }
 
 func processRejectionHeaders(headers []gwv1.HTTPHeader) *api.HeaderModifier {

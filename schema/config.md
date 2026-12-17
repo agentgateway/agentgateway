@@ -8152,6 +8152,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<Guardrails>.request[].azureContentSafety.detectJailbreak.apiVersion`|string|API version to use (default: "2024-02-15-preview")|
 |`<Guardrails>.request[].rejection`|object|Response returned when the request is rejected.|
 |`<Guardrails>.request[].rejection.body`|array|Response body returned when content is rejected.|
+|`<Guardrails>.request[].rejection.bodyExpression`|string|CEL expression that computes the response body. Mutually exclusive with `body`.<br>`guardrails[0]` describes the guard that rejected.|
 |`<Guardrails>.request[].rejection.status`|integer|HTTP status code returned when content is rejected.|
 |`<Guardrails>.request[].rejection.headers`|object|Headers to add, set, or remove from the rejection response.|
 |`<Guardrails>.request[].rejection.headers.add`|object|Headers to append without replacing existing values.|
@@ -8213,6 +8214,7 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<Guardrails>.response[].azureContentSafety.detectJailbreak.apiVersion`|string|API version to use (default: "2024-02-15-preview")|
 |`<Guardrails>.response[].rejection`|object|Response returned when the LLM response is rejected.|
 |`<Guardrails>.response[].rejection.body`|array|Response body returned when content is rejected.|
+|`<Guardrails>.response[].rejection.bodyExpression`|string|CEL expression that computes the response body. Mutually exclusive with `body`.<br>`guardrails[0]` describes the guard that rejected.|
 |`<Guardrails>.response[].rejection.status`|integer|HTTP status code returned when content is rejected.|
 |`<Guardrails>.response[].rejection.headers`|object|Headers to add, set, or remove from the rejection response.|
 |`<Guardrails>.response[].rejection.headers.add`|object|Headers to append without replacing existing values.|

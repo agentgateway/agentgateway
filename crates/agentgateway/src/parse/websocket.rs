@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use websocket_sans_io::{FrameInfo, Opcode, WebsocketFrameEncoder, WebsocketFrameEvent};
 
-use crate::llm::policy::PromptGuard;
+use crate::llm::policy::{PromptGuard, StreamingGuardrailOutcome};
 use crate::llm::{LLMInfo, LLMResponse, TokenGapSummary};
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::log::AsyncLog;
@@ -201,17 +201,10 @@ fn encode_ws_text_frame_masked(payload: &[u8], mask: [u8; 4]) -> Bytes {
 }
 
 /// Synthetic WebSocket error event sent when a guardrail blocks content.
-fn guardrail_blocked_ws_event_bytes(body: Bytes) -> Bytes {
-	let message = String::from_utf8_lossy(&body);
-	let event = serde_json::json!({
-		"type": "error",
-		"error": {
-			"type": "guardrail_blocked",
-			"code": "guardrail_intervention",
-			"message": message,
-		}
-	});
-	encode_ws_text_frame(event.to_string().as_bytes())
+fn guardrail_blocked_ws_event_bytes(blocked: StreamingGuardrailOutcome) -> Bytes {
+	let mut event = blocked.into_event();
+	event.entry("type").or_insert_with(|| "error".into());
+	encode_ws_text_frame(serde_json::Value::Object(event).to_string().as_bytes())
 }
 
 /// Synthetic `response.cancel` event sent to the server when a response guard blocks.
@@ -409,7 +402,7 @@ pub async fn guarded_realtime_proxy<C, S>(
 								}
 
 								if !input_text.is_empty()
-									&& let Some(blocked_body) = guard
+									&& let Some(blocked) = guard
 										.apply_realtime_request_guards(
 											input_text.trim(),
 											&policy_client,
@@ -419,7 +412,7 @@ pub async fn guarded_realtime_proxy<C, S>(
 										.await
 								{
 									let _ = client_tx_err
-										.send(guardrail_blocked_ws_event_bytes(blocked_body))
+										.send(guardrail_blocked_ws_event_bytes(blocked))
 										.await;
 									continue;
 								}
@@ -479,7 +472,7 @@ pub async fn guarded_realtime_proxy<C, S>(
 										let window = format!("{overlap_tail}{batch}");
 										overlap_tail = tail_chars(&window, OVERLAP_BYTES).to_string();
 
-										if let Some(blocked_body) = evaluate_window(&mut evaluators, &window).await {
+										if let Some(blocked) = evaluate_window(&mut evaluators, &window).await {
 											delta_hold.clear();
 											// Clear text-state so a blocked response's content does not
 											// bleed into the next response's evaluation window.
@@ -487,7 +480,7 @@ pub async fn guarded_realtime_proxy<C, S>(
 											pending_text.clear();
 											response_blocked = true;
 											let _ = client_tx
-												.send(guardrail_blocked_ws_event_bytes(blocked_body))
+												.send(guardrail_blocked_ws_event_bytes(blocked))
 												.await;
 											let _ = server_tx
 												.send(response_cancel_event_bytes([0, 0, 0, 0]))
@@ -508,19 +501,19 @@ pub async fn guarded_realtime_proxy<C, S>(
 										continue;
 									}
 
-									let mut blocked_body = None;
+									let mut blocked = None;
 									if !pending_text.is_empty() {
 										let batch = std::mem::take(&mut pending_text);
 										let window = format!("{overlap_tail}{batch}");
-										blocked_body = evaluate_window(&mut evaluators, &window).await;
+										blocked = evaluate_window(&mut evaluators, &window).await;
 									}
 									overlap_tail.clear();
 
-									if let Some(blocked_body) = blocked_body {
+									if let Some(blocked) = blocked {
 										delta_hold.clear();
 										response_blocked = true;
 										let _ = client_tx
-											.send(guardrail_blocked_ws_event_bytes(blocked_body))
+											.send(guardrail_blocked_ws_event_bytes(blocked))
 											.await;
 										let _ = server_tx
 											.send(response_cancel_event_bytes([0, 0, 0, 0]))
@@ -622,7 +615,40 @@ pub async fn guarded_realtime_proxy<C, S>(
 
 #[cfg(test)]
 mod tests {
+	use serde_json::json;
+
 	use super::*;
+
+	#[rstest::rstest]
+	#[case::custom_event(
+		StreamingGuardrailOutcome::BlockedCustom(r#"{"type":"error","error":{"code":"blocked"}}"#.into()),
+		json!({"type": "error", "error": {"code": "blocked"}})
+	)]
+	#[case::custom_without_type(
+		StreamingGuardrailOutcome::BlockedCustom(r#"{"error":{"code":"blocked"}}"#.into()),
+		json!({"type": "error", "error": {"code": "blocked"}})
+	)]
+	#[case::static_body(
+		StreamingGuardrailOutcome::Blocked("no".into()),
+		json!({"type": "error", "error": {
+			"type": "guardrail_blocked", "code": "guardrail_intervention", "message": "no"
+		}})
+	)]
+	fn realtime_rejection_event(
+		#[case] blocked: StreamingGuardrailOutcome,
+		#[case] expected: serde_json::Value,
+	) {
+		let mut frames = WsFrameAccumulator::new(1024);
+		frames.push(&guardrail_blocked_ws_event_bytes(blocked));
+		let completed = frames.drain_frames().ok().unwrap();
+		let [WsCompletedFrame::Text { payload, .. }] = completed.as_slice() else {
+			panic!("expected one text frame");
+		};
+		assert_eq!(
+			serde_json::from_slice::<serde_json::Value>(payload).unwrap(),
+			expected
+		);
+	}
 
 	#[test]
 	fn checks_frame_limit_before_payload() {

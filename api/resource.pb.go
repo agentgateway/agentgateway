@@ -16820,12 +16820,13 @@ func (x *BackendPolicySpec_Ai_AzureContentSafety) GetFailureMode() BackendPolicy
 
 // Response sent when rejecting a request
 type BackendPolicySpec_Ai_RequestRejection struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Body          []byte                 `protobuf:"bytes,1,opt,name=body,proto3" json:"body,omitempty"`
-	Status        uint32                 `protobuf:"varint,2,opt,name=status,proto3" json:"status,omitempty"`
-	Headers       *HeaderModifier        `protobuf:"bytes,3,opt,name=headers,proto3" json:"headers,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Body           []byte                 `protobuf:"bytes,1,opt,name=body,proto3" json:"body,omitempty"`
+	Status         uint32                 `protobuf:"varint,2,opt,name=status,proto3" json:"status,omitempty"`
+	Headers        *HeaderModifier        `protobuf:"bytes,3,opt,name=headers,proto3" json:"headers,omitempty"`
+	BodyExpression string                 `protobuf:"bytes,4,opt,name=body_expression,json=bodyExpression,proto3" json:"body_expression,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *BackendPolicySpec_Ai_RequestRejection) Reset() {
@@ -16877,6 +16878,13 @@ func (x *BackendPolicySpec_Ai_RequestRejection) GetHeaders() *HeaderModifier {
 		return x.Headers
 	}
 	return nil
+}
+
+func (x *BackendPolicySpec_Ai_RequestRejection) GetBodyExpression() string {
+	if x != nil {
+		return x.BodyExpression
+	}
+	return ""
 }
 
 // Configuration for guarding/processing LLM responses
@@ -21303,7 +21311,7 @@ const file_resource_proto_rawDesc = "" +
 	"\vPolicyPhase\x12\t\n" +
 	"\x05ROUTE\x10\x00\x12\v\n" +
 	"\aGATEWAY\x10\x01B\x06\n" +
-	"\x04kindJ\x04\b\x19\x10\x1a\"\xf9x\n" +
+	"\x04kindJ\x04\b\x19\x10\x1a\"\xa2y\n" +
 	"\x11BackendPolicySpec\x12D\n" +
 	"\x03a2a\x18\x01 \x01(\v20.agentgateway.dev.resource.BackendPolicySpec.A2aH\x00R\x03a2a\x12l\n" +
 	"\x11inference_routing\x18\x02 \x01(\v2=.agentgateway.dev.resource.BackendPolicySpec.InferenceRoutingH\x00R\x10inferenceRouting\x12Z\n" +
@@ -21330,7 +21338,7 @@ const file_resource_proto_rawDesc = "" +
 	"\x10session_affinity\x18\x14 \x01(\v2<.agentgateway.dev.resource.BackendPolicySpec.SessionAffinityH\x00R\x0fsessionAffinity\x12H\n" +
 	"\vurl_rewrite\x18\x15 \x01(\v2%.agentgateway.dev.resource.UrlRewriteH\x00R\n" +
 	"urlRewrite\x128\n" +
-	"\x05retry\x18\x16 \x01(\v2 .agentgateway.dev.resource.RetryH\x00R\x05retry\x1a\xceA\n" +
+	"\x05retry\x18\x16 \x01(\v2 .agentgateway.dev.resource.RetryH\x00R\x05retry\x1a\xf7A\n" +
 	"\x02Ai\x12^\n" +
 	"\fprompt_guard\x18\x01 \x01(\v2;.agentgateway.dev.resource.BackendPolicySpec.Ai.PromptGuardR\vpromptGuard\x12Y\n" +
 	"\bdefaults\x18\x02 \x03(\v2=.agentgateway.dev.resource.BackendPolicySpec.Ai.DefaultsEntryR\bdefaults\x12\\\n" +
@@ -21433,11 +21441,12 @@ const file_resource_proto_rawDesc = "" +
 	"\x0fDetectJailbreak\x12$\n" +
 	"\vapi_version\x18\x01 \x01(\tH\x00R\n" +
 	"apiVersion\x88\x01\x01B\x0e\n" +
-	"\f_api_versionJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x12severity_thresholdR\vapi_versionR\x0fblocklist_namesR\x15halt_on_blocklist_hit\x1a\x83\x01\n" +
+	"\f_api_versionJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x12severity_thresholdR\vapi_versionR\x0fblocklist_namesR\x15halt_on_blocklist_hit\x1a\xac\x01\n" +
 	"\x10RequestRejection\x12\x12\n" +
 	"\x04body\x18\x01 \x01(\fR\x04body\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\rR\x06status\x12C\n" +
-	"\aheaders\x18\x03 \x01(\v2).agentgateway.dev.resource.HeaderModifierR\aheaders\x1a\xd2\x05\n" +
+	"\aheaders\x18\x03 \x01(\v2).agentgateway.dev.resource.HeaderModifierR\aheaders\x12'\n" +
+	"\x0fbody_expression\x18\x04 \x01(\tR\x0ebodyExpression\x1a\xd2\x05\n" +
 	"\rResponseGuard\x12^\n" +
 	"\trejection\x18\x01 \x01(\v2@.agentgateway.dev.resource.BackendPolicySpec.Ai.RequestRejectionR\trejection\x12R\n" +
 	"\x05regex\x18\x02 \x01(\v2:.agentgateway.dev.resource.BackendPolicySpec.Ai.RegexRulesH\x00R\x05regex\x12S\n" +
