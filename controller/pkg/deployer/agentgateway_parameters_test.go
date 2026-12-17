@@ -942,8 +942,8 @@ func TestAddSessionKeyChecksum(t *testing.T) {
 
 func TestSessionKeysApply_UsesRenderedWorkload(t *testing.T) {
 	managedVolume := corev1.Volume{
-		Name:         "session-key",
-		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "gw-session-key"}},
+		Name:   "session-key",
+		Secret: &corev1.SecretVolumeSource{SecretName: "gw-session-key"}, //nolint:gosec // G101: Secret name, not a credential
 	}
 
 	for _, test := range []struct {
