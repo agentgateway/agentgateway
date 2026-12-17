@@ -190,6 +190,8 @@ test('narrow windows show the version in the mobile nav', async ({ page }) => {
 	const trigger = page.locator('.mobile-nav-trigger');
 	const mobileChip = page.locator('.mobile-nav-version .version-chip');
 	const menu = page.locator('.mobile-nav-popup [role="menu"]');
+	await expect(trigger).toBeVisible();
+	await expect(chip(page)).toBeHidden();
 	await trigger.focus();
 	await page.keyboard.press('Enter');
 	await expect(mobileChip).toHaveText('1.8.1');
