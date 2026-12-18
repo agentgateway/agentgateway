@@ -9507,6 +9507,12 @@
           "items": {
             "$ref": "#/$defs/CredentialProvider"
           }
+        },
+        "tokenExchangeCAFile": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "unevaluatedProperties": false,

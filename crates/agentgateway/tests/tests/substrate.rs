@@ -2821,6 +2821,17 @@ async fn substrate_egress_selects_tls_from_policy_and_rechecks_http(
 		upstream.received_requests().await.unwrap().len(),
 		usize::from(allowed_request)
 	);
+	if !allowed_request {
+		let endpoint = format!("127.0.0.1:{port}");
+		let log = agent_core::telemetry::testing::eventually_find(&[
+			("http.path", "/tls-selection"),
+			("endpoint", &endpoint),
+		])
+		.await
+		.unwrap();
+		assert_eq!(log["ate.egress.decision"], "denied");
+		assert_eq!(log["protocol"], "https");
+	}
 }
 
 #[cfg(feature = "crypto-aws-lc")]
@@ -2994,6 +3005,26 @@ async fn substrate_egress_allows_websockets_and_denies_other_upgrades(
 		})
 		.await
 		.expect("timed out waiting for HTTP response");
+		if !upgrading && !policy_allowed {
+			let endpoint = format!("localhost:{port}");
+			let log = if https {
+				agent_core::telemetry::testing::eventually_find(&[
+					("endpoint", &endpoint),
+					("protocol", "tls"),
+				])
+				.await
+				.unwrap()
+			} else {
+				find_request_log(&path).await
+			};
+			assert_eq!(log["ate.egress.decision"], "denied");
+			assert_eq!(log["ate.egress.reason"], "no_matching_rule");
+			assert_eq!(log["endpoint"], endpoint);
+			assert_eq!(log["protocol"], if https { "tls" } else { "http" });
+			assert_eq!(log["ate.actor.uid"], "uid-1");
+			assert_eq!(log["ate.actor.name"], "my-actor");
+			assert_eq!(log["ate.atespace"], "demo");
+		}
 		if https && !policy_allowed {
 			assert!(response.is_empty());
 			assert!(

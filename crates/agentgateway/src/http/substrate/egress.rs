@@ -19,7 +19,7 @@ use super::{
 };
 use crate::http::auth::BackendAuthError;
 use crate::http::auth::oauth::{FetchError, TokenExchangeClient, TokenExchangeRequest};
-use crate::http::backendtls::ClientCertificate;
+use crate::http::backendtls::{ClientCertificate, system_trust_with_extra_roots};
 use crate::http::{PolicyResponse, Request};
 use crate::proxy::ProxyError;
 use crate::proxy::httpproxy::{DynamicBackendOverride, PolicyClient};
@@ -55,6 +55,12 @@ pub struct SubstrateEgress {
 	/// the authority in an `ate-secret://` URI.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub credential_providers: Vec<CredentialProvider>,
+	#[serde(
+		rename = "tokenExchangeCAFile",
+		default,
+		skip_serializing_if = "Option::is_none"
+	)]
+	token_exchange_ca_file: Option<std::path::PathBuf>,
 	#[serde(skip, default = "default_credential_cache")]
 	#[cfg_attr(feature = "schema", schemars(skip))]
 	header_credential_cache: CredentialCache,
@@ -168,7 +174,18 @@ impl RequestPolicyTrait for SubstrateEgress {
 		log.ate_actor_uid = identity.actor_uid.clone();
 		log.ate_atespace = Some(identity.atespace.clone());
 		let policy = fetch_policy(&self.target, client, &identity).await?;
-		let matched_rule = matching_rule(&policy, req)?;
+		let matched_rule = matching_rule(&policy, req).inspect_err(|_| {
+			if let Some(destination) = req.extensions().get::<cel::DestinationContext>()
+				&& let Some(host) = destination.hostname.as_deref()
+				&& let Some(protocol) = req.extensions().get::<EgressRequestProtocol>()
+			{
+				log.endpoint = Some(Target::from((host, destination.port)));
+				log.ate_egress_denied_protocol = Some(match protocol {
+					EgressRequestProtocol::Http => "http",
+					EgressRequestProtocol::Https => "https",
+				});
+			}
+		})?;
 		let effects = matched_rule
 			.https
 			.as_ref()
@@ -252,6 +269,24 @@ pub(crate) fn reject_upgrade(req: &Request) -> Result<(), ProxyError> {
 }
 
 impl SubstrateEgress {
+	pub(crate) async fn resolve(
+		mut self,
+		resources: &crate::resource_manager::ResourceFetcher,
+	) -> anyhow::Result<Self> {
+		if let Some(path) = &self.token_exchange_ca_file {
+			let pem = resources
+				.fetch(crate::resource_manager::ResourceRef::File(path.clone()))
+				.await?;
+			if !pem.trim_ascii().is_empty() {
+				self.token_exchange.tls = Some(
+					system_trust_with_extra_roots(&pem)
+						.with_context(|| format!("invalid tokenExchangeCAFile {}", path.display()))?,
+				);
+			}
+		}
+		Ok(self)
+	}
+
 	async fn apply_effects(
 		&self,
 		client: &PolicyClient,
@@ -951,7 +986,20 @@ pub(crate) async fn authorize_tls(
 		.local_addr
 		.port();
 	let policy = fetch_policy(&policy.target, client, identity).await?;
-	let mode = tls_mode(&policy, sni, port)?;
+	let mode = tls_mode(&policy, sni, port).inspect_err(|_| {
+		let host = sni.strip_suffix('.').unwrap_or(sni).to_ascii_lowercase();
+		if valid_hostname(&host) {
+			tracing::warn!(
+				ate.atespace = %identity.atespace,
+				ate.actor.name = %identity.actor_name,
+				ate.actor.uid = identity.actor_uid.as_deref(),
+				ate.egress.decision = "denied",
+				ate.egress.reason = "no_matching_rule",
+				endpoint = %format_args!("{host}:{port}"),
+				protocol = "tls",
+			);
+		}
+	})?;
 	if mode == EgressTlsMode::Passthrough {
 		connection.insert(DynamicBackendOverride(Target::from((sni, port))));
 	}
@@ -1878,6 +1926,65 @@ mod tests {
 		);
 		assert_eq!(provider_name("ate-secret:///default/token"), None);
 		assert_eq!(provider_name("ate-secret://kubernetes.io:443/token"), None);
+	}
+
+	#[cfg(feature = "crypto-aws-lc")]
+	#[tokio::test]
+	async fn token_exchange_trusts_projected_ca_only_when_configured() {
+		use wiremock::matchers::path;
+		use wiremock::{Mock, ResponseTemplate};
+		let client = policy_client();
+		let (server, certs) = crate::test_helpers::proxymock::tls_mock().await;
+		server.reset().await;
+		Mock::given(path("/token"))
+			.respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+				"access_token": "exchanged", "token_type": "Bearer"
+			})))
+			.mount(&server)
+			.await;
+		let endpoint = format!("https://{}/token", server.address());
+		let dir = tempfile::tempdir().unwrap();
+		let file = dir.path().join("ca.crt");
+		for bundle in [certs.root_cert.pem(), String::new(), "invalid".to_owned()] {
+			std::fs::write(&file, &bundle).unwrap();
+			let policy: SubstrateEgress = serde_json::from_value(serde_json::json!({
+				"host": "api:443", "tokenExchangeCAFile": file
+			}))
+			.unwrap();
+			let resolved = policy
+				.resolve(&crate::resource_manager::ResourceFetcher::files_only())
+				.await;
+			if bundle == "invalid" {
+				assert!(
+					resolved
+						.unwrap_err()
+						.to_string()
+						.contains("tokenExchangeCAFile")
+				);
+				continue;
+			}
+			let policy = resolved.unwrap();
+			let result = policy
+				.token_exchange
+				.exchange(
+					&client,
+					TokenExchangeRequest {
+						endpoint: &endpoint,
+						subject_token: SecretString::from("subject".to_owned()),
+						audiences: &[],
+						scopes: &[],
+						resources: &[],
+						requested_token_type: None,
+						additional_parameters: &[],
+					},
+				)
+				.await;
+			if bundle.is_empty() {
+				assert!(result.is_err());
+			} else {
+				assert_eq!(result.unwrap().expose_secret(), "exchanged");
+			}
+		}
 	}
 
 	#[test]

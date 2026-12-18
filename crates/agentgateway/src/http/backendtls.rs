@@ -506,9 +506,20 @@ struct CertMaterial {
 	root: Option<Vec<u8>>,
 }
 
+pub(crate) fn system_trust_with_extra_roots(
+	pem: &[u8],
+) -> anyhow::Result<Arc<VersionedBackendTLS>> {
+	let (config, _) = build_client_config(CertMaterial::default(), &TlsSettings::default(), pem)?;
+	Ok(Arc::new(VersionedBackendTLS {
+		config: Arc::new(config),
+		..SYSTEM_TRUST.base_config()
+	}))
+}
+
 fn build_client_config(
 	material: CertMaterial,
 	settings: &TlsSettings,
+	extra_roots: &[u8],
 ) -> anyhow::Result<(ClientConfig, bool)> {
 	let mut roots = rustls::RootCertStore::empty();
 	if let Some(root) = material.root {
@@ -519,6 +530,11 @@ fn build_client_config(
 		// Skip unparsable native roots instead of panicking.
 		let (valid, invalid) = roots.add_parsable_certificates(SYSTEM_ROOT.certs.clone());
 		trace!(valid, invalid, "added system root certificates")
+	}
+	if !extra_roots.is_empty() {
+		for cert in parse_cert(extra_roots)? {
+			roots.add(cert)?;
+		}
 	}
 	let roots = Arc::new(roots);
 	let provider = transport::tls::provider_with_options_validated(
@@ -623,7 +639,7 @@ fn reload_client_config(
 	files: &FileSources,
 	settings: &TlsSettings,
 ) -> anyhow::Result<(ClientConfig, bool)> {
-	build_client_config(files.read()?, settings)
+	build_client_config(files.read()?, settings, &[])
 }
 
 fn reload_and_publish(
@@ -761,6 +777,7 @@ impl ResolvedBackendTLS {
 						root: self.root,
 					},
 					&settings,
+					&[],
 				)?
 			};
 			let config = PerAlpnConfig::new(Arc::new(cc), allow_custom_alpn);

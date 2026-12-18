@@ -1250,6 +1250,7 @@ impl RequestLog {
 			ate_actor_name: None,
 			ate_actor_uid: None,
 			ate_atespace: None,
+			ate_egress_denied_protocol: None,
 			ate_router_resume: None,
 			ate_router_route_duration: None,
 			ate_router_outcome: None,
@@ -1510,6 +1511,7 @@ pub struct RequestLog {
 	pub ate_actor_name: Option<String>,
 	pub ate_actor_uid: Option<String>,
 	pub ate_atespace: Option<String>,
+	pub(crate) ate_egress_denied_protocol: Option<&'static str>,
 	pub ate_router_resume: Option<ResumeDisposition>,
 	pub ate_router_route_duration: Option<Duration>,
 	pub ate_router_outcome: Option<RouteOutcome>,
@@ -2054,7 +2056,13 @@ impl Drop for DropOnLog {
 				("trace.id", trace_id.display()),
 				("span.id", span_id.display()),
 				("jwt.sub", log.jwt_sub.untrusted()),
-				("protocol", log.backend_protocol.as_ref().map(debug)),
+				(
+					"protocol",
+					log
+						.ate_egress_denied_protocol
+						.map(Into::into)
+						.or_else(|| log.backend_protocol.as_ref().map(debug)),
+				),
 				("a2a.method", log.a2a_method.untrusted()),
 				(
 					"a2a.response.outcome",
@@ -2132,6 +2140,16 @@ impl Drop for DropOnLog {
 				(ateattr::ATE_ACTOR_NAME, log.ate_actor_name.display()),
 				(ateattr::ATE_ACTOR_UID, log.ate_actor_uid.untrusted()),
 				(ateattr::ATE_ATESPACE, log.ate_atespace.display()),
+				(
+					"ate.egress.decision",
+					log.ate_egress_denied_protocol.map(|_| "denied".into()),
+				),
+				(
+					"ate.egress.reason",
+					log
+						.ate_egress_denied_protocol
+						.map(|_| "no_matching_rule".into()),
+				),
 				(ateattr::ATE_ROUTER_RESUME, log.ate_router_resume.display()),
 				(
 					ateattr::ATE_ROUTER_ROUTE_DURATION,
