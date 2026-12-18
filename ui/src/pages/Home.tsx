@@ -105,7 +105,6 @@ export function HomePage() {
 	const mcpServersHidden = mcpTargetQuery.forbidden;
 	const gatewaysHidden = gatewayQuery.forbidden;
 	const endpoints = runtimeConfig?.endpoints;
-	const defaultGatewayPort = gateways.default?.port;
 	const traffic = trafficStats({
 		binds: rawConfig.data?.binds,
 		gateways,
@@ -319,7 +318,7 @@ export function HomePage() {
 								'shared providers',
 								providerQuery.forbidden
 							),
-							surfaceEndpointLabel(llmSettings.merged.gateways, endpoints?.llm, defaultGatewayPort)
+							surfaceEndpointLabel(llmSettings.merged.gateways, endpoints?.llm)
 						]}
 						actions={
 							<Button
@@ -349,7 +348,7 @@ export function HomePage() {
 								'configured servers',
 								mcpServersHidden
 							),
-							surfaceEndpointLabel(mcpSettings.merged.gateways, endpoints?.mcp, defaultGatewayPort)
+							surfaceEndpointLabel(mcpSettings.merged.gateways, endpoints?.mcp)
 						]}
 						actions={
 							<Button
@@ -447,16 +446,12 @@ export function HomePage() {
 	);
 }
 
-// Without explicit gateways, the runtime knows where the surface landed. It can only share the
-// UI's listener through the implicit default gateway.
 function surfaceEndpointLabel(
 	gateways: string | string[] | undefined,
-	endpoint: RuntimeEndpoint | undefined,
-	defaultGatewayPort: number | null | undefined
+	endpoint: RuntimeEndpoint | undefined
 ) {
 	if (gateways?.length) return `Gateway ${[gateways].flat().join(', ')}`;
-	const port = endpoint?.kind === 'listener' ? endpoint.port : defaultGatewayPort;
-	return endpoint && port != null ? `Port ${port}` : undefined;
+	return endpoint?.port != null ? `Port ${endpoint.port}` : undefined;
 }
 
 function firstGatewayRef(gateways: string | string[] | undefined) {

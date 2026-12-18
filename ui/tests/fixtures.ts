@@ -552,8 +552,10 @@ export function runtimeEndpoints(config: TestConfig) {
 		const surface = record(config[section]);
 		const tls = Boolean(surface.tls);
 		const own = bound(refs(surface, surface.port == null && !tls));
-		if (own.some(name => uiGateways.includes(name))) {
-			return { kind: 'sameOrigin', basePath: stringValue(ui.basePath) };
+		const shared = own.find(name => uiGateways.includes(name));
+		if (shared) {
+			const port = record(gateways[shared.split('/')[0]]).port;
+			return { kind: 'sameOrigin', basePath: stringValue(ui.basePath), port };
 		}
 		const gateway = record(gateways[own[0]?.split('/')[0]]);
 		return {

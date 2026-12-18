@@ -51,7 +51,7 @@ export interface RuntimeInfo {
 
 export type RuntimeEndpoint =
 	// Served by the listener that serves the UI, below ui.basePath.
-	| { kind: 'sameOrigin'; basePath: string }
+	| { kind: 'sameOrigin'; basePath: string; port: number }
 	// Served on another port of the host the UI was loaded from.
 	| { kind: 'listener'; port: number; scheme: 'http' | 'https' };
 
