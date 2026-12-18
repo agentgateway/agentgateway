@@ -112,19 +112,20 @@ export function ExtProcPolicyEditor(props: {
 		}) as ExtProcDraft;
 	}
 
-	function save() {
+	function validateAttributes() {
 		setAttempted(true);
 		if (errors.length) {
 			setStep(2);
-			return;
+			return false;
 		}
 		try {
 			if (metadataText.trim()) parseYamlText(metadataText);
 			setMetadataError(null);
-			props.onSave(merged.value);
+			return true;
 		} catch (err) {
 			setStep(2);
 			setMetadataError(err instanceof Error ? err.message : 'Invalid metadata YAML');
+			return false;
 		}
 	}
 
@@ -134,7 +135,7 @@ export function ExtProcPolicyEditor(props: {
 			className="policy-editor-stack"
 			onSubmit={event => {
 				event.preventDefault();
-				save();
+				if (validateAttributes()) props.onSave(merged.value);
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
@@ -231,6 +232,7 @@ export function ExtProcPolicyEditor(props: {
 					},
 					{
 						title: 'Attributes and metadata',
+						validate: validateAttributes,
 						content: (
 							<>
 								{attempted && errors.length > 0 && <div className="field-error">{errors[0]}</div>}

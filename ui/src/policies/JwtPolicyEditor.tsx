@@ -125,6 +125,7 @@ export function JwtPolicyEditor(props: {
 					},
 					{
 						title: 'Signing keys',
+						validate: keys.validate,
 						summary: keys.value ? keys.summary : 'Required',
 						content: keys.fields(props.help.field<LocalJwtConfig>('LocalJwtConfig', 'jwks'))
 					},
