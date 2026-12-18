@@ -387,6 +387,21 @@ impl Provider {
 
 		let jwk_count = jwks.keys.len();
 		for jwk in jwks.keys {
+			// Keys published for another use do not verify signatures (RFC 7517 §4.2).
+			if jwk
+				.common
+				.public_key_use
+				.as_ref()
+				.is_some_and(|key_use| *key_use != PublicKeyUse::Signature)
+			{
+				debug!(
+					issuer,
+					kid = jwk.common.key_id.as_deref(),
+					"skipping JWK: its use is not sig"
+				);
+				continue;
+			}
+
 			// Keys that cannot be used are skipped so the rest of the set still verifies (RFC 7517 §5).
 			let decoding_key = || -> Result<(String, DecodingKey), JwkError> {
 				let kid = jwk.common.key_id.clone().ok_or(JwkError::MissingKeyId)?;
@@ -428,17 +443,6 @@ impl Provider {
 					continue;
 				},
 			};
-			// Keys published for another use do not verify signatures (RFC 7517 §4.2).
-			if jwk
-				.common
-				.public_key_use
-				.as_ref()
-				.is_some_and(|key_use| *key_use != PublicKeyUse::Signature)
-			{
-				tracing::warn!(issuer, kid, "skipping JWK: its use is not sig");
-				continue;
-			}
-
 			let supported_algorithms = match to_supported_alg(jwk.common.key_algorithm) {
 				None => {
 					// If they did not explicitly set the key algorithm, which is optional, then we can infer it
