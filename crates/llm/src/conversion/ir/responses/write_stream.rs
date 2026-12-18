@@ -215,6 +215,8 @@ impl WriteEvents for StreamWriter {
 				drops.unsupported("reasoning signature");
 				false
 			},
+			// Every item finishes as the reply ends.
+			Event::TextDone | Event::ToolDone { .. } => false,
 		}
 	}
 

@@ -25,6 +25,8 @@ pub use serve::serve;
 pub enum Event<'a> {
 	Start(Start),
 	Text(Cow<'a, str>),
+	/// The provider finished the text it was sending. Text after this starts a new part.
+	TextDone,
 	Reasoning(Cow<'a, str>),
 	/// The signature of the reasoning sent so far.
 	Signature(Cow<'a, str>),
@@ -35,6 +37,10 @@ pub enum Event<'a> {
 		arguments: Option<Cow<'a, str>>,
 		/// The call's thought signature, which Gemini needs back with the call.
 		signature: Option<String>,
+	},
+	/// The provider finished the tool call at `index`. A later part of it starts it again.
+	ToolDone {
+		index: u32,
 	},
 }
 
@@ -319,7 +325,11 @@ impl Telemetry {
 					logged.append(completion, text);
 				}
 			},
-			Event::Reasoning(_) | Event::Signature(_) | Event::ToolDelta { .. } => {},
+			Event::TextDone
+			| Event::Reasoning(_)
+			| Event::Signature(_)
+			| Event::ToolDelta { .. }
+			| Event::ToolDone { .. } => {},
 		}
 	}
 

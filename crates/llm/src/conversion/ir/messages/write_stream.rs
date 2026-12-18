@@ -14,7 +14,7 @@ use crate::types::messages::typed::{
 	StopReason as Stop, Usage,
 };
 
-/// Text or thinking can interrupt tool calls. Resume each call with its original block index.
+/// An interrupted tool call resumes with its original block index.
 pub struct StreamWriter {
 	started: bool,
 	next_block: usize,
@@ -106,6 +106,10 @@ impl WriteEvents for StreamWriter {
 				self.delta(index, Delta::TextDelta { text: &text });
 				true
 			},
+			Event::TextDone => {
+				self.close_text();
+				false
+			},
 			Event::ToolDelta {
 				index,
 				id,
@@ -113,6 +117,10 @@ impl WriteEvents for StreamWriter {
 				arguments,
 				signature,
 			} => self.tool_delta(index, id, name, arguments, signature),
+			Event::ToolDone { index } => {
+				self.close_tool(index);
+				false
+			},
 		}
 	}
 
@@ -349,6 +357,18 @@ impl StreamWriter {
 					},
 				);
 			}
+			self.event(&MessagesStreamEvent::ContentBlockStop { index });
+		}
+	}
+
+	fn close_tool(&mut self, call: u32) {
+		if let Some(index) = self
+			.tools
+			.get(&call)
+			.and_then(|tool| tool.opened.as_ref())
+			.map(|opened| opened.block)
+			&& self.open_tool_blocks.remove(&index)
+		{
 			self.event(&MessagesStreamEvent::ContentBlockStop { index });
 		}
 	}

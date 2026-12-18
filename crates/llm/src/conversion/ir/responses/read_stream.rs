@@ -1,0 +1,548 @@
+use std::collections::{BTreeMap, HashSet};
+
+use agent_core::strng::{self, Strng};
+use rand::RngExt;
+use serde_json::{Map, Value};
+
+use super::decode::read_incomplete_reason;
+use crate::conversion::ir::stream::{Ending, Event, Progress, ReadEvents, Start, StreamState};
+use crate::conversion::ir::{self, ProviderError, ProviderErrorKind, StopReason};
+use crate::conversion::responses::{record_provider_response, take_output_messages};
+use crate::types::responses::typed::{
+	OutputContent, OutputItem, OutputMessageContent, Response, ResponseStreamEvent as Wire,
+};
+use crate::{LogBudget, OutputMessagePart, StreamingUsageGuard};
+
+/// OpenAI finishes one output item at a time, so this many calls and refusal parts that have
+/// streamed without finishing means a broken stream.
+const MAX_UNFINISHED: usize = 256;
+
+/// Reads Responses text, refusals, and function calls.
+/// `[DONE]` can end a reply without a final response.
+pub struct StreamReader {
+	started: bool,
+	failed: bool,
+	/// The ID and model of the latest response the provider sent, for a reply that starts before
+	/// `response.created`.
+	id: Option<String>,
+	model: Option<String>,
+	emitted_tool_call: bool,
+	/// Unfinished function calls whose arguments have gone out, by output index.
+	sent_arguments: HashSet<u32>,
+	/// The text or refusal part whose text is going out, by output and content index.
+	active_text_part: Option<(u32, u32)>,
+	refused: bool,
+	dropped_tier: bool,
+	/// Tracked until the output item finishes to avoid replaying the same refusal text.
+	emitted_refusal_parts: HashSet<(u32, u32)>,
+	/// The latest response the provider sent, until it is logged, and whether it was the last.
+	unlogged: Option<(Response, bool)>,
+	logged_tool_calls: Option<BTreeMap<u32, OutputMessagePart>>,
+}
+
+impl StreamReader {
+	pub fn new(log_tool_calls: bool) -> Self {
+		Self {
+			started: false,
+			failed: false,
+			id: None,
+			model: None,
+			emitted_tool_call: false,
+			sent_arguments: HashSet::new(),
+			active_text_part: None,
+			refused: false,
+			dropped_tier: false,
+			emitted_refusal_parts: HashSet::new(),
+			unlogged: None,
+			logged_tool_calls: log_tool_calls.then(BTreeMap::new),
+		}
+	}
+}
+
+impl ReadEvents for StreamReader {
+	fn read(
+		&mut self,
+		data: &[u8],
+		state: &mut StreamState,
+		mut emit: impl FnMut(Event<'_>, &mut StreamState),
+	) -> Result<Progress, ProviderError> {
+		if self.failed {
+			return Ok(Progress::More);
+		}
+		let emit = &mut emit;
+		if data == b"[DONE]" {
+			self.start(state, emit);
+			let reason = if self.refused {
+				Some(StopReason::ContentFilter)
+			} else {
+				self.emitted_tool_call.then_some(StopReason::ToolUse)
+			};
+			return Ok(end(state, reason));
+		}
+		let Ok(wire) = serde_json::from_slice::<Wire>(data) else {
+			state.drops.unread("event");
+			return Ok(Progress::More);
+		};
+		// Keep reading response metadata so usage can still be logged after the client reply ends.
+		if state.finished()
+			&& !matches!(
+				wire,
+				Wire::ResponseCreated(_)
+					| Wire::ResponseCompleted(_)
+					| Wire::ResponseIncomplete(_)
+					| Wire::ResponseFailed(_)
+					| Wire::ResponseError(_)
+			) {
+			return Ok(Progress::More);
+		}
+		match wire {
+			Wire::ResponseCreated(created) => {
+				self.read_response(created.response, false, state);
+				self.start(state, emit);
+			},
+			Wire::ResponseOutputItemAdded(added) => {
+				self.start(state, emit);
+				if let OutputItem::FunctionCall(call) = added.item {
+					self.emitted_tool_call = true;
+					emit(
+						Event::ToolDelta {
+							index: added.output_index,
+							id: Some(call.call_id),
+							name: Some(call.name),
+							arguments: None,
+							signature: None,
+						},
+						state,
+					);
+				}
+			},
+			Wire::ResponseContentPartAdded(added) => {
+				self.start(state, emit);
+				let part = (added.output_index, added.content_index);
+				match added.part {
+					OutputContent::OutputText(_) => self.text(part, "", state, emit),
+					OutputContent::Refusal(_) => {
+						self.refused = true;
+						self.text(part, "", state, emit);
+					},
+					OutputContent::ReasoningText(_) => {
+						state
+							.drops
+							.unread(|| format!("output[{}].content", added.output_index));
+					},
+				}
+			},
+			Wire::ResponseOutputTextDelta(delta) => {
+				self.text(
+					(delta.output_index, delta.content_index),
+					&delta.delta,
+					state,
+					emit,
+				);
+			},
+			Wire::ResponseOutputTextDone(done) => {
+				let part = (done.output_index, done.content_index);
+				self.finish_text(|text| text == part, state, emit);
+			},
+			Wire::ResponseRefusalDelta(delta) => {
+				let part = (delta.output_index, delta.content_index);
+				self.refused = true;
+				if !delta.delta.is_empty() {
+					self.emitted_refusal_parts.insert(part);
+				}
+				self.text(part, &delta.delta, state, emit);
+			},
+			Wire::ResponseRefusalDone(done) => {
+				self.finish_refusal(
+					(done.output_index, done.content_index),
+					&done.refusal,
+					state,
+					emit,
+				);
+			},
+			Wire::ResponseContentPartDone(done) => {
+				let part = (done.output_index, done.content_index);
+				match done.part {
+					OutputContent::Refusal(refusal) => {
+						self.finish_refusal(part, &refusal.refusal, state, emit);
+					},
+					_ => self.finish_text(|text| text == part, state, emit),
+				}
+			},
+			Wire::ResponseFunctionCallArgumentsDelta(delta) => {
+				self.start(state, emit);
+				if !delta.delta.is_empty() {
+					self.sent_arguments.insert(delta.output_index);
+				}
+				emit(
+					Event::ToolDelta {
+						index: delta.output_index,
+						id: None,
+						name: None,
+						arguments: Some(delta.delta.into()),
+						signature: None,
+					},
+					state,
+				);
+			},
+			// The call's ID comes only with its item, so the name waits for that too.
+			Wire::ResponseFunctionCallArgumentsDone(done) => {
+				self.start(state, emit);
+				let arguments = self.unsent_arguments(done.output_index, done.arguments);
+				emit(
+					Event::ToolDelta {
+						index: done.output_index,
+						id: None,
+						name: None,
+						arguments: arguments.map(Into::into),
+						signature: None,
+					},
+					state,
+				);
+			},
+			Wire::ResponseOutputItemDone(done) => match done.item {
+				OutputItem::FunctionCall(call) => {
+					if let Some(calls) = &mut self.logged_tool_calls
+						&& state.logged.admit(
+							std::mem::size_of::<(u32, OutputMessagePart)>()
+								+ call.call_id.len()
+								+ call.name.len()
+								+ call.arguments.len(),
+						) {
+						let arguments =
+							serde_json::from_str(&call.arguments).unwrap_or_else(|_| Value::Object(Map::new()));
+						calls.insert(
+							done.output_index,
+							OutputMessagePart::ToolCall {
+								id: strng::new(&call.call_id),
+								name: strng::new(&call.name),
+								arguments,
+							},
+						);
+					}
+					self.start(state, emit);
+					self.emitted_tool_call = true;
+					let arguments = self.unsent_arguments(done.output_index, call.arguments);
+					self.sent_arguments.remove(&done.output_index);
+					emit(
+						Event::ToolDelta {
+							index: done.output_index,
+							id: Some(call.call_id),
+							name: Some(call.name),
+							arguments: arguments.map(Into::into),
+							signature: None,
+						},
+						state,
+					);
+					emit(
+						Event::ToolDone {
+							index: done.output_index,
+						},
+						state,
+					);
+				},
+				OutputItem::Message(message) => {
+					for (content, part) in message.content.iter().enumerate() {
+						if let OutputMessageContent::OutputText(text) = part
+							&& !text.annotations.is_empty()
+						{
+							state.drops.unread(|| {
+								format!(
+									"output[{}].content[{content}].annotations",
+									done.output_index
+								)
+							});
+						}
+					}
+					self.finish_text(|(output, _)| output == done.output_index, state, emit);
+					self
+						.emitted_refusal_parts
+						.retain(|&(output, _)| output != done.output_index);
+				},
+				_ => state
+					.drops
+					.unread(|| format!("output[{}]", done.output_index)),
+			},
+			// TODO(mk): the IR has no ending for a refusal, so a reply that refused ends as
+			// ContentFilter.
+			Wire::ResponseCompleted(completed) => {
+				self.read_response(completed.response, true, state);
+				self.start(state, emit);
+				let reason = if self.emitted_tool_call {
+					StopReason::ToolUse
+				} else if self.refused {
+					StopReason::ContentFilter
+				} else {
+					StopReason::Completed
+				};
+				return Ok(end(state, Some(reason)));
+			},
+			Wire::ResponseIncomplete(incomplete) => {
+				let reason = incomplete
+					.response
+					.incomplete_details
+					.as_ref()
+					.and_then(|details| read_incomplete_reason(&details.reason).ok())
+					.or_else(|| self.emitted_tool_call.then_some(StopReason::ToolUse));
+				self.read_response(incomplete.response, true, state);
+				self.start(state, emit);
+				return Ok(end(state, reason));
+			},
+			Wire::ResponseFailed(failed) => {
+				let error = failed.response.error.as_ref().map(|error| {
+					let code = serde_json::to_value(&error.code).ok();
+					provider_error(code.as_ref().and_then(Value::as_str), error.message.clone())
+				});
+				self.read_response(failed.response, true, state);
+				self.failed = true;
+				return Err(
+					error.unwrap_or_else(|| provider_error(None, "responses stream failed".into())),
+				);
+			},
+			Wire::ResponseError(error) => {
+				self.failed = true;
+				return Err(provider_error(error.code.as_deref(), error.message));
+			},
+			Wire::ResponseInProgress(_)
+			| Wire::ResponseReasoningTextDelta(_)
+			| Wire::ResponseReasoningTextDone(_) => {},
+		}
+		if self.sent_arguments.len() + self.emitted_refusal_parts.len() > MAX_UNFINISHED {
+			return Err(ProviderError {
+				kind: ProviderErrorKind::Server,
+				message: format!(
+					"More than {MAX_UNFINISHED} streamed calls and refusal parts are unfinished"
+				),
+			});
+		}
+		Ok(Progress::More)
+	}
+
+	/// The reply's ID and model are logged from each response the provider sends.
+	fn log_start(_start: &Start, _log: &StreamingUsageGuard) {}
+
+	fn log_read(&mut self, log: &StreamingUsageGuard) {
+		let Some((response, terminal)) = self.unlogged.take() else {
+			return;
+		};
+		log_response(log, &response);
+		if terminal {
+			record_provider_response(log, &response);
+		}
+	}
+
+	fn log_close(&mut self, log: &StreamingUsageGuard, logged: &LogBudget, ending: Option<Strng>) {
+		let mut calls = take_output_messages(logged, &mut self.logged_tool_calls, ending);
+		if calls.is_some() {
+			log.update(|r| r.response.output_messages = calls.take());
+		}
+	}
+}
+
+impl StreamReader {
+	/// Output or a terminal event can arrive without `response.created`.
+	fn start(&mut self, state: &mut StreamState, emit: &mut impl FnMut(Event<'_>, &mut StreamState)) {
+		if std::mem::replace(&mut self.started, true) {
+			return;
+		}
+		emit(
+			Event::Start(Start {
+				id: self
+					.id
+					.clone()
+					.unwrap_or_else(|| format!("msg_{:016x}", rand::rng().random::<u64>())),
+				model: self.model.clone().unwrap_or_default(),
+				speed: None,
+				service_tier: None,
+			}),
+			state,
+		);
+	}
+
+	fn read_response(&mut self, response: Response, terminal: bool, state: &mut StreamState) {
+		if response.service_tier.is_some() && !std::mem::replace(&mut self.dropped_tier, true) {
+			state.drops.unread("service_tier");
+		}
+		self.id = Some(response.id.clone());
+		self.model = Some(response.model.clone());
+		if let Some(usage) = &response.usage {
+			state.usage = Some(ir::Usage::from(usage));
+		}
+		self.unlogged = Some((response, terminal));
+	}
+
+	fn text(
+		&mut self,
+		part: (u32, u32),
+		text: &str,
+		state: &mut StreamState,
+		emit: &mut impl FnMut(Event<'_>, &mut StreamState),
+	) {
+		self.start(state, emit);
+		if let Some(previous) = self.active_text_part.replace(part)
+			&& previous != part
+		{
+			emit(Event::TextDone, state);
+		}
+		emit(Event::Text(text.into()), state);
+	}
+
+	fn finish_text(
+		&mut self,
+		finished: impl FnOnce((u32, u32)) -> bool,
+		state: &mut StreamState,
+		emit: &mut impl FnMut(Event<'_>, &mut StreamState),
+	) {
+		if self.active_text_part.is_some_and(finished) {
+			self.active_text_part = None;
+			emit(Event::TextDone, state);
+		}
+	}
+
+	/// The final refusal repeats the deltas, so its text goes out only when none did.
+	fn finish_refusal(
+		&mut self,
+		part: (u32, u32),
+		refusal: &str,
+		state: &mut StreamState,
+		emit: &mut impl FnMut(Event<'_>, &mut StreamState),
+	) {
+		self.refused = true;
+		if !refusal.is_empty() && self.emitted_refusal_parts.insert(part) {
+			self.text(part, refusal, state, emit);
+		}
+		self.finish_text(|text| text == part, state, emit);
+	}
+
+	fn unsent_arguments(&mut self, call: u32, arguments: String) -> Option<String> {
+		(!arguments.is_empty() && self.sent_arguments.insert(call)).then_some(arguments)
+	}
+}
+
+fn end(state: &mut StreamState, reason: Option<StopReason>) -> Progress {
+	state.ending = Some(Ok(Ending { reason }));
+	Progress::Done
+}
+
+fn log_response(log: &StreamingUsageGuard, response: &Response) {
+	let service_tier = response
+		.service_tier
+		.as_ref()
+		.and_then(crate::types::serialize_str);
+	log.update(|r| {
+		r.response.provider_model = Some(strng::new(&response.model));
+		r.response.response_id = Some(strng::new(&response.id));
+		r.response.service_tier.clone_from(&service_tier);
+		let Some(usage) = &response.usage else {
+			return;
+		};
+		let details = &usage.input_tokens_details;
+		r.response.input_tokens = Some(u64::from(usage.input_tokens));
+		r.response.output_tokens = Some(u64::from(usage.output_tokens));
+		r.response.total_tokens = Some(u64::from(usage.total_tokens));
+		r.response.cached_input_tokens = Some(u64::from(details.cached_tokens));
+		r.response.cache_creation_input_tokens = details
+			.cache_write_tokens
+			.and_then(|tokens| u64::try_from(tokens).ok());
+		r.response.cache_creation_12h_input_tokens = details
+			.cache_write_tokens_details
+			.as_ref()
+			.and_then(|details| details.ttl_12h_tokens)
+			.and_then(|tokens| u64::try_from(tokens).ok());
+		r.response.reasoning_tokens = Some(u64::from(usage.output_tokens_details.reasoning_tokens));
+	});
+}
+
+fn provider_error(code: Option<&str>, message: String) -> ProviderError {
+	let kind = match code {
+		Some("rate_limit_exceeded") => ProviderErrorKind::RateLimited,
+		Some("server_is_overloaded") => ProviderErrorKind::Overloaded,
+		Some("insufficient_quota") => ProviderErrorKind::Billing,
+		Some(code)
+			if code == "context_length_exceeded"
+				|| code.starts_with("invalid_")
+				|| code.starts_with("image_") =>
+		{
+			ProviderErrorKind::Other("invalid_request_error".to_string())
+		},
+		_ => ProviderErrorKind::Server,
+	};
+	ProviderError { kind, message }
+}
+
+#[cfg(test)]
+mod tests {
+	use rstest::rstest;
+	use serde_json::json;
+
+	use super::*;
+
+	#[test]
+	fn finished_items_clear_tracking() {
+		let mut reader = StreamReader::new(false);
+		let mut state = StreamState::default();
+		for output in 0..=MAX_UNFINISHED {
+			let call = json!({"type": "function_call", "id": "fc_1", "call_id": "call_1",
+				"name": "f", "arguments": "{}", "status": "completed"});
+			let message = json!({"type": "message", "id": "msg_1", "role": "assistant",
+				"status": "completed", "content": [{"type": "refusal", "refusal": "no"}]});
+			for frame in [
+				arguments(2 * output),
+				item_done(2 * output, &call),
+				refusal(2 * output + 1),
+				item_done(2 * output + 1, &message),
+			] {
+				read(&mut reader, &mut state, &frame).unwrap();
+			}
+		}
+		assert!(reader.sent_arguments.is_empty());
+		assert!(reader.emitted_refusal_parts.is_empty());
+	}
+
+	#[rstest]
+	#[case::calls(&["call"])]
+	#[case::refusals(&["refusal"])]
+	#[case::both(&["call", "refusal"])]
+	fn unfinished_item_limit(#[case] kinds: &[&str]) {
+		let mut reader = StreamReader::new(false);
+		let mut state = StreamState::default();
+		let mut unfinished = |output: usize| {
+			let frame = match kinds[output % kinds.len()] {
+				"call" => arguments(output),
+				_ => refusal(output),
+			};
+			read(&mut reader, &mut state, &frame)
+		};
+		for output in 0..MAX_UNFINISHED {
+			assert!(unfinished(output).is_ok());
+		}
+		let error = unfinished(MAX_UNFINISHED).err().unwrap();
+		assert_eq!(
+			error.message,
+			"More than 256 streamed calls and refusal parts are unfinished"
+		);
+	}
+
+	fn arguments(output: usize) -> Value {
+		json!({"type": "response.function_call_arguments.delta", "sequence_number": 0,
+			"item_id": "fc_1", "output_index": output, "delta": "{}"})
+	}
+
+	fn refusal(output: usize) -> Value {
+		json!({"type": "response.refusal.delta", "sequence_number": 0, "item_id": "msg_1",
+			"output_index": output, "content_index": 0, "delta": "no"})
+	}
+
+	fn item_done(output: usize, item: &Value) -> Value {
+		json!({"type": "response.output_item.done", "sequence_number": 0, "output_index": output,
+			"item": item})
+	}
+
+	fn read(
+		reader: &mut StreamReader,
+		state: &mut StreamState,
+		frame: &Value,
+	) -> Result<Progress, ProviderError> {
+		reader.read(frame.to_string().as_bytes(), state, |_, _| {})
+	}
+}
