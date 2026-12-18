@@ -201,7 +201,7 @@ export function AuthenticationSettingsPage() {
 	function requestSave() {
 		const ui = changed.find(feature => feature.key === 'ui');
 		const next = ui ? accepts(ui) : [];
-		if (ui && next.length && !next.includes('oidc')) {
+		if (ui && next.length && !next.includes('oidc') && !sameSet(next, ['basicAuth'])) {
 			setConfirm({ kind: 'uiNoSso' });
 		} else if (ui && !ui.saved.length) {
 			setConfirm({ kind: 'ui', requires: true });
