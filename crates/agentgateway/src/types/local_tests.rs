@@ -1335,8 +1335,8 @@ ui:
 	assert_eq!(
 		serde_json::to_value(&normalized.runtime_config).unwrap()["endpoints"],
 		serde_json::json!({
-			"llm": { "kind": "sameOrigin", "basePath": "/gateway/openai" },
-			"mcp": { "kind": "sameOrigin", "basePath": "/gateway" }
+			"llm": { "kind": "sameOrigin", "port": 3000, "basePath": "/gateway/openai" },
+			"mcp": { "kind": "sameOrigin", "port": 3000, "basePath": "/gateway" }
 		})
 	);
 	assert_eq!(normalized.binds.len(), 1);

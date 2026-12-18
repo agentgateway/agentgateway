@@ -38,7 +38,7 @@ struct RuntimeEndpoints {
 )]
 enum Endpoint {
 	/// Served by the UI listener under `ui.basePath` and any surface path prefix.
-	SameOrigin { base_path: String },
+	SameOrigin { base_path: String, port: u16 },
 	/// Served on another port of the host the UI was loaded from.
 	Listener { port: u16, scheme: &'static str },
 }
@@ -66,14 +66,17 @@ impl RuntimeConfigInfo {
 			.unwrap_or_default();
 		let endpoint = |refs: &[Strng], port: u16, tls: bool, prefix: &str| {
 			let bound = http_listeners(refs);
-			if bound.iter().any(|listener| {
+			if let Some(listener) = bound.iter().find(|listener| {
 				ui_listeners
 					.iter()
 					.any(|ui| ui.listener == listener.listener)
 			}) {
 				let mut base_path = ui.and_then(|ui| ui.base_path.clone()).unwrap_or_default();
 				base_path.push_str(prefix.trim_end_matches('/'));
-				return Endpoint::SameOrigin { base_path };
+				return Endpoint::SameOrigin {
+					base_path,
+					port: listener.port,
+				};
 			}
 			let (port, tls) = bound
 				.first()
