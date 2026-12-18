@@ -59,6 +59,7 @@ pub struct Policy {
 		skip_serializing_if = "Option::is_none",
 		with = "serde_dur_option"
 	)]
+	#[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
 	pub ttl: Option<Duration>,
 }
 

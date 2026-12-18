@@ -941,6 +941,7 @@
 |`binds[].listeners[].routes[].backends[].ai.policies.inferenceRouting.destinationMode`|enum|How to use the destination returned by the endpoint picker.<br>Possible values: `validated`, `passthrough`.|
 |`binds[].listeners[].routes[].backends[].ai.policies.sessionAffinity`|object|Apply best-effort session affinity using a request value selected by a CEL expression.<br>Requests with the same value are consistently load balanced to the same healthy service<br>endpoint or AI provider, but may be remapped when the available backends change.|
 |`binds[].listeners[].routes[].backends[].ai.policies.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
+|`binds[].listeners[].routes[].backends[].ai.policies.sessionAffinity.ttl`|string|Optional sliding TTL for stateful provider pinning. When omitted, stateless rendezvous<br>hashing is used.|
 |`binds[].listeners[].routes[].backends[].ai.policies.ai`|object|Mark this as LLM traffic to enable LLM processing.|
 |`binds[].listeners[].routes[].backends[].ai.policies.ai.promptGuard`|[`<Guardrails>`](#guardrails)|Prompt and response guardrails to apply to LLM traffic.|
 |`binds[].listeners[].routes[].backends[].ai.policies.ai.defaults`|object|Default request body values added only when the client did not provide them.|
@@ -1154,6 +1155,7 @@
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.inferenceRouting.destinationMode`|enum|How to use the destination returned by the endpoint picker.<br>Possible values: `validated`, `passthrough`.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.sessionAffinity`|object|Apply best-effort session affinity using a request value selected by a CEL expression.<br>Requests with the same value are consistently load balanced to the same healthy service<br>endpoint or AI provider, but may be remapped when the available backends change.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
+|`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.sessionAffinity.ttl`|string|Optional sliding TTL for stateful provider pinning. When omitted, stateless rendezvous<br>hashing is used.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.ai`|object|Mark this as LLM traffic to enable LLM processing.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.ai.promptGuard`|[`<Guardrails>`](#guardrails)|Prompt and response guardrails to apply to LLM traffic.|
 |`binds[].listeners[].routes[].backends[].ai.groups[].providers[].policies.ai.defaults`|object|Default request body values added only when the client did not provide them.|
@@ -1326,6 +1328,7 @@
 |`binds[].listeners[].routes[].backends[].policies.inferenceRouting.destinationMode`|enum|How to use the destination returned by the endpoint picker.<br>Possible values: `validated`, `passthrough`.|
 |`binds[].listeners[].routes[].backends[].policies.sessionAffinity`|object|Apply best-effort session affinity using a request value selected by a CEL expression.<br>Requests with the same value are consistently load balanced to the same healthy service<br>endpoint or AI provider, but may be remapped when the available backends change.|
 |`binds[].listeners[].routes[].backends[].policies.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
+|`binds[].listeners[].routes[].backends[].policies.sessionAffinity.ttl`|string|Optional sliding TTL for stateful provider pinning. When omitted, stateless rendezvous<br>hashing is used.|
 |`binds[].listeners[].routes[].backends[].policies.ai`|object|Mark this as LLM traffic to enable LLM processing.|
 |`binds[].listeners[].routes[].backends[].policies.ai.promptGuard`|[`<Guardrails>`](#guardrails)|Prompt and response guardrails to apply to LLM traffic.|
 |`binds[].listeners[].routes[].backends[].policies.ai.defaults`|object|Default request body values added only when the client did not provide them.|
@@ -2585,6 +2588,7 @@
 |`backends[].ai.policies.inferenceRouting.destinationMode`|enum|How to use the destination returned by the endpoint picker.<br>Possible values: `validated`, `passthrough`.|
 |`backends[].ai.policies.sessionAffinity`|object|Apply best-effort session affinity using a request value selected by a CEL expression.<br>Requests with the same value are consistently load balanced to the same healthy service<br>endpoint or AI provider, but may be remapped when the available backends change.|
 |`backends[].ai.policies.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
+|`backends[].ai.policies.sessionAffinity.ttl`|string|Optional sliding TTL for stateful provider pinning. When omitted, stateless rendezvous<br>hashing is used.|
 |`backends[].ai.policies.ai`|object|Mark this as LLM traffic to enable LLM processing.|
 |`backends[].ai.policies.ai.promptGuard`|[`<Guardrails>`](#guardrails)|Prompt and response guardrails to apply to LLM traffic.|
 |`backends[].ai.policies.ai.defaults`|object|Default request body values added only when the client did not provide them.|
@@ -2798,6 +2802,7 @@
 |`backends[].ai.groups[].providers[].policies.inferenceRouting.destinationMode`|enum|How to use the destination returned by the endpoint picker.<br>Possible values: `validated`, `passthrough`.|
 |`backends[].ai.groups[].providers[].policies.sessionAffinity`|object|Apply best-effort session affinity using a request value selected by a CEL expression.<br>Requests with the same value are consistently load balanced to the same healthy service<br>endpoint or AI provider, but may be remapped when the available backends change.|
 |`backends[].ai.groups[].providers[].policies.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
+|`backends[].ai.groups[].providers[].policies.sessionAffinity.ttl`|string|Optional sliding TTL for stateful provider pinning. When omitted, stateless rendezvous<br>hashing is used.|
 |`backends[].ai.groups[].providers[].policies.ai`|object|Mark this as LLM traffic to enable LLM processing.|
 |`backends[].ai.groups[].providers[].policies.ai.promptGuard`|[`<Guardrails>`](#guardrails)|Prompt and response guardrails to apply to LLM traffic.|
 |`backends[].ai.groups[].providers[].policies.ai.defaults`|object|Default request body values added only when the client did not provide them.|
@@ -2968,6 +2973,7 @@
 |`backends[].policies.inferenceRouting.destinationMode`|enum|How to use the destination returned by the endpoint picker.<br>Possible values: `validated`, `passthrough`.|
 |`backends[].policies.sessionAffinity`|object|Apply best-effort session affinity using a request value selected by a CEL expression.<br>Requests with the same value are consistently load balanced to the same healthy service<br>endpoint or AI provider, but may be remapped when the available backends change.|
 |`backends[].policies.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
+|`backends[].policies.sessionAffinity.ttl`|string|Optional sliding TTL for stateful provider pinning. When omitted, stateless rendezvous<br>hashing is used.|
 |`backends[].policies.ai`|object|Mark this as LLM traffic to enable LLM processing.|
 |`backends[].policies.ai.promptGuard`|[`<Guardrails>`](#guardrails)|Prompt and response guardrails to apply to LLM traffic.|
 |`backends[].policies.ai.defaults`|object|Default request body values added only when the client did not provide them.|
@@ -3755,6 +3761,7 @@
 |`routeGroups[].routes[].backends[].ai.policies.inferenceRouting.destinationMode`|enum|How to use the destination returned by the endpoint picker.<br>Possible values: `validated`, `passthrough`.|
 |`routeGroups[].routes[].backends[].ai.policies.sessionAffinity`|object|Apply best-effort session affinity using a request value selected by a CEL expression.<br>Requests with the same value are consistently load balanced to the same healthy service<br>endpoint or AI provider, but may be remapped when the available backends change.|
 |`routeGroups[].routes[].backends[].ai.policies.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
+|`routeGroups[].routes[].backends[].ai.policies.sessionAffinity.ttl`|string|Optional sliding TTL for stateful provider pinning. When omitted, stateless rendezvous<br>hashing is used.|
 |`routeGroups[].routes[].backends[].ai.policies.ai`|object|Mark this as LLM traffic to enable LLM processing.|
 |`routeGroups[].routes[].backends[].ai.policies.ai.promptGuard`|[`<Guardrails>`](#guardrails)|Prompt and response guardrails to apply to LLM traffic.|
 |`routeGroups[].routes[].backends[].ai.policies.ai.defaults`|object|Default request body values added only when the client did not provide them.|
@@ -3968,6 +3975,7 @@
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.inferenceRouting.destinationMode`|enum|How to use the destination returned by the endpoint picker.<br>Possible values: `validated`, `passthrough`.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.sessionAffinity`|object|Apply best-effort session affinity using a request value selected by a CEL expression.<br>Requests with the same value are consistently load balanced to the same healthy service<br>endpoint or AI provider, but may be remapped when the available backends change.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
+|`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.sessionAffinity.ttl`|string|Optional sliding TTL for stateful provider pinning. When omitted, stateless rendezvous<br>hashing is used.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.ai`|object|Mark this as LLM traffic to enable LLM processing.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.ai.promptGuard`|[`<Guardrails>`](#guardrails)|Prompt and response guardrails to apply to LLM traffic.|
 |`routeGroups[].routes[].backends[].ai.groups[].providers[].policies.ai.defaults`|object|Default request body values added only when the client did not provide them.|
@@ -4140,6 +4148,7 @@
 |`routeGroups[].routes[].backends[].policies.inferenceRouting.destinationMode`|enum|How to use the destination returned by the endpoint picker.<br>Possible values: `validated`, `passthrough`.|
 |`routeGroups[].routes[].backends[].policies.sessionAffinity`|object|Apply best-effort session affinity using a request value selected by a CEL expression.<br>Requests with the same value are consistently load balanced to the same healthy service<br>endpoint or AI provider, but may be remapped when the available backends change.|
 |`routeGroups[].routes[].backends[].policies.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
+|`routeGroups[].routes[].backends[].policies.sessionAffinity.ttl`|string|Optional sliding TTL for stateful provider pinning. When omitted, stateless rendezvous<br>hashing is used.|
 |`routeGroups[].routes[].backends[].policies.ai`|object|Mark this as LLM traffic to enable LLM processing.|
 |`routeGroups[].routes[].backends[].policies.ai.promptGuard`|[`<Guardrails>`](#guardrails)|Prompt and response guardrails to apply to LLM traffic.|
 |`routeGroups[].routes[].backends[].policies.ai.defaults`|object|Default request body values added only when the client did not provide them.|
@@ -5438,6 +5447,7 @@
 |`routes[].backends[].ai.policies.inferenceRouting.destinationMode`|enum|How to use the destination returned by the endpoint picker.<br>Possible values: `validated`, `passthrough`.|
 |`routes[].backends[].ai.policies.sessionAffinity`|object|Apply best-effort session affinity using a request value selected by a CEL expression.<br>Requests with the same value are consistently load balanced to the same healthy service<br>endpoint or AI provider, but may be remapped when the available backends change.|
 |`routes[].backends[].ai.policies.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
+|`routes[].backends[].ai.policies.sessionAffinity.ttl`|string|Optional sliding TTL for stateful provider pinning. When omitted, stateless rendezvous<br>hashing is used.|
 |`routes[].backends[].ai.policies.ai`|object|Mark this as LLM traffic to enable LLM processing.|
 |`routes[].backends[].ai.policies.ai.promptGuard`|[`<Guardrails>`](#guardrails)|Prompt and response guardrails to apply to LLM traffic.|
 |`routes[].backends[].ai.policies.ai.defaults`|object|Default request body values added only when the client did not provide them.|
@@ -5651,6 +5661,7 @@
 |`routes[].backends[].ai.groups[].providers[].policies.inferenceRouting.destinationMode`|enum|How to use the destination returned by the endpoint picker.<br>Possible values: `validated`, `passthrough`.|
 |`routes[].backends[].ai.groups[].providers[].policies.sessionAffinity`|object|Apply best-effort session affinity using a request value selected by a CEL expression.<br>Requests with the same value are consistently load balanced to the same healthy service<br>endpoint or AI provider, but may be remapped when the available backends change.|
 |`routes[].backends[].ai.groups[].providers[].policies.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
+|`routes[].backends[].ai.groups[].providers[].policies.sessionAffinity.ttl`|string|Optional sliding TTL for stateful provider pinning. When omitted, stateless rendezvous<br>hashing is used.|
 |`routes[].backends[].ai.groups[].providers[].policies.ai`|object|Mark this as LLM traffic to enable LLM processing.|
 |`routes[].backends[].ai.groups[].providers[].policies.ai.promptGuard`|[`<Guardrails>`](#guardrails)|Prompt and response guardrails to apply to LLM traffic.|
 |`routes[].backends[].ai.groups[].providers[].policies.ai.defaults`|object|Default request body values added only when the client did not provide them.|
@@ -5823,6 +5834,7 @@
 |`routes[].backends[].policies.inferenceRouting.destinationMode`|enum|How to use the destination returned by the endpoint picker.<br>Possible values: `validated`, `passthrough`.|
 |`routes[].backends[].policies.sessionAffinity`|object|Apply best-effort session affinity using a request value selected by a CEL expression.<br>Requests with the same value are consistently load balanced to the same healthy service<br>endpoint or AI provider, but may be remapped when the available backends change.|
 |`routes[].backends[].policies.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
+|`routes[].backends[].policies.sessionAffinity.ttl`|string|Optional sliding TTL for stateful provider pinning. When omitted, stateless rendezvous<br>hashing is used.|
 |`routes[].backends[].policies.ai`|object|Mark this as LLM traffic to enable LLM processing.|
 |`routes[].backends[].policies.ai.promptGuard`|[`<Guardrails>`](#guardrails)|Prompt and response guardrails to apply to LLM traffic.|
 |`routes[].backends[].policies.ai.defaults`|object|Default request body values added only when the client did not provide them.|
@@ -6129,6 +6141,7 @@
 |`llm.virtualModels[].routing.failover.targets[].priority`|integer|priority groups targets for failover. Lower values are preferred.|
 |`llm.virtualModels[].routing.failover.sessionAffinity`|object|sessionAffinity pins requests that evaluate to the same `source` value to the same healthy<br>target model, chosen among the best healthy priority group. When that target is evicted or<br>unhealthy, the requests fail over normally. Requests whose value is missing or empty keep the<br>default selection.|
 |`llm.virtualModels[].routing.failover.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
+|`llm.virtualModels[].routing.failover.sessionAffinity.ttl`|string|Optional sliding TTL for stateful provider pinning. When omitted, stateless rendezvous<br>hashing is used.|
 |`llm.virtualModels[].routing.conditional`|object|Conditional enables condition-based selection of the target model. Each condition is evaluated<br>in order until the best match is found.|
 |`llm.virtualModels[].routing.conditional.targets`|[]object|targets are evaluated in order. The first matching condition selects the model.|
 |`llm.virtualModels[].routing.conditional.targets[].when`|string|when must evaluate to true for this target to be selected. Omit only on the final fallback target.|
