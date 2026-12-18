@@ -14860,8 +14860,11 @@ type TrafficPolicySpec_ExtProc_ProcessingOptions struct {
 	// Allow ext_proc mode_override values from matching headers responses to update
 	// subsequent request/response processing phases for this exchange.
 	AllowModeOverride bool `protobuf:"varint,7,opt,name=allow_mode_override,json=allowModeOverride,proto3" json:"allow_mode_override,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Abort the response if the external processor closes its stream before it has
+	// processed the response, instead of passing the response through unprocessed.
+	RequireResponseProcessing bool `protobuf:"varint,8,opt,name=require_response_processing,json=requireResponseProcessing,proto3" json:"require_response_processing,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *TrafficPolicySpec_ExtProc_ProcessingOptions) Reset() {
@@ -14939,6 +14942,13 @@ func (x *TrafficPolicySpec_ExtProc_ProcessingOptions) GetResponseTrailerMode() T
 func (x *TrafficPolicySpec_ExtProc_ProcessingOptions) GetAllowModeOverride() bool {
 	if x != nil {
 		return x.AllowModeOverride
+	}
+	return false
+}
+
+func (x *TrafficPolicySpec_ExtProc_ProcessingOptions) GetRequireResponseProcessing() bool {
+	if x != nil {
+		return x.RequireResponseProcessing
 	}
 	return false
 }
@@ -20966,7 +20976,7 @@ const file_resource_proto_rawDesc = "" +
 	"\x03add\x18\x01 \x03(\v2;.agentgateway.dev.resource.FrontendPolicySpec.Metrics.FieldR\x03addB\x06\n" +
 	"\x04kind\"?\n" +
 	"\x14JWTValidationOptions\x12'\n" +
-	"\x0frequired_claims\x18\x01 \x03(\tR\x0erequiredClaims\"\x89j\n" +
+	"\x0frequired_claims\x18\x01 \x03(\tR\x0erequiredClaims\"\xc9j\n" +
 	"\x11TrafficPolicySpec\x12N\n" +
 	"\x05phase\x18\x01 \x01(\x0e28.agentgateway.dev.resource.TrafficPolicySpec.PolicyPhaseR\x05phase\x12>\n" +
 	"\atimeout\x18\x02 \x01(\v2\".agentgateway.dev.resource.TimeoutH\x00R\atimeout\x128\n" +
@@ -21209,7 +21219,7 @@ const file_resource_proto_rawDesc = "" +
 	"expression\x18\x01 \x01(\tR\n" +
 	"expression\x1a5\n" +
 	"\x04CSRF\x12-\n" +
-	"\x12additional_origins\x18\x01 \x03(\tR\x11additionalOrigins\x1a\xc8\x11\n" +
+	"\x12additional_origins\x18\x01 \x03(\tR\x11additionalOrigins\x1a\x88\x12\n" +
 	"\aExtProc\x12C\n" +
 	"\x06target\x18\x01 \x01(\v2+.agentgateway.dev.resource.BackendReferenceR\x06target\x12c\n" +
 	"\ffailure_mode\x18\x02 \x01(\x0e2@.agentgateway.dev.resource.TrafficPolicySpec.ExtProc.FailureModeR\vfailureMode\x12z\n" +
@@ -21228,7 +21238,7 @@ const file_resource_proto_rawDesc = "" +
 	"\acontext\x18\x01 \x03(\v2[.agentgateway.dev.resource.TrafficPolicySpec.ExtProc.NamespacedMetadataContext.ContextEntryR\acontext\x1a:\n" +
 	"\fContextEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a\x9b\x06\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a\xdb\x06\n" +
 	"\x11ProcessingOptions\x12m\n" +
 	"\x11request_body_mode\x18\x01 \x01(\x0e2A.agentgateway.dev.resource.TrafficPolicySpec.ExtProc.BodySendModeR\x0frequestBodyMode\x12o\n" +
 	"\x12response_body_mode\x18\x02 \x01(\x0e2A.agentgateway.dev.resource.TrafficPolicySpec.ExtProc.BodySendModeR\x10responseBodyMode\x12z\n" +
@@ -21236,7 +21246,8 @@ const file_resource_proto_rawDesc = "" +
 	"\x14response_header_mode\x18\x04 \x01(\x0e2J.agentgateway.dev.resource.TrafficPolicySpec.ExtProc.HeaderTrailerSendModeR\x12responseHeaderMode\x12|\n" +
 	"\x14request_trailer_mode\x18\x05 \x01(\x0e2J.agentgateway.dev.resource.TrafficPolicySpec.ExtProc.HeaderTrailerSendModeR\x12requestTrailerMode\x12~\n" +
 	"\x15response_trailer_mode\x18\x06 \x01(\x0e2J.agentgateway.dev.resource.TrafficPolicySpec.ExtProc.HeaderTrailerSendModeR\x13responseTrailerMode\x12.\n" +
-	"\x13allow_mode_override\x18\a \x01(\bR\x11allowModeOverride\x1a\x92\x01\n" +
+	"\x13allow_mode_override\x18\a \x01(\bR\x11allowModeOverride\x12>\n" +
+	"\x1brequire_response_processing\x18\b \x01(\bR\x19requireResponseProcessing\x1a\x92\x01\n" +
 	"\x14MetadataContextEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12d\n" +
 	"\x05value\x18\x02 \x01(\v2N.agentgateway.dev.resource.TrafficPolicySpec.ExtProc.NamespacedMetadataContextR\x05value:\x028\x01\"-\n" +

@@ -9064,7 +9064,8 @@
             "responseHeaderMode": "send",
             "requestTrailerMode": "send",
             "responseTrailerMode": "send",
-            "allowModeOverride": false
+            "allowModeOverride": false,
+            "requireResponseProcessing": false
           }
         }
       },
@@ -9175,6 +9176,11 @@
         },
         "allowModeOverride": {
           "description": "Whether the external processing service can change processing modes during a request.",
+          "type": "boolean",
+          "default": false
+        },
+        "requireResponseProcessing": {
+          "description": "Whether the external processing service must complete response processing.\nIf it closes its stream before then, the response is aborted instead of passed\nthrough unprocessed: before the response headers are sent, the client gets an error,\nand after that, the response stream is reset.",
           "type": "boolean",
           "default": false
         }
@@ -9295,7 +9301,8 @@
             "responseHeaderMode": "send",
             "requestTrailerMode": "send",
             "responseTrailerMode": "send",
-            "allowModeOverride": false
+            "allowModeOverride": false,
+            "requireResponseProcessing": false
           }
         }
       },

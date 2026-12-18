@@ -11953,6 +11953,12 @@ spec:
                                       - Send
                                       - Skip
                                       type: string
+                                    requireResponseProcessing:
+                                      description: |-
+                                        Requires the external processor to complete response processing. If the external
+                                        processor closes its stream before then, the response is aborted instead of passed
+                                        through unprocessed. Defaults to `false`.
+                                      type: boolean
                                     responseBodyMode:
                                       description: |-
                                         How response bodies are sent to the external processor.
@@ -12095,6 +12101,12 @@ spec:
                             - Send
                             - Skip
                             type: string
+                          requireResponseProcessing:
+                            description: |-
+                              Requires the external processor to complete response processing. If the external
+                              processor closes its stream before then, the response is aborted instead of passed
+                              through unprocessed. Defaults to `false`.
+                            type: boolean
                           responseBodyMode:
                             description: |-
                               How response bodies are sent to the external processor.
