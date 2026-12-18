@@ -25,6 +25,7 @@ use crate::{
 mod agreement;
 
 // TODO(mk): Share lifecycle tests across routes as they move onto `serve`.
+mod bedrock_to_completions;
 mod completions_to_messages;
 mod completions_to_responses;
 mod gemini_to_completions;
@@ -92,23 +93,23 @@ impl Output {
 }
 
 enum Piece {
-	Data(String),
+	Data(Vec<u8>),
 	Fail,
 }
 
 fn event(value: &Value) -> Piece {
-	Piece::Data(format!("data: {value}\n\n"))
+	Piece::Data(format!("data: {value}\n\n").into_bytes())
 }
 
 fn raw(text: &str) -> Piece {
-	Piece::Data(text.to_string())
+	Piece::Data(text.as_bytes().to_vec())
 }
 
 fn together(pieces: Vec<Piece>) -> Piece {
 	Piece::Data(
 		pieces
 			.into_iter()
-			.map(|piece| match piece {
+			.flat_map(|piece| match piece {
 				Piece::Data(data) => data,
 				Piece::Fail => panic!("a failed body has no data to share a chunk"),
 			})
@@ -334,14 +335,18 @@ fn assert_chunk_boundaries_preserve_reply(
 		unreachable!("pieces in one are data");
 	};
 	let fragments = data
-		.as_bytes()
 		.chunks(5)
-		.map(|bytes| raw(std::str::from_utf8(bytes).expect("the pieces are ASCII")))
+		.map(|bytes| Piece::Data(bytes.to_vec()))
 		.collect();
-	let runs = [run(pieces()), run(vec![raw(&data)]), run(fragments)];
+	let runs = [
+		run(pieces()),
+		run(vec![Piece::Data(data.clone())]),
+		run(fragments),
+	];
+	let provider = String::from_utf8_lossy(&data);
 	let [apart, rest @ ..] = runs.map(|output| {
 		(
-			events_without_made_up_values(&output, &data),
+			events_without_made_up_values(&output, &provider),
 			telemetry_without_durations(&output),
 			json!(output.dropped),
 		)

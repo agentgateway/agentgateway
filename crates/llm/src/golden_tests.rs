@@ -3053,6 +3053,10 @@ data: [DONE]
 				json!({"contentBlockIndex": 0, "delta": {"text": "a"}}),
 			));
 		}
+		input.extend(bedrock_event(
+			"messageStop",
+			json!({"stopReason": "end_turn"}),
+		));
 		let output = run_stream(vec![Bytes::from(input)], |response, log| {
 			response.map(|body| {
 				conversion::bedrock::from_completions::translate_stream(

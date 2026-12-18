@@ -82,7 +82,7 @@ fn counts_cache_tokens_as_input() {
 			reasoning_tokens: None,
 			input_audio_tokens: None,
 			output_audio_tokens: None,
-			total_tokens: None,
+			total_tokens: Some(2427),
 		})
 	);
 }

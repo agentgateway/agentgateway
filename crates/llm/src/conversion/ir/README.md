@@ -29,7 +29,7 @@ The reader translates each provider event into zero or more IR events.
 The writer consumes them before the next provider event is read, allowing
 text and tool argument deltas to borrow from the provider's frame.
 
-`stream::serve` handles SSE framing, backpressure, error handling and
+`stream::serve` handles framing, backpressure, error handling and
 telemetry. On success, it calls the writer's `finish` once with the stop
 reason and usage collected by the reader. After a provider error, the
 reader can still collect usage without sending further output.
@@ -50,7 +50,8 @@ directions it supports.
   type.
 - `decode.rs` implements `ReadIntoIr<Reply>` for its reply type, preserving
   the order of reply parts and mapping the stop reason and token usage.
-- `read_stream.rs` implements `ReadEvents` for streamed replies over SSE.
+- `read_stream.rs` implements `ReadEvents` for streamed replies, naming the
+  `Frames` the provider sends them in, such as SSE or AWS EventStream.
 
 Connect these implementations to the supported client formats in the
 provider's conversion code.

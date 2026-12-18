@@ -109,7 +109,7 @@ fn read_parts(
 }
 
 /// Converse does not say which stop sequence matched.
-const fn read_stop_reason(reason: bedrock::StopReason) -> ir::StopReason {
+pub(super) const fn read_stop_reason(reason: bedrock::StopReason) -> ir::StopReason {
 	match reason {
 		bedrock::StopReason::EndTurn => ir::StopReason::Completed,
 		bedrock::StopReason::ToolUse => ir::StopReason::ToolUse,
@@ -137,7 +137,7 @@ impl From<&bedrock::TokenUsage> for ir::Usage {
 			reasoning_tokens: None,
 			input_audio_tokens: None,
 			output_audio_tokens: None,
-			total_tokens: None,
+			total_tokens: Some(usage.total_tokens as u64),
 		}
 	}
 }

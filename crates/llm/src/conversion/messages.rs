@@ -1014,6 +1014,12 @@ impl StreamingToolCalls {
 		}
 	}
 
+	pub(crate) fn discard(&mut self, index: usize) {
+		if let Some(calls) = &mut self.calls {
+			calls.remove(&index);
+		}
+	}
+
 	pub(crate) fn take_output_messages(
 		&mut self,
 		logged: &crate::LogBudget,
