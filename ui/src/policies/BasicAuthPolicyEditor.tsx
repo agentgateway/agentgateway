@@ -1,5 +1,5 @@
 import { Input } from 'antd';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import { Field } from '@/components/Primitives';
@@ -16,6 +16,7 @@ import {
 	secretFrom,
 	secretToValue
 } from '@/policies/backendAuth/common';
+import { IdentifyOnlyContext } from '@/policies/IdentifyOnly';
 import { cleanEmpty } from '@/policies/policyUtils';
 import type { SchemaHelp } from '@/schemaHelp';
 
@@ -28,6 +29,7 @@ export function BasicAuthPolicyEditor(props: {
 	saving: boolean;
 	onSave: (basicAuth: LocalBasicAuth) => void;
 }) {
+	const identifyOnly = useContext(IdentifyOnlyContext);
 	const initial = props.basicAuth;
 	const [htpasswd, setHtpasswd] = useState<SecretDraft>(secretFrom(initial?.htpasswd));
 	// A new policy starts strict; an existing one without a mode is optional.
@@ -59,7 +61,9 @@ export function BasicAuthPolicyEditor(props: {
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<ValidationMode basic value={mode} onChange={setMode} tooltip={tip('mode')} />
+			{!identifyOnly && (
+				<ValidationMode basic value={mode} onChange={setMode} tooltip={tip('mode')} />
+			)}
 			<SecretField
 				label="Users"
 				path="htpasswd"
