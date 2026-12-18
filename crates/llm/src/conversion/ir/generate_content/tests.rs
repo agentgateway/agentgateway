@@ -382,8 +382,8 @@ fn inlining_is_charged_to_the_budget(
 #[rstest]
 #[case::nested_at_the_limit(nested("items", MAX_DEPTH), Ok(()))]
 #[case::nested_past_the_limit(nested("items", MAX_DEPTH + 1), Err(Limit::Depth))]
-#[case::inlined_at_the_limit(inlining(nested("not", MAX_DEPTH)), Ok(()))]
-#[case::inlined_past_the_limit(inlining(nested("not", MAX_DEPTH + 1)), Err(Limit::Depth))]
+#[case::inlined_at_the_limit(inlining(&nested("not", MAX_DEPTH)), Ok(()))]
+#[case::inlined_past_the_limit(inlining(&nested("not", MAX_DEPTH + 1)), Err(Limit::Depth))]
 #[case::const_at_the_limit(nested_const(MAX_DEPTH), Ok(()))]
 #[case::const_past_the_limit(nested_const(MAX_DEPTH + 1), Err(Limit::Depth))]
 fn normalized_depth_is_limited(#[case] schema: Value, #[case] expected: Result<(), Limit>) {
@@ -455,7 +455,7 @@ fn paths(dropped: Vec<Dropped>) -> Vec<(String, DropReason)> {
 fn nested(key: &str, depth: usize) -> Value {
 	let mut value = json!({});
 	for _ in 1..depth {
-		value = Value::Object([(key.to_string(), value)].into_iter().collect());
+		value = json!({ key: value });
 	}
 	value
 }
@@ -470,7 +470,7 @@ fn nested_const(depth: usize) -> Value {
 }
 
 /// A root that merges `target` into itself.
-fn inlining(target: Value) -> Value {
+fn inlining(target: &Value) -> Value {
 	json!({
 		"$defs": { "A": target },
 		"allOf": [{ "$ref": "#/$defs/A" }, {}]

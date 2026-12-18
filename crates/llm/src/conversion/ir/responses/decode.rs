@@ -179,6 +179,7 @@ impl From<&responses::ResponseUsage> for ir::Usage {
 			reasoning_tokens: reported(u64::from(usage.output_tokens_details.reasoning_tokens)),
 			input_audio_tokens: None,
 			output_audio_tokens: None,
+			total_tokens: None,
 		}
 	}
 }

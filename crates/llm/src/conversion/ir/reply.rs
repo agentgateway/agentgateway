@@ -82,6 +82,8 @@ pub struct Usage {
 	pub cache_write_tokens: Option<u64>,
 	pub input_audio_tokens: Option<u64>,
 	pub output_audio_tokens: Option<u64>,
+	/// The provider's total, which can count more than input plus output. `None` means their sum.
+	pub total_tokens: Option<u64>,
 }
 
 /// An error the provider sent in place of a reply, or partway through a streamed one.

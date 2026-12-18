@@ -75,21 +75,23 @@ impl<R: ReadEvents, W: WriteEvents> HttpBody for IrBody<R, W> {
 		let mut this = self.project();
 		let mut frames_read = 0;
 		loop {
+			let output = this.served.read_buffered();
+			if !output.is_empty() {
+				return Poll::Ready(Some(Ok(Frame::data(output))));
+			}
 			match this.state {
 				State::Reading => {},
 				State::Failed(_) => {
+					this.served.close();
 					let State::Failed(error) = std::mem::replace(this.state, State::Done) else {
 						unreachable!("matched as failed");
 					};
 					return Poll::Ready(Some(Err(error)));
 				},
 				State::Done => {
+					this.served.close();
 					return Poll::Ready(this.trailers.take().map(|t| Ok(Frame::trailers(t))));
 				},
-			}
-			let output = this.served.read_buffered();
-			if !output.is_empty() {
-				return Poll::Ready(Some(Ok(Frame::data(output))));
 			}
 			if frames_read == MAX_FRAMES_PER_POLL {
 				cx.waker().wake_by_ref();
@@ -148,18 +150,16 @@ impl<R: ReadEvents, W: WriteEvents> Served<R, W> {
 
 	fn finish(&mut self) -> Bytes {
 		self.reply.finish(&mut self.telemetry);
-		self.close();
 		self.reply.take_output()
 	}
 
 	fn abort(&mut self) -> Bytes {
 		self.reply.abort(&mut self.telemetry);
-		self.close();
 		self.reply.take_output()
 	}
 
-	/// Logs what the reply produced and dropped, once, at the end of input or when the client goes
-	/// away.
+	/// Logs what the reply produced and dropped, once, after the last output or when the client
+	/// goes away.
 	fn close(&mut self) {
 		if std::mem::replace(&mut self.closed, true) {
 			return;

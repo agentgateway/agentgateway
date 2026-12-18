@@ -93,10 +93,10 @@ pub trait WriteEvents {
 	/// express goes in `drops`.
 	fn finish(&mut self, ending: Option<Ending>, usage: Option<Usage>, drops: &mut Drops);
 
-	fn fail(&mut self, error: ProviderError);
+	fn fail(&mut self, error: ProviderError, usage: Option<Usage>);
 
 	fn fail_too_large(&mut self) {
-		self.fail(invalid(crate::AIError::ResponseTooLarge.to_string()));
+		self.fail(invalid(crate::AIError::ResponseTooLarge.to_string()), None);
 	}
 
 	/// Whether the client has had any output.
@@ -110,6 +110,13 @@ pub trait WriteEvents {
 	/// the reply fails.
 	fn held_bytes(&self) -> usize {
 		0
+	}
+
+	/// Writes the next event that `finish` or `fail` queued, and returns false once none is left.
+	/// Queued events go out between batches, so closing events that each repeat the whole reply are
+	/// not all held at once.
+	fn write_queued(&mut self) -> bool {
+		false
 	}
 
 	fn output(&mut self) -> &mut BytesMut;
@@ -176,9 +183,16 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 		}
 	}
 
-	/// Reads buffered provider events until they run out or their output reaches `MAX_BATCH_BYTES`.
+	/// Writes queued events, then reads buffered provider events, until both run out or the output
+	/// reaches `MAX_BATCH_BYTES`.
 	fn read_buffered(&mut self, telemetry: &mut Telemetry) {
-		while self.state.phase != Phase::Closed && self.writer.output().len() < MAX_BATCH_BYTES {
+		while self.writer.output().len() < MAX_BATCH_BYTES {
+			if self.writer.write_queued() {
+				continue;
+			}
+			if self.state.phase == Phase::Closed {
+				return;
+			}
 			match self.frames.decode(&mut self.input) {
 				Ok(Some(SseFrame::Event(data))) => self.read(&data, telemetry),
 				Ok(Some(SseFrame::TooLarge)) => {
@@ -222,12 +236,13 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 		self.finish(telemetry);
 	}
 
+	/// Hands over the whole buffer, so the writer keeps no reference to the frame's allocation.
 	fn take_output(&mut self) -> Bytes {
-		self.writer.output().split().freeze()
+		std::mem::take(self.writer.output()).freeze()
 	}
 
 	fn read(&mut self, frame: &[u8], telemetry: &mut Telemetry) {
-		let writer = &mut self.writer;
+		let (writer, buffer_limit) = (&mut self.writer, self.buffer_limit);
 		let result = self.reader.read(frame, &mut self.state, |event, state| {
 			if state.finished() {
 				return;
@@ -236,11 +251,12 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 			if writer.write(event, &mut state.drops) {
 				telemetry.token();
 			}
+			// One provider event can open many items, so the budget is checked after each.
+			if writer.held_bytes() > buffer_limit {
+				writer.fail_too_large();
+				state.phase = Phase::Finished;
+			}
 		});
-		if self.writer.held_bytes() > self.buffer_limit && self.state.phase == Phase::Streaming {
-			self.writer.fail_too_large();
-			self.state.phase = Phase::Finished;
-		}
 		match result {
 			Ok(Progress::More) => {},
 			Ok(Progress::Ended) => self.end(),
@@ -258,7 +274,7 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 			let state = &mut self.state;
 			match state.ending.take().transpose() {
 				Ok(ending) => self.writer.finish(ending, state.usage, &mut state.drops),
-				Err(error) => self.writer.fail(error),
+				Err(error) => self.writer.fail(error, state.usage),
 			}
 			self.state.phase = Phase::Finished;
 		}
@@ -266,7 +282,7 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 
 	fn fail(&mut self, error: ProviderError) {
 		if self.state.phase == Phase::Streaming {
-			self.writer.fail(error);
+			self.writer.fail(error, self.state.usage);
 			self.state.phase = Phase::Finished;
 		}
 	}

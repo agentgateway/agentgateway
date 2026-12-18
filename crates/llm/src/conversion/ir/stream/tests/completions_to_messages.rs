@@ -109,7 +109,7 @@ fn maps_rate_limit_error() {
 fn copilot_error_finish_reason(#[case] tail: Vec<Piece>, #[case] total_tokens: Option<u64>) {
 	let mut pieces = vec![
 		text("Hi"),
-		chunk(json!({"index": 0, "delta": {"content": " there"}, "finish_reason": "error"})),
+		chunk(&json!({"index": 0, "delta": {"content": " there"}, "finish_reason": "error"})),
 	];
 	pieces.extend(tail);
 	let output = run(pieces);
@@ -220,7 +220,7 @@ fn logs_tool_calls_when_enabled() {
 	let pieces = || {
 		vec![
 			tool(0, "call_1", "get", r#"{"a":"#),
-			calls(json!([{"index": 0, "function": {"arguments": "1}"}}])),
+			calls(&json!([{"index": 0, "function": {"arguments": "1}"}}])),
 			finish("tool_calls"),
 			usage(3, 2, 5),
 			done(),
@@ -296,7 +296,7 @@ fn drops_late_service_tier_once() {
 #[test]
 fn flushes_arguments_when_tool_is_named() {
 	let output = run(vec![
-		calls(json!([{"index": 0, "function": {"arguments": "{\"a\":"}}])),
+		calls(&json!([{"index": 0, "function": {"arguments": "{\"a\":"}}])),
 		tool(0, "call_1", "f", "1}"),
 		finish("tool_calls"),
 		usage(1, 1, 2),
@@ -360,10 +360,10 @@ fn interleaved_calls_keep_separate_blocks() {
 fn sends_tool_call_signatures_in_thinking_blocks() {
 	let signature = json!({"google": {"thought_signature": "sig"}});
 	let output = run(vec![
-		calls(json!([{"index": 0, "id": "call_a", "extra_content": signature}])),
-		calls(json!([{"index": 0, "function": {"name": "f", "arguments": "{}"}}])),
+		calls(&json!([{"index": 0, "id": "call_a", "extra_content": signature}])),
+		calls(&json!([{"index": 0, "function": {"name": "f", "arguments": "{}"}}])),
 		tool(1, "call_b", "g", "{}"),
-		calls(json!([{"index": 1, "extra_content": signature}])),
+		calls(&json!([{"index": 1, "extra_content": signature}])),
 		finish("tool_calls"),
 		usage(1, 1, 2),
 	]);
@@ -409,14 +409,14 @@ fn sends_tool_call_signatures_in_thinking_blocks() {
 #[test]
 fn reopened_tool_block_keeps_id_and_name() {
 	let output = run(vec![
-		calls(json!([{"index": 0, "id": "early"}])),
-		calls(json!([{"index": 0, "id": "latest"}])),
-		calls(json!([{"index": 0, "function": {"name": "f", "arguments": ""}}])),
-		calls(json!([{"index": 1, "function": {"name": "g", "arguments": "{}"}}])),
-		calls(json!([{"index": 0, "id": "late", "function": {"name": "renamed", "arguments": "{}"}}])),
-		calls(json!([{"index": 2, "id": "x", "function": {"arguments": "{}"}}])),
+		calls(&json!([{"index": 0, "id": "early"}])),
+		calls(&json!([{"index": 0, "id": "latest"}])),
+		calls(&json!([{"index": 0, "function": {"name": "f", "arguments": ""}}])),
+		calls(&json!([{"index": 1, "function": {"name": "g", "arguments": "{}"}}])),
+		calls(&json!([{"index": 0, "id": "late", "function": {"name": "renamed", "arguments": "{}"}}])),
+		calls(&json!([{"index": 2, "id": "x", "function": {"arguments": "{}"}}])),
 		text("t"),
-		calls(json!([{"index": 0, "function": {}}])),
+		calls(&json!([{"index": 0, "function": {}}])),
 		finish("tool_calls"),
 		usage(1, 1, 2),
 	]);
@@ -455,11 +455,11 @@ fn reopened_tool_block_keeps_id_and_name() {
 #[test]
 fn ignores_calls_after_message_stop() {
 	let output = run(vec![
-		calls(json!([{"index": 1, "function": {"arguments": "{\"x\":"}}])),
+		calls(&json!([{"index": 1, "function": {"arguments": "{\"x\":"}}])),
 		tool(0, "a", "f", "{}"),
 		finish("tool_calls"),
 		usage(1, 1, 2),
-		calls(json!([{"index": 0, "function": {"arguments": "late"}}])),
+		calls(&json!([{"index": 0, "function": {"arguments": "late"}}])),
 		tool(0, "b", "g", "{}"),
 		tool(1, "c", "h", "1}"),
 	]);
@@ -495,17 +495,17 @@ fn ignores_calls_after_message_stop() {
 #[case::pending_arguments(
 	vec![
 		text("Hi"),
-		calls(json!([{"index": 0, "id": "call_1", "function": {"arguments": "x".repeat(100)}}])),
-		calls(json!([{"index": 0, "function": {"arguments": "x".repeat(100)}}])),
-		calls(json!([{"index": 0, "function": {"arguments": "x".repeat(100)}}])),
+		calls(&json!([{"index": 0, "id": "call_1", "function": {"arguments": "x".repeat(100)}}])),
+		calls(&json!([{"index": 0, "function": {"arguments": "x".repeat(100)}}])),
+		calls(&json!([{"index": 0, "function": {"arguments": "x".repeat(100)}}])),
 	],
 	&REPLY[..3],
 )]
 #[case::signature_and_arguments(
 	vec![
-		chunk(json!({"index": 0, "delta": {"reasoning_content": "r"}})),
-		chunk(json!({"index": 0, "delta": {"reasoning_signature": "s".repeat(200)}})),
-		calls(json!([{"index": 0, "id": "call_1", "function": {"arguments": "x".repeat(150)}}])),
+		chunk(&json!({"index": 0, "delta": {"reasoning_content": "r"}})),
+		chunk(&json!({"index": 0, "delta": {"reasoning_signature": "s".repeat(200)}})),
+		calls(&json!([{"index": 0, "id": "call_1", "function": {"arguments": "x".repeat(150)}}])),
 	],
 	&["message_start", "content_block_start 0 thinking", "content_block_delta 0 thinking_delta"],
 )]
@@ -514,7 +514,7 @@ fn buffer_limit_rejects_held_output(#[case] mut pieces: Vec<Piece>, #[case] star
 	let output = run_with(pieces, 300, LOG_ALL, true);
 	let events = events_by_piece(&output, shape);
 	assert_eq!(events[0], start);
-	assert!(events[1].is_empty());
+	assert_eq!(events[1], Vec::<String>::new());
 	assert_eq!(events[2], ["error"]);
 	assert!(events[3..].iter().all(Vec::is_empty));
 	assert_eq!(
@@ -527,7 +527,7 @@ fn buffer_limit_rejects_held_output(#[case] mut pieces: Vec<Piece>, #[case] star
 fn maps_matched_stop_and_cache_usage() {
 	let output = run(vec![
 		text("Hi"),
-		chunk(json!({"index": 0, "delta": {}, "finish_reason": "stop", "matched_stop": "END"})),
+		chunk(&json!({"index": 0, "delta": {}, "finish_reason": "stop", "matched_stop": "END"})),
 		event(&json!({"id": "c", "model": "m", "choices": [], "usage": {
 			"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12,
 			"prompt_tokens_details": {"cached_tokens": 3, "cache_write_tokens": 2}}})),
@@ -547,9 +547,9 @@ fn maps_matched_stop_and_cache_usage() {
 #[test]
 fn drops_signature_after_text() {
 	let output = run(vec![
-		chunk(json!({"index": 0, "delta": {"reasoning_content": "think"}})),
+		chunk(&json!({"index": 0, "delta": {"reasoning_content": "think"}})),
 		text("Hi"),
-		chunk(json!({"index": 0, "delta": {"reasoning_signature": "sig"}})),
+		chunk(&json!({"index": 0, "delta": {"reasoning_signature": "sig"}})),
 		finish("stop"),
 		usage(1, 1, 2),
 	]);
@@ -602,10 +602,10 @@ fn done_without_reply_metadata(#[case] pieces: Vec<Piece>) {
 
 #[rstest]
 #[case::named_later(vec![
-	calls(json!([{"index": 0, "id": "p", "function": {"arguments": "{"}}])),
-	calls(json!([{"index": 0, "function": {"name": "f", "arguments": "}"}}])),
+	calls(&json!([{"index": 0, "id": "p", "function": {"arguments": "{"}}])),
+	calls(&json!([{"index": 0, "function": {"name": "f", "arguments": "}"}}])),
 ], 1)]
-#[case::never_named(vec![calls(json!([{"index": 0, "id": "p", "function": {"arguments": "{}"}}]))], 0)]
+#[case::never_named(vec![calls(&json!([{"index": 0, "id": "p", "function": {"arguments": "{}"}}]))], 0)]
 fn emitted_arguments_count_toward_token_timing(
 	#[case] calls: Vec<Piece>,
 	#[case] gaps_after_text: u64,
@@ -655,7 +655,7 @@ fn omits_calls_after_error_from_logs() {
 	let output = run(vec![
 		tool(0, "p", "f", "{\"a\""),
 		failure(),
-		calls(json!([{"index": 0, "function": {"arguments": ":1}"}}])),
+		calls(&json!([{"index": 0, "function": {"arguments": ":1}"}}])),
 		tool(1, "q", "g", "{}"),
 		done(),
 	]);
@@ -690,11 +690,11 @@ fn reports_dropped_fields() {
 					{"index": 1, "delta": {"content": "b"}},
 				]}),
 			),
-			chunk(json!({"index": 0, "delta": {"refusal": "no"}})),
-			chunk(json!({"index": 0, "delta": {"function_call": {"name": "f", "arguments": "{}"}}})),
-			chunk(json!({"index": 0, "delta": {"reasoning_signature": "s"}})),
+			chunk(&json!({"index": 0, "delta": {"refusal": "no"}})),
+			chunk(&json!({"index": 0, "delta": {"function_call": {"name": "f", "arguments": "{}"}}})),
+			chunk(&json!({"index": 0, "delta": {"reasoning_signature": "s"}})),
 			tool(0, "call_1", "g", "{}"),
-			calls(json!([{"index": 1, "id": "call_2", "function": {"arguments": "{"}}])),
+			calls(&json!([{"index": 1, "id": "call_2", "function": {"arguments": "{"}}])),
 			finish("tool_calls"),
 			event(&json!({"id": "c1", "model": "gpt-x", "choices": [],
 				"usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3,
@@ -761,7 +761,7 @@ fn shapes(output: &Output) -> Vec<String> {
 	output.sent().into_iter().map(shape).collect()
 }
 
-fn chunk(choice: Value) -> Piece {
+fn chunk(choice: &Value) -> Piece {
 	event(&json!({"id": "c", "model": "m", "choices": [choice]}))
 }
 
@@ -771,21 +771,21 @@ fn usage(prompt: u64, completion: u64, total: u64) -> Piece {
 }
 
 fn text(content: &str) -> Piece {
-	chunk(json!({"index": 0, "delta": {"content": content}}))
+	chunk(&json!({"index": 0, "delta": {"content": content}}))
 }
 
 fn finish(reason: &str) -> Piece {
-	chunk(json!({"index": 0, "delta": {}, "finish_reason": reason}))
+	chunk(&json!({"index": 0, "delta": {}, "finish_reason": reason}))
 }
 
 fn tool(index: u32, id: &str, name: &str, arguments: &str) -> Piece {
-	chunk(json!({"index": 0, "delta": {"tool_calls": [
+	chunk(&json!({"index": 0, "delta": {"tool_calls": [
 		{"index": index, "id": id, "type": "function", "function": {"name": name, "arguments": arguments}}
 	]}}))
 }
 
-fn calls(calls: Value) -> Piece {
-	chunk(json!({"index": 0, "delta": {"tool_calls": calls}}))
+fn calls(calls: &Value) -> Piece {
+	chunk(&json!({"index": 0, "delta": {"tool_calls": calls}}))
 }
 
 fn done() -> Piece {

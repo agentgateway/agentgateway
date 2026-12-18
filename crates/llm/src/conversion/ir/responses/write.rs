@@ -174,34 +174,11 @@ impl Writer<'_> {
 		}
 	}
 
-	/// The totals already include cached input and reasoning output.
 	fn usage(&mut self, usage: Usage) -> responses::ResponseUsage {
-		let Usage {
-			input_tokens,
-			output_tokens,
-			cache_read_tokens,
-			cache_write_tokens,
-			reasoning_tokens,
-			input_audio_tokens,
-			output_audio_tokens,
-		} = usage;
-		if input_audio_tokens.is_some() || output_audio_tokens.is_some() {
+		if usage.input_audio_tokens.is_some() || usage.output_audio_tokens.is_some() {
 			self.dropped.unsupported("usage audio tokens");
 		}
-		responses::ResponseUsage {
-			input_tokens: token_count(input_tokens),
-			input_tokens_details: responses::InputTokenDetails {
-				cached_tokens: token_count(cache_read_tokens.unwrap_or_default()),
-				cache_write_tokens: cache_write_tokens
-					.map(|tokens| i64::try_from(tokens).unwrap_or(i64::MAX)),
-				cache_write_tokens_details: None,
-			},
-			output_tokens: token_count(output_tokens),
-			output_tokens_details: responses::OutputTokenDetails {
-				reasoning_tokens: token_count(reasoning_tokens.unwrap_or_default()),
-			},
-			total_tokens: token_count(input_tokens.saturating_add(output_tokens)),
-		}
+		response_usage(&usage)
 	}
 
 	fn service_tier(
@@ -217,6 +194,36 @@ impl Writer<'_> {
 			self.dropped.unsupported("service_tier");
 		}
 		tier
+	}
+}
+
+/// The totals already include cached input and reasoning output.
+pub(super) fn response_usage(usage: &Usage) -> responses::ResponseUsage {
+	let Usage {
+		input_tokens,
+		output_tokens,
+		cache_read_tokens,
+		cache_write_tokens,
+		reasoning_tokens,
+		input_audio_tokens: _,
+		output_audio_tokens: _,
+		total_tokens,
+	} = *usage;
+	responses::ResponseUsage {
+		input_tokens: token_count(input_tokens),
+		input_tokens_details: responses::InputTokenDetails {
+			cached_tokens: token_count(cache_read_tokens.unwrap_or_default()),
+			cache_write_tokens: cache_write_tokens
+				.map(|tokens| i64::try_from(tokens).unwrap_or(i64::MAX)),
+			cache_write_tokens_details: None,
+		},
+		output_tokens: token_count(output_tokens),
+		output_tokens_details: responses::OutputTokenDetails {
+			reasoning_tokens: token_count(reasoning_tokens.unwrap_or_default()),
+		},
+		total_tokens: token_count(
+			total_tokens.unwrap_or_else(|| input_tokens.saturating_add(output_tokens)),
+		),
 	}
 }
 
