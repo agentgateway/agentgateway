@@ -14823,6 +14823,17 @@
           "items": {
             "$ref": "#/$defs/LocalLLMFailoverTarget"
           }
+        },
+        "sessionAffinity": {
+          "description": "sessionAffinity pins requests that evaluate to the same `source` value to the same healthy\ntarget model, chosen among the best healthy priority group. When that target is evicted or\nunhealthy, the requests fail over normally. Requests whose value is missing or empty keep the\ndefault selection.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionAffinityPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,

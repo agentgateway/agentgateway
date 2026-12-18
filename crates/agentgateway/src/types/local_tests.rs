@@ -3189,3 +3189,66 @@ frontendPolicies:
 		.expect("a rotation of the root certificate is published")
 		.unwrap();
 }
+
+#[tokio::test]
+async fn test_llm_virtual_model_failover_session_affinity_config() {
+	let input = |affinity: &str| {
+		format!(
+			r#"
+llm:
+  models:
+  - name: model-a
+    provider: openAI
+    params:
+      apiKey: sk-a
+  - name: model-b
+    provider: openAI
+    params:
+      apiKey: sk-b
+  virtualModels:
+  - name: pinned
+    routing:
+      failover:
+{affinity}
+        targets:
+        - model: model-a
+          priority: 0
+        - model: model-b
+          priority: 0
+"#
+		)
+	};
+	let virtual_backend = |normalized: &NormalizedLocalConfig| {
+		normalized
+			.backends
+			.iter()
+			.find(|b| b.backend.name().contains("llm:virtual-model:pinned"))
+			.expect("compiled failover backend")
+			.inline_policies
+			.clone()
+	};
+
+	let with = normalize_test_config(&input(
+		r#"        sessionAffinity:
+          source: request.headers["x-session-id"]"#,
+	))
+	.await
+	.expect("sessionAffinity parses on failover");
+	let affinity: Vec<_> = virtual_backend(&with)
+		.into_iter()
+		.filter_map(|p| match p {
+			BackendTrafficPolicy::SessionAffinity(p) => Some(p),
+			_ => None,
+		})
+		.collect();
+	assert_eq!(affinity.len(), 1);
+	assert_eq!(
+		affinity[0].source.original_expression,
+		r#"request.headers["x-session-id"]"#
+	);
+
+	let without = normalize_test_config(&input(""))
+		.await
+		.expect("failover without affinity parses");
+	assert!(virtual_backend(&without).is_empty());
+}

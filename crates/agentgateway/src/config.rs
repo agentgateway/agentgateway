@@ -499,6 +499,7 @@ pub fn parse_config(
 		callouts: raw.callouts,
 		admin_runtime_handle: None,
 		budget_policy: Arc::new(crate::http::budget::BudgetPolicy::default()),
+		session_affinity_store: Arc::new(crate::http::sessionaffinity::Store::default()),
 		config_reload_status: Arc::new(crate::ConfigReloadStatus::default()),
 		termination_max_deadline,
 		tracing: raw

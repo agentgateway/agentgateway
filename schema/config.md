@@ -6127,6 +6127,8 @@
 |`llm.virtualModels[].routing.failover.targets`|[]object|targets are grouped by priority. Lower priority values are tried first.|
 |`llm.virtualModels[].routing.failover.targets[].model`|string|model is resolved against llm.models using the same wildcard matching as client requests.|
 |`llm.virtualModels[].routing.failover.targets[].priority`|integer|priority groups targets for failover. Lower values are preferred.|
+|`llm.virtualModels[].routing.failover.sessionAffinity`|object|sessionAffinity pins requests that evaluate to the same `source` value to the same healthy<br>target model, chosen among the best healthy priority group. When that target is evicted or<br>unhealthy, the requests fail over normally. Requests whose value is missing or empty keep the<br>default selection.|
+|`llm.virtualModels[].routing.failover.sessionAffinity.source`|string|CEL expression evaluated against request state. It must return a string or bytes value.<br>Examples: `request.headers["x-session-id"]` or `string(source.address)`.|
 |`llm.virtualModels[].routing.conditional`|object|Conditional enables condition-based selection of the target model. Each condition is evaluated<br>in order until the best match is found.|
 |`llm.virtualModels[].routing.conditional.targets`|[]object|targets are evaluated in order. The first matching condition selects the model.|
 |`llm.virtualModels[].routing.conditional.targets[].when`|string|when must evaluate to true for this target to be selected. Omit only on the final fallback target.|

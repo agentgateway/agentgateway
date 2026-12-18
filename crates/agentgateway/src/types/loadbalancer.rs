@@ -768,6 +768,16 @@ impl<T: Clone + Sync + Send + 'static> EndpointSet<T> {
 		})
 	}
 
+	pub(crate) fn select_active_by_key(&self, key: &EndpointKey) -> Option<(Arc<T>, Arc<EndpointInfo>)> {
+		for bucket in self.buckets.iter() {
+			let group = bucket.load_full();
+			if let Some(ewi) = group.active.get(key) {
+				return Some((ewi.endpoint.clone(), ewi.info.clone()));
+			}
+		}
+		None
+	}
+
 	/// Visit every endpoint, returning the first `Some` produced by `f`. Active
 	/// endpoints from all buckets are visited before any rejected endpoint, e.g.:
 	///   active in bucket 0

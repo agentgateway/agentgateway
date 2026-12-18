@@ -98,6 +98,30 @@ impl AIBackend {
 		let handle = self.providers.start_request(provider.name.clone(), &info);
 		Some((provider, handle))
 	}
+
+	pub fn select_named_provider(
+		&self,
+		name: &Strng,
+		availability: impl Fn(&NamedAIProvider) -> Option<f64>,
+	) -> Option<(Arc<NamedAIProvider>, ActiveHandle)> {
+		let (provider, info) = self.providers.select_active_by_key(name)?;
+		availability(&provider)?;
+		let handle = self.providers.start_request(provider.name.clone(), &info);
+		Some((provider, handle))
+	}
+
+	pub fn select_provider_with_health(
+		&self,
+		affinity_key: Option<u64>,
+		availability: impl Fn(&NamedAIProvider) -> Option<f64>,
+	) -> Option<((Arc<NamedAIProvider>, ActiveHandle), bool)> {
+		let (provider, info, is_active) = self.providers.select(affinity_key, |e, last_resort| {
+			let availability = availability(&e.endpoint).or(last_resort.then_some(1.0))?;
+			Some((e.info.score() * availability, !last_resort))
+		})?;
+		let handle = self.providers.start_request(provider.name.clone(), &info);
+		Some(((provider, handle), is_active))
+	}
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
