@@ -5,6 +5,7 @@ mod date;
 pub use date::build as render_current_time;
 
 // We have a force of tracing_appender to support batching writes, which leads to massive throughput benefits
+pub mod log_metrics;
 mod msg;
 mod nonblocking;
 mod worker;
@@ -360,6 +361,7 @@ pub fn setup_logging(default_level: &str, json: bool) -> nonblocking::WorkerGuar
 		.lossy(false)
 		.buffered_lines_limit(10000) // Buffer up to 10k lines to avoid blocking on logs
 		.finish(std::io::stdout());
+	log_metrics::init_global(&non_blocking.write_errors());
 	let use_json = env::var("LOG_FORMAT").map(|f| f == "json").unwrap_or(json);
 	let _ = NON_BLOCKING.set((non_blocking.clone(), use_json));
 	tracing_subscriber::registry()
