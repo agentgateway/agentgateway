@@ -1,0 +1,67 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/completions/reasoning.json
+info:
+  id: chatcmpl-C3kBOLGARFj2WJrm5MRyuTiK4u6eG
+  object: chat.completion
+  created: 1755008546
+  model: qwen3
+  choices:
+    - index: 0
+      message:
+        role: assistant
+        content: Two plus two is 4.
+        reasoning_content: The user is asking for a sum.
+        reasoning_signature: SIG-response==
+        refusal: ~
+      logprobs: ~
+      finish_reason: stop
+  usage:
+    prompt_tokens: 17
+    completion_tokens: 23
+    total_tokens: 40
+    completion_tokens_details:
+      reasoning_tokens: 12
+---
+{
+  "response": {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "The user is asking for a sum.",
+              "thought": true,
+              "thoughtSignature": "W3sidHlwZSI6InRoaW5raW5nIiwidGhpbmtpbmciOiJUaGUgdXNlciBpcyBhc2tpbmcgZm9yIGEgc3VtLiIsInNpZ25hdHVyZSI6IlNJRy1yZXNwb25zZT09In1d"
+            },
+            {
+              "text": "Two plus two is 4."
+            }
+          ]
+        },
+        "finishReason": "STOP",
+        "index": 0
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 17,
+      "candidatesTokenCount": 11,
+      "totalTokenCount": 40,
+      "thoughtsTokenCount": 12
+    },
+    "responseId": "chatcmpl-C3kBOLGARFj2WJrm5MRyuTiK4u6eG",
+    "modelVersion": "qwen3"
+  },
+  "parsed": {
+    "input_tokens": 17,
+    "output_tokens": 23,
+    "total_tokens": 40,
+    "reasoning_tokens": 12,
+    "provider_model": "qwen3",
+    "response_id": "chatcmpl-C3kBOLGARFj2WJrm5MRyuTiK4u6eG",
+    "finish_reasons": [
+      "stop"
+    ]
+  }
+}

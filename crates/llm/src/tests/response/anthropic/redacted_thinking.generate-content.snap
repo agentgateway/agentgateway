@@ -1,0 +1,67 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/anthropic/redacted_thinking.json
+info:
+  id: msg_01RedactedThinking
+  type: message
+  role: assistant
+  model: claude-opus-4-6
+  content:
+    - type: thinking
+      thinking: Checking the forecast first.
+      signature: Es8DCkYI
+    - type: redacted_thinking
+      data: EmwKAhgBEgy3va3pzix/LafPsn4aDFIT2Xlxh0L5L8rLVyIwxtE3rAFBa8cr3qpP
+    - type: text
+      text: It will be sunny.
+  stop_reason: end_turn
+  stop_sequence: ~
+  usage:
+    input_tokens: 40
+    output_tokens: 120
+---
+{
+  "response": {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "Checking the forecast first.",
+              "thought": true,
+              "thoughtSignature": "W3sidHlwZSI6InRoaW5raW5nIiwidGhpbmtpbmciOiJDaGVja2luZyB0aGUgZm9yZWNhc3QgZmlyc3QuIiwic2lnbmF0dXJlIjoiRXM4RENrWUkifV0="
+            },
+            {
+              "text": "",
+              "thought": true,
+              "thoughtSignature": "W3sidHlwZSI6InJlZGFjdGVkX3RoaW5raW5nIiwiZGF0YSI6IkVtd0tBaGdCRWd5M3ZhM3B6aXgvTGFmUHNuNGFERklUMlhseGgwTDVMOHJMVnlJd3h0RTNyQUZCYThjcjNxcFAifV0="
+            },
+            {
+              "text": "It will be sunny."
+            }
+          ]
+        },
+        "finishReason": "STOP",
+        "index": 0
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 40,
+      "candidatesTokenCount": 120,
+      "totalTokenCount": 160
+    },
+    "responseId": "msg_01RedactedThinking",
+    "modelVersion": "claude-opus-4-6"
+  },
+  "parsed": {
+    "input_tokens": 40,
+    "output_tokens": 120,
+    "total_tokens": 160,
+    "provider_model": "claude-opus-4-6",
+    "response_id": "msg_01RedactedThinking",
+    "finish_reasons": [
+      "end_turn"
+    ]
+  }
+}

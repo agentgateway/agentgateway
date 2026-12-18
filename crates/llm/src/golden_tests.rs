@@ -490,6 +490,87 @@ mod requests {
 		"passthrough-fields",
 	];
 
+	/// Gemini clients reaching other providers. Requests only Gemini can honor are refused.
+	const GENERATE_CONTENT_REQUESTS: &[(&str, &[&str])] = &[
+		(
+			"conversation",
+			&[ANTHROPIC, COMPLETIONS, RESPONSES, BEDROCK],
+		),
+		("tools", &[ANTHROPIC, COMPLETIONS, RESPONSES, BEDROCK]),
+		(
+			"tool-history",
+			&[ANTHROPIC, COMPLETIONS, RESPONSES, BEDROCK],
+		),
+		("thinking", &[ANTHROPIC, COMPLETIONS, RESPONSES, BEDROCK]),
+		(
+			"reasoning-replay",
+			&[ANTHROPIC, COMPLETIONS, RESPONSES, BEDROCK],
+		),
+		(
+			"structured-output",
+			&[ANTHROPIC, COMPLETIONS, RESPONSES, BEDROCK],
+		),
+		("media", &[ANTHROPIC, COMPLETIONS, RESPONSES, BEDROCK]),
+		("passthrough-fields", &[COMPLETIONS]),
+		("text", &[COMPLETIONS]),
+		("image-inline", &[COMPLETIONS]),
+	];
+
+	#[test]
+	fn from_generate_content() {
+		let bedrock = bedrock::Provider {
+			model_override: Some(strng::new("anthropic.claude-3-5-sonnet-20241022-v2:0")),
+			region: strng::new("us-west-2"),
+			guardrail_identifier: None,
+			guardrail_version: None,
+			endpoint_preference: Default::default(),
+		};
+		for (name, providers) in GENERATE_CONTENT_REQUESTS {
+			let path = format!("requests/gemini/{name}.json");
+			for provider in *providers {
+				match *provider {
+					ANTHROPIC => test_request(
+						ANTHROPIC,
+						&path,
+						|i: &mut types::generate_content::RequestWithContext| {
+							i.model = Some("claude-sonnet-4-5".to_string());
+							let request = conversion::messages::from_generate_content::translate(i, None, None)?;
+							serde_json::to_vec(&request).map_err(AIError::RequestMarshal)
+						},
+					),
+					COMPLETIONS => test_request(
+						COMPLETIONS,
+						&path,
+						|i: &mut types::generate_content::RequestWithContext| {
+							i.model = Some("gpt-5".to_string());
+							let request = conversion::completions::from_generate_content::translate_request(i)?;
+							serde_json::to_vec(&request).map_err(AIError::RequestMarshal)
+						},
+					),
+					RESPONSES => test_request(
+						RESPONSES,
+						&path,
+						|i: &mut types::generate_content::RequestWithContext| {
+							i.model = Some("gpt-5".to_string());
+							let request = conversion::responses::from_generate_content::translate_request(i)?;
+							serde_json::to_vec(&request).map_err(AIError::RequestMarshal)
+						},
+					),
+					BEDROCK => test_request(
+						BEDROCK,
+						&path,
+						|i: &mut types::generate_content::RequestWithContext| {
+							i.model = Some("anthropic.claude-3-5-sonnet-20241022-v2:0".to_string());
+							conversion::bedrock::from_generate_content::translate(i, &bedrock, None, None, None)
+								.map(|r| r.body)
+						},
+					),
+					other => panic!("unsupported provider in GENERATE_CONTENT_REQUESTS: {other}"),
+				}
+			}
+		}
+	}
+
 	#[test]
 	fn from_completions() {
 		let catalog = model_catalog::TestCatalog::new([
@@ -1126,6 +1207,13 @@ mod responses {
 				".response.output.*.id" => "[id]",
 				".response.created" => "[date]",
 				".response.created_at" => "[date]",
+				// Bedrock replies carry no ID, so the gateway makes one from the time.
+				".response.responseId" => insta::dynamic_redaction(|value, _| {
+					match value.as_str() {
+						Some(id) if id.starts_with("bedrock-") => "[id]".into(),
+						_ => value,
+					}
+				}),
 			});
 		});
 	}
@@ -1289,6 +1377,44 @@ mod responses {
 	const VERTEX_GEMINI_TO_COMPLETIONS: &str = "vertex-gemini-completions";
 	const VERTEX_GEMINI_TO_MESSAGES: &str = "vertex-gemini-messages";
 	const VERTEX_GEMINI_TO_RESPONSES: &str = "vertex-gemini-responses";
+	const GENERATE_CONTENT: &str = "generate-content";
+
+	/// Replies from other providers served to a Gemini client, by provider fixture directory.
+	const GENERATE_CONTENT_REPLIES: &[(&str, &[&str])] = &[
+		(
+			"anthropic",
+			&[
+				"basic",
+				"tool",
+				"thinking",
+				"redacted_thinking",
+				"refusal",
+				"max_tokens",
+			],
+		),
+		(
+			"completions",
+			&[
+				"basic",
+				"tool_call",
+				"truncated_tool_call",
+				"reasoning",
+				"content_filter",
+				"cache_write",
+			],
+		),
+		("responses", &["basic", "tool", "reasoning", "max_tokens"]),
+		(
+			"bedrock",
+			&[
+				"basic",
+				"tool",
+				"reasoning",
+				"reasoning_redacted",
+				"model_context_window_exceeded",
+			],
+		),
+	];
 
 	const ALL_BEDROCK: &[&str] = &[
 		BEDROCK_TO_COMPLETIONS,
@@ -1776,6 +1902,23 @@ mod responses {
 					}),
 					other => panic!("unsupported provider in RESPONSES_RESPONSES: {other}"),
 				}
+			}
+		}
+
+		for (provider, names) in GENERATE_CONTENT_REPLIES {
+			for name in *names {
+				let path = format!("response/{provider}/{name}.json");
+				test_response(GENERATE_CONTENT, &path, |i| match *provider {
+					"anthropic" => conversion::messages::from_generate_content::translate_response(&i),
+					"completions" => {
+						conversion::completions::from_generate_content::translate_response(&i, "input-model")
+					},
+					"responses" => conversion::responses::from_generate_content::translate_response(&i),
+					"bedrock" => {
+						conversion::bedrock::from_generate_content::translate_response(&i, "input-model", None)
+					},
+					other => panic!("unsupported provider in GENERATE_CONTENT_REPLIES: {other}"),
+				});
 			}
 		}
 

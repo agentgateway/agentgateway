@@ -1,0 +1,219 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/gemini/tool-history.json
+info:
+  contents:
+    - role: user
+      parts:
+        - text: "Weather in Paris and Rome, then book the warmer one."
+    - role: model
+      parts:
+        - functionCall:
+            name: get_weather
+            args:
+              city: Paris
+        - functionCall:
+            name: get_weather
+            args:
+              city: Rome
+    - role: user
+      parts:
+        - functionResponse:
+            name: get_weather
+            response:
+              output: 18C
+        - functionResponse:
+            name: get_weather
+            response:
+              output:
+                celsius: 24
+    - role: model
+      parts:
+        - text: Rome is warmer.
+        - functionCall:
+            name: book_trip
+            args:
+              city: Rome
+              nights: ~
+    - role: function
+      parts:
+        - functionResponse:
+            name: book_trip
+            response:
+              error: no rooms left
+  tools:
+    - functionDeclarations:
+        - name: get_weather
+          description: Current weather for a city
+          parameters:
+            type: OBJECT
+            properties:
+              city:
+                type: STRING
+            required:
+              - city
+        - name: book_trip
+          description: Book a hotel
+          parameters:
+            type: OBJECT
+            properties:
+              city:
+                type: STRING
+              nights:
+                type: INTEGER
+                nullable: true
+            required:
+              - city
+            propertyOrdering:
+              - city
+              - nights
+    - googleSearch: {}
+  toolConfig:
+    functionCallingConfig:
+      mode: AUTO
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": "Weather in Paris and Rome, then book the warmer one."
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "type": "function",
+            "id": "call_1_0",
+            "function": {
+              "name": "get_weather",
+              "arguments": "{\"city\":\"Paris\"}"
+            }
+          },
+          {
+            "type": "function",
+            "id": "call_1_1",
+            "function": {
+              "name": "get_weather",
+              "arguments": "{\"city\":\"Rome\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "18C",
+        "tool_call_id": "call_1_0"
+      },
+      {
+        "role": "tool",
+        "content": "{\"celsius\":24}",
+        "tool_call_id": "call_1_1"
+      },
+      {
+        "role": "assistant",
+        "content": "Rome is warmer.",
+        "tool_calls": [
+          {
+            "type": "function",
+            "id": "call_3_1",
+            "function": {
+              "name": "book_trip",
+              "arguments": "{\"city\":\"Rome\",\"nights\":null}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "no rooms left",
+        "tool_call_id": "call_3_1"
+      }
+    ],
+    "model": "gpt-5",
+    "stream": false,
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Current weather for a city",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "city"
+            ]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "book_trip",
+          "description": "Book a hotel",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string"
+              },
+              "nights": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "city"
+            ]
+          }
+        }
+      }
+    ],
+    "tool_choice": "auto"
+  },
+  "parsed": {
+    "input_format": "GenerateContent",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-5",
+    "provider": "openai",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Weather in Paris and Rome, then book the warmer one."
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "user",
+        "content": ""
+      },
+      {
+        "role": "assistant",
+        "content": "Rome is warmer."
+      },
+      {
+        "role": "function",
+        "content": ""
+      }
+    ]
+  },
+  "translation": {
+    "unsupported": [
+      "contents[4].content[0].is_error"
+    ],
+    "unread": [
+      "tools[1].googleSearch"
+    ]
+  }
+}

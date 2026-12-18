@@ -1864,6 +1864,14 @@ fn setup_custom_llm_provider_backend_mock_with_formats(
 					strng::new("/v1/chat/completions"),
 					agentgateway::llm::RouteType::Completions,
 				),
+				(
+					strng::new(":generateContent"),
+					agentgateway::llm::RouteType::GenerateContent,
+				),
+				(
+					strng::new(":streamGenerateContent"),
+					agentgateway::llm::RouteType::GenerateContent,
+				),
 			]
 			.into_iter()
 			.collect(),
@@ -1962,6 +1970,83 @@ async fn llm_custom_provider_messages_to_responses_for_responses_only_backend() 
 		upstream_body["input"][0]["content"][0]["text"],
 		"Hello, world"
 	);
+}
+
+#[tokio::test]
+async fn llm_custom_provider_generate_content_to_completions() {
+	let mock = body_mock(llm_body!("response/completions/tool_call.json")).await;
+	let (mock, _bind, io) =
+		setup_custom_llm_provider_backend_mock(mock, vec![custom::ProviderFormat::Completions]);
+
+	let res = send_request_body(
+		io,
+		Method::POST,
+		"http://lo/v1beta/models/gpt-5:generateContent",
+		br#"{
+			"systemInstruction": {"parts": [{"text": "Be brief."}]},
+			"contents": [{"role": "user", "parts": [{"text": "Weather in Boston?"}]}],
+			"tools": [{"functionDeclarations": [{"name": "get_weather", "parameters": {"type": "OBJECT"}}]}]
+		}"#,
+	)
+	.await;
+	let status = res.status();
+	let body = read_body_raw(res.into_body()).await;
+	assert_eq!(
+		status,
+		200,
+		"unexpected response body: {}",
+		String::from_utf8_lossy(&body)
+	);
+	let response_body: Value = serde_json::from_slice(&body).expect("response is JSON");
+	let candidate = &response_body["candidates"][0];
+	assert_eq!(candidate["content"]["role"], "model");
+	assert_eq!(
+		candidate["content"]["parts"][0]["functionCall"]["name"],
+		"get_weather"
+	);
+	assert_eq!(candidate["finishReason"], "STOP");
+
+	let request = single_upstream_request(&mock).await;
+	assert_eq!(
+		&request.url[Position::BeforePath..Position::AfterPath],
+		"/v1/chat/completions"
+	);
+	let upstream_body: Value =
+		serde_json::from_slice(&request.body).expect("upstream request should be JSON");
+	assert_eq!(upstream_body["model"], "gpt-5");
+	assert_eq!(upstream_body["messages"][0]["role"], "system");
+	assert_eq!(upstream_body["messages"][1]["role"], "user");
+	assert_eq!(
+		upstream_body["tools"][0]["function"]["parameters"]["type"],
+		"object"
+	);
+}
+
+#[tokio::test]
+async fn llm_custom_provider_refuses_streamed_generate_content_for_completions() {
+	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
+	let (mock, _bind, io) =
+		setup_custom_llm_provider_backend_mock(mock, vec![custom::ProviderFormat::Completions]);
+
+	let res = send_request_body(
+		io,
+		Method::POST,
+		"http://lo/v1beta/models/gpt-5:streamGenerateContent?alt=sse",
+		br#"{"contents": [{"role": "user", "parts": [{"text": "hello"}]}]}"#,
+	)
+	.await;
+	assert_eq!(res.status(), 400);
+	let body = read_body_raw(res.into_body()).await;
+	assert!(
+		String::from_utf8_lossy(&body).contains("streaming GenerateContent to provider custom"),
+		"unexpected response body: {}",
+		String::from_utf8_lossy(&body)
+	);
+	let requests = mock
+		.received_requests()
+		.await
+		.expect("request recording should be enabled");
+	assert_eq!(requests.len(), 0);
 }
 
 #[tokio::test]

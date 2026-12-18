@@ -320,13 +320,25 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 			.output,
 		ChatFormat::GeminiGenerateContent
 	);
-	// Vertex with a non-Gemini model has no Gemini-input translation.
-	assert!(
+	// Vertex with a non-Gemini model takes a buffered Gemini request as Messages.
+	assert_eq!(
 		vertex
 			.chat_translation(
 				InputFormat::GenerateContent,
 				"claude-sonnet-4-5",
 				false,
+				None
+			)
+			.unwrap()
+			.output,
+		ChatFormat::AnthropicMessages
+	);
+	assert!(
+		vertex
+			.chat_translation(
+				InputFormat::GenerateContent,
+				"claude-sonnet-4-5",
+				true,
 				None
 			)
 			.is_err()
@@ -657,43 +669,6 @@ fn responses_inbound_to_anthropic_keeps_namespace_aliases(#[case] provider: AIPr
 }
 
 #[test]
-fn gemini_inbound_to_non_gemini_upstream_is_unsupported() {
-	let anthropic = AIProvider::Anthropic(anthropic::Provider {
-		model_override: None,
-	});
-	let Err(err) =
-		anthropic.chat_translation(InputFormat::GenerateContent, "claude-opus-4", false, None)
-	else {
-		panic!("expected unsupported conversion");
-	};
-	assert!(matches!(err, AIError::UnsupportedConversion(_)));
-	let msg = err.to_string();
-	assert!(
-		msg.contains("GenerateContent") && msg.contains("anthropic"),
-		"{msg}"
-	);
-
-	let vertex = AIProvider::Vertex(vertex::Provider {
-		project_id: strng::new("test-project"),
-		model_override: None,
-		region: None,
-	});
-	let Err(err) = vertex.chat_translation(
-		InputFormat::GenerateContent,
-		"claude-sonnet-4-5",
-		false,
-		None,
-	) else {
-		panic!("expected unsupported conversion");
-	};
-	let msg = err.to_string();
-	assert!(
-		msg.contains("GenerateContent") && msg.contains("vertex"),
-		"{msg}"
-	);
-}
-
-#[test]
 fn custom_provider_generate_content_advertises_the_native_chat_format() {
 	let provider = custom_provider(custom::ProviderFormat::GenerateContent);
 
@@ -720,9 +695,9 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 		ChatFormat::GeminiGenerateContent
 	);
 
-	// A custom provider that does not declare the format has no Gemini-input translation.
+	// A custom provider that does not declare the format takes a buffered Gemini request in its own.
 	let undeclared = custom_provider(custom::ProviderFormat::Completions);
-	assert!(
+	assert_eq!(
 		undeclared
 			.chat_translation(
 				InputFormat::GenerateContent,
@@ -730,6 +705,13 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 				false,
 				None
 			)
+			.unwrap()
+			.output,
+		ChatFormat::OpenAICompletions
+	);
+	assert!(
+		undeclared
+			.chat_translation(InputFormat::GenerateContent, "gemini-2.5-flash", true, None)
 			.is_err()
 	);
 }
@@ -871,7 +853,10 @@ fn gemini_render_is_passthrough_with_unknown_fields() {
 		serde_json::from_value(raw.clone()).expect("valid request");
 	let rendered = translation
 		.render_request(
-			types::ChatRequest::GenerateContent(inner),
+			types::ChatRequest::GenerateContent(types::generate_content::RequestWithContext {
+				inner,
+				..Default::default()
+			}),
 			&ChatRequestContext {
 				catalog: None,
 				provider: &provider,

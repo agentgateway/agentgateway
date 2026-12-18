@@ -1,0 +1,59 @@
+{
+  "contents": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "Name a prime number."
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "text": "7."
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "Another one, "
+        },
+        {
+          "text": "please."
+        }
+      ]
+    }
+  ],
+  "systemInstruction": {
+    "parts": [
+      {
+        "text": "Answer briefly."
+      }
+    ]
+  },
+  "generationConfig": {
+    "temperature": 0.5,
+    "topP": 0.9,
+    "topK": 20,
+    "maxOutputTokens": 256,
+    "stopSequences": [
+      "STOP"
+    ],
+    "candidateCount": 1,
+    "seed": 7,
+    "presencePenalty": 0.2
+  },
+  "safetySettings": [
+    {
+      "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+      "threshold": "BLOCK_ONLY_HIGH"
+    }
+  ],
+  "labels": {
+    "team": "search"
+  }
+}

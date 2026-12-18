@@ -1151,3 +1151,35 @@ pub fn passthrough_stream(
 		}
 	})
 }
+
+pub mod from_generate_content {
+	use bytes::Bytes;
+
+	use crate::conversion::ir::{self, ReadIntoIr};
+	use crate::types::ResponseType;
+	use crate::types::messages::typed as messages;
+	use crate::{AIError, types};
+
+	pub fn translate(
+		req: &types::generate_content::RequestWithContext,
+		prompt_caching: Option<&crate::PromptCachingConfig>,
+		catalog: crate::model_catalog::Catalog<'_>,
+	) -> Result<messages::Request, AIError> {
+		let mut dropped = ir::Drops::logged("gemini request fields not sent to messages");
+		let request = req.into_ir(&mut dropped)?;
+		super::write_request(request, prompt_caching, catalog, &mut dropped)
+	}
+
+	pub fn translate_response(bytes: &Bytes) -> Result<Box<dyn ResponseType>, AIError> {
+		let response = super::translate_reply(
+			bytes,
+			"messages reply fields not sent to gemini",
+			|reply, dropped| {
+				Ok(super::super::generate_content::write_client_reply(
+					reply, dropped,
+				))
+			},
+		)?;
+		Ok(Box::new(response))
+	}
+}

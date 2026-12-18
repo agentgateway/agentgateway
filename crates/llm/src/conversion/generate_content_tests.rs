@@ -2005,3 +2005,33 @@ fn image_detail_sets_part_media_resolution(#[case] detail: &str, #[case] expecte
 	}));
 	assert_eq!(out["contents"][0]["parts"][0]["mediaResolution"], expected);
 }
+
+#[rstest::rstest]
+#[case::openai(
+	br#"{"error":{"message":"Rate limit reached","type":"requests"}}"#.as_slice(),
+	429,
+	"Rate limit reached",
+	"RESOURCE_EXHAUSTED"
+)]
+#[case::bedrock(br#"{"message":"The security token is invalid"}"#.as_slice(), 403, "The security token is invalid", "PERMISSION_DENIED")]
+#[case::anthropic_overloaded(
+	br#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#.as_slice(),
+	529,
+	"Overloaded",
+	"UNAVAILABLE"
+)]
+#[case::plain_text(b"upstream timed out".as_slice(), 504, "upstream timed out", "DEADLINE_EXCEEDED")]
+fn translates_errors_for_gemini_clients(
+	#[case] body: &[u8],
+	#[case] status: u16,
+	#[case] message: &str,
+	#[case] google_status: &str,
+) {
+	let status = ::http::StatusCode::from_u16(status).unwrap();
+	let bytes = translate_client_error(&Bytes::copy_from_slice(body), status).expect("translates");
+	let error: Value = serde_json::from_slice(&bytes).expect("error is JSON");
+	assert_eq!(
+		error,
+		json!({"error": {"code": status.as_u16(), "message": message, "status": google_status}})
+	);
+}

@@ -1,0 +1,52 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/anthropic/refusal.json
+info:
+  id: msg_refusal_01
+  type: message
+  role: assistant
+  model: claude-sonnet-4-5-20250929
+  content:
+    - type: text
+      text: "I can't help with that request."
+  stop_reason: refusal
+  stop_sequence: ~
+  usage:
+    input_tokens: 14
+    output_tokens: 9
+---
+{
+  "response": {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "I can't help with that request."
+            }
+          ]
+        },
+        "finishReason": "SAFETY",
+        "index": 0
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 14,
+      "candidatesTokenCount": 9,
+      "totalTokenCount": 23
+    },
+    "responseId": "msg_refusal_01",
+    "modelVersion": "claude-sonnet-4-5-20250929"
+  },
+  "parsed": {
+    "input_tokens": 14,
+    "output_tokens": 9,
+    "total_tokens": 23,
+    "provider_model": "claude-sonnet-4-5-20250929",
+    "response_id": "msg_refusal_01",
+    "finish_reasons": [
+      "refusal"
+    ]
+  }
+}
