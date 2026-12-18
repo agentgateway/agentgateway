@@ -105,6 +105,7 @@ export function useAuthentication() {
 
 	return {
 		runtime,
+		llmPolicyQuery,
 		uiPolicies: uiPolicyQuery.data?.resources,
 		gatewayRows: gatewayQuery.data?.resources,
 		mcpPolicies: mcpPolicyQuery.data?.resources ?? [],

@@ -69,7 +69,8 @@ import {
 	useAuthentication
 } from '@/useAuthentication';
 
-type KeyResource = ConfigResource<'identity.apiKey' | 'llm.apiKey'>;
+type KeyKind = 'identity.apiKey' | 'llm.apiKey';
+type KeyResource = ConfigResource<KeyKind>;
 const managedMetadataPrefix = 'agentgateway.dev/';
 
 const keyHashSupported = Boolean(globalThis.crypto?.subtle);
@@ -131,7 +132,7 @@ function keyAccess(feature: Feature) {
 }
 
 function useKeyAccess() {
-	const { features, loading, unavailable } = useAuthentication();
+	const { features, loading, unavailable, llmPolicyQuery, runtime } = useAuthentication();
 	const known = !loading && !unavailable;
 	const rows = known
 		? (['llm', 'mcp', 'ui'] as const).flatMap(key => {
@@ -141,6 +142,10 @@ function useKeyAccess() {
 		: [];
 	return {
 		rows,
+		checkingPolicy: runtime.isLoading || llmPolicyQuery.isLoading,
+		missingPolicy:
+			(!!runtime.data?.config && !runtime.data.config.llm) ||
+			(llmPolicyQuery.isSuccess && !llmPolicyQuery.data.resources.some(row => row.id === 'apiKey')),
 		usableIn: rows.filter(row => row.usable).map(row => featureLabels[row.key]),
 		llmUsable: !known || rows.some(row => row.key === 'llm' && row.configured)
 	};
@@ -161,7 +166,7 @@ function KeyAccess({ access }: { access: ReturnType<typeof useKeyAccess> }) {
 		);
 	return (
 		<Panel className="auth-summary key-access">
-			<span className="key-access-title">Where keys work</span>
+			<span className="key-access-title">Where global keys work</span>
 			{access.rows.map(row => (
 				<span className="auth-summary-item" key={row.key}>
 					<strong>{featureLabels[row.key]}</strong>
@@ -210,7 +215,7 @@ export function KeysPage() {
 	});
 	const help = useSchemaHelp();
 	const [deleteKey, setDeleteKey] = useState<KeyResource | null>(null);
-	const [createdKey, setCreatedKey] = useState<string | null>(null);
+	const [createdKey, setCreatedKey] = useState<{ value: string; kind: KeyKind } | null>(null);
 	const [keyDrawer, setKeyDrawer] = useStickyQueryParam('key');
 	const kind = keyDrawer?.startsWith('llm.apiKey:') ? 'llm.apiKey' : 'identity.apiKey';
 	const current = useLoadedRow(
@@ -218,7 +223,11 @@ export function KeysPage() {
 		kind,
 		keyDrawer?.startsWith(`${kind}:`) ? keyDrawer.slice(kind.length + 1) : undefined
 	);
-	const creating = keyDrawer === 'new' && !keyQuery.forbidden;
+	const kinds: KeyKind[] = [];
+	if (!llmQuery.forbidden && !access.missingPolicy) kinds.push('llm.apiKey');
+	if (!keyQuery.forbidden) kinds.push('identity.apiKey');
+	const canCreate = kinds.length > 0 && !isLoading && !error && !access.checkingPolicy;
+	const creating = keyDrawer === 'new' && canCreate;
 	const saving = upsertResource.isPending || deleteResource.isPending;
 	const saveError = upsertResource.error?.message ?? deleteResource.error?.message;
 	const databaseBacked = hybrid && (!current || current.source === 'database');
@@ -228,13 +237,13 @@ export function KeysPage() {
 	function closeKeyDrawer() {
 		setKeyDrawer(null, 'replace');
 	}
-	function saveKey(key: VirtualApiKey, createdRawKey?: string) {
+	function saveKey(kind: KeyKind, key: VirtualApiKey, createdRawKey?: string) {
 		const value = structuredClone(key);
 		if (value.metadata && typeof value.metadata === 'object') {
 			value.metadata = withoutServerMetadata(metadataObject(value.metadata));
 		}
 		upsertResource.mutate(
-			{ kind: current?.kind ?? 'identity.apiKey', value, previousId: current?.id, row: current },
+			{ kind, value, previousId: current?.id, row: current },
 			{
 				onSuccess: response => {
 					setSearch('');
@@ -244,17 +253,17 @@ export function KeysPage() {
 					const generated =
 						saved && hasKeyValue(saved) && 'keyHash' in saved ? saved.key : undefined;
 					const created = createdRawKey ?? generated;
-					if (created) setCreatedKey(created);
+					if (created) setCreatedKey({ value: created, kind });
 				}
 			}
 		);
 	}
 
-	const newButton = (
+	const newButton = canCreate && (
 		<Button
 			type="primary"
 			icon={<Plus size={16} />}
-			disabled={saving || isLoading || !!error || keyQuery.forbidden}
+			disabled={saving}
 			onClick={() => setKeyDrawer('new')}
 		>
 			New key
@@ -268,6 +277,13 @@ export function KeysPage() {
 				actions={keys.length ? newButton : null}
 			/>
 			<KeyAccess access={access} />
+			{access.missingPolicy &&
+				!llmQuery.forbidden &&
+				(keyQuery.forbidden || runtime.data?.config?.llm) && (
+					<StatusBanner state="warn" title="LLM-only keys unavailable">
+						Configure llm.policies.apiKey to create LLM-only keys.
+					</StatusBanner>
+				)}
 			{(keyQuery.forbidden || llmQuery.forbidden) && (
 				<StatusBanner state="warn" title="Some keys are hidden">
 					You do not have access to view{' '}
@@ -419,9 +435,9 @@ export function KeysPage() {
 					databaseConfigured={Boolean(runtime.data?.config?.database)}
 					modelSuggestions={modelSuggestions}
 					previousId={current?.id}
-					llmOnly={current?.kind === 'llm.apiKey'}
+					kinds={current ? [current.kind] : kinds}
 					help={help}
-					existingKeys={(keyQuery.data?.resources ?? []).map(row => row.value)}
+					existingKeys={keys}
 					databaseBacked={databaseBacked}
 					saving={saving}
 					saveError={saveError}
@@ -461,8 +477,10 @@ export function KeysPage() {
 					onConfirm={() => setCreatedKey(null)}
 				>
 					<p>This key will not be shown again. Copy it now.</p>
-					<VirtualKeyValue apiKey={{ key: createdKey }} revealed />
-					{access.rows.length ? (
+					<VirtualKeyValue apiKey={{ key: createdKey.value }} revealed />
+					{createdKey.kind === 'llm.apiKey' ? (
+						<p>This key is limited to the LLM API.</p>
+					) : access.rows.length ? (
 						<p>
 							{access.usableIn.length ? (
 								`Works with ${access.usableIn.join(' and ')}.`
@@ -513,18 +531,20 @@ function KeyEditor(props: {
 	initial: VirtualApiKey;
 	config?: GatewayConfig | null;
 	previousId?: string;
-	llmOnly: boolean;
+	kinds: KeyKind[];
 	help: SchemaHelp;
-	existingKeys: VirtualApiKey[];
+	existingKeys: KeyResource[];
 	databaseConfigured: boolean;
 	modelSuggestions: string[];
 	databaseBacked: boolean;
 	saving: boolean;
 	saveError?: string | null;
 	onCancel: () => void;
-	onSave: (key: VirtualApiKey, createdRawKey?: string) => void;
+	onSave: (kind: KeyKind, key: VirtualApiKey, createdRawKey?: string) => void;
 }) {
 	const isNew = !props.previousId;
+	const [kind, setKind] = useState(props.kinds[0]);
+	const llmOnly = kind === 'llm.apiKey';
 	const initialMetadata = metadataObject(props.initial.metadata);
 	const [fields, setFields] = useState(() => keyFieldsFrom(props.initial));
 	const { name, metadataValues, modelAccess, allowedModels, budgets } = fields;
@@ -551,6 +571,7 @@ function KeyEditor(props: {
 	}, [generate, storeRaw, rawKey]);
 	const draft = JSON.stringify({
 		name,
+		kind,
 		keyMode,
 		key,
 		replaceKey,
@@ -562,7 +583,7 @@ function KeyEditor(props: {
 	});
 	const [initialDraft] = useState(() => draft);
 	const nameRequired = (isNew || budgets.length > 0) && !name.trim();
-	const duplicateName = isNew ? duplicateKeyName(name, props.existingKeys) : false;
+	const duplicateName = isNew ? duplicateKeyName(name, kind, props.existingKeys) : false;
 	const modelError =
 		modelAccess !== 'restricted'
 			? null
@@ -651,7 +672,7 @@ function KeyEditor(props: {
 			virtualKey.keyHash === hashed?.hash
 				? rawKey
 				: undefined;
-		props.onSave(virtualKey, created);
+		props.onSave(kind, virtualKey, created);
 	}
 
 	const keyInput = (
@@ -673,13 +694,7 @@ function KeyEditor(props: {
 
 	return (
 		<Drawer
-			title={
-				props.llmOnly
-					? 'Edit LLM-only API key'
-					: props.previousId
-						? 'Edit global API key'
-						: 'Create global API key'
-			}
+			title={`${isNew ? 'Create' : 'Edit'} ${llmOnly ? 'LLM-only' : 'global'} API key`}
 			onClose={props.onCancel}
 			error={props.saveError}
 			dirty={draft !== initialDraft}
@@ -715,20 +730,37 @@ function KeyEditor(props: {
 					diffTitle={props.databaseBacked ? 'API key resource diff' : 'API key config diff'}
 					saveLabel="Save key"
 					saving={props.saving}
-					saveDisabled={hashPending}
+					saveDisabled={hashPending || !props.kinds.includes(kind)}
 					onCancel={requestClose}
 					onSave={save}
 					beforeDiff={() => Boolean(nextVirtualKey())}
 					applyDiff={next => {
 						const virtualKey = nextVirtualKey();
 						if (virtualKey) {
-							upsertApiKey(next, virtualKey, props.llmOnly, props.previousId);
+							upsertApiKey(next, virtualKey, llmOnly, props.previousId);
 						}
 					}}
 				/>
 			)}
 		>
 			<LostFieldsWarning lost={merged.lost} />
+			{isNew && props.kinds.length > 1 && (
+				<FieldGroup
+					className="key-scope"
+					label="Key scope"
+					hint="Global keys are accepted by every API key policy, including those for MCP and the UI."
+				>
+					<SegmentedControl<KeyKind>
+						ariaLabel="Key scope"
+						value={kind}
+						options={[
+							{ value: 'llm.apiKey', label: 'LLM only' },
+							{ value: 'identity.apiKey', label: 'Global' }
+						]}
+						onChange={setKind}
+					/>
+				</FieldGroup>
+			)}
 			<Field label="Name">
 				<Input
 					value={name}
@@ -748,8 +780,8 @@ function KeyEditor(props: {
 			) : null}
 			{duplicateName ? (
 				<StatusBanner state="warn" title="Name already exists">
-					Another global key already uses this name. The key will still be created with a unique
-					metadata id.
+					Another {llmOnly ? 'LLM-only' : 'global'} key already uses this name. The key will still
+					be created with a unique metadata id.
 				</StatusBanner>
 			) : null}
 			{isNew ? (
@@ -813,7 +845,7 @@ function KeyEditor(props: {
 				icon={<CircleDollarSign size={17} />}
 				title="Budgets"
 				description={
-					props.llmOnly
+					llmOnly
 						? 'Limit spending or tokens per rolling window or in total.'
 						: 'A budget applies everywhere this key authenticates. Reaching the limit can block other requests, including MCP and UI access.'
 				}
@@ -1170,10 +1202,10 @@ function virtualKeyDeleteLabel(key: VirtualApiKey) {
 	return name || keyDisplay(key);
 }
 
-function duplicateKeyName(name: string, keys: VirtualApiKey[]) {
+function duplicateKeyName(name: string, kind: KeyKind, keys: KeyResource[]) {
 	const normalized = normalizeKeyName(name);
 	if (!normalized) return false;
-	return keys.some(key => normalizeKeyName(keyName(key)) === normalized);
+	return keys.some(row => row.kind === kind && normalizeKeyName(keyName(row.value)) === normalized);
 }
 
 function normalizeKeyName(name: string) {

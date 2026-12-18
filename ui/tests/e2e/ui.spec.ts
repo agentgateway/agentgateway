@@ -1681,6 +1681,41 @@ test('hybrid pages surface configuration database errors', async ({ page }) => {
 	await expect(page.getByText('No MCP servers yet')).toHaveCount(0);
 });
 
+test('creates an LLM-only API key without access to global keys or policies', async ({ page }) => {
+	const gateway = await mockGateway(page, { llm: { policies: { apiKey: { mode: 'strict' } } } });
+	await page.route(/\/api\/config\/resources\/(identity\.apiKey|llm\.policy)$/, route =>
+		route.fulfill({ status: 403, json: 'Forbidden' })
+	);
+	await page.goto('/access/api-keys');
+	await page.getByRole('button', { name: 'New key' }).click();
+	await expect(page.getByText('Create LLM-only API key')).toBeVisible();
+	await expect(page.getByLabel('Key scope')).toHaveCount(0);
+	await page.getByPlaceholder('Platform team').fill('Developer key');
+	await page.getByRole('button', { name: 'View diff' }).click();
+	const diff = page.locator('.drawer.nested');
+	await expect(diff.getByRole('heading', { name: 'API key config diff' })).toBeVisible();
+	await diff.getByRole('button', { name: 'Close' }).first().click();
+	await page.getByRole('button', { name: 'Save key' }).click();
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+	expect(fileResources(gateway.postedConfigs[0], 'llm.apiKey')).toMatchObject([
+		{ value: { metadata: { name: 'Developer key' } } }
+	]);
+	expect(fileResources(gateway.postedConfigs[0], 'identity.apiKey')).toHaveLength(0);
+});
+
+test('defaults to LLM only and saves a global key when explicitly selected', async ({ page }) => {
+	const gateway = await mockGateway(page);
+	await page.goto('/access/api-keys?key=new');
+	await expect(page.getByText('Create LLM-only API key')).toBeVisible();
+	await page.getByText('Global', { exact: true }).click();
+	await page.getByPlaceholder('Platform team').fill('Shared key');
+	await page.getByRole('button', { name: 'Save key' }).click();
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+	expect(gateway.postedConfigs[0]).toMatchObject({
+		apiKeys: [{ metadata: { name: 'Shared key' } }]
+	});
+});
+
 test('distinguishes same-named global and LLM-only API keys when revealing a key', async ({
 	page
 }) => {
