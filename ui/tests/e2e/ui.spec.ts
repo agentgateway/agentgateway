@@ -1044,6 +1044,21 @@ test('OIDC empty Issuer validation describes the Issuer input', async ({ page })
 	);
 });
 
+test('Google issuer preset fills the JWKS URL', async ({ page }) => {
+	await mockGateway(page);
+	await page.goto('/mcp/policies');
+
+	await page.getByText('MCP authentication', { exact: true }).click();
+	await page.getByRole('toolbar', { name: 'Issuer presets' }).getByText('Google').click();
+	await expect(page.getByRole('textbox', { name: 'Issuer' })).toHaveValue(
+		'https://accounts.google.com'
+	);
+	await page.getByRole('button', { name: /Signing keys/ }).click();
+	await expect(page.getByRole('textbox', { name: 'JWKS URL' })).toHaveValue(
+		'https://www.googleapis.com/oauth2/v3/certs'
+	);
+});
+
 test('hybrid model edits use the unified resource API', async ({ page }) => {
 	const config = emptyConfig();
 	const llm = config.llm as { models: Array<Record<string, unknown>> };
