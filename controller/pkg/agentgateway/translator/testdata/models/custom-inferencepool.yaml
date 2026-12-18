@@ -90,7 +90,7 @@ output:
               service:
                 hostname: llama-pool.default.inference.cluster.local
                 namespace: default
-      key: default/llama/backend.llm
+      key: default/llama/backend/llm
       name:
         name: llama
         namespace: default
@@ -120,14 +120,14 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/llama/backend.llm
+          backend: default/llama/backend/llm
         discoveryProvider: team-a
         discoveryProviderConfig:
           custom:
             formats:
             - format: COMPLETIONS
             providerOverride: team-a
-      key: default/llama.llm
+      key: default/llama/llm
       listenerKey: default/llm-pool.llm
       match:
         model: llama

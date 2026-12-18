@@ -676,7 +676,7 @@ func ListenerSetBuilder(
 			// Waypoint doesn't actually convert the routes to VirtualServices
 			continue
 		}
-		name := utils.InternalGatewayName(obj.Namespace, obj.Name, string(l.Name))
+		name := utils.InternalListenerSetName(parentGwObj.NamespacedName, obj.Namespace, obj.Name, string(l.Name))
 
 		allowed, _ := GenerateSupportedKinds(standardListener, modelKinds)
 		pri := ParentInfo{

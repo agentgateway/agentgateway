@@ -101,7 +101,7 @@ output:
                   value: enabled
             name: backend
             openai: {}
-      key: default/gpt-5-mini/backend.llm
+      key: default/gpt-5-mini/backend/llm
       name:
         name: gpt-5-mini
         namespace: default
@@ -131,12 +131,12 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/gpt-5-mini/backend.llm
+          backend: default/gpt-5-mini/backend/llm
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
       created: "1704164645"
-      key: default/gpt-5-mini.llm
+      key: default/gpt-5-mini/llm
       listenerKey: default/llm-only.llm
       match:
         model: gpt-5-mini

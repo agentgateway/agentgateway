@@ -61,7 +61,7 @@ output:
         - providers:
           - name: backend
             openai: {}
-      key: default/same-namespace/backend.llm
+      key: default/same-namespace/backend/llm
       name:
         name: same-namespace
         namespace: default
@@ -91,12 +91,12 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/same-namespace/backend.llm
+          backend: default/same-namespace/backend/llm
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
       created: "1704164645"
-      key: default/same-namespace.llm
+      key: default/same-namespace/llm
       listenerKey: default/llm-only.llm
       match:
         model: same-namespace

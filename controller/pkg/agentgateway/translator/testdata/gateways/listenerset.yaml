@@ -86,7 +86,7 @@ output:
   resource:
     listener:
       bindKey: 9090/default/example
-      key: default/foo.http-9090
+      key: default/example/default/foo/http-9090
       name:
         gatewayName: example
         gatewayNamespace: default
@@ -109,8 +109,8 @@ output:
         weight: 1
       hostnames:
       - foo.example.com
-      key: default/foo.00.default.foo.http-9090
-      listenerKey: default/foo.http-9090
+      key: default/foo.00/ListenerSet/default/foo/http-9090
+      listenerKey: default/example/default/foo/http-9090
       matches:
       - path:
           pathPrefix: /

@@ -193,7 +193,7 @@ output:
     listener:
       bindKey: 443/default/example
       hostname: bar.example.com
-      key: default/passthrough.tls-passthrough
+      key: default/example/default/passthrough/tls-passthrough
       name:
         gatewayName: example
         gatewayNamespace: default

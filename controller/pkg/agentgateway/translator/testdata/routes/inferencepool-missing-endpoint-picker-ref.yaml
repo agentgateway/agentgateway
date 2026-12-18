@@ -56,7 +56,7 @@ output:
             hostname: missing-epp-pool.default.inference.cluster.local
             namespace: default
         weight: 1
-      key: default/missing-epp-route.00.http
+      key: default/missing-epp-route.00/http
       listenerKey: default/test-gateway.http
       name:
         kind: HTTPRoute

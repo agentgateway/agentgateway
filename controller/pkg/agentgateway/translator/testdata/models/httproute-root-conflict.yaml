@@ -71,7 +71,7 @@ output:
         - providers:
           - name: backend
             openai: {}
-      key: default/direct-model/backend.http
+      key: default/direct-model/backend/http
       name:
         name: direct-model
         namespace: default
@@ -101,11 +101,11 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/direct-model/backend.http
+          backend: default/direct-model/backend/http
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
-      key: default/direct-model.http
+      key: default/direct-model/http
       listenerKey: default/model-gateway.http
       match:
         model: direct-model

@@ -83,7 +83,7 @@ output:
         - providers:
           - name: backend
             openai: {}
-      key: default/gpt-5-mini/backend.default.tenant1
+      key: default/gpt-5-mini/backend/HTTPRoute/default/tenant1
       name:
         name: gpt-5-mini
         namespace: default
@@ -92,7 +92,7 @@ output:
     Namespace: default
   resource:
     backend:
-      key: default/tenant1.00.http
+      key: default/tenant1.00/http
       modelRouter:
         routerKey: /llm:router:httproute:default:tenant1:models
       name:
@@ -124,11 +124,11 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/gpt-5-mini/backend.default.tenant1
+          backend: default/gpt-5-mini/backend/HTTPRoute/default/tenant1
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
-      key: default/gpt-5-mini.default.tenant1.http
+      key: default/gpt-5-mini/HTTPRoute/default/tenant1/default/model-gateway.http
       listenerKey: default/model-gateway.http
       match:
         model: gpt-5-mini
@@ -160,7 +160,7 @@ output:
       - backend:
           backend: /llm:router:httproute:default:tenant1:models
         weight: 1
-      key: default/tenant1.00.http
+      key: default/tenant1.00/http
       listenerKey: default/model-gateway.http
       matches:
       - path:

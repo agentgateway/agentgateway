@@ -125,8 +125,8 @@ output:
     Namespace: default
   resource:
     route:
-      key: default/dormant.00.default.delegate.bind-mode
-      listenerKey: default/delegate.bind-mode
+      key: default/dormant.00/ListenerSet/default/delegate/bind-mode
+      listenerKey: default/example/default/delegate/bind-mode
       matches:
       - path:
           pathPrefix: /
@@ -139,8 +139,8 @@ output:
     Namespace: default
   resource:
     route:
-      key: default/dormant.00.default.delegate.hostname
-      listenerKey: default/delegate.hostname
+      key: default/dormant.00/ListenerSet/default/delegate/hostname
+      listenerKey: default/example/default/delegate/hostname
       matches:
       - path:
           pathPrefix: /
@@ -153,8 +153,8 @@ output:
     Namespace: default
   resource:
     route:
-      key: default/dormant.00.default.delegate.protocol
-      listenerKey: default/delegate.protocol
+      key: default/dormant.00/ListenerSet/default/delegate/protocol
+      listenerKey: default/example/default/delegate/protocol
       matches:
       - path:
           pathPrefix: /

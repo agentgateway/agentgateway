@@ -1,0 +1,217 @@
+# Route names may contain dots. Each child is delegated to by both parents, and every
+# (child, parent) pair must get its own route key: "c" under "x.00.routegroup.default.p2"
+# and "c.00.routegroup.default.x" under "p2" are different routes.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: x.00.routegroup.default.p2
+  namespace: default
+spec:
+  parentRefs:
+  - name: test-gateway
+  hostnames:
+  - one.example
+  rules:
+  - backendRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: "*"
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: p2
+  namespace: default
+spec:
+  parentRefs:
+  - name: test-gateway
+  hostnames:
+  - two.example
+  rules:
+  - backendRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: "*"
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: c
+  namespace: default
+spec:
+  rules:
+  - filters:
+    - type: RequestRedirect
+      requestRedirect:
+        statusCode: 301
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: c.00.routegroup.default.x
+  namespace: default
+spec:
+  rules:
+  - filters:
+    - type: RequestRedirect
+      requestRedirect:
+        statusCode: 302
+
+---
+# Output
+output:
+- gateway:
+    Name: test-gateway
+    Namespace: default
+  resource:
+    route:
+      key: default/c.00.routegroup.default.x.00/routegroup/default/p2/default/*
+      name:
+        kind: HTTPRoute
+        name: c.00.routegroup.default.x
+        namespace: default
+      routeGroupKey: default/p2/default/*
+      trafficPolicies:
+      - requestRedirect:
+          status: 302
+- gateway:
+    Name: test-gateway
+    Namespace: default
+  resource:
+    route:
+      key: default/c.00.routegroup.default.x.00/routegroup/default/x.00.routegroup.default.p2/default/*
+      name:
+        kind: HTTPRoute
+        name: c.00.routegroup.default.x
+        namespace: default
+      routeGroupKey: default/x.00.routegroup.default.p2/default/*
+      trafficPolicies:
+      - requestRedirect:
+          status: 302
+- gateway:
+    Name: test-gateway
+    Namespace: default
+  resource:
+    route:
+      key: default/c.00/routegroup/default/p2/default/*
+      name:
+        kind: HTTPRoute
+        name: c
+        namespace: default
+      routeGroupKey: default/p2/default/*
+      trafficPolicies:
+      - requestRedirect:
+          status: 301
+- gateway:
+    Name: test-gateway
+    Namespace: default
+  resource:
+    route:
+      key: default/c.00/routegroup/default/x.00.routegroup.default.p2/default/*
+      name:
+        kind: HTTPRoute
+        name: c
+        namespace: default
+      routeGroupKey: default/x.00.routegroup.default.p2/default/*
+      trafficPolicies:
+      - requestRedirect:
+          status: 301
+- gateway:
+    Name: test-gateway
+    Namespace: default
+  resource:
+    route:
+      backends:
+      - routeGroupKey: default/p2/default/*
+        weight: 1
+      hostnames:
+      - two.example
+      key: default/p2.00/http
+      listenerKey: default/test-gateway.http
+      name:
+        kind: HTTPRoute
+        name: p2
+        namespace: default
+- gateway:
+    Name: test-gateway
+    Namespace: default
+  resource:
+    route:
+      backends:
+      - routeGroupKey: default/x.00.routegroup.default.p2/default/*
+        weight: 1
+      hostnames:
+      - one.example
+      key: default/x.00.routegroup.default.p2.00/http
+      listenerKey: default/test-gateway.http
+      name:
+        kind: HTTPRoute
+        name: x.00.routegroup.default.p2
+        namespace: default
+status:
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: HTTPRoute
+  metadata:
+    name: c
+    namespace: default
+  spec: null
+  status:
+    parents: []
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: HTTPRoute
+  metadata:
+    name: c.00.routegroup.default.x
+    namespace: default
+  spec: null
+  status:
+    parents: []
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: HTTPRoute
+  metadata:
+    name: p2
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: ""
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test-gateway
+        namespace: default
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: HTTPRoute
+  metadata:
+    name: x.00.routegroup.default.p2
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: ""
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test-gateway
+        namespace: default

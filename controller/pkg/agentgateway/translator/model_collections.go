@@ -1176,7 +1176,7 @@ func modelRouteKey(model *agentgateway.AgentgatewayModel, parent RouteParentRefe
 	if parent.ParentKey.Kind == wellknown.HTTPRouteKind {
 		// An HTTPRoute rule may attach to multiple listeners on the same Gateway.
 		// Backends can be shared, but model routes carry a specific listener key.
-		key += "." + parent.ListenerKey[strings.LastIndex(parent.ListenerKey, ".")+1:]
+		key += "/" + parent.ListenerKey
 	}
 	return key
 }
@@ -1188,7 +1188,7 @@ func modelBackendKey(model *agentgateway.AgentgatewayModel, parent RouteParentRe
 func modelRouteKeySuffix(parent RouteParentReference) string {
 	suffix := routeKeySuffix(parent)
 	if suffix == "" && parent.ParentKey.Kind == wellknown.HTTPRouteKind {
-		return "." + parent.ParentKey.Namespace + "." + parent.ParentKey.Name
+		return "/" + parent.ParentKey.Kind + "/" + parent.ParentKey.Namespace + "/" + parent.ParentKey.Name
 	}
 	return suffix
 }

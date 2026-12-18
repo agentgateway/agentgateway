@@ -44,7 +44,7 @@ output:
         weight: 1
       hostnames:
       - example.com
-      key: default/invalid-backend-kind.00.tls.tls
+      key: default/invalid-backend-kind.00.tls/tls
       listenerKey: default/test-gateway.tls
       name:
         kind: TLSRoute

@@ -158,7 +158,7 @@ output:
         - providers:
           - name: backend
             openai: {}
-      key: default/gpt-5-mini/backend.llm
+      key: default/gpt-5-mini/backend/llm
       name:
         name: gpt-5-mini
         namespace: default
@@ -172,7 +172,7 @@ output:
         - providers:
           - name: backend
             openai: {}
-      key: default/openai-models/backend.llm
+      key: default/openai-models/backend/llm
       name:
         name: openai-models
         namespace: default
@@ -198,7 +198,7 @@ output:
           - name: openai-models
             openai:
               model: gpt-5-large
-      key: default/resilient/failover.llm
+      key: default/resilient/failover/llm
       name:
         name: resilient
         namespace: default
@@ -226,7 +226,7 @@ output:
     Namespace: default
   resource:
     modelRoute:
-      key: default/fast.llm
+      key: default/fast/llm
       listenerKey: default/virtual-models.llm
       match:
         model: fast
@@ -234,10 +234,10 @@ output:
         weighted:
           targets:
           - model: gpt-5-mini
-            route: default/gpt-5-mini.llm
+            route: default/gpt-5-mini/llm
             weight: 90
           - model: gpt-5-large
-            route: default/openai-models.llm
+            route: default/openai-models/llm
             weight: 1
 - gateway:
     Name: virtual-models
@@ -252,11 +252,11 @@ output:
         - request.headers['x-model-access'] == 'allowed'
       concreteModel:
         backend:
-          backend: default/gpt-5-mini/backend.llm
+          backend: default/gpt-5-mini/backend/llm
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
-      key: default/gpt-5-mini.llm
+      key: default/gpt-5-mini/llm
       listenerKey: default/virtual-models.llm
       match:
         model: gpt-5-mini
@@ -267,12 +267,12 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/openai-models/backend.llm
+          backend: default/openai-models/backend/llm
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
         modelVisibility: INTERNAL
-      key: default/openai-models.llm
+      key: default/openai-models/llm
       listenerKey: default/virtual-models.llm
       match:
         model: gpt-5-*
@@ -281,20 +281,20 @@ output:
     Namespace: default
   resource:
     modelRoute:
-      key: default/resilient.llm
+      key: default/resilient/llm
       listenerKey: default/virtual-models.llm
       match:
         model: resilient
       virtualModel:
         failover:
           backend:
-            backend: default/resilient/failover.llm
+            backend: default/resilient/failover/llm
 - gateway:
     Name: virtual-models
     Namespace: default
   resource:
     modelRoute:
-      key: default/routed.llm
+      key: default/routed/llm
       listenerKey: default/virtual-models.llm
       match:
         model: routed
@@ -306,7 +306,7 @@ output:
             - request.headers["x-session-id"]
             ttl: duration("5m")
           fallbackModel: gpt-5-mini
-          fallbackRoute: default/gpt-5-mini.llm
+          fallbackRoute: default/gpt-5-mini/llm
           headers:
             x-tenant: request.headers["x-tenant"]
           inlinePolicies:
@@ -325,7 +325,7 @@ output:
     Namespace: default
   resource:
     modelRoute:
-      key: default/smart.llm
+      key: default/smart/llm
       listenerKey: default/virtual-models.llm
       match:
         model: smart
@@ -333,10 +333,10 @@ output:
         conditional:
           targets:
           - model: gpt-5-large
-            route: default/openai-models.llm
+            route: default/openai-models/llm
             when: request.headers["x-tier"] == "premium"
           - model: gpt-5-mini
-            route: default/gpt-5-mini.llm
+            route: default/gpt-5-mini/llm
 status:
 - apiVersion: agentgateway.dev/v1alpha1
   kind: AgentgatewayModel
