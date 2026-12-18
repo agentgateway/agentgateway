@@ -138,6 +138,12 @@ expression: models
       "created": 1754006400,
       "owned_by": "openai",
       "name": "GPT-5 mini",
+      "metadata": {
+        "tier": "premium",
+        "features": {
+          "approved": true
+        }
+      },
       "context_window": 400000,
       "context_length": 400000,
       "max_input_tokens": 400000,
@@ -174,6 +180,9 @@ expression: models
       "object": "model",
       "created": 0,
       "owned_by": "virtual",
+      "metadata": {
+        "team": "platform"
+      },
       "context_window": 400000,
       "context_length": 400000,
       "max_input_tokens": 400000,

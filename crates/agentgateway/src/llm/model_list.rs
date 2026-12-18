@@ -3,11 +3,15 @@
 //! Collection is format-neutral: [`ModelInfo`] carries what we know about a model, and [`render`]
 //! alone decides the wire format.
 
+use std::sync::Arc;
+
 use agent_core::prelude::Strng;
 use agent_core::strng;
 use serde::Serialize;
 
 use crate::llm::catalog::{Capabilities, Limits, Modalities, Model, Reasoning};
+
+pub type ModelMetadata = Arc<serde_json::Map<String, serde_json::Value>>;
 
 /// What is known about one listed model.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -21,15 +25,23 @@ pub struct ModelInfo {
 	pub capabilities: Capabilities,
 	pub reasoning: Reasoning,
 	pub preferred_endpoints: Vec<&'static str>,
+	pub metadata: Option<ModelMetadata>,
 }
 
 impl ModelInfo {
-	pub fn new(id: String, created: u64, provider: Option<Strng>, catalog: Option<&Model>) -> Self {
+	pub fn new(
+		id: String,
+		created: u64,
+		provider: Option<Strng>,
+		catalog: Option<&Model>,
+		metadata: Option<ModelMetadata>,
+	) -> Self {
 		let Some(m) = catalog else {
 			return Self {
 				id,
 				created,
 				provider,
+				metadata,
 				..Default::default()
 			};
 		};
@@ -47,6 +59,7 @@ impl ModelInfo {
 			capabilities: m.capabilities.clone(),
 			reasoning: m.reasoning.clone(),
 			preferred_endpoints: Vec::new(),
+			metadata,
 		}
 	}
 
@@ -124,6 +137,7 @@ impl ModelInfo {
 				.filter(|e| rest.iter().all(|t| t.preferred_endpoints.contains(e)))
 				.copied()
 				.collect(),
+			metadata: None,
 		}
 	}
 }
@@ -166,6 +180,8 @@ struct Entry<'a> {
 	owned_by: &'a str,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	name: Option<&'a str>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	metadata: Option<&'a ModelMetadata>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	context_window: Option<u64>,
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -246,6 +262,7 @@ impl<'a> Entry<'a> {
 			created: m.created,
 			owned_by: m.provider.as_deref().unwrap_or("openai"),
 			name: m.name.as_deref(),
+			metadata: m.metadata.as_ref(),
 			context_window: m.limits.context,
 			context_length: m.limits.context,
 			max_input_tokens: m.limits.input.or(m.limits.context),

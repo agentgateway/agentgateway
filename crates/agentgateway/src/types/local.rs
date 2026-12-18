@@ -556,6 +556,9 @@ pub struct LocalLLMProviderDefaults {
 pub struct LocalLLMVirtualModel {
 	/// name is the public model name clients request.
 	name: String,
+	/// metadata holds arbitrary JSON fields returned by /v1/models.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	metadata: Option<serde_json::Map<String, serde_json::Value>>,
 	/// routing selects an existing LLM model backend for each request.
 	routing: LocalLLMVirtualModelRouting,
 }
@@ -888,6 +891,9 @@ pub struct LocalLLMModels {
 	/// name is the name of the model we are matching from a users request. If params.model is set, that
 	/// will be used in the request to the LLM provider. If not, the incoming model is used.
 	name: String,
+	/// metadata holds arbitrary JSON fields returned by /v1/models.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	metadata: Option<serde_json::Map<String, serde_json::Value>>,
 	/// displayName is an optional label shown in the UI in place of name. It does not affect matching.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	#[allow(dead_code)]
@@ -5470,6 +5476,10 @@ async fn convert_llm_config(
 		router_models.push(llm::model_router::ModelRoute {
 			discovery,
 			id: model_config.id.clone(),
+			metadata: model_config
+				.metadata
+				.filter(|m| !m.is_empty())
+				.map(Arc::new),
 			route_key: None,
 			name: model_config.name.clone(),
 			created: startup_timestamp,
@@ -5583,6 +5593,10 @@ async fn convert_llm_config(
 		};
 		router_virtual_models.push(llm::model_router::VirtualModelRoute {
 			name: virtual_model.name,
+			metadata: virtual_model
+				.metadata
+				.filter(|m| !m.is_empty())
+				.map(Arc::new),
 			created: startup_timestamp,
 			llm_policy,
 			routing,

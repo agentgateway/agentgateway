@@ -801,6 +801,10 @@ llm:
     provider: openAI
   - name: fast
     provider: openAI
+    metadata:
+      tier: premium
+      features:
+        approved: true
     params:
       model: gpt-5-mini
   - name: openai/*
@@ -811,6 +815,8 @@ llm:
     provider: openAI
   virtualModels:
   - name: blend
+    metadata:
+      team: platform
     routing:
       weighted:
         targets:
@@ -868,6 +874,7 @@ llm:
 	let described = |id: &str| {
 		let mut model = listed.iter().find(|m| m["id"] == id).unwrap().clone();
 		model.as_object_mut().unwrap().remove("id");
+		model.as_object_mut().unwrap().remove("metadata");
 		model
 	};
 	assert_eq!(described("resilient")["max_tokens"], 64000);
