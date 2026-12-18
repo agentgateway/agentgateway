@@ -788,6 +788,12 @@ impl super::RequestType for Request {
 				&mut tool_text,
 			);
 		}
+		super::visit_json_at(
+			&mut self.rest,
+			&["prediction", "content"],
+			ContentScope::Messages,
+			&mut |scope, text| f(scope.into(), text),
+		);
 	}
 }
 
