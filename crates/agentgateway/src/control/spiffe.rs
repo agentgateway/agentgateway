@@ -739,7 +739,8 @@ mod tests {
 			let kp = KeyPair::generate().unwrap();
 			let mut params = CertificateParams::default();
 			params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-			params.not_before = now.into();
+			// Backdate so certs are valid for any `now` captured before issuance.
+			params.not_before = (now - Duration::from_secs(3600)).into();
 			params.not_after = not_after.into();
 			let cert = params.self_signed(&kp).unwrap();
 			Self {
@@ -768,7 +769,8 @@ mod tests {
 			// SPIFFE SVIDs must carry an explicit basicConstraints (CA:FALSE); the spiffe crate
 			// rejects leaves that omit it (OID 2.5.29.19).
 			params.is_ca = IsCa::ExplicitNoCa;
-			params.not_before = now.into();
+			// Backdate so certs are valid for any `now` captured before issuance.
+			params.not_before = (now - Duration::from_secs(3600)).into();
 			params.not_after = not_after.into();
 			params.serial_number = Some(SerialNumber::from_slice(&[1]));
 			params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
