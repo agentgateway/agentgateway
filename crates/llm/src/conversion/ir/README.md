@@ -34,9 +34,9 @@ telemetry. On success, it calls the writer's `finish` once with the stop
 reason and usage collected by the reader. After a provider error, the
 reader can still collect usage without sending further output.
 
-Currently, only Anthropic Messages replies to Chat Completions clients
-stream through the IR. See `messages::from_completions::translate_stream`
-in `conversion/messages.rs` for an example.
+Anthropic Messages and Chat Completions replies stream through the IR in
+both directions. See `messages::from_completions::translate_stream` and
+`completions::from_messages::translate_stream`.
 
 ## Adding a provider
 

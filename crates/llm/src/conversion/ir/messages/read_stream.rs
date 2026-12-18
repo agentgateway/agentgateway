@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use agent_core::strng;
+use agent_core::strng::{self, Strng};
 use serde::Deserialize;
 
 use super::decode::read_stop_reason;
@@ -131,6 +131,7 @@ impl ReadEvents for StreamReader {
 						id: Some(id),
 						name: Some(name),
 						arguments: None,
+						signature: None,
 					},
 					state,
 				);
@@ -149,6 +150,7 @@ impl ReadEvents for StreamReader {
 							id: None,
 							name: None,
 							arguments: Some("{}".into()),
+							signature: None,
 						},
 						state,
 					);
@@ -168,13 +170,19 @@ impl ReadEvents for StreamReader {
 					let reason = delta
 						.stop_reason
 						.map(|reason| read_stop_reason(Some(reason), delta.stop_sequence))
-						.or_else(|| state.ending.take().and_then(|ending| ending.reason));
-					state.ending = Some(Ending { reason });
+						.or_else(|| {
+							state
+								.ending
+								.take()
+								.and_then(Result::ok)
+								.and_then(|ending| ending.reason)
+						});
+					state.ending = Some(Ok(Ending { reason }));
 				}
 			},
 			Wire::MessageStop => {
 				if self.message_delta && state.ending.is_none() {
-					state.ending = Some(Ending { reason: None });
+					state.ending = Some(Ok(Ending { reason: None }));
 				}
 				return Ok(Progress::Done);
 			},
@@ -216,7 +224,7 @@ impl ReadEvents for StreamReader {
 		}
 	}
 
-	fn log_close(&mut self, log: &StreamingUsageGuard, logged: &LogBudget) {
+	fn log_close(&mut self, log: &StreamingUsageGuard, logged: &LogBudget, _ending: Option<Strng>) {
 		let reason = self
 			.stop_reason
 			.as_ref()
@@ -266,6 +274,7 @@ impl StreamReader {
 					id: None,
 					name: None,
 					arguments: Some(partial_json),
+					signature: None,
 				}
 			}),
 			Delta::CitationsDelta {} => {

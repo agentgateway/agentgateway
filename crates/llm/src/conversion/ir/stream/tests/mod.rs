@@ -23,6 +23,7 @@ use crate::{
 };
 
 // TODO(mk): Share lifecycle tests across routes as they move onto `serve`.
+mod completions_to_messages;
 mod messages_to_completions;
 
 const DONE: &str = "[DONE]";

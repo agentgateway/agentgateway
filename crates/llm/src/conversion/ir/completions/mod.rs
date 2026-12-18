@@ -10,10 +10,12 @@ use crate::types::completions::typed as completions;
 
 mod decode;
 mod parse;
+mod read_stream;
 mod render;
 mod write;
 mod write_stream;
 
+pub use read_stream::StreamReader;
 pub use render::RequestOptions;
 pub use write_stream::StreamWriter;
 

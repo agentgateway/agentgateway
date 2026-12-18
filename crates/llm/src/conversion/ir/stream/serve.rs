@@ -166,7 +166,11 @@ impl<R: ReadEvents, W: WriteEvents> Served<R, W> {
 		}
 		self.reply.state.drops.log(self.dropped);
 		let log = &self.telemetry.log;
-		self.reply.reader.log_close(log, &self.reply.state.logged);
+		self.reply.reader.log_close(
+			log,
+			&self.reply.state.logged,
+			self.reply.writer.ending_name(),
+		);
 		if let Some(completion) = self.telemetry.completion.take() {
 			let mut completion = Some(vec![completion]);
 			log.update(|r| r.response.completion = completion.take());

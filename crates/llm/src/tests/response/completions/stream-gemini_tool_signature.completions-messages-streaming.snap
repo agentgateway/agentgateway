@@ -41,6 +41,9 @@ data: {"type":"message_stop"}
   "finish_reasons": [
     "tool_calls"
   ],
+  "completion": [
+    ""
+  ],
   "output_messages": [
     {
       "role": "assistant",

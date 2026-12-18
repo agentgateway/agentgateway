@@ -1,0 +1,382 @@
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
+
+use agent_core::strng::Strng;
+use bytes::{BufMut, BytesMut};
+use serde::Serialize;
+use serde_json::Value;
+
+use super::write::write_stop_reason;
+use crate::conversion::ir::stream::{Ending, Event, Start, WriteEvents};
+use crate::conversion::ir::{self, Drops, ProviderError, StopReason};
+use crate::types::messages::typed::{
+	ContentBlock, MessageDelta, MessageDeltaUsage, MessagesResponse, MessagesStreamEvent, Speed,
+	StopReason as Stop, Usage,
+};
+
+/// Text or thinking can interrupt tool calls. Resume each call with its original block index.
+pub struct StreamWriter {
+	started: bool,
+	next_block: usize,
+	text: Option<usize>,
+	thinking: Option<usize>,
+	signature: Option<String>,
+	tools: HashMap<u32, Tool>,
+	open_tool_blocks: BTreeSet<usize>,
+	tool_bytes: usize,
+	ended_as: Option<Strng>,
+	output: BytesMut,
+}
+
+#[derive(Default)]
+struct Tool {
+	pending_id: Option<String>,
+	pending_arguments: String,
+	opened: Option<Opened>,
+}
+
+struct Opened {
+	block: usize,
+	id: String,
+	name: String,
+}
+
+impl StreamWriter {
+	pub fn new() -> Self {
+		Self {
+			started: false,
+			next_block: 0,
+			text: None,
+			thinking: None,
+			signature: None,
+			tools: HashMap::new(),
+			open_tool_blocks: BTreeSet::new(),
+			tool_bytes: 0,
+			ended_as: None,
+			output: BytesMut::new(),
+		}
+	}
+}
+
+impl WriteEvents for StreamWriter {
+	fn write(&mut self, event: Event<'_>, drops: &mut Drops) -> bool {
+		match event {
+			Event::Start(Start {
+				id,
+				model,
+				speed,
+				service_tier,
+			}) => {
+				if service_tier.is_some() {
+					drops.unsupported("service_tier");
+				}
+				self.started = true;
+				let mut message = MessagesResponse::start(id, model);
+				message.usage.speed = speed.map(Speed::from);
+				self.event(&MessagesStreamEvent::MessageStart { message });
+				false
+			},
+			Event::Reasoning(thinking) => {
+				let index = self.open_thinking();
+				self.delta(
+					index,
+					Delta::ThinkingDelta {
+						thinking: &thinking,
+					},
+				);
+				true
+			},
+			// The provider can send a signature for withheld reasoning.
+			Event::Signature(signature) => {
+				if self.thinking.is_some() || self.next_block == 0 {
+					self.open_thinking();
+					self.signature = Some(signature.into_owned());
+				} else {
+					drops.unsupported("reasoning signature");
+				}
+				false
+			},
+			// An empty text event can mark the start of a part.
+			Event::Text(text) => {
+				let index = self.open_text();
+				if text.is_empty() {
+					return false;
+				}
+				self.delta(index, Delta::TextDelta { text: &text });
+				true
+			},
+			Event::ToolDelta {
+				index,
+				id,
+				name,
+				arguments,
+				signature,
+			} => {
+				if signature.is_some() {
+					drops.unsupported("tool call signature");
+				}
+				self.tool_delta(index, id, name, arguments)
+			},
+		}
+	}
+
+	fn finish(&mut self, ending: Option<Ending>, usage: Option<ir::Usage>, drops: &mut Drops) {
+		// Leave the stream unterminated so the client can detect truncation.
+		let Some(Ending { reason }) = ending else {
+			return;
+		};
+		for (call, tool) in &self.tools {
+			if tool.opened.is_none() {
+				drops.unsupported(|| format!("tool call {call}"));
+			}
+		}
+		if usage.is_some_and(|usage| {
+			usage.input_audio_tokens.is_some() || usage.output_audio_tokens.is_some()
+		}) {
+			drops.unsupported("usage audio tokens");
+		}
+		let (stop_reason, stop_sequence) = stop_reason(reason);
+		self.ended_as = crate::types::serialize_str(&stop_reason);
+		self.close_thinking();
+		self.close_text();
+		self.close_tools();
+		self.release_tools();
+		let usage = usage.map(Usage::from);
+		self.event(&MessagesStreamEvent::MessageDelta {
+			delta: MessageDelta {
+				stop_reason: Some(stop_reason),
+				stop_sequence,
+			},
+			usage: MessageDeltaUsage {
+				input_tokens: Some(usage.as_ref().map_or(0, |u| u.input_tokens)),
+				output_tokens: Some(usage.as_ref().map_or(0, |u| u.output_tokens)),
+				cache_creation_input_tokens: usage.as_ref().and_then(|u| u.cache_creation_input_tokens),
+				cache_read_input_tokens: usage.as_ref().and_then(|u| u.cache_read_input_tokens),
+				..Default::default()
+			},
+		});
+		self.event(&MessagesStreamEvent::MessageStop);
+	}
+
+	fn fail(&mut self, error: ProviderError) {
+		self.release_tools();
+		self.signature = None;
+		self.event(&MessagesStreamEvent::Error {
+			error: error.into(),
+		});
+	}
+
+	fn started(&self) -> bool {
+		self.started
+	}
+
+	fn ending_name(&self) -> Option<Strng> {
+		self.ended_as.clone()
+	}
+
+	fn held_bytes(&self) -> usize {
+		self.tool_bytes + self.signature.as_ref().map_or(0, String::len)
+	}
+
+	fn output(&mut self) -> &mut BytesMut {
+		&mut self.output
+	}
+}
+
+impl StreamWriter {
+	fn open_thinking(&mut self) -> usize {
+		if let Some(index) = self.thinking {
+			return index;
+		}
+		self.close_text();
+		self.close_tools();
+		let index = self.new_block();
+		self.thinking = Some(index);
+		self.event(&MessagesStreamEvent::ContentBlockStart {
+			index,
+			content_block: ContentBlock::Thinking {
+				thinking: String::new(),
+				signature: String::new(),
+			},
+		});
+		index
+	}
+
+	fn open_text(&mut self) -> usize {
+		if let Some(index) = self.text {
+			return index;
+		}
+		self.close_tools();
+		self.close_thinking();
+		let index = self.new_block();
+		self.text = Some(index);
+		self.event(&MessagesStreamEvent::ContentBlockStart {
+			index,
+			content_block: ContentBlock::text(String::new()),
+		});
+		index
+	}
+
+	fn tool_delta(
+		&mut self,
+		call: u32,
+		id: Option<String>,
+		name: Option<String>,
+		arguments: Option<Cow<'_, str>>,
+	) -> bool {
+		let tool = self.tools.entry(call).or_insert_with(|| {
+			self.tool_bytes += std::mem::size_of::<(u32, Tool)>();
+			Tool::default()
+		});
+		if tool.opened.is_none() {
+			if let Some(id) = id {
+				self.tool_bytes =
+					self.tool_bytes - tool.pending_id.as_ref().map_or(0, String::len) + id.len();
+				tool.pending_id = Some(id);
+			}
+			let Some(name) = name else {
+				self.tool_bytes += arguments.as_ref().map_or(0, |args| args.len());
+				tool
+					.pending_arguments
+					.push_str(arguments.as_deref().unwrap_or_default());
+				return false;
+			};
+			let id = tool.pending_id.take().unwrap_or_else(|| {
+				let id = format!("tool_call_{call}");
+				self.tool_bytes += id.len();
+				id
+			});
+			self.tool_bytes += name.len();
+			self.next_block += 1;
+			tool.opened = Some(Opened {
+				block: self.next_block - 1,
+				id,
+				name,
+			});
+		}
+		self.tool_bytes -= tool.pending_arguments.len();
+		let arguments = match std::mem::take(&mut tool.pending_arguments) {
+			pending if pending.is_empty() => arguments.unwrap_or_default(),
+			pending => Cow::Owned(pending + arguments.as_deref().unwrap_or_default()),
+		};
+		// An empty delta can still reopen an interrupted tool block.
+		let block = self.open_tool(call);
+		if arguments.is_empty() {
+			return false;
+		}
+		self.delta(
+			block,
+			Delta::InputJsonDelta {
+				partial_json: &arguments,
+			},
+		);
+		true
+	}
+
+	fn open_tool(&mut self, call: u32) -> usize {
+		self.close_text();
+		self.close_thinking();
+		let opened = self.tools[&call]
+			.opened
+			.as_ref()
+			.expect("a tool call's block opens once it has a name");
+		let index = opened.block;
+		if self.open_tool_blocks.insert(index) {
+			let content_block = ContentBlock::ToolUse {
+				id: opened.id.clone(),
+				name: opened.name.clone(),
+				input: Value::Object(Default::default()),
+				cache_control: None,
+			};
+			self.event(&MessagesStreamEvent::ContentBlockStart {
+				index,
+				content_block,
+			});
+		}
+		index
+	}
+
+	fn close_text(&mut self) {
+		if let Some(index) = self.text.take() {
+			self.event(&MessagesStreamEvent::ContentBlockStop { index });
+		}
+	}
+
+	fn close_thinking(&mut self) {
+		if let Some(index) = self.thinking.take() {
+			if let Some(signature) = self.signature.take() {
+				self.delta(
+					index,
+					Delta::SignatureDelta {
+						signature: &signature,
+					},
+				);
+			}
+			self.event(&MessagesStreamEvent::ContentBlockStop { index });
+		}
+	}
+
+	fn close_tools(&mut self) {
+		for index in std::mem::take(&mut self.open_tool_blocks) {
+			self.event(&MessagesStreamEvent::ContentBlockStop { index });
+		}
+	}
+
+	fn release_tools(&mut self) {
+		self.tools = HashMap::new();
+		self.open_tool_blocks = BTreeSet::new();
+		self.tool_bytes = 0;
+	}
+
+	fn new_block(&mut self) -> usize {
+		self.next_block += 1;
+		self.next_block - 1
+	}
+
+	fn delta(&mut self, index: usize, delta: Delta<'_>) {
+		write_event(
+			&mut self.output,
+			"content_block_delta",
+			&DeltaEvent { index, delta },
+		);
+	}
+
+	fn event(&mut self, event: &MessagesStreamEvent) {
+		write_event(&mut self.output, event.event_name(), event);
+	}
+}
+
+fn stop_reason(reason: Option<StopReason>) -> (Stop, Option<String>) {
+	match reason {
+		Some(StopReason::StopSequence(sequence)) => (Stop::StopSequence, sequence),
+		Some(reason) => (write_stop_reason(&reason, false, false), None),
+		None => (Stop::EndTurn, None),
+	}
+}
+
+fn write_event(output: &mut BytesMut, name: &str, value: &impl Serialize) {
+	// Compact JSON escapes newlines in strings, so each event needs only one data line.
+	output.extend_from_slice(b"event: ");
+	output.extend_from_slice(name.as_bytes());
+	output.extend_from_slice(b"\ndata: ");
+	serde_json::to_writer(output.writer(), value).expect("Messages events contain only JSON values");
+	output.extend_from_slice(b"\n\n");
+}
+
+// Borrow delta payloads to avoid copying them for serialization.
+#[derive(Serialize)]
+#[serde(tag = "type", rename = "content_block_delta")]
+struct DeltaEvent<'a> {
+	index: usize,
+	delta: Delta<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::enum_variant_names)]
+enum Delta<'a> {
+	TextDelta { text: &'a str },
+	ThinkingDelta { thinking: &'a str },
+	InputJsonDelta { partial_json: &'a str },
+	SignatureDelta { signature: &'a str },
+}

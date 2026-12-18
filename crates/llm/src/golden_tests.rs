@@ -1538,7 +1538,7 @@ mod responses {
 		("stream-azure_prompt_filter", ALL_COMPLETIONS),
 		(
 			"stream-copilot_finish_reason_error",
-			&[COMPLETIONS_TO_RESPONSES],
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
 		),
 		("stream", ALL_COMPLETIONS),
 		("stream_mistral_reasoning", ALL_COMPLETIONS),
