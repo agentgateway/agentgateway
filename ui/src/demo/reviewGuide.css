@@ -1,0 +1,133 @@
+/* Keep the app and its body-level Ant portals inside the remaining viewport. */
+body:has(.pr-review) #root {
+	padding-top: var(--review-height, 0px);
+}
+body:has(.pr-review) .app-shell {
+	min-height: calc(100dvh - var(--review-height, 0px));
+}
+body:has(.pr-review) .app-shell .sidebar {
+	top: var(--review-height, 0px);
+	height: calc(100dvh - var(--review-height, 0px));
+}
+body:has(.pr-review) :is(.ant-drawer, .ant-modal-mask, .ant-modal-wrap) {
+	top: var(--review-height, 0px);
+}
+.pr-review {
+	position: fixed;
+	inset: 0 0 auto;
+	z-index: 10000;
+	color: #f7f6ff;
+	background: #19182a;
+	font: 13px / 1.4 var(--font-sans);
+	box-shadow: 0 1px 0 var(--line);
+}
+.pr-review-row,
+.pr-review-title,
+.pr-review nav,
+.pr-review a,
+.pr-review-hint {
+	display: flex;
+	align-items: center;
+}
+.pr-review-row {
+	padding: 0 18px;
+	gap: 14px;
+}
+.pr-review-title {
+	font-weight: 650;
+	gap: 9px;
+	white-space: nowrap;
+	padding-right: 18px;
+	border-right: 1px solid #ffffff30;
+}
+.pr-review-title svg {
+	color: #c5a6ff;
+}
+.pr-review nav {
+	flex: 1;
+	overflow-x: auto;
+	scrollbar-width: thin;
+	scrollbar-color: #60577e transparent;
+	gap: 3px;
+}
+.pr-review a {
+	flex: none;
+	gap: 8px;
+	padding: 0 14px;
+	height: 48px;
+	color: #c5c3d7;
+	font-weight: 500;
+	position: relative;
+	white-space: nowrap;
+}
+.pr-review a:hover {
+	background: #ffffff0c;
+	color: white;
+}
+.pr-review a[aria-current] {
+	color: white;
+	background: #a782ff1a;
+	box-shadow: inset 0 -3px #ba96ff;
+}
+.pr-review a:focus-visible {
+	outline: 2px solid #cfadff;
+	outline-offset: -3px;
+}
+.pr-review-index {
+	display: grid;
+	place-items: center;
+	width: 19px;
+	height: 19px;
+	border-radius: 6px;
+	background: #ffffff16;
+	font-size: 11px;
+	font-weight: 650;
+}
+.pr-review a[aria-current] .pr-review-index {
+	background: #cdb3ff;
+	color: #261440;
+}
+.pr-review-count {
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	color: #ccc8db;
+	white-space: nowrap;
+}
+.pr-review-hint {
+	padding: 8px 20px;
+	gap: 9px;
+	background: var(--surface);
+	color: var(--text);
+	max-height: 25dvh;
+	overflow: auto;
+}
+.pr-review-hint svg {
+	color: var(--primary);
+	flex: none;
+}
+@media (max-width: 760px) {
+	.pr-review-row {
+		padding: 0 10px;
+		gap: 8px;
+	}
+	.pr-review-title {
+		padding-right: 8px;
+	}
+	.pr-review-title span,
+	.pr-review-count {
+		display: none;
+	}
+	.pr-review a {
+		padding: 0 9px;
+		height: 42px;
+	}
+	.pr-review-hint {
+		padding: 7px 12px;
+		font-size: 12px;
+		flex-wrap: wrap;
+	}
+	.pr-review-hint span {
+		flex: 1;
+		min-width: 150px;
+	}
+}
