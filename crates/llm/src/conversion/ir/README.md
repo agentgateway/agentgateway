@@ -34,10 +34,6 @@ telemetry. On success, it calls the writer's `finish` once with the stop
 reason and usage collected by the reader. After a provider error, the
 reader can still collect usage without sending further output.
 
-Anthropic Messages and Chat Completions replies stream through the IR in
-both directions. See `messages::from_completions::translate_stream` and
-`completions::from_messages::translate_stream`.
-
 ## Adding a provider
 
 If the provider uses an existing wire format, reuse its implementations
