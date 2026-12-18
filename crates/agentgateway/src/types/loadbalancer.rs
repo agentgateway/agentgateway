@@ -768,7 +768,10 @@ impl<T: Clone + Sync + Send + 'static> EndpointSet<T> {
 		})
 	}
 
-	pub(crate) fn select_active_by_key(&self, key: &EndpointKey) -> Option<(Arc<T>, Arc<EndpointInfo>)> {
+	pub(crate) fn select_active_by_key(
+		&self,
+		key: &EndpointKey,
+	) -> Option<(Arc<T>, Arc<EndpointInfo>)> {
 		for bucket in self.buckets.iter() {
 			let group = bucket.load_full();
 			if let Some(ewi) = group.active.get(key) {

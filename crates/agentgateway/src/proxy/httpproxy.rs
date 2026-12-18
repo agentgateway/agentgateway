@@ -2818,9 +2818,11 @@ async fn make_backend_call(
 		Backend::AI(n, ai) => {
 			// A provider backed by a Service is scaled by the mean health of the Service's endpoints,
 			// and is unavailable when all of them are evicted.
-			let (provider, handle) = match policies.session_affinity.as_ref().and_then(|policy| {
-				policy.affinity_key(&req).map(|key| (key, policy.ttl))
-			}) {
+			let (provider, handle) = match policies
+				.session_affinity
+				.as_ref()
+				.and_then(|policy| policy.affinity_key(&req).map(|key| (key, policy.ttl)))
+			{
 				Some((affinity_key, Some(ttl))) if !ttl.is_zero() => {
 					let backend_key = session_affinity_backend_key(n);
 					let store = &inputs.cfg.session_affinity_store;
@@ -2850,8 +2852,7 @@ async fn make_backend_call(
 							store.touch(&backend_key, affinity_key, ttl, now_ms).await;
 							selected
 						} else {
-							let (selected, is_active) =
-								select_fresh().ok_or(ProxyError::NoHealthyEndpoints)?;
+							let (selected, is_active) = select_fresh().ok_or(ProxyError::NoHealthyEndpoints)?;
 							if is_active {
 								let winner = store
 									.rebind(
@@ -5323,9 +5324,10 @@ llm:
 				.mount(mock)
 				.await;
 		}
-		let pool = crate::database::DatabasePool::connect_with_max_connections("sqlite::memory:", Some(1))
-			.await
-			.expect("sqlite memory pool");
+		let pool =
+			crate::database::DatabasePool::connect_with_max_connections("sqlite::memory:", Some(1))
+				.await
+				.expect("sqlite memory pool");
 		let (io_a, _bind_a) = start_sticky_gateway(&mocks, "1m", "1h", Some(pool.clone())).await;
 		let (io_b, _bind_b) = start_sticky_gateway(&mocks, "1m", "1h", Some(pool)).await;
 
@@ -5336,7 +5338,10 @@ llm:
 		let other = 1 - pinned;
 
 		// Replica B observes the same initial pin.
-		assert_eq!(send_sticky(&io_b, &mocks, session).await, (200, Some(pinned)));
+		assert_eq!(
+			send_sticky(&io_b, &mocks, session).await,
+			(200, Some(pinned))
+		);
 
 		// Replica A triggers failover to `other`, then `pinned` recovers.
 		let guard = Mock::given(wiremock::matchers::any())

@@ -182,22 +182,35 @@ impl Store {
 			{
 				Ok(Ok(Some((provider, expires_at_ms)))) => {
 					let provider = strng::new(&provider);
-					self.insert_local(backend_key, affinity_key, provider.clone(), expires_at_ms, now_ms);
+					self.insert_local(
+						backend_key,
+						affinity_key,
+						provider.clone(),
+						expires_at_ms,
+						now_ms,
+					);
 					return Some(provider);
 				},
 				Ok(Ok(None)) => {
-					self.bindings.remove(&(backend_key.to_owned(), affinity_key));
+					self
+						.bindings
+						.remove(&(backend_key.to_owned(), affinity_key));
 					return None;
 				},
 				Ok(Err(err)) => {
-					warn!(?err, "session affinity: database lookup failed; falling back to local cache");
+					warn!(
+						?err,
+						"session affinity: database lookup failed; falling back to local cache"
+					);
 				},
 				Err(_) => {
 					warn!("session affinity: database lookup timed out; falling back to local cache");
 				},
 			}
 		}
-		self.get_local(backend_key, affinity_key, now_ms).map(|b| b.provider)
+		self
+			.get_local(backend_key, affinity_key, now_ms)
+			.map(|b| b.provider)
 	}
 
 	/// Atomically binds `(backend_key, affinity_key)` if no unexpired binding exists and returns
@@ -227,11 +240,20 @@ impl Store {
 			{
 				Ok(Ok(winner)) => {
 					let winner = strng::new(&winner);
-					self.insert_local(backend_key, affinity_key, winner.clone(), expires_at_ms, now_ms);
+					self.insert_local(
+						backend_key,
+						affinity_key,
+						winner.clone(),
+						expires_at_ms,
+						now_ms,
+					);
 					return winner;
 				},
 				Ok(Err(err)) => {
-					warn!(?err, "session affinity: database bind failed; keeping local binding");
+					warn!(
+						?err,
+						"session affinity: database bind failed; keeping local binding"
+					);
 				},
 				Err(_) => {
 					warn!("session affinity: database bind timed out; keeping local binding");
@@ -293,11 +315,20 @@ impl Store {
 			{
 				Ok(Ok(winner)) => {
 					let winner = strng::new(&winner);
-					self.insert_local(backend_key, affinity_key, winner.clone(), expires_at_ms, now_ms);
+					self.insert_local(
+						backend_key,
+						affinity_key,
+						winner.clone(),
+						expires_at_ms,
+						now_ms,
+					);
 					return winner;
 				},
 				Ok(Err(err)) => {
-					warn!(?err, "session affinity: database rebind failed; updating local binding");
+					warn!(
+						?err,
+						"session affinity: database rebind failed; updating local binding"
+					);
 				},
 				Err(_) => {
 					warn!("session affinity: database rebind timed out; updating local binding");
@@ -354,7 +385,13 @@ impl Store {
 		if let Some(pool) = self.database.get() {
 			let res = tokio::time::timeout(
 				DB_OP_TIMEOUT,
-				db_touch(pool, backend_key, affinity_key as i64, new_expires_at, now_ms),
+				db_touch(
+					pool,
+					backend_key,
+					affinity_key as i64,
+					new_expires_at,
+					now_ms,
+				),
 			)
 			.await;
 			if let Ok(Err(err)) = res {
@@ -383,7 +420,10 @@ impl Store {
 				},
 			};
 			if let Err(err) = res {
-				warn!(?err, "session affinity: failed to prune expired database bindings");
+				warn!(
+					?err,
+					"session affinity: failed to prune expired database bindings"
+				);
 			}
 		}
 	}
@@ -724,17 +764,32 @@ ttl: 24h
 		let key = hash_affinity_key(b"sess-1");
 
 		let w1 = replica_a
-			.bind_if_absent("llm:virtual-model:gemini-4-neon", key, &strng::new("eden"), ttl, t0)
+			.bind_if_absent(
+				"llm:virtual-model:gemini-4-neon",
+				key,
+				&strng::new("eden"),
+				ttl,
+				t0,
+			)
 			.await;
 		assert_eq!(w1, "eden");
 
 		// Replica B racing on bind_if_absent sees Replica A's winner.
 		let w2 = replica_b
-			.bind_if_absent("llm:virtual-model:gemini-4-neon", key, &strng::new("requesty"), ttl, t0 + 100)
+			.bind_if_absent(
+				"llm:virtual-model:gemini-4-neon",
+				key,
+				&strng::new("requesty"),
+				ttl,
+				t0 + 100,
+			)
 			.await;
 		assert_eq!(w2, "eden");
 		assert_eq!(
-			replica_b.get("llm:virtual-model:gemini-4-neon", key, t0 + 200).await.as_deref(),
+			replica_b
+				.get("llm:virtual-model:gemini-4-neon", key, t0 + 200)
+				.await
+				.as_deref(),
 			Some("eden")
 		);
 
@@ -751,7 +806,10 @@ ttl: 24h
 			.await;
 		assert_eq!(r1, "requesty");
 		assert_eq!(
-			replica_b.get("llm:virtual-model:gemini-4-neon", key, t0 + 600).await.as_deref(),
+			replica_b
+				.get("llm:virtual-model:gemini-4-neon", key, t0 + 600)
+				.await
+				.as_deref(),
 			Some("requesty")
 		);
 
@@ -768,17 +826,28 @@ ttl: 24h
 			.await;
 		assert_eq!(stale, "requesty");
 		assert_eq!(
-			replica_a.get("llm:virtual-model:gemini-4-neon", key, t0 + 800).await.as_deref(),
+			replica_a
+				.get("llm:virtual-model:gemini-4-neon", key, t0 + 800)
+				.await
+				.as_deref(),
 			Some("requesty")
 		);
 
 		// Expired binding returns None and allows a fresh bind or rebind.
 		assert_eq!(
-			replica_b.get("llm:virtual-model:gemini-4-neon", key, t0 + 70_000).await,
+			replica_b
+				.get("llm:virtual-model:gemini-4-neon", key, t0 + 70_000)
+				.await,
 			None
 		);
 		let w3 = replica_b
-			.bind_if_absent("llm:virtual-model:gemini-4-neon", key, &strng::new("eden"), ttl, t0 + 70_000)
+			.bind_if_absent(
+				"llm:virtual-model:gemini-4-neon",
+				key,
+				&strng::new("eden"),
+				ttl,
+				t0 + 70_000,
+			)
 			.await;
 		assert_eq!(w3, "eden");
 	}
