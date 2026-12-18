@@ -179,6 +179,7 @@ mod requests {
 		("file-uri", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		("structured-output", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		("multi-turn-tools", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		("tool_history_no_tools_json_schema", &[BEDROCK]),
 		// Stands in for `full`, whose remote HTTP image the Gemini path rejects.
 		("generation-config", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
 		("history-edge-cases", &[BEDROCK, ANTHROPIC, VERTEX_GEMINI]),

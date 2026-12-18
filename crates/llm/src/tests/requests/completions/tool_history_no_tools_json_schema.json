@@ -1,0 +1,35 @@
+{
+  "model": "anthropic.claude-sonnet-4-20250514-v1:0",
+  "max_tokens": 1024,
+  "messages": [
+    { "role": "user", "content": "What is the weather in Seattle?" },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "arguments": "{\"location\":\"Seattle\"}"
+          }
+        }
+      ]
+    },
+    { "role": "tool", "tool_call_id": "call_1", "content": "rain" },
+    { "role": "user", "content": "Summarize the answer." }
+  ],
+  "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+      "name": "answer",
+      "schema": {
+        "type": "object",
+        "properties": { "summary": { "type": "string" } },
+        "required": ["summary"],
+        "additionalProperties": false
+      }
+    }
+  }
+}
