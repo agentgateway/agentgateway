@@ -13,6 +13,7 @@
 		"check": "biome check .",
 		"check:fix": "biome check --write .",
 		"dev": "pnpm build && VITE_AGENTGATEWAY_API=http://localhost:15000 vite",
+		"dev:demo": "npm run generate-schema && vite --mode demo",
 		"format": "biome format --write .",
 		"format:check": "biome format .",
 		"generate-schema": "node scripts/generate-schema.mjs",
