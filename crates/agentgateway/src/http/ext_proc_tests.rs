@@ -3123,7 +3123,7 @@ async fn custom_llm_provider_service_backend_runs_inference_routing() {
 }
 
 #[tokio::test]
-async fn custom_llm_provider_inference_routing_sees_input_shape_and_amends_token_rate_limit() {
+async fn custom_llm_provider_inference_routing_sees_translated_shape_and_amends_token_rate_limit() {
 	let backend = body_mock(include_bytes!(
 		"../../../llm/src/tests/response/anthropic/basic.json"
 	))
@@ -3231,13 +3231,13 @@ async fn custom_llm_provider_inference_routing_sees_input_shape_and_amends_token
 	);
 	assert_eq!(
 		request_path_seen.lock().unwrap().as_deref(),
-		Some("/v1/chat/completions"),
-		"EPP should see the client request path before upstream serialization",
+		Some("/v1/messages"),
+		"EPP should see the translated upstream request path",
 	);
 	let epp_body: serde_json::Value =
 		serde_json::from_slice(&request_body_seen.lock().unwrap()).expect("EPP body is JSON");
-	assert_eq!(epp_body["messages"][0]["role"], "system");
-	assert!(epp_body.get("system").is_none());
+	assert_eq!(epp_body["system"], "You are a helpful assistant.");
+	assert_eq!(epp_body["messages"][0]["role"], "user");
 
 	let requests = backend
 		.received_requests()
@@ -3262,6 +3262,212 @@ async fn custom_llm_provider_inference_routing_sees_input_shape_and_amends_token
 		amend_request.descriptors.first().unwrap().hits_addend,
 		// 21 output tokens * 1000 + (15 provider input + 13 cache write + 12 cache read).
 		Some(21040)
+	);
+}
+
+#[tokio::test]
+async fn ai_provider_backend_inference_routing_skips_epp_on_prompt_guard_rejection() {
+	let backend = body_mock(include_bytes!(
+		"../../../llm/src/tests/response/completions/basic.json"
+	))
+	.await;
+	let backend_addr = *backend.address();
+	let request_headers_seen = Arc::new(AtomicUsize::new(0));
+	let ext_proc = ExtProcMock::new({
+		let request_headers_seen = request_headers_seen.clone();
+		move || {
+			StandaloneInferenceRouter::new(Some(backend_addr.to_string()), request_headers_seen.clone())
+		}
+	})
+	.spawn()
+	.await;
+
+	let backend_name = "custom-ai";
+	let service = NamespacedHostname {
+		namespace: "default".into(),
+		hostname: STANDALONE_SERVICE_NAME.into(),
+	};
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_bind(simple_bind())
+		.with_raw_backend(custom_llm_backend(
+			backend_name,
+			SimpleBackendReference::Service {
+				name: service.clone(),
+				port: STANDALONE_SERVICE_PORT,
+			},
+			vec![custom::ProviderFormat::Completions],
+		))
+		.with_route(basic_named_route(strng::format!("/{backend_name}")));
+	configure_standalone_service(&t);
+	t.with_policy(TargetedPolicy {
+		key: "custom-provider-epp".into(),
+		name: None,
+		creation_timestamp: 0,
+		inheritance: PolicyInheritance::default(),
+		target: PolicyTarget::Backend(BackendTarget::Service {
+			hostname: service.hostname.clone(),
+			namespace: service.namespace.clone(),
+			port: Some(STANDALONE_SERVICE_PORT),
+		}),
+		policy: BackendTrafficPolicy::InferenceRouting(ext_proc::InferenceRouting {
+			target: Arc::new(SimpleBackendReference::InlineBackend(Target::Address(
+				ext_proc.address,
+			))),
+			destination_mode: ext_proc::InferenceRoutingDestinationMode::Passthrough,
+			failure_mode: ext_proc::FailureMode::FailClosed,
+		})
+		.into(),
+	});
+	t.attach_route_policy(json!({
+		"ai": {
+			"routes": {
+				"/v1/messages": "messages",
+			},
+			"promptGuard": {
+				"request": [{
+					"rejection": {
+						"body": "blocked by prompt guard",
+						"status": 403,
+					},
+					"regex": {
+						"action": "reject",
+						"rules": [{ "pattern": "secret" }],
+					},
+				}],
+			},
+		},
+	}))
+	.await;
+	let io = t.serve_http(BIND_KEY);
+
+	let res = send_request_body(
+		io,
+		Method::POST,
+		"http://lo/v1/messages",
+		br#"{"model":"gpt-4o","max_tokens":16,"messages":[{"role":"user","content":"this has a secret"}]}"#,
+	)
+	.await;
+	assert_eq!(res.status(), 403);
+	assert_eq!(
+		request_headers_seen.load(Ordering::SeqCst),
+		0,
+		"EPP must not be invoked when PromptGuard rejects the request",
+	);
+	assert_eq!(
+		backend
+			.received_requests()
+			.await
+			.expect("backend recording should be enabled")
+			.len(),
+		0,
+		"upstream must not receive PromptGuard-rejected requests",
+	);
+}
+
+#[tokio::test]
+async fn ai_provider_backend_inference_routing_sends_translated_and_enriched_payload_to_epp() {
+	let backend = body_mock(include_bytes!(
+		"../../../llm/src/tests/response/completions/basic.json"
+	))
+	.await;
+	let backend_addr = *backend.address();
+	let request_headers_seen = Arc::new(AtomicUsize::new(0));
+	let request_path_seen = Arc::new(Mutex::new(None));
+	let request_body_seen = Arc::new(Mutex::new(Vec::new()));
+	let ext_proc = ExtProcMock::new({
+		let request_headers_seen = request_headers_seen.clone();
+		let request_path_seen = request_path_seen.clone();
+		let request_body_seen = request_body_seen.clone();
+		move || {
+			StandaloneInferenceRouter::recording(
+				Some(backend_addr.to_string()),
+				request_headers_seen.clone(),
+				request_path_seen.clone(),
+				request_body_seen.clone(),
+			)
+		}
+	})
+	.spawn()
+	.await;
+
+	let backend_name = "custom-ai";
+	let service = NamespacedHostname {
+		namespace: "default".into(),
+		hostname: STANDALONE_SERVICE_NAME.into(),
+	};
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_bind(simple_bind())
+		.with_raw_backend(custom_llm_backend(
+			backend_name,
+			SimpleBackendReference::Service {
+				name: service.clone(),
+				port: STANDALONE_SERVICE_PORT,
+			},
+			vec![custom::ProviderFormat::Completions],
+		))
+		.with_route(basic_named_route(strng::format!("/{backend_name}")));
+	configure_standalone_service(&t);
+	t.with_policy(TargetedPolicy {
+		key: "custom-provider-epp".into(),
+		name: None,
+		creation_timestamp: 0,
+		inheritance: PolicyInheritance::default(),
+		target: PolicyTarget::Backend(BackendTarget::Service {
+			hostname: service.hostname.clone(),
+			namespace: service.namespace.clone(),
+			port: Some(STANDALONE_SERVICE_PORT),
+		}),
+		policy: BackendTrafficPolicy::InferenceRouting(ext_proc::InferenceRouting {
+			target: Arc::new(SimpleBackendReference::InlineBackend(Target::Address(
+				ext_proc.address,
+			))),
+			destination_mode: ext_proc::InferenceRoutingDestinationMode::Passthrough,
+			failure_mode: ext_proc::FailureMode::FailClosed,
+		})
+		.into(),
+	});
+	t.attach_route_policy(json!({
+		"ai": {
+			"routes": {
+				"/v1/messages": "messages",
+			},
+			"prompts": {
+				"prepend": [{
+					"role": "system",
+					"content": "Injected gateway system prompt.",
+				}],
+			},
+		},
+	}))
+	.await;
+	let io = t.serve_http(BIND_KEY);
+
+	let res = send_request_body(
+		io,
+		Method::POST,
+		"http://lo/v1/messages",
+		br#"{"model":"gpt-4o","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}"#,
+	)
+	.await;
+	assert_eq!(res.status(), 200);
+	let _ = read_body_raw(res.into_body()).await;
+	assert_eq!(request_headers_seen.load(Ordering::SeqCst), 1);
+	assert_eq!(
+		request_path_seen.lock().unwrap().as_deref(),
+		Some("/v1/chat/completions"),
+		"EPP should see the translated upstream path",
+	);
+	let epp_body: serde_json::Value =
+		serde_json::from_slice(&request_body_seen.lock().unwrap()).expect("EPP body is JSON");
+	assert_eq!(
+		epp_body["messages"][0]["role"], "system",
+		"EPP should see prepended system enrichment in translated payload"
+	);
+	assert_eq!(
+		epp_body["messages"][0]["content"][0]["text"],
+		"Injected gateway system prompt."
 	);
 }
 
