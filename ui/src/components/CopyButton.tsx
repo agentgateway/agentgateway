@@ -1,5 +1,5 @@
 import { Button } from 'antd';
-import { Check, Clipboard, Copy } from 'lucide-react';
+import { Check, Clipboard, Copy, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { copyToClipboard } from '@/clipboard';
@@ -16,13 +16,16 @@ export function CopyButton(props: {
 	disabled?: boolean;
 	compact?: boolean;
 	layout?: keyof typeof layouts;
+	/** Accessible name while idle, such as `Copy version`. */
+	label?: string;
 }) {
 	const layout = props.layout ?? 'toolbar';
-	const { className, icon, size, label } = layouts[layout];
+	const { className, icon, size } = layouts[layout];
+	const label = props.label ?? layouts[layout].label;
 	const [result, setResult] = useState<{ value: string; copied: boolean }>();
 	const feedback =
 		result?.value === props.value ? (result.copied ? 'Copied' : 'Copy failed') : undefined;
-	const Icon = feedback === 'Copied' ? Check : icon;
+	const Icon = feedback === 'Copied' ? Check : feedback === 'Copy failed' ? X : icon;
 
 	useEffect(() => {
 		if (!result) return;
@@ -45,7 +48,7 @@ export function CopyButton(props: {
 			}}
 		>
 			{layout === 'toolbar'
-				? (feedback ?? label)
+				? (feedback ?? layouts.toolbar.label)
 				: layout === 'key' && !props.compact
 					? 'Copy'
 					: null}

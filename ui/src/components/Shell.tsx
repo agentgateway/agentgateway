@@ -1,5 +1,5 @@
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { Button, Dropdown, Layout, Menu, type MenuProps } from 'antd';
+import { Tooltip as AntTooltip, Button, Dropdown, Layout, Menu, type MenuProps } from 'antd';
 import {
 	BarChart3,
 	Bolt,
@@ -34,10 +34,10 @@ import { apiBase } from '@/api/base';
 import type { RuntimeUser } from '@/api/runtimeApi';
 import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
-import { buildVersionLabel } from '@/buildVersion';
 import { preloadEditors } from '@/components/lazyEditor';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
 import { useConfigDumpMode, useRuntimeInfo } from '@/hooks';
+import { type ProductVersion, productVersion } from '@/productVersion';
 import { useTheme } from '@/theme';
 
 type NavItemConfig = {
@@ -66,6 +66,68 @@ const projectLinks = [
 	}
 ] as const;
 
+// Module level, so remounts and StrictMode log the version once per page load.
+let versionLogged = false;
+
+/** `Version` label and a chip linking to Settings → About; `undefined` reserves the row while loading. */
+function VersionRow(props: {
+	version: ProductVersion | null | undefined;
+	className: string;
+	onNavigate?: () => void;
+	chipRef?: React.Ref<HTMLAnchorElement>;
+	onChipKeyDown?: React.KeyboardEventHandler<HTMLAnchorElement>;
+}) {
+	const { version } = props;
+	const textRef = useRef<HTMLSpanElement>(null);
+	const [open, setOpen] = useState(false);
+	if (version === null) return null;
+	if (!version) return <div className={props.className} />;
+
+	const tooltip = version.localBuild
+		? `Commit: ${version.commit} (local)`
+		: `Version: ${version.tag}`;
+	const show = (event: React.SyntheticEvent<HTMLElement>) => {
+		if (event.type === 'focus' && !event.currentTarget.matches(':focus-visible')) return;
+		const text = textRef.current;
+		setOpen(version.localBuild || (!!text && text.scrollWidth > text.clientWidth));
+	};
+	const hide = () => setOpen(false);
+
+	// Anchored on the full-width row, so the tooltip sits outside the sidebar; only the chip opens it.
+	return (
+		<AntTooltip
+			title={tooltip}
+			open={open}
+			trigger={[]}
+			placement="right"
+			arrow={false}
+			motion={{ motionName: '' }}
+			styles={{ root: { maxWidth: 'none' }, container: { whiteSpace: 'nowrap' } }}
+		>
+			<div className={props.className}>
+				<span aria-hidden="true">Version</span>
+				<Link
+					to="/settings/about"
+					ref={props.chipRef}
+					className="version-chip"
+					aria-label={version.label}
+					onKeyDown={props.onChipKeyDown}
+					onMouseEnter={show}
+					onMouseLeave={hide}
+					onFocus={show}
+					onBlur={hide}
+					onClick={() => {
+						hide();
+						props.onNavigate?.();
+					}}
+				>
+					<span ref={textRef}>{version.value}</span>
+				</Link>
+			</div>
+		</AntTooltip>
+	);
+}
+
 export function Shell() {
 	const router = useRouterState();
 	const navigate = useNavigate();
@@ -74,7 +136,21 @@ export function Shell() {
 	const dumpMode = mode.data?.mode === 'dump';
 	const sections = runtime.data?.config;
 	const { theme, toggleTheme } = useTheme();
+	const [mobileNavOpen, setMobileNavOpen] = useState(false);
+	const mobileChip = useRef<HTMLAnchorElement>(null);
+	const build = runtime.data?.build;
+	const version = runtime.isPending
+		? undefined
+		: build
+			? productVersion(build.version, build.gitRevision)
+			: null;
+	const logLine = version?.logLine;
 	useEffect(preloadEditors, []);
+	useEffect(() => {
+		if (!logLine || versionLogged) return;
+		versionLogged = true;
+		console.info(logLine);
+	}, [logLine]);
 	const navGroups = navigationGroups({
 		hasLlm: !dumpMode && (sections?.llm ?? true),
 		hasMcp: !dumpMode && (sections?.mcp ?? true),
@@ -113,11 +189,6 @@ export function Shell() {
 				<Link to="/" className="brand" aria-label="agentgateway home">
 					<img className="brand-logo brand-logo-light" src={logoLight} alt="agentgateway" />
 					<img className="brand-logo brand-logo-dark" src={logoDark} alt="agentgateway" />
-					{runtime.data?.build.version && (
-						<small title={runtime.data.build.gitRevision}>
-							{buildVersionLabel(runtime.data.build.version)}
-						</small>
-					)}
 				</Link>
 				<nav className="nav-list" aria-label="Primary">
 					<Menu
@@ -132,8 +203,43 @@ export function Shell() {
 					<Dropdown
 						transitionName=""
 						trigger={['click']}
-						menu={{ items: menuItems, selectedKeys, onClick: onNavClick }}
+						open={mobileNavOpen}
+						onOpenChange={setMobileNavOpen}
+						menu={{
+							items: menuItems,
+							selectedKeys,
+							onClick: onNavClick,
+							// The dropdown closes on any Tab, so Tab and Shift+Tab step between the menu and the chip.
+							onKeyDown: event => {
+								if (event.key !== 'Tab' || event.shiftKey || !mobileChip.current) return;
+								event.preventDefault();
+								event.stopPropagation();
+								mobileChip.current.focus();
+							}
+						}}
 						classNames={{ root: 'mobile-nav-menu' }}
+						popupRender={menu => (
+							<div className="mobile-nav-popup">
+								{menu}
+								{/* Added below the menu items once loaded, so nothing above it moves. */}
+								<VersionRow
+									version={version ?? null}
+									className="mobile-nav-version"
+									onNavigate={() => setMobileNavOpen(false)}
+									chipRef={mobileChip}
+									onChipKeyDown={event => {
+										if (event.key !== 'Tab' || !event.shiftKey) return;
+										const menuList = event.currentTarget
+											.closest('.mobile-nav-popup')
+											?.querySelector<HTMLElement>('[role="menu"]');
+										if (!menuList) return;
+										event.preventDefault();
+										event.stopPropagation();
+										menuList.focus();
+									}}
+								/>
+							</div>
+						)}
 					>
 						<Button type="text" className="mobile-nav-trigger" icon={<MenuIcon size={17} />}>
 							<CurrentIcon size={16} />
@@ -167,6 +273,7 @@ export function Shell() {
 						/>
 					</Tooltip>
 				</div>
+				<VersionRow version={version} className="sidebar-version" />
 			</aside>
 			<Layout className="main-area">
 				<Layout.Content className="content">
