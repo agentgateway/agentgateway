@@ -430,12 +430,11 @@ impl Store {
 
 	fn get_local(&self, backend_key: &str, affinity_key: u64, now_ms: i64) -> Option<Binding> {
 		let key = (backend_key.to_owned(), affinity_key);
-		if let Some(entry) = self.bindings.get(&key) {
+		{
+			let entry = self.bindings.get(&key)?;
 			if entry.expires_at_ms > now_ms {
 				return Some(entry.clone());
 			}
-		} else {
-			return None;
 		}
 		self.bindings.remove(&key);
 		None
