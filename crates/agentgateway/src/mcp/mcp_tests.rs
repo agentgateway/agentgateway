@@ -10839,3 +10839,190 @@ async fn upstream_calls_proxy_grpc_policy() {
 		"application/grpc"
 	);
 }
+
+const META_TRACEPARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+#[test]
+fn meta_trace_context_reads_requests_and_notifications() {
+	let request: ClientJsonRpcMessage = serde_json::from_value(serde_json::json!({
+		"jsonrpc": "2.0",
+		"id": 1,
+		"method": "tools/list",
+		"params": {"_meta": {"traceparent": META_TRACEPARENT, "tracestate": "rojo=00f067aa0ba902b7"}}
+	}))
+	.unwrap();
+	let (traceparent, tracestate) = super::meta_trace_context(&request).unwrap();
+	assert_eq!(format!("{traceparent:?}"), META_TRACEPARENT);
+	assert_eq!(tracestate, Some("rojo=00f067aa0ba902b7"));
+
+	let notification: ClientJsonRpcMessage = serde_json::from_value(serde_json::json!({
+		"jsonrpc": "2.0",
+		"method": "notifications/initialized",
+		"params": {"_meta": {"traceparent": META_TRACEPARENT}}
+	}))
+	.unwrap();
+	let (traceparent, tracestate) = super::meta_trace_context(&notification).unwrap();
+	assert_eq!(format!("{traceparent:?}"), META_TRACEPARENT);
+	assert_eq!(tracestate, None);
+}
+
+#[test]
+fn meta_trace_context_ignores_missing_and_invalid_traceparent() {
+	for meta in [
+		serde_json::json!({}),
+		serde_json::json!({"traceparent": "not-a-traceparent"}),
+		serde_json::json!({"traceparent": "00-00000000000000000000000000000000-00f067aa0ba902b7-01"}),
+		serde_json::json!({"traceparent": 1}),
+	] {
+		let message: ClientJsonRpcMessage = serde_json::from_value(serde_json::json!({
+			"jsonrpc": "2.0",
+			"id": 1,
+			"method": "tools/list",
+			"params": {"_meta": meta}
+		}))
+		.unwrap();
+		assert!(super::meta_trace_context(&message).is_none(), "{meta}");
+	}
+}
+
+async fn traced_tools_list(
+	http_traceparent: &str,
+	meta_traceparent: &str,
+) -> Vec<opentelemetry_proto::tonic::trace::v1::Span> {
+	use std::sync::Mutex;
+	use std::time::Duration;
+
+	use opentelemetry_proto::tonic::collector::trace::v1::{
+		ExportTraceServiceRequest, ExportTraceServiceResponse,
+	};
+	use opentelemetry_proto::tonic::trace::v1::Span;
+	use opentelemetry_proto::tonic::trace::v1::span::SpanKind;
+
+	use crate::test_helpers::oteltracemock;
+
+	unsafe {
+		std::env::set_var("OTEL_BSP_SCHEDULE_DELAY", "20");
+	}
+	struct CollectingTraceHandler(Arc<Mutex<Vec<Span>>>);
+
+	#[async_trait::async_trait]
+	impl oteltracemock::Handler for CollectingTraceHandler {
+		async fn export(
+			&mut self,
+			request: &ExportTraceServiceRequest,
+		) -> Result<ExportTraceServiceResponse, tonic::Status> {
+			self.0.lock().unwrap().extend(
+				request
+					.resource_spans
+					.iter()
+					.flat_map(|resource| &resource.scope_spans)
+					.flat_map(|scope| &scope.spans)
+					.cloned(),
+			);
+			oteltracemock::ok_response()
+		}
+	}
+
+	let spans = Arc::new(Mutex::new(Vec::new()));
+	let otel = oteltracemock::OtelTraceMock::new({
+		let spans = Arc::clone(&spans);
+		move || CollectingTraceHandler(Arc::clone(&spans))
+	})
+	.spawn()
+	.await;
+	let mock = mock_streamable_http_server(false).await;
+	let (mut bind, io) = setup_proxy(&mock, false, false).await;
+	bind
+		.attach_frontend_policy(serde_json::json!({
+			"tracing": {"host": otel.address.to_string()}
+		}))
+		.await;
+
+	let body = serde_json::json!({
+		"jsonrpc": "2.0",
+		"id": 1,
+		"method": "tools/list",
+		"params": {
+			"_meta": {
+				"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+				"io.modelcontextprotocol/clientInfo": {"name": "probe-client", "version": "0"},
+				"io.modelcontextprotocol/clientCapabilities": {},
+				"traceparent": meta_traceparent
+			}
+		}
+	});
+	let client = reqwest::Client::new();
+	let resp = mcp_json_post(&client, &format!("http://{io}/mcp"), &body)
+		.header("mcp-protocol-version", "2026-07-28")
+		.header("mcp-method", "tools/list")
+		.header("traceparent", http_traceparent)
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(resp.status(), reqwest::StatusCode::OK);
+	let _ = resp.text().await.unwrap();
+
+	tokio::time::timeout(Duration::from_secs(10), async {
+		loop {
+			{
+				let spans = spans.lock().unwrap();
+				if spans.len() >= 2 && spans.iter().any(|s| s.kind == SpanKind::Server as i32) {
+					break;
+				}
+			}
+			tokio::time::sleep(Duration::from_millis(5)).await;
+		}
+	})
+	.await
+	.expect("the gateway should export the request span and the upstream call span");
+	spans.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn meta_trace_context_parents_request_span_and_links_http_context() {
+	use opentelemetry_proto::tonic::trace::v1::span::SpanKind;
+
+	const HTTP_TRACE_ID: &str = "0af7651916cd43dd8448eb211c80319c";
+	const HTTP_SPAN_ID: &str = "b7ad6b7169203331";
+	let http_traceparent = format!("00-{HTTP_TRACE_ID}-{HTTP_SPAN_ID}-01");
+	let spans = traced_tools_list(&http_traceparent, META_TRACEPARENT).await;
+
+	let request = spans
+		.iter()
+		.find(|s| s.kind == SpanKind::Server as i32)
+		.unwrap();
+	assert_eq!(
+		hex::encode(&request.trace_id),
+		"4bf92f3577b34da6a3ce929d0e0e4736"
+	);
+	assert_eq!(hex::encode(&request.parent_span_id), "00f067aa0ba902b7");
+	assert_eq!(request.links.len(), 1);
+	assert_eq!(hex::encode(&request.links[0].trace_id), HTTP_TRACE_ID);
+	assert_eq!(hex::encode(&request.links[0].span_id), HTTP_SPAN_ID);
+	for span in spans.iter().filter(|s| s.kind != SpanKind::Server as i32) {
+		assert_eq!(span.trace_id, request.trace_id, "{}", span.name);
+		assert_eq!(span.parent_span_id, request.span_id, "{}", span.name);
+	}
+}
+
+#[tokio::test]
+async fn invalid_meta_trace_context_keeps_http_parent() {
+	use opentelemetry_proto::tonic::trace::v1::span::SpanKind;
+
+	const HTTP_TRACE_ID: &str = "0af7651916cd43dd8448eb211c80319c";
+	const HTTP_SPAN_ID: &str = "b7ad6b7169203331";
+	let http_traceparent = format!("00-{HTTP_TRACE_ID}-{HTTP_SPAN_ID}-01");
+	let spans = traced_tools_list(
+		&http_traceparent,
+		"00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+	)
+	.await;
+
+	let request = spans
+		.iter()
+		.find(|s| s.kind == SpanKind::Server as i32)
+		.unwrap();
+	assert_eq!(hex::encode(&request.trace_id), HTTP_TRACE_ID);
+	assert_eq!(hex::encode(&request.parent_span_id), HTTP_SPAN_ID);
+	assert!(request.links.is_empty());
+}
