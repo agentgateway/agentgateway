@@ -526,7 +526,7 @@ fn render_anthropic_messages(
 		types::ChatRequest::Messages(mut req) => {
 			let fast = req.rest.get("speed").and_then(serde_json::Value::as_str) == Some("fast");
 			if let Some(caching) = ctx.prompt_caching {
-				conversion::messages::apply_prompt_caching(&mut req, caching);
+				conversion::messages::apply_prompt_caching(&mut req, caching, ctx.catalog);
 			}
 			(
 				serde_json::to_vec(&req).map_err(AIError::RequestMarshal)?,

@@ -917,7 +917,8 @@ fn test_prompt_caching_policy_deserialization() {
 			"cacheSystem": true,
 			"cacheMessages": true,
 			"cacheTools": false,
-			"minTokens": 1024
+			"minTokens": 1024,
+			"ttl": "1h"
 		}
 	});
 
@@ -929,6 +930,7 @@ fn test_prompt_caching_policy_deserialization() {
 	assert!(!caching.cache_tools);
 	assert_eq!(caching.min_tokens, Some(1024));
 	assert_eq!(caching.cache_message_offset, 0);
+	assert_eq!(caching.ttl.as_deref(), Some("1h"));
 }
 
 #[test]
@@ -948,6 +950,7 @@ fn test_prompt_caching_policy_defaults() {
 	assert!(!caching.cache_tools); // Default: false
 	assert_eq!(caching.min_tokens, Some(1024)); // Default: 1024
 	assert_eq!(caching.cache_message_offset, 0); // Default: 0
+	assert_eq!(caching.ttl, None);
 }
 
 #[test]
