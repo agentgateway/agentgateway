@@ -1,5 +1,6 @@
 //! Anthropic Messages provider replies, served to Chat Completions clients.
 
+use super::messages_events::*;
 use super::*;
 
 fn run(pieces: Vec<Piece>) -> Output {
@@ -63,60 +64,6 @@ fn describe(event: &Value) -> String {
 		));
 	}
 	parts.join(", ")
-}
-
-fn start() -> Piece {
-	event(&json!({"type": "message_start", "message": {
-		"id": "msg_1", "type": "message", "role": "assistant", "model": "claude",
-		"content": [], "stop_reason": null, "stop_sequence": null,
-		"usage": {"input_tokens": 10, "output_tokens": 1}}}))
-}
-
-fn block(index: u32, block: &Value) -> Piece {
-	event(&json!({"type": "content_block_start", "index": index, "content_block": block}))
-}
-
-fn text_block(index: u32) -> Piece {
-	block(index, &json!({"type": "text", "text": ""}))
-}
-
-fn tool_block(index: u32, id: &str, name: &str) -> Piece {
-	block(
-		index,
-		&json!({"type": "tool_use", "id": id, "name": name, "input": {}}),
-	)
-}
-
-fn delta(index: u32, delta: &Value) -> Piece {
-	event(&json!({"type": "content_block_delta", "index": index, "delta": delta}))
-}
-
-fn text(index: u32, text: &str) -> Piece {
-	delta(index, &json!({"type": "text_delta", "text": text}))
-}
-
-fn arguments(index: u32, arguments: &str) -> Piece {
-	delta(
-		index,
-		&json!({"type": "input_json_delta", "partial_json": arguments}),
-	)
-}
-
-fn stop(index: u32) -> Piece {
-	event(&json!({"type": "content_block_stop", "index": index}))
-}
-
-fn end(reason: &str, usage: &Value) -> Piece {
-	event(&json!({"type": "message_delta",
-		"delta": {"stop_reason": reason, "stop_sequence": null}, "usage": usage}))
-}
-
-fn message_stop() -> Piece {
-	event(&json!({"type": "message_stop"}))
-}
-
-fn overloaded() -> Piece {
-	event(&json!({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}))
 }
 
 fn text_reply() -> Vec<Piece> {
@@ -628,6 +575,42 @@ fn message_stop_after_a_usage_update_sends_usage(#[case] delta: Value) {
 	]);
 	let sent: Vec<String> = output.sent().into_iter().map(describe).collect();
 	assert_eq!(sent, [r#"role, content "Hi""#, "usage 10+2=12", DONE]);
+}
+
+#[test]
+fn message_stop_without_a_message_delta_sends_start_usage() {
+	let output = run(vec![
+		start(),
+		text_block(0),
+		text(0, "Hi"),
+		stop(0),
+		message_stop(),
+	]);
+	let sent: Vec<String> = output.sent().into_iter().map(describe).collect();
+	assert_eq!(sent, [r#"role, content "Hi""#, "usage 10+1=11", DONE]);
+}
+
+#[test]
+fn redacted_thinking_is_reported_as_unsupported() {
+	let output = run(vec![
+		start(),
+		block(0, &json!({"type": "redacted_thinking", "data": "opaque"})),
+		stop(0),
+		text_block(1),
+		text(1, "Hi"),
+		stop(1),
+		end("end_turn", &json!({"output_tokens": 2})),
+		message_stop(),
+	]);
+	let sent: Vec<String> = output.sent().into_iter().map(describe).collect();
+	assert_eq!(
+		sent,
+		[r#"role, content "Hi""#, "finish stop, usage 10+2=12", DONE]
+	);
+	assert_eq!(
+		json!(output.dropped),
+		json!({"unsupported": ["redacted reasoning"]})
+	);
 }
 
 #[test]

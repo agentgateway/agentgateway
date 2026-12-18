@@ -814,9 +814,12 @@ pub mod from_completions {
 	}
 }
 
-/// Buffered translation between OpenAI Responses clients and Anthropic Messages providers.
+/// Translation between OpenAI Responses clients and Anthropic Messages providers.
 pub mod from_responses {
+	use std::sync::Arc;
+
 	use agent_core::strng;
+	use agent_http::Body;
 	use bytes::Bytes;
 
 	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
@@ -824,7 +827,7 @@ pub mod from_responses {
 	use crate::types::ResponseType;
 	use crate::types::messages::typed as messages;
 	use crate::types::responses::typed as responses;
-	use crate::{AIError, InputFormat, json, types};
+	use crate::{AIError, InputFormat, StreamingUsageGuard, json, types};
 
 	pub struct TranslatedRequest {
 		pub request: messages::Request,
@@ -837,11 +840,6 @@ pub mod from_responses {
 		prompt_caching: Option<&crate::PromptCachingConfig>,
 		catalog: crate::model_catalog::Catalog<'_>,
 	) -> Result<TranslatedRequest, AIError> {
-		if req.stream == Some(true) {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"streaming responses to messages"
-			)));
-		}
 		let mut typed = json::convert::<_, responses::CreateResponse>(req)
 			.map_err(|err| AIError::RequestParsing(InputFormat::Responses, err))?;
 		refuse_what_messages_cannot_honor(&typed)?;
@@ -870,6 +868,25 @@ pub mod from_responses {
 			},
 		)?;
 		Ok(Box::new(response))
+	}
+
+	/// Namespaced calls go out under their namespace and own name.
+	pub fn translate_stream(
+		b: Body,
+		buffer_limit: usize,
+		log: StreamingUsageGuard,
+		log_content: crate::LogContentFields,
+		namespaces: Option<Arc<NamespaceToolMap>>,
+	) -> Body {
+		ir::stream::serve(
+			b,
+			buffer_limit,
+			ir::messages::StreamReader::new(log_content.tool_calls),
+			ir::responses::StreamWriter::new(namespaces),
+			log,
+			log_content.completion,
+			"messages stream fields not sent to responses",
+		)
 	}
 
 	/// Responses errors have the same body as Chat Completions errors.

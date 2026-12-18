@@ -31,8 +31,6 @@ pub struct StreamReader {
 	iterations: Vec<UsageIteration>,
 	/// Whether usage changed since it was last logged.
 	unlogged_usage: bool,
-	/// Whether a `message_delta` arrived, so `message_stop` sends its usage even without a stop reason.
-	message_delta: bool,
 }
 
 struct Tool {
@@ -53,7 +51,6 @@ impl StreamReader {
 			stop_reason: None,
 			iterations: Vec::new(),
 			unlogged_usage: false,
-			message_delta: false,
 		}
 	}
 }
@@ -159,7 +156,6 @@ impl ReadEvents for StreamReader {
 			Wire::MessageDelta { delta, usage } => {
 				self.usage = usage.accumulate(self.usage);
 				self.unlogged_usage = true;
-				self.message_delta = true;
 				state.usage = Some(self.usage.into());
 				if !usage.iterations.is_empty() {
 					self.iterations = usage.iterations;
@@ -181,12 +177,14 @@ impl ReadEvents for StreamReader {
 				}
 			},
 			Wire::MessageStop => {
-				if self.message_delta && state.ending.is_none() {
-					state.ending = Some(Ok(Ending { reason: None }));
-				}
+				state.ending.get_or_insert(Ok(Ending { reason: None }));
 				return Ok(Progress::Done);
 			},
 			Wire::Error { error } => return Err(error.into()),
+			Wire::ContentBlockStart {
+				content_block: ContentBlock::RedactedThinking { data },
+				..
+			} if !state.finished() => emit(Event::RedactedReasoning(data), state),
 			Wire::ContentBlockStart {
 				content_block: ContentBlock::Text(_) | ContentBlock::Thinking { .. },
 				..

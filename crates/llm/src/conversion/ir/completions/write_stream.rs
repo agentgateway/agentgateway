@@ -57,6 +57,10 @@ impl WriteEvents for StreamWriter {
 			Event::TextDone | Event::ToolDone { .. } => return false,
 			Event::Reasoning(text) => delta.reasoning_content = Some(text),
 			Event::Signature(signature) => delta.reasoning_signature = Some(signature),
+			Event::RedactedReasoning(_) => {
+				drops.unsupported("redacted reasoning");
+				return false;
+			},
 			Event::ToolDelta {
 				index,
 				id,

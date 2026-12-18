@@ -2,13 +2,13 @@
 source: crates/llm/src/golden_tests.rs
 ---
 response/anthropic/stream_error.json
-  completion[0]: - (messages-messages) | "Hi there" (messages-completions)
+  completion[0]: - (messages-messages) | "Hi there" (messages-completions, messages-responses)
 
 response/anthropic/stream_iterations.json
-  cached_input_tokens: 50 (messages-messages, messages-completions) | 0 (messages-detect)
-  input_tokens: 163 (messages-messages, messages-completions) | 23 (messages-detect)
-  output_tokens: 230 (messages-messages, messages-completions) | 10 (messages-detect)
-  total_tokens: 393 (messages-messages, messages-completions) | 33 (messages-detect)
+  cached_input_tokens: 50 (messages-messages, messages-completions, messages-responses) | 0 (messages-detect)
+  input_tokens: 163 (messages-messages, messages-completions, messages-responses) | 23 (messages-detect)
+  output_tokens: 230 (messages-messages, messages-completions, messages-responses) | 10 (messages-detect)
+  total_tokens: 393 (messages-messages, messages-completions, messages-responses) | 33 (messages-detect)
 
 response/bedrock/tool.bin
   output_messages[0].finish_reason: "tool_calls" (bedrock-completions) | "tool_use" (bedrock-messages) | "completed" (bedrock-responses)

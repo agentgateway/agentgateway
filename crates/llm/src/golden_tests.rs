@@ -671,10 +671,8 @@ mod requests {
 			let path = format!("requests/responses/{name}.json");
 			for provider in *providers {
 				match *provider {
-					ANTHROPIC => test_request(ANTHROPIC, &path, |i: &mut types::responses::Request| {
-						let mut buffered = i.clone();
-						buffered.stream = Some(false);
-						conversion::messages::from_responses::translate(&buffered, None, None)
+					ANTHROPIC => test_request(ANTHROPIC, &path, |i| {
+						conversion::messages::from_responses::translate(i, None, None)
 							.and_then(|r| serde_json::to_vec(&r.request).map_err(AIError::RequestMarshal))
 					}),
 					BEDROCK => test_request(BEDROCK, &path, |i| {
@@ -1311,16 +1309,11 @@ mod responses {
 	const ALL_ANTHROPIC: &[&str] = &[
 		MESSAGES_TO_MESSAGES,
 		MESSAGES_TO_COMPLETIONS,
-		MESSAGES_TO_DETECT,
-	];
-	const ALL_ANTHROPIC_BUFFERED: &[&str] = &[
-		MESSAGES_TO_MESSAGES,
-		MESSAGES_TO_COMPLETIONS,
 		MESSAGES_TO_RESPONSES,
 		MESSAGES_TO_DETECT,
 	];
 	const ANTHROPIC_RESPONSES: &[(&str, &[&str])] = &[
-		("basic", ALL_ANTHROPIC_BUFFERED),
+		("basic", ALL_ANTHROPIC),
 		(
 			"iterations",
 			&[
@@ -1329,10 +1322,10 @@ mod responses {
 				MESSAGES_TO_RESPONSES,
 			],
 		),
-		("tool", ALL_ANTHROPIC_BUFFERED),
-		("thinking", ALL_ANTHROPIC_BUFFERED),
-		("multiple_text_blocks", ALL_ANTHROPIC_BUFFERED),
-		("max_tokens", ALL_ANTHROPIC_BUFFERED),
+		("tool", ALL_ANTHROPIC),
+		("thinking", ALL_ANTHROPIC),
+		("multiple_text_blocks", ALL_ANTHROPIC),
+		("max_tokens", ALL_ANTHROPIC),
 		("refusal", &[MESSAGES_TO_COMPLETIONS, MESSAGES_TO_RESPONSES]),
 		(
 			"redacted_thinking",
@@ -2218,6 +2211,7 @@ mod responses {
 			MESSAGES_TO_COMPLETIONS,
 			"response/anthropic/stream_tool.json",
 		),
+		(MESSAGES_TO_RESPONSES, "response/anthropic/stream_tool.json"),
 		(
 			COMPLETIONS_TO_MESSAGES,
 			"response/completions/stream_tool_empty_content.json",
@@ -2479,6 +2473,15 @@ mod responses {
 					BUFFER_LIMIT,
 					reporter,
 					LOG_CONTENT,
+				)
+			}),
+			MESSAGES_TO_RESPONSES => response.map(|body| {
+				conversion::messages::from_responses::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					reporter,
+					LOG_CONTENT,
+					None,
 				)
 			}),
 			COMPLETIONS_TO_COMPLETIONS => {

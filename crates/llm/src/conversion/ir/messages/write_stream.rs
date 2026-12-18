@@ -97,6 +97,18 @@ impl WriteEvents for StreamWriter {
 				}
 				false
 			},
+			Event::RedactedReasoning(data) => {
+				self.close_text();
+				self.close_tools();
+				self.close_thinking();
+				let index = self.new_block();
+				self.event(&MessagesStreamEvent::ContentBlockStart {
+					index,
+					content_block: ContentBlock::RedactedThinking { data },
+				});
+				self.event(&MessagesStreamEvent::ContentBlockStop { index });
+				false
+			},
 			// An empty text event can mark the start of a part.
 			Event::Text(text) => {
 				let index = self.open_text();
@@ -437,4 +449,45 @@ enum Delta<'a> {
 	ThinkingDelta { thinking: &'a str },
 	InputJsonDelta { partial_json: &'a str },
 	SignatureDelta { signature: &'a str },
+}
+
+#[cfg(test)]
+mod tests {
+	use serde_json::json;
+
+	use super::*;
+
+	#[test]
+	fn emits_redacted_reasoning_in_a_separate_block() {
+		let mut writer = StreamWriter::new();
+		let mut drops = Drops::default();
+		for event in [
+			Event::Reasoning("first".into()),
+			Event::Signature("sig-1".into()),
+			Event::RedactedReasoning("opaque".to_string()),
+			Event::Text("Hi".into()),
+		] {
+			writer.write(event, &mut drops);
+		}
+		let sent = String::from_utf8(writer.output().to_vec()).unwrap();
+		let blocks: Vec<Value> = sent
+			.lines()
+			.filter_map(|line| line.strip_prefix("data: "))
+			.map(|data| serde_json::from_str::<Value>(data).unwrap())
+			.filter(|event| event["type"] != "content_block_delta")
+			.collect();
+		assert_eq!(
+			blocks,
+			[
+				json!({"type": "content_block_start", "index": 0,
+					"content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+				json!({"type": "content_block_stop", "index": 0}),
+				json!({"type": "content_block_start", "index": 1,
+					"content_block": {"type": "redacted_thinking", "data": "opaque"}}),
+				json!({"type": "content_block_stop", "index": 1}),
+				json!({"type": "content_block_start", "index": 2,
+					"content_block": {"type": "text", "text": ""}}),
+			]
+		);
+	}
 }

@@ -30,6 +30,8 @@ pub enum Event<'a> {
 	Reasoning(Cow<'a, str>),
 	/// The signature of the reasoning sent so far.
 	Signature(Cow<'a, str>),
+	/// Reasoning the provider withheld, as data the client sends back unchanged.
+	RedactedReasoning(String),
 	ToolDelta {
 		index: u32,
 		id: Option<String>,
@@ -354,6 +356,7 @@ impl Telemetry {
 			Event::TextDone
 			| Event::Reasoning(_)
 			| Event::Signature(_)
+			| Event::RedactedReasoning(_)
 			| Event::ToolDelta { .. }
 			| Event::ToolDone { .. } => {},
 		}
