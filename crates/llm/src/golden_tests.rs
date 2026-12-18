@@ -2884,8 +2884,9 @@ data: [DONE]
 		let delta = json!({"type": "content_block_delta", "index": 0,
 			"delta": {"type": "text_delta", "text": "a"}});
 		let input = format!(
-			"event: message_start\ndata: {start}\n\n{}",
-			format!("event: content_block_delta\ndata: {delta}\n\n").repeat(2)
+			"event: message_start\ndata: {start}\n\n{}{}",
+			format!("event: content_block_delta\ndata: {delta}\n\n").repeat(2),
+			"event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
 		);
 		let output = run_stream(vec![Bytes::from(input)], |response, log| {
 			response.map(|body| {

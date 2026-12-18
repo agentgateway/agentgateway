@@ -424,11 +424,16 @@ fn provider_error_before_output_is_followed_by_done() {
 }
 
 #[test]
-fn eof_between_events_sends_done_without_a_finish_reason() {
+fn eof_before_the_reply_ends_sends_error_without_done() {
 	let output = run(vec![start(), text_block(0), text(0, "Hi")]);
 	assert_eq!(
 		events_by_piece(&output, describe),
-		vec![vec![], vec![], vec![r#"role, content "Hi""#], vec![DONE]]
+		vec![
+			vec![],
+			vec![],
+			vec![r#"role, content "Hi""#],
+			vec![r#"error "server_error": "Stream ended before the reply finished""#],
+		]
 	);
 	assert_eq!(output.error, None);
 	let telemetry = telemetry(&output);
@@ -594,10 +599,46 @@ fn usage_updates_produce_one_final_chunk() {
 	assert_eq!(telemetry(&output)["output_tokens"], 9);
 }
 
+#[rstest]
+#[case::usage_update(json!(null), &[r#"role, content "Hi""#, r#"error "server_error": "Stream ended before the reply finished""#])]
+#[case::unknown_stop_reason(json!("a_new_reason"), &[r#"role, content "Hi""#, "usage 10+2=12", DONE])]
+fn eof_after_a_message_delta(#[case] stop_reason: Value, #[case] expected: &[&str]) {
+	let output = run(vec![
+		start(),
+		text_block(0),
+		text(0, "Hi"),
+		event(&json!({"type": "message_delta",
+			"delta": {"stop_reason": stop_reason, "stop_sequence": null},
+			"usage": {"output_tokens": 2}})),
+	]);
+	let sent: Vec<String> = output.sent().into_iter().map(describe).collect();
+	assert_eq!(sent, expected);
+}
+
+#[rstest]
+#[case::null_stop_reason(json!({"stop_reason": null, "stop_sequence": null}))]
+#[case::absent_stop_reason(json!({}))]
+fn message_stop_after_a_usage_update_sends_usage(#[case] delta: Value) {
+	let output = run(vec![
+		start(),
+		text_block(0),
+		text(0, "Hi"),
+		event(&json!({"type": "message_delta", "delta": delta, "usage": {"output_tokens": 2}})),
+		message_stop(),
+	]);
+	let sent: Vec<String> = output.sent().into_iter().map(describe).collect();
+	assert_eq!(sent, [r#"role, content "Hi""#, "usage 10+2=12", DONE]);
+}
+
 #[test]
 fn large_upstream_chunks_are_batched() {
 	let mut pieces = vec![start(), text_block(0)];
 	pieces.extend((0..1000).map(|_| text(0, "Hi")));
+	pieces.extend([
+		stop(0),
+		end("end_turn", &json!({"output_tokens": 2})),
+		message_stop(),
+	]);
 	let output = run(vec![together(pieces)]);
 	let sizes = &output.frame_sizes;
 	assert!(sizes.len() > 1, "{sizes:?}");

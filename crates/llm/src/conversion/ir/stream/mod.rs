@@ -77,8 +77,8 @@ pub trait WriteEvents {
 	/// Returns whether the event emitted model output that should count toward token timing.
 	fn write(&mut self, event: Event<'_>) -> bool;
 
-	/// `ending` is absent after EOF without a provider reply ending. What the client format cannot
-	/// express goes in `drops`.
+	/// `ending` is absent when the provider ended the reply without saying how. What the client
+	/// format cannot express goes in `drops`.
 	fn finish(&mut self, ending: Option<Ending>, usage: Option<Usage>, drops: &mut Drops);
 
 	fn fail(&mut self, error: ProviderError);
@@ -175,6 +175,9 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 			},
 			Ok(None) => {},
 			Err(_) => self.fail(invalid("Stream ended inside an event")),
+		}
+		if self.state.ending.is_none() {
+			self.fail(invalid("Stream ended before the reply finished"));
 		}
 		self.end();
 		self.state.phase = Phase::Closed;

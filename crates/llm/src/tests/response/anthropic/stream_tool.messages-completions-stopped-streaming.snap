@@ -8,7 +8,7 @@ data: {"id":"msg_tool","choices":[{"index":0,"delta":{"content":null,"tool_calls
 
 data: {"id":"msg_tool","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":0,"function":{"arguments":"\"San Francisco\"}"}}]}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
 
-data: [DONE]
+data: {"error":{"message":"Stream ended before the reply finished","type":"server_error","param":null,"code":null}}
 
 
 
