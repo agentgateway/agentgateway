@@ -1703,6 +1703,13 @@ test('creates an LLM-only API key without access to global keys or policies', as
 	expect(fileResources(gateway.postedConfigs[0], 'identity.apiKey')).toHaveLength(0);
 });
 
+test('offers only global keys when the LLM API key policy is null', async ({ page }) => {
+	await mockGateway(page, { llm: { policies: { apiKey: null } } });
+	await page.goto('/access/api-keys?key=new');
+	await expect(page.getByText('Create global API key')).toBeVisible();
+	await expect(page.getByLabel('Key scope')).toHaveCount(0);
+});
+
 test('defaults to LLM only and saves a global key when explicitly selected', async ({ page }) => {
 	const gateway = await mockGateway(page);
 	await page.goto('/access/api-keys?key=new');

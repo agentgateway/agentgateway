@@ -504,7 +504,12 @@ export function fileResources(config: TestConfig, filter?: string) {
 	// As the gateway does, the API key policy lists its keys as resources of their own.
 	const llmPolicies = Object.entries(record(llm.policies)).map(([id, value]) => {
 		const { keys: _keys, ...policy } = record(value);
-		return { kind: 'llm.policy', id, source: 'file', value: id === 'apiKey' ? policy : value };
+		return {
+			kind: 'llm.policy',
+			id,
+			source: 'file',
+			value: id === 'apiKey' && value !== null ? policy : value
+		};
 	});
 	const apiKeys = (kind: string, values: unknown) =>
 		array(values).map((value, index) => ({

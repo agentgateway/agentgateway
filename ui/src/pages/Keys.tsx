@@ -145,7 +145,8 @@ function useKeyAccess() {
 		checkingPolicy: runtime.isLoading || llmPolicyQuery.isLoading,
 		missingPolicy:
 			(!!runtime.data?.config && !runtime.data.config.llm) ||
-			(llmPolicyQuery.isSuccess && !llmPolicyQuery.data.resources.some(row => row.id === 'apiKey')),
+			(llmPolicyQuery.isSuccess &&
+				!llmPolicyQuery.data.resources.some(row => row.id === 'apiKey' && row.value != null)),
 		usableIn: rows.filter(row => row.usable).map(row => featureLabels[row.key]),
 		llmUsable: !known || rows.some(row => row.key === 'llm' && row.configured)
 	};
