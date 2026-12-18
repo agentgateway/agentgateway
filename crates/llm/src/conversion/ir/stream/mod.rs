@@ -85,6 +85,15 @@ pub trait ReadEvents {
 		false
 	}
 
+	/// Bytes held across events, such as reasoning the provider sends in fragments. Together with what
+	/// the writer holds, past the event size limit, the reply fails.
+	fn held_bytes(&self) -> usize {
+		0
+	}
+
+	/// Release buffered content when client output ends while the reader can still collect usage.
+	fn discard_held(&mut self) {}
+
 	/// Whether EOF without a reply ending should emit a client error.
 	fn incomplete_is_error(&self) -> bool {
 		true
@@ -190,7 +199,7 @@ enum Phase {
 }
 
 impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
-	/// `buffer_limit` bounds each provider event, and what the writer holds across events.
+	/// `buffer_limit` bounds each provider event, and what the reader and writer hold across events.
 	fn new(buffer_limit: usize, reader: R, writer: W) -> Self {
 		Self {
 			frames: R::Frames::new(buffer_limit),
@@ -283,6 +292,12 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 			&mut self.state,
 			Self::emitter(telemetry, &mut self.writer, self.buffer_limit),
 		);
+		if !self.state.finished()
+			&& self.reader.held_bytes() + self.writer.held_bytes() > self.buffer_limit
+		{
+			self.writer.fail_too_large();
+			self.state.phase = Phase::Finished;
+		}
 		match result {
 			Ok(Progress::More) => {},
 			Ok(Progress::Ended) => self.end(),
@@ -291,6 +306,9 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 				self.state.phase = Phase::Closed;
 			},
 			Err(error) => self.fail(error),
+		}
+		if self.state.finished() && self.reader.held_bytes() > 0 {
+			self.reader.discard_held();
 		}
 		self.reader.log_read(&telemetry.log);
 	}
@@ -329,6 +347,7 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 
 	fn fail(&mut self, error: ProviderError) {
 		if self.state.phase == Phase::Streaming {
+			self.reader.discard_held();
 			self.writer.fail(error, self.state.usage);
 			self.state.phase = Phase::Finished;
 		}

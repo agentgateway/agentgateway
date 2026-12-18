@@ -25,6 +25,7 @@ use crate::{
 mod agreement;
 
 // TODO(mk): Share lifecycle tests across routes as they move onto `serve`.
+mod bedrock_events;
 mod bedrock_to_completions;
 mod completions_to_messages;
 mod completions_to_responses;

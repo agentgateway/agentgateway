@@ -4,8 +4,11 @@ use std::collections::{HashMap, HashSet};
 use agent_core::strng::Strng;
 use aws_smithy_types::event_stream::Message;
 use aws_smithy_types::str_bytes::StrBytes;
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
+use serde_with::{BorrowCow, DefaultOnError, serde_as};
 
 use super::decode::read_stop_reason;
 use crate::conversion::ir::stream::{
@@ -28,6 +31,10 @@ pub struct StreamReader {
 	tools: HashMap<u32, Tool>,
 	/// Open text blocks, by Bedrock's block index.
 	texts: HashSet<u32>,
+	/// Redacted reasoning by Bedrock's block index, or `None` once a fragment could not be read. Its
+	/// fragments only join once decoded.
+	redacted: HashMap<u32, Option<Vec<u8>>>,
+	redacted_bytes: usize,
 	next_tool: u32,
 	logged_tool_calls: StreamingToolCalls,
 	unlogged_stop_reason: Option<Strng>,
@@ -48,6 +55,8 @@ impl StreamReader {
 			plan,
 			tools: HashMap::new(),
 			texts: HashSet::new(),
+			redacted: HashMap::new(),
+			redacted_bytes: 0,
 			next_tool: 0,
 			logged_tool_calls: StreamingToolCalls::new(log_tool_calls),
 			unlogged_stop_reason: None,
@@ -177,6 +186,15 @@ impl ReadEvents for StreamReader {
 			state.drops.unread(|| format!("event {event_type}"));
 		}
 		Ok(Progress::More)
+	}
+
+	fn held_bytes(&self) -> usize {
+		self.redacted_bytes
+	}
+
+	fn discard_held(&mut self) {
+		self.redacted.clear();
+		self.redacted_bytes = 0;
 	}
 
 	/// Converse names no reply or model.
@@ -323,11 +341,26 @@ impl StreamReader {
 					signature: None,
 				}
 			},
-			Some(Delta::ReasoningContent(Reasoning::RedactedContent(_))) => {
-				state
-					.drops
-					.unread(|| format!("contentBlockDelta[{index}].reasoningContent.redactedContent"));
-				return Ok(());
+			Some(Delta::ReasoningContent(Reasoning::RedactedContent(data))) => {
+				if let Some(data) = data.and_then(|s| BASE64_STANDARD.decode(s.as_bytes()).ok()) {
+					let held = self
+						.redacted
+						.entry(index)
+						.or_insert_with(|| Some(Vec::new()));
+					if let Some(held) = held {
+						self.redacted_bytes += data.len();
+						held.extend(data);
+					}
+				} else {
+					state
+						.drops
+						.unread(|| format!("contentBlockDelta[{index}].reasoningContent.redactedContent"));
+					// Clients return this reasoning to Bedrock, which only accepts it unchanged.
+					if let Some(Some(held)) = self.redacted.insert(index, None) {
+						self.redacted_bytes -= held.len();
+					}
+				}
+				return self.check_open_blocks();
 			},
 			None => return Ok(()),
 		};
@@ -343,6 +376,13 @@ impl StreamReader {
 	) {
 		let tool = self.tools.remove(&index);
 		let text = self.texts.remove(&index);
+		if let Some(Some(data)) = self.redacted.remove(&index) {
+			self.redacted_bytes -= data.len();
+			emit(
+				Event::RedactedReasoning(BASE64_STANDARD.encode(data)),
+				state,
+			);
+		}
 		if let Some(Tool {
 			index,
 			has_arguments,
@@ -368,7 +408,7 @@ impl StreamReader {
 	}
 
 	fn check_open_blocks(&self) -> Result<(), ProviderError> {
-		if self.tools.len() + self.texts.len() > MAX_OPEN_BLOCKS {
+		if self.tools.len() + self.texts.len() + self.redacted.len() > MAX_OPEN_BLOCKS {
 			return Err(ProviderError {
 				kind: ProviderErrorKind::Server,
 				message: format!("More than {MAX_OPEN_BLOCKS} content blocks are open"),
@@ -457,10 +497,11 @@ enum Delta<'a> {
 	ReasoningContent(#[serde(borrow)] Reasoning<'a>),
 }
 
+#[serde_as]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Reasoning<'a> {
 	Text(#[serde(borrow)] Cow<'a, str>),
 	Signature(#[serde(borrow)] Cow<'a, str>),
-	RedactedContent(serde::de::IgnoredAny),
+	RedactedContent(#[serde_as(as = "DefaultOnError<Option<BorrowCow>>")] Option<Cow<'a, str>>),
 }

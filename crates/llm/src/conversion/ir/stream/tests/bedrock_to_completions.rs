@@ -2,11 +2,12 @@
 
 use aws_smithy_types::event_stream::{Header, HeaderValue, Message};
 
+use super::bedrock_events::*;
 use super::*;
 use crate::conversion::bedrock::BedrockToolNameMap;
 use crate::conversion::ir::bedrock::StreamReader;
 use crate::conversion::ir::completions::StreamWriter;
-use crate::conversion::ir::stream::{Telemetry, Translation};
+use crate::conversion::ir::stream::{ReadEvents, Telemetry, Translation};
 
 #[test]
 fn streams_reasoning_text_and_calls_in_order() {
@@ -415,8 +416,10 @@ fn drops_what_it_cannot_read() {
 		),
 		aws(
 			"contentBlockDelta",
-			&json!({"contentBlockIndex": 1, "delta": {"reasoningContent": {"redactedContent": "AAAA"}}}),
+			&json!({"contentBlockIndex": 1, "delta": {"reasoningContent": {"redactedContent": "not base64"}}}),
 		),
+		redacted(3, "AAAA"),
+		stop(3),
 		tool_input(2, "{}"),
 		aws(
 			"messageStop",
@@ -433,6 +436,7 @@ fn drops_what_it_cannot_read() {
 				"contentBlockDelta[2].toolUse",
 				"additionalModelResponseFields",
 			],
+			"unsupported": ["redacted reasoning"],
 		})
 	);
 }
@@ -558,6 +562,42 @@ fn keeps_the_total_bedrock_reports() {
 	]);
 	assert_eq!(output.after[4][0]["usage"]["total_tokens"], 9);
 	assert_eq!(telemetry(&output)["total_tokens"], 9);
+}
+
+#[test]
+fn fails_once_redacted_reasoning_passes_the_buffer_limit() {
+	// Each message fits the limit, but the fifth fragment brings the held reasoning past it.
+	let fragment = "A".repeat(96);
+	let mut pieces = vec![start(), text(0, "a"), stop(0)];
+	pieces.extend((0..5).map(|_| redacted(1, &fragment)));
+	pieces.extend([stop(1), message_stop("end_turn"), metadata(3, 1, 4)]);
+	let output = run_with(pieces, 300, LOG_ALL, true);
+	let sent = events_by_piece(&output, describe);
+	assert_eq!(sent[1], [r#"role, content "a""#]);
+	assert_eq!(
+		sent[7],
+		[r#"error "server_error": "response was too large""#]
+	);
+	assert_eq!(sent.concat().len(), 2);
+	assert_eq!(output.telemetry.input_tokens, Some(3));
+}
+
+#[test]
+fn releases_redacted_reasoning_on_buffer_overflow() {
+	let mut translation = Translation::new(
+		300,
+		StreamReader::new("id".into(), "m".into(), None, false),
+		StreamWriter::new(0),
+	);
+	let mut telemetry = Telemetry::new(log().1, false);
+	let Piece::Data(fragment) = redacted(0, "A".repeat(96)) else {
+		unreachable!()
+	};
+	for expected in [72, 144, 216, 288, 0] {
+		translation.push(&fragment);
+		translation.read_buffered(&mut telemetry);
+		assert_eq!(translation.reader.held_bytes(), expected);
+	}
 }
 
 #[test]
@@ -746,90 +786,4 @@ fn describe(event: &Value) -> String {
 		));
 	}
 	parts.join(", ")
-}
-
-fn aws(event_type: &str, payload: &Value) -> Piece {
-	let message = Message::new(serde_json::to_vec(&payload).unwrap())
-		.add_header(Header::new(
-			":event-type",
-			HeaderValue::String(event_type.to_string().into()),
-		))
-		.add_header(Header::new(
-			":message-type",
-			HeaderValue::String("event".into()),
-		));
-	encode(&message)
-}
-
-fn exception(kind: &str, message: &str) -> Piece {
-	let message = Message::new(serde_json::to_vec(&json!({"message": message})).unwrap())
-		.add_header(Header::new(
-			":exception-type",
-			HeaderValue::String(kind.to_string().into()),
-		))
-		.add_header(Header::new(
-			":message-type",
-			HeaderValue::String("exception".into()),
-		));
-	encode(&message)
-}
-
-fn encode(message: &Message) -> Piece {
-	let mut encoded = Vec::new();
-	aws_smithy_eventstream::frame::write_message_to(message, &mut encoded).unwrap();
-	Piece::Data(encoded)
-}
-
-fn start() -> Piece {
-	aws("messageStart", &json!({"role": "assistant"}))
-}
-
-fn text(index: i32, text: &str) -> Piece {
-	aws(
-		"contentBlockDelta",
-		&json!({"contentBlockIndex": index, "delta": {"text": text}}),
-	)
-}
-
-fn reasoning(index: i32, text: &str) -> Piece {
-	aws(
-		"contentBlockDelta",
-		&json!({"contentBlockIndex": index, "delta": {"reasoningContent": {"text": text}}}),
-	)
-}
-
-fn signature(index: i32, signature: &str) -> Piece {
-	aws(
-		"contentBlockDelta",
-		&json!({"contentBlockIndex": index, "delta": {"reasoningContent": {"signature": signature}}}),
-	)
-}
-
-fn tool_start(index: i32, id: &str, name: &str) -> Piece {
-	aws(
-		"contentBlockStart",
-		&json!({"contentBlockIndex": index, "start": {"toolUse": {"toolUseId": id, "name": name}}}),
-	)
-}
-
-fn tool_input(index: i32, input: &str) -> Piece {
-	aws(
-		"contentBlockDelta",
-		&json!({"contentBlockIndex": index, "delta": {"toolUse": {"input": input}}}),
-	)
-}
-
-fn stop(index: i32) -> Piece {
-	aws("contentBlockStop", &json!({"contentBlockIndex": index}))
-}
-
-fn message_stop(reason: &str) -> Piece {
-	aws("messageStop", &json!({"stopReason": reason}))
-}
-
-fn metadata(input: u64, output: u64, total: u64) -> Piece {
-	aws(
-		"metadata",
-		&json!({"usage": {"inputTokens": input, "outputTokens": output, "totalTokens": total}}),
-	)
 }
