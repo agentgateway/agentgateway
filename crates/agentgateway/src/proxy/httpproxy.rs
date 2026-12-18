@@ -2853,11 +2853,26 @@ async fn make_backend_call(
 							let (selected, is_active) =
 								select_fresh().ok_or(ProxyError::NoHealthyEndpoints)?;
 							if is_active {
-								store
-									.rebind(&backend_key, affinity_key, &selected.0.name, ttl, now_ms)
+								let winner = store
+									.rebind(
+										&backend_key,
+										affinity_key,
+										&pinned,
+										&selected.0.name,
+										ttl,
+										now_ms,
+									)
 									.await;
+								if winner != selected.0.name
+									&& let Some(winner_selected) = select_named(&winner)
+								{
+									winner_selected
+								} else {
+									selected
+								}
+							} else {
+								selected
 							}
-							selected
 						}
 					} else {
 						let (selected, is_active) = select_fresh().ok_or(ProxyError::NoHealthyEndpoints)?;

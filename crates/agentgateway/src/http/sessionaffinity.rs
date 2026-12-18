@@ -264,17 +264,18 @@ impl Store {
 		}
 	}
 
-	/// Overwrites the binding for `(backend_key, affinity_key)` after failover to a healthy target.
+	/// Atomically rebinds `(backend_key, affinity_key)` to `provider` if the stored binding still
+	/// matches `expected_previous` (or is absent/expired), returning the authoritative winner.
 	pub async fn rebind(
 		&self,
 		backend_key: &str,
 		affinity_key: u64,
+		expected_previous: &Strng,
 		provider: &Strng,
 		ttl: Duration,
 		now_ms: i64,
-	) {
+	) -> Strng {
 		let expires_at_ms = expires_at(now_ms, ttl);
-		self.insert_local(backend_key, affinity_key, provider.clone(), expires_at_ms, now_ms);
 		if let Some(pool) = self.database.get() {
 			match tokio::time::timeout(
 				DB_OP_TIMEOUT,
@@ -282,6 +283,7 @@ impl Store {
 					pool,
 					backend_key,
 					affinity_key as i64,
+					expected_previous.as_str(),
 					provider.as_str(),
 					expires_at_ms,
 					now_ms,
@@ -289,14 +291,42 @@ impl Store {
 			)
 			.await
 			{
-				Ok(Ok(())) => {},
+				Ok(Ok(winner)) => {
+					let winner = strng::new(&winner);
+					self.insert_local(backend_key, affinity_key, winner.clone(), expires_at_ms, now_ms);
+					return winner;
+				},
 				Ok(Err(err)) => {
-					warn!(?err, "session affinity: database rebind failed");
+					warn!(?err, "session affinity: database rebind failed; updating local binding");
 				},
 				Err(_) => {
-					warn!("session affinity: database rebind timed out");
+					warn!("session affinity: database rebind timed out; updating local binding");
 				},
 			}
+		}
+
+		self.maybe_prune_local(now_ms);
+		let key = (backend_key.to_owned(), affinity_key);
+		match self.bindings.entry(key) {
+			dashmap::mapref::entry::Entry::Occupied(mut entry) => {
+				if entry.get().provider == *expected_previous || entry.get().expires_at_ms <= now_ms {
+					entry.insert(Binding {
+						provider: provider.clone(),
+						expires_at_ms,
+					});
+					provider.clone()
+				} else {
+					entry.get_mut().expires_at_ms = expires_at_ms;
+					entry.get().provider.clone()
+				}
+			},
+			dashmap::mapref::entry::Entry::Vacant(entry) => {
+				entry.insert(Binding {
+					provider: provider.clone(),
+					expires_at_ms,
+				});
+				provider.clone()
+			},
 		}
 	}
 
@@ -486,46 +516,60 @@ async fn db_rebind(
 	pool: &DatabasePool,
 	backend_key: &str,
 	affinity_key: i64,
+	expected_previous: &str,
 	provider: &str,
 	expires_at_ms: i64,
 	now_ms: i64,
-) -> sqlx::Result<()> {
+) -> sqlx::Result<String> {
 	match pool {
 		DatabasePool::Sqlite(pool) => {
-			sqlx::query(
+			sqlx::query_scalar::<_, String>(
 				"INSERT INTO session_affinity_bindings (backend_key, affinity_key, provider_name, expires_at, updated_at)
 				 VALUES (?, ?, ?, ?, ?)
 				 ON CONFLICT (backend_key, affinity_key) DO UPDATE
-				   SET provider_name = excluded.provider_name,
+				   SET provider_name = CASE
+				         WHEN session_affinity_bindings.provider_name = ?
+				           OR session_affinity_bindings.expires_at <= ?
+				         THEN excluded.provider_name
+				         ELSE session_affinity_bindings.provider_name
+				       END,
 				       expires_at = excluded.expires_at,
-				       updated_at = excluded.updated_at",
+				       updated_at = excluded.updated_at
+				 RETURNING provider_name",
 			)
 			.bind(backend_key)
 			.bind(affinity_key)
 			.bind(provider)
 			.bind(expires_at_ms)
 			.bind(now_ms)
-			.execute(pool)
+			.bind(expected_previous)
+			.bind(now_ms)
+			.fetch_one(pool)
 			.await
-			.map(|_| ())
 		},
 		DatabasePool::Postgres(pool) => {
-			sqlx::query(
+			sqlx::query_scalar::<_, String>(
 				"INSERT INTO session_affinity_bindings (backend_key, affinity_key, provider_name, expires_at, updated_at)
 				 VALUES ($1, $2, $3, $4, $5)
 				 ON CONFLICT (backend_key, affinity_key) DO UPDATE
-				   SET provider_name = EXCLUDED.provider_name,
+				   SET provider_name = CASE
+				         WHEN session_affinity_bindings.provider_name = $6
+				           OR session_affinity_bindings.expires_at <= $5
+				         THEN EXCLUDED.provider_name
+				         ELSE session_affinity_bindings.provider_name
+				       END,
 				       expires_at = EXCLUDED.expires_at,
-				       updated_at = EXCLUDED.updated_at",
+				       updated_at = EXCLUDED.updated_at
+				 RETURNING provider_name",
 			)
 			.bind(backend_key)
 			.bind(affinity_key)
 			.bind(provider)
 			.bind(expires_at_ms)
 			.bind(now_ms)
-			.execute(pool)
+			.bind(expected_previous)
+			.fetch_one(pool)
 			.await
-			.map(|_| ())
 		},
 	}
 }
@@ -694,16 +738,41 @@ ttl: 24h
 			Some("eden")
 		);
 
-		// Replica A fails over and rebinds to requesty; Replica B observes the new pin immediately.
-		replica_a
-			.rebind("llm:virtual-model:gemini-4-neon", key, &strng::new("requesty"), ttl, t0 + 500)
+		// Replica A fails over from eden -> requesty; Replica B observes the new pin immediately.
+		let r1 = replica_a
+			.rebind(
+				"llm:virtual-model:gemini-4-neon",
+				key,
+				&strng::new("eden"),
+				&strng::new("requesty"),
+				ttl,
+				t0 + 500,
+			)
 			.await;
+		assert_eq!(r1, "requesty");
 		assert_eq!(
 			replica_b.get("llm:virtual-model:gemini-4-neon", key, t0 + 600).await.as_deref(),
 			Some("requesty")
 		);
 
-		// Expired binding returns None and allows a fresh bind.
+		// A stale concurrent writer still expecting "eden" must NOT overwrite "requesty".
+		let stale = replica_b
+			.rebind(
+				"llm:virtual-model:gemini-4-neon",
+				key,
+				&strng::new("eden"),
+				&strng::new("provider-c"),
+				ttl,
+				t0 + 700,
+			)
+			.await;
+		assert_eq!(stale, "requesty");
+		assert_eq!(
+			replica_a.get("llm:virtual-model:gemini-4-neon", key, t0 + 800).await.as_deref(),
+			Some("requesty")
+		);
+
+		// Expired binding returns None and allows a fresh bind or rebind.
 		assert_eq!(
 			replica_b.get("llm:virtual-model:gemini-4-neon", key, t0 + 70_000).await,
 			None
