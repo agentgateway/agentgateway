@@ -6009,6 +6009,8 @@
 |`llm.models`|[]object|models defines the set of models that can be served by this gateway. The model name refers to the<br>model in the users request that is matched; the model sent to the actual LLM can be overridden<br>on a per-model basis.|
 |`llm.models[].id`|string|id is a stable identity for this model config entry. The name field remains the model match pattern.|
 |`llm.models[].name`|string|name is the name of the model we are matching from a users request. If params.model is set, that<br>will be used in the request to the LLM provider. If not, the incoming model is used.|
+|`llm.models[].metadata`|object|metadata holds arbitrary JSON fields returned by /v1/models.|
+|`llm.models[].metadata.*`|any||
 |`llm.models[].displayName`|string|displayName is an optional label shown in the UI in place of name. It does not affect matching.|
 |`llm.models[].visibility`|enum|visibility controls whether clients can request this model directly (rather than only via a `virtualModel`).<br>Possible values: `public`, `internal`.|
 |`llm.models[].params`|object|params customizes parameters for the outgoing request|
@@ -6118,6 +6120,8 @@
 |`llm.models[].matches[].headers[].value.regex`|string||
 |`llm.virtualModels`|[]object|virtualModels defines a set of models that can be served from the gateway. The model name refers to the<br>model in the users request that is matched. However, unlike the `models` field, virtual models will<br>dynamically route to a specific model (configured in `models`) based on the configured logic.|
 |`llm.virtualModels[].name`|string|name is the public model name clients request.|
+|`llm.virtualModels[].metadata`|object|metadata holds arbitrary JSON fields returned by /v1/models.|
+|`llm.virtualModels[].metadata.*`|any||
 |`llm.virtualModels[].routing`|object|routing selects an existing LLM model backend for each request.|
 |`llm.virtualModels[].routing.weighted`|object|weighted enables weight-based selection of the target model.|
 |`llm.virtualModels[].routing.weighted.targets`|[]object|targets are existing model names or names matched by wildcard model entries.|

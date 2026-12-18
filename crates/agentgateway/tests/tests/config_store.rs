@@ -244,6 +244,7 @@ async fn put_model(gateway: &AgentGateway, name: &str) -> anyhow::Result<()> {
 				"resources": [{
 					"value": {
 						"id": "model-e2e",
+						"metadata": {"teams": ["platform"]},
 						"name": name,
 						"provider": "ollama",
 						"params": {"model": "llama3"}
@@ -281,6 +282,7 @@ async fn assert_resource(gateway: &AgentGateway, expected_name: &str) -> anyhow:
 			resources.len() == 1
 				&& resources[0]["id"] == "model-e2e"
 				&& resources[0]["value"]["name"] == expected_name
+				&& resources[0]["value"]["metadata"] == json!({"teams": ["platform"]})
 		}),
 		"persisted resource did not match model-e2e/{expected_name}: {value}"
 	);

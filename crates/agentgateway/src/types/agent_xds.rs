@@ -1869,6 +1869,7 @@ impl ModelRoute {
 						.collect::<Result<Vec<_>, _>>()?,
 				};
 				ModelRouteKind::Concrete(llm::model_router::ModelRoute {
+					metadata: None,
 					route_key: Some(strng::new(&s.key)),
 					discovery: concrete.discovery_provider.as_ref().and_then(|provider| {
 						// Invalid providers are reported by the backend carrying the same config.
@@ -2056,6 +2057,7 @@ impl ModelRoute {
 				};
 				ModelRouteKind::Virtual(llm::model_router::VirtualModelRoute {
 					name: model_match.model.clone(),
+					metadata: None,
 					created: s.created,
 					llm_policy,
 					routing,
