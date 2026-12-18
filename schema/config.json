@@ -13565,6 +13565,17 @@
             }
           ]
         },
+        "frontendPolicies": {
+          "description": "frontendPolicies overrides the top-level `frontendPolicies` for connections to the port of\nthis gateway. A policy that is not set here is taken from the top level.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalFrontendPolicies"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "oidc": {
           "description": "Authenticate browser requests with OIDC authorization code flow.",
           "anyOf": [
@@ -15956,6 +15967,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/LocalTLSServerConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "frontendPolicies": {
+          "description": "frontendPolicies overrides the top-level `frontendPolicies` for connections to the port of\nthis gateway. A policy that is not set here is taken from the top level.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalFrontendPolicies"
             },
             {
               "type": "null"

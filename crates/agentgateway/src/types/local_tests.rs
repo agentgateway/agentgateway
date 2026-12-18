@@ -3189,3 +3189,88 @@ frontendPolicies:
 		.expect("a rotation of the root certificate is published")
 		.unwrap();
 }
+
+/// The `llm` and `mcp` sections attach to a named listener of a bind, as they
+/// attach to a gateway.
+#[tokio::test]
+async fn sections_attach_to_a_named_listener_of_a_bind() {
+	let normalized = normalize_test_yaml(
+		r#"
+llm:
+  gateways: llm-internal
+  models:
+  - name: gpt-5
+    provider: openAI
+mcp:
+  gateways: mcp-internal
+  endpoints:
+  - path: /time/mcp
+    targets:
+    - name: time
+      stdio:
+        cmd: uvx
+binds:
+- mode: internal
+  protocol: AUTO
+  listeners:
+  - protocol: HTTP
+    routes:
+    - name: other
+      backends:
+      - dynamic: {}
+  - name: llm-internal
+    hostname: llm.internal
+    protocol: HTTP
+    routes: []
+  - name: mcp-internal
+    hostname: mcp.internal
+    protocol: HTTP
+    routes: []
+"#,
+	)
+	.await
+	.expect("sections attached to bind listeners should load");
+
+	// The sections open no port of their own.
+	assert_eq!(normalized.binds.len(), 1);
+	let route_names = |listener_name: &str| {
+		normalized
+			.listener_routes
+			.iter()
+			.filter(|(listener, _)| listener.as_str().ends_with(&format!("/{listener_name}")))
+			.flat_map(|(_, routes)| routes)
+			.map(|route| route.key.to_string())
+			.collect::<Vec<_>>()
+	};
+	let mcp_routes = route_names("mcp-internal");
+	assert_eq!(mcp_routes.len(), 1, "{mcp_routes:?}");
+	assert!(mcp_routes[0].ends_with("/mcp:/time/mcp"), "{mcp_routes:?}");
+	assert!(!route_names("llm-internal").is_empty());
+	// The unnamed listener keeps only its own route.
+	let other_routes = normalized
+		.listener_routes
+		.iter()
+		.filter(|(listener, _)| !listener.as_str().ends_with("-internal"))
+		.flat_map(|(_, routes)| routes)
+		.count();
+	assert_eq!(other_routes, 1);
+}
+
+#[tokio::test]
+async fn a_bind_listener_cannot_share_its_name_with_a_gateway() {
+	let err = normalize_test_yaml(
+		r#"
+gateways:
+  shared:
+    port: 15400
+binds:
+- port: 8080
+  listeners:
+  - name: shared
+    routes: []
+"#,
+	)
+	.await
+	.expect_err("a listener named like a gateway should be rejected");
+	assert!(err.to_string().contains("listener name shared"), "{err}");
+}

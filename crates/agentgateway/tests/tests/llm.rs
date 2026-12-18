@@ -588,7 +588,7 @@ async fn llm_detect_mode_respects_model_rewrite() {
 	assert!(is_json_subset(&want, &log), "want={want:#?} got={log:#?}");
 }
 
-async fn setup_local_llm_config(yaml: &str) -> TestBind {
+pub(in crate::tests) async fn setup_local_llm_config(yaml: &str) -> TestBind {
 	let t = setup_proxy_test("{}").unwrap();
 	let resources = agentgateway::resource_manager::ResourceFetcher::direct(t.pi.upstream.clone());
 	let normalized = agentgateway::types::local::NormalizedLocalConfig::from(

@@ -3798,3 +3798,679 @@ async fn substrate_egress_accepts_valid_actor_connect_before_protocol_detection(
 		);
 	}
 }
+
+/// Serves an actor's egress policy that the test replaces between requests.
+#[derive(Clone)]
+struct ReplaceablePolicyHandler {
+	policy: Arc<StdMutex<EgressPolicy>>,
+}
+
+#[async_trait::async_trait]
+impl ateapimock::Handler for ReplaceablePolicyHandler {
+	async fn get_actor(
+		&mut self,
+		_request: &protos::ateapi::GetActorRequest,
+	) -> Result<Actor, tonic::Status> {
+		Ok(Actor {
+			metadata: Some(ResourceMetadata {
+				uid: "uid-1".to_owned(),
+				..Default::default()
+			}),
+			status: Some(ActorStatus {
+				state: ActorState::Running as i32,
+				worker_assignment: None,
+			}),
+		})
+	}
+
+	async fn get_actor_egress_policy(
+		&mut self,
+		_request: &protos::ateapi::GetActorEgressPolicyRequest,
+	) -> Result<EgressPolicy, tonic::Status> {
+		Ok(self.policy.lock().unwrap().clone())
+	}
+}
+
+/// Sends one request from the actor through a new egress tunnel to `port`.
+async fn actor_tunnel_request(
+	gateway: &TestBind,
+	outer_bind: &str,
+	port: u16,
+	request: ::http::Request<Body>,
+) -> (StatusCode, Value) {
+	let (status, _, body) = actor_tunnel_response(gateway, outer_bind, port, request).await;
+	let body = serde_json::from_slice(&body)
+		.unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&body).into_owned()));
+	(status, body)
+}
+
+/// Like [`actor_tunnel_request`], returning the response headers and the body as received.
+async fn actor_tunnel_response(
+	gateway: &TestBind,
+	outer_bind: &str,
+	port: u16,
+	request: ::http::Request<Body>,
+) -> (StatusCode, HeaderMap, bytes::Bytes) {
+	let io = actor_tunnel(gateway, outer_bind, port).await;
+	actor_exchange(io, request).await
+}
+
+/// Opens an egress tunnel from the actor to `port`.
+async fn actor_tunnel(gateway: &TestBind, outer_bind: &str, port: u16) -> tokio::io::DuplexStream {
+	let mut io = gateway.serve_tunnel_with_tls_info(
+		strng::new(outer_bind),
+		Some(TLSConnectionInfo {
+			src_identity: Some(TlsInfo {
+				certificate: Some(
+					actor_certificate("spiffe://substrate-actor.local/worker-for-actor/demo/my-actor").into(),
+				),
+				..Default::default()
+			}),
+			..Default::default()
+		}),
+	);
+	io.write_all(
+		format!("CONNECT 127.0.0.2:{port} HTTP/1.1\r\nHost: 127.0.0.2:{port}\r\n\r\n").as_bytes(),
+	)
+	.await
+	.unwrap();
+	let mut response = Vec::new();
+	while !response.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+		let mut buf = [0; 128];
+		let n = io.read(&mut buf).await.unwrap();
+		assert_ne!(n, 0, "CONNECT closed before responding");
+		response.extend_from_slice(&buf[..n]);
+	}
+	assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200 OK\r\n"));
+	io
+}
+
+/// Sends one request over what the actor has inside its tunnel: the tunnel itself, or TLS in it.
+async fn actor_exchange(
+	io: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+	request: ::http::Request<Body>,
+) -> (StatusCode, HeaderMap, bytes::Bytes) {
+	let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(io))
+		.await
+		.unwrap();
+	tokio::spawn(connection);
+	let response = tokio::time::timeout(Duration::from_secs(5), sender.send_request(request))
+		.await
+		.expect("timed out waiting for the tunneled response")
+		.unwrap();
+	let status = response.status();
+	let headers = response.headers().clone();
+	let body = read_body_raw(Body::new(response.into_body())).await;
+	(status, headers, body)
+}
+
+fn actor_completions_request(model: &str) -> ::http::Request<Body> {
+	::http::Request::builder()
+		.method(Method::POST)
+		.uri("/v1/chat/completions")
+		.header(header::HOST, "llm.internal")
+		// The sandbox holds only a placeholder key.
+		.header(header::AUTHORIZATION, "Bearer sandbox-placeholder")
+		.header(header::CONTENT_TYPE, "application/json")
+		.body(Body::from(
+			json!({
+				"model": model,
+				"messages": [{"role": "user", "content": "hello"}]
+			})
+			.to_string(),
+		))
+		.unwrap()
+}
+
+fn actor_get_request(host: &str, path: &str) -> ::http::Request<Body> {
+	::http::Request::builder()
+		.method(Method::GET)
+		.uri(path)
+		.header(header::HOST, host)
+		.header(header::AUTHORIZATION, "Bearer sandbox-placeholder")
+		.body(Body::empty())
+		.unwrap()
+}
+
+/// `frontendPolicies` on a gateway override the top-level ones for its port, so
+/// one gateway of a config can answer plain requests while the others take only CONNECT tunnels.
+#[tokio::test]
+async fn gateway_frontend_policies_override_the_connect_mode_of_one_port() {
+	let gateway = crate::tests::llm::setup_local_llm_config(
+		r#"
+frontendPolicies:
+  connect:
+    mode: tunnel
+gateways:
+  egress:
+    port: 15041
+    bindAddress: 127.0.0.1
+  api:
+    port: 15042
+    bindAddress: 127.0.0.1
+    frontendPolicies:
+      connect:
+        mode: deny
+routes:
+- name: tunneled
+  gateways: egress
+  policies:
+    directResponse:
+      status: 200
+      body: tunneled
+- name: plain
+  gateways: api
+  policies:
+    directResponse:
+      status: 200
+      body: plain
+"#,
+	)
+	.await;
+	let get = || actor_get_request("api.internal", "/");
+
+	// The top-level policy still applies to the gateway that sets none of its own.
+	let (status, _, _) = actor_exchange(gateway.serve_tunnel(strng::new("bind/15041")), get()).await;
+	assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+
+	let (status, _, body) =
+		actor_exchange(gateway.serve_tunnel(strng::new("bind/15042")), get()).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(body, "plain");
+}
+
+/// The config has the shape of the catalog additions merged into
+/// Substrate's egress gateway config, without TLS and with test addresses.
+///
+/// The egress policy's host rule for `llm.internal` is the only gate. Nothing here limits which
+/// of the gateway's models an actor may call.
+#[tokio::test]
+async fn substrate_egress_serves_gateway_models_to_actors_allowed_the_model_host() {
+	const EGRESS_BIND: &str = "bind/15031";
+	let provider = body_mock(include_bytes!(
+		"../../../llm/src/tests/response/completions/basic.json"
+	))
+	.await;
+	let provider_port = provider.address().port();
+	let rules = vec![
+		protos::ateapi::EgressRule {
+			http: Some(protos::ateapi::HttpRule {
+				hostnames: vec!["llm.internal".to_owned()],
+				..Default::default()
+			}),
+			..Default::default()
+		},
+		// An ordinary allowed host, served by the dynamic route.
+		protos::ateapi::EgressRule {
+			http: Some(protos::ateapi::HttpRule {
+				hostnames: vec!["localhost".to_owned()],
+				ports: Some(protos::ateapi::Ports {
+					all: None,
+					numbers: vec![i32::from(provider_port)],
+				}),
+				..Default::default()
+			}),
+			..Default::default()
+		},
+	];
+	let policy = Arc::new(StdMutex::new(EgressPolicy {
+		rules: rules.clone(),
+		..Default::default()
+	}));
+	let api = ateapimock::AteApiMock::new({
+		let policy = policy.clone();
+		move || ReplaceablePolicyHandler {
+			policy: policy.clone(),
+		}
+	})
+	.spawn()
+	.await;
+	let config = format!(
+		r#"
+frontendPolicies:
+  connect:
+    mode: tunnel
+  substrateEgressActorResolution:
+    host: {api}
+gateways:
+  egress:
+    port: 15031
+    bindAddress: 127.0.0.1
+llm:
+  gateways: llm-internal
+  models:
+  - name: gpt-5
+    provider: openAI
+    params:
+      baseUrl: http://{provider}/v1
+      apiKey: gateway-provider-key
+binds:
+- mode: internal
+  protocol: AUTO
+  listeners:
+  - protocol: HTTP
+    routes:
+    - backends:
+      - dynamic: {{}}
+      policies:
+        substrateEgress: &egressPolicy
+          host: {api}
+  - name: llm-internal
+    hostname: llm.internal
+    protocol: HTTP
+    routes: []
+policies:
+- name:
+    name: llm-egress
+    namespace: ""
+  target:
+    gateway:
+      gatewayName: default
+      gatewayNamespace: default
+      listenerName: llm-internal
+  phase: route
+  policy:
+    substrateEgress: *egressPolicy
+"#,
+		api = api.address,
+		// A provider named by host, as a real one is: the upstream Host is then rewritten to it.
+		provider = format_args!("localhost:{provider_port}"),
+	);
+	let gateway = crate::tests::llm::setup_local_llm_config(&config).await;
+	let upstream_requests = || async { provider.received_requests().await.unwrap() };
+
+	// A configured model is answered by the provider configured on the gateway, with the gateway's
+	// own key in place of the actor's placeholder.
+	let (status, body) = actor_tunnel_request(
+		&gateway,
+		EGRESS_BIND,
+		80,
+		actor_completions_request("gpt-5"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(body["object"], "chat.completion", "{body}");
+	let requests = upstream_requests().await;
+	assert_eq!(requests.len(), 1);
+	assert_eq!(requests[0].url.path(), "/v1/chat/completions");
+	assert_eq!(
+		requests[0].headers[header::AUTHORIZATION],
+		"Bearer gateway-provider-key"
+	);
+	assert_eq!(requests[0].headers[header::HOST], "localhost");
+	let upstream_body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+	assert_eq!(upstream_body["model"], "gpt-5");
+
+	// Other hosts carry on: the dynamic route still dials the authorized name.
+	let (status, body) = actor_tunnel_request(
+		&gateway,
+		EGRESS_BIND,
+		provider_port,
+		actor_get_request("localhost", "/other-host"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let requests = upstream_requests().await;
+	assert_eq!(requests.len(), 2);
+	assert_eq!(requests[1].url.path(), "/other-host");
+	// The dynamic route forwards what the actor sent, as before.
+	assert_eq!(
+		requests[1].headers[header::AUTHORIZATION],
+		"Bearer sandbox-placeholder"
+	);
+
+	// An actor whose policy has no rule for `llm.internal` is denied by the egress policy itself.
+	policy.lock().unwrap().rules = rules[1..].to_vec();
+	let (status, body) = actor_tunnel_request(
+		&gateway,
+		EGRESS_BIND,
+		80,
+		actor_completions_request("gpt-5"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+	assert_eq!(body, "actor egress policy denied");
+	assert_eq!(upstream_requests().await.len(), 2);
+}
+
+/// An MCP server over Streamable HTTP that answers `initialize` in plain JSON.
+async fn mcp_server_mock() -> MockServer {
+	let server = MockServer::start().await;
+	Mock::given(wiremock::matchers::method("POST"))
+		.respond_with(|request: &wiremock::Request| {
+			let message: Value = serde_json::from_slice(&request.body).unwrap();
+			if message.get("id").is_none() {
+				return ResponseTemplate::new(202);
+			}
+			ResponseTemplate::new(200).set_body_json(json!({
+				"jsonrpc": "2.0",
+				"id": message["id"],
+				"result": {
+					"protocolVersion": message["params"]["protocolVersion"],
+					"capabilities": {"tools": {}},
+					"serverInfo": {"name": "mock", "version": "1"},
+				},
+			}))
+		})
+		.mount(&server)
+		.await;
+	server
+}
+
+/// An actor's MCP `initialize` request to `http://mcp.internal<path>`.
+fn actor_mcp_initialize_request(path: &str) -> ::http::Request<Body> {
+	::http::Request::builder()
+		.method(Method::POST)
+		.uri(path)
+		.header(header::HOST, "mcp.internal")
+		.header(header::AUTHORIZATION, "Bearer caller-token")
+		.header(header::CONTENT_TYPE, "application/json")
+		.header(header::ACCEPT, "application/json, text/event-stream")
+		.body(Body::from(
+			json!({
+				"jsonrpc": "2.0",
+				"id": 1,
+				"method": "initialize",
+				"params": {
+					"protocolVersion": "2025-06-18",
+					"capabilities": {},
+					"clientInfo": {"name": "sandbox", "version": "1"},
+				},
+			})
+			.to_string(),
+		))
+		.unwrap()
+}
+
+/// The config has the shape of the catalog additions merged into
+/// Substrate's egress gateway config, without TLS, with test addresses, and with the MCP servers in
+/// the file rather than in the config store.
+///
+/// The egress policy's host rule for `mcp.internal` is the only gate. Nothing here limits which
+/// of the gateway's MCP servers an actor may call.
+#[tokio::test]
+async fn substrate_egress_serves_gateway_mcp_servers_to_actors_allowed_the_mcp_host() {
+	const EGRESS_BIND: &str = "bind/15033";
+	let alpha = mcp_server_mock().await;
+	let rules = vec![protos::ateapi::EgressRule {
+		http: Some(protos::ateapi::HttpRule {
+			hostnames: vec!["mcp.internal".to_owned()],
+			..Default::default()
+		}),
+		..Default::default()
+	}];
+	let policy = Arc::new(StdMutex::new(EgressPolicy {
+		rules: rules.clone(),
+		..Default::default()
+	}));
+	let api = ateapimock::AteApiMock::new({
+		let policy = policy.clone();
+		move || ReplaceablePolicyHandler {
+			policy: policy.clone(),
+		}
+	})
+	.spawn()
+	.await;
+	let config = format!(
+		r#"
+frontendPolicies:
+  connect:
+    mode: tunnel
+  substrateEgressActorResolution:
+    host: {api}
+gateways:
+  egress:
+    port: 15033
+    bindAddress: 127.0.0.1
+mcp:
+  gateways: mcp-internal
+  endpoints:
+  - path: /solo/mcp
+    targets:
+    - name: alpha
+      mcp:
+        host: http://localhost:{alpha}/mcp
+binds:
+- mode: internal
+  protocol: AUTO
+  listeners:
+  - protocol: HTTP
+    routes:
+    - backends:
+      - dynamic: {{}}
+      policies:
+        substrateEgress: &egressPolicy
+          host: {api}
+  - name: mcp-internal
+    hostname: mcp.internal
+    protocol: HTTP
+    routes: []
+policies:
+- name:
+    name: mcp-egress
+    namespace: ""
+  target:
+    gateway:
+      gatewayName: default
+      gatewayNamespace: default
+      listenerName: mcp-internal
+  phase: route
+  policy:
+    substrateEgress: *egressPolicy
+"#,
+		api = api.address,
+		alpha = alpha.address().port(),
+	);
+	let gateway = crate::tests::llm::setup_local_llm_config(&config).await;
+
+	let initialize = |path: &'static str| {
+		actor_tunnel_request(
+			&gateway,
+			EGRESS_BIND,
+			80,
+			actor_mcp_initialize_request(path),
+		)
+	};
+
+	// The gateway dials the MCP server itself, by the server's own name.
+	let (status, body) = initialize("/solo/mcp").await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let requests = alpha.received_requests().await.unwrap();
+	assert_eq!(requests.len(), 1);
+	assert_eq!(requests[0].headers[header::HOST], "localhost");
+
+	// A path no server is served under.
+	let (status, body) = initialize("/absent/mcp").await;
+	assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+	// An actor whose policy has no rule for `mcp.internal` is denied by the egress policy itself.
+	policy.lock().unwrap().rules = vec![];
+	let (status, body) = initialize("/solo/mcp").await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+	assert_eq!(body, "actor egress policy denied");
+	// The egress policy is a route policy, and no route matches a path no server is served
+	// under. So this actor can tell which paths exist, but reaches none of them.
+	let (status, body) = initialize("/absent/mcp").await;
+	assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+	assert_eq!(alpha.received_requests().await.unwrap().len(), 1);
+}
+
+/// An actor's egress policy that selects an actor certificate, and the issuer
+/// of that certificate.
+#[derive(Clone)]
+struct ActorCertificatePolicyHandler {
+	policy: EgressPolicy,
+	ca: Arc<rcgen::Issuer<'static, rcgen::KeyPair>>,
+	minted: Arc<AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl ateapimock::Handler for ActorCertificatePolicyHandler {
+	async fn get_actor(
+		&mut self,
+		_request: &protos::ateapi::GetActorRequest,
+	) -> Result<Actor, tonic::Status> {
+		Ok(Actor {
+			metadata: Some(ResourceMetadata {
+				uid: "uid-1".to_owned(),
+				..Default::default()
+			}),
+			status: Some(ActorStatus {
+				state: ActorState::Running as i32,
+				worker_assignment: None,
+			}),
+		})
+	}
+
+	async fn get_actor_egress_policy(
+		&mut self,
+		_request: &protos::ateapi::GetActorEgressPolicyRequest,
+	) -> Result<EgressPolicy, tonic::Status> {
+		Ok(self.policy.clone())
+	}
+
+	async fn mint_actor_certificate(
+		&mut self,
+		request: &protos::ateapi::MintActorCertificateRequest,
+	) -> Result<protos::ateapi::MintActorCertificateResponse, tonic::Status> {
+		let actor = request.actor.as_ref().unwrap();
+		let mut csr = rcgen::CertificateSigningRequestParams::from_der(
+			&request.certificate_signing_request.as_slice().into(),
+		)
+		.unwrap();
+		csr.params.subject_alt_names.push(rcgen::SanType::URI(
+			format!(
+				"spiffe://substrate-actor.local/actor/{}/{}",
+				actor.atespace, actor.name
+			)
+			.try_into()
+			.unwrap(),
+		));
+		csr.params.not_before = std::time::SystemTime::now().into();
+		csr.params.not_after = csr.params.not_before + Duration::from_secs(3600);
+		csr.params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
+		self.minted.fetch_add(1, Ordering::SeqCst);
+		Ok(protos::ateapi::MintActorCertificateResponse {
+			actor_certificates: vec![csr.signed_by(&self.ca).unwrap().der().to_vec()],
+		})
+	}
+}
+
+/// An actor may call `https://mcp.internal`, which the gateway intercepts, and
+/// its policy may select a client certificate for that name. The certificate is for a connection
+/// to the name the actor called. The gateway serves that name itself and opens no such
+/// connection, so it never asks for the certificate.
+///
+/// The MCP server here is plain HTTP. A call that carried the certificate would be refused before
+/// it is dialed, because a client certificate needs TLS to the upstream.
+#[cfg(feature = "crypto-aws-lc")]
+#[tokio::test]
+async fn substrate_egress_selects_no_client_certificate_for_gateway_mcp_servers() {
+	const EGRESS_BIND: &str = "bind/15037";
+	let alpha = mcp_server_mock().await;
+	let mut ca_params = rcgen::CertificateParams::default();
+	ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+	let minted = Arc::new(AtomicUsize::new(0));
+	let handler = ActorCertificatePolicyHandler {
+		policy: EgressPolicy {
+			rules: vec![protos::ateapi::EgressRule {
+				https: Some(protos::ateapi::HttpsRule {
+					hostnames: vec!["mcp.internal".to_owned()],
+					ports: None,
+					effects: None,
+					tls_effects: Some(protos::ateapi::HttpsUpstreamTlsEffects {
+						client_certificate: Some(protos::ateapi::ClientCertificateSource {
+							source: Some(
+								protos::ateapi::client_certificate_source::Source::ActorCertificate(
+									protos::ateapi::ActorClientCertificateSource {
+										key_type: protos::ateapi::ActorCertificateKeyType::EcdsaP384.into(),
+									},
+								),
+							),
+						}),
+					}),
+				}),
+				..Default::default()
+			}],
+			..Default::default()
+		},
+		ca: Arc::new(rcgen::Issuer::new(
+			ca_params,
+			rcgen::KeyPair::generate().unwrap(),
+		)),
+		minted: minted.clone(),
+	};
+	let api = ateapimock::AteApiMock::new(move || handler.clone())
+		.spawn()
+		.await;
+	let config = format!(
+		r#"
+frontendPolicies:
+  connect:
+    mode: tunnel
+  substrateEgressActorResolution:
+    host: {api}
+gateways:
+  egress:
+    port: 15037
+    bindAddress: 127.0.0.1
+mcp:
+  gateways: mcp-internal
+  endpoints:
+  - path: /solo/mcp
+    targets:
+    - name: alpha
+      mcp:
+        host: http://localhost:{alpha}/mcp
+binds:
+- mode: internal
+  protocol: AUTO
+  listeners:
+  - name: mcp-internal
+    hostname: mcp.internal
+    protocol: HTTPS
+    tls:
+      cert: {certs}/cert.pem
+      key: {certs}/key.pem
+    routes: []
+policies:
+- name:
+    name: mcp-egress
+    namespace: ""
+  target:
+    gateway:
+      gatewayName: default
+      gatewayNamespace: default
+      listenerName: mcp-internal
+  phase: route
+  policy:
+    substrateEgress: 
+      host: {api}
+"#,
+		api = api.address,
+		alpha = alpha.address().port(),
+		certs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/mcp-tls/certs"),
+	);
+	let gateway = crate::tests::llm::setup_local_llm_config(&config).await;
+
+	let io = actor_tunnel(&gateway, EGRESS_BIND, 443).await;
+	// The gateway's test certificate is not issued for the name the actor calls.
+	let tls: agentgateway::http::backendtls::BackendTLS =
+		agentgateway::http::backendtls::ResolvedBackendTLS {
+			root: Some(include_bytes!("../../../../examples/mcp-tls/certs/ca-cert.pem").to_vec()),
+			insecure_host: true,
+			alpn: Some(vec!["http/1.1".to_owned()]),
+			..Default::default()
+		}
+		.try_into()
+		.unwrap();
+	let io = tokio_rustls::TlsConnector::from(tls.base_config().config)
+		.connect("mcp.internal".try_into().unwrap(), io)
+		.await
+		.unwrap();
+	let (status, _, body) = actor_exchange(io, actor_mcp_initialize_request("/solo/mcp")).await;
+
+	assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+	assert_eq!(alpha.received_requests().await.unwrap().len(), 1);
+	assert_eq!(minted.load(Ordering::SeqCst), 0);
+}
