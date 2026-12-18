@@ -53,6 +53,7 @@ impl WriteEvents for StreamWriter {
 				return false;
 			},
 			Event::Text(text) => delta.content = Some(text),
+			Event::Refusal(text) => delta.refusal = Some(text),
 			// Chat Completions has no per-part terminators.
 			Event::TextDone | Event::ToolDone { .. } => return false,
 			Event::Reasoning(text) => delta.reasoning_content = Some(text),
@@ -197,6 +198,8 @@ struct Choice<'a> {
 #[derive(Default, Serialize)]
 struct Delta<'a> {
 	content: Option<Cow<'a, str>>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	refusal: Option<Cow<'a, str>>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	tool_calls: Option<[ToolCall<'a>; 1]>,
 	#[serde(skip_serializing_if = "Option::is_none")]

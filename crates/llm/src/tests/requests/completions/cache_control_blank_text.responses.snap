@@ -1,0 +1,160 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/completions/cache_control_blank_text.json
+info:
+  model: anthropic.claude-sonnet-4-5
+  messages:
+    - role: system
+      content:
+        - type: text
+          text: " \n"
+          prompt_cache_breakpoint:
+            mode: explicit
+        - type: text
+          text: system
+    - role: developer
+      content:
+        - type: text
+          text: " \n"
+          prompt_cache_breakpoint:
+            mode: explicit
+    - role: user
+      content:
+        - type: text
+          text: " \n"
+          prompt_cache_breakpoint:
+            mode: explicit
+        - type: text
+          text: retained
+        - type: text
+          text: " \n"
+          prompt_cache_breakpoint:
+            mode: explicit
+        - type: text
+          text: " \n"
+          prompt_cache_breakpoint:
+            mode: explicit
+        - type: text
+          text: suffix
+    - role: assistant
+      reasoning_content: reasoning
+      reasoning_signature: signature
+      content:
+        - type: text
+          text: " \n"
+          prompt_cache_breakpoint:
+            mode: explicit
+        - type: text
+          text: retained
+        - type: text
+          text: " \n"
+          prompt_cache_breakpoint:
+            mode: explicit
+---
+{
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "developer",
+        "content": [
+          {
+            "type": "input_text",
+            "text": " \n"
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": " \n"
+          },
+          {
+            "type": "input_text",
+            "text": "retained"
+          },
+          {
+            "type": "input_text",
+            "text": " \n"
+          },
+          {
+            "type": "input_text",
+            "text": " \n"
+          },
+          {
+            "type": "input_text",
+            "text": "suffix"
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "id": "msg_redacted",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": " \n",
+            "annotations": []
+          },
+          {
+            "type": "output_text",
+            "text": "retained",
+            "annotations": []
+          },
+          {
+            "type": "output_text",
+            "text": " \n",
+            "annotations": []
+          }
+        ],
+        "status": "completed"
+      }
+    ],
+    "model": "anthropic.claude-sonnet-4-5",
+    "stream": false,
+    "instructions": " \n\nsystem",
+    "store": false
+  },
+  "parsed": {
+    "input_format": "Completions",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "anthropic.claude-sonnet-4-5",
+    "provider": "responses",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "system",
+        "content": " \n system"
+      },
+      {
+        "role": "developer",
+        "content": " \n"
+      },
+      {
+        "role": "user",
+        "content": " \n retained  \n  \n suffix"
+      },
+      {
+        "role": "assistant",
+        "content": " \n retained  \n"
+      }
+    ]
+  },
+  "translation": {
+    "unsupported": [
+      "system[0].cache_control",
+      "messages[1].content[0].cache_control",
+      "messages[2].content[0].cache_control",
+      "messages[2].content[2].cache_control",
+      "messages[2].content[3].cache_control",
+      "messages[3].reasoning_content",
+      "messages[3].content[0].cache_control",
+      "messages[3].content[2].cache_control"
+    ]
+  }
+}

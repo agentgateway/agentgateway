@@ -152,37 +152,70 @@ mod requests {
 	}
 
 	const COMPLETION_REQUESTS: &[(&str, &[&str])] = &[
-		("basic", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
+		("basic", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES]),
 		(
 			"prompt-cache-breakpoint",
-			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI],
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES],
 		),
 		(
 			"cache_control_blank_text",
-			&[BEDROCK, ANTHROPIC, VERTEX_GEMINI],
+			&[BEDROCK, ANTHROPIC, VERTEX_GEMINI, RESPONSES],
 		),
-		("full", &[ANTHROPIC, BEDROCK]),
-		("tool-call", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("parallel-tool-call", &[BEDROCK, VERTEX_GEMINI, ANTHROPIC]),
-		("reasoning", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("reasoning-adaptive", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("reasoning_max", &[ANTHROPIC, VERTEX_GEMINI, BEDROCK]),
-		("reasoning_replay", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
+		("full", &[ANTHROPIC, BEDROCK, RESPONSES]),
+		("tool-call", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES]),
+		(
+			"parallel-tool-call",
+			&[BEDROCK, VERTEX_GEMINI, ANTHROPIC, RESPONSES],
+		),
+		("reasoning", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES]),
+		(
+			"reasoning-adaptive",
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES],
+		),
+		(
+			"reasoning_max",
+			&[ANTHROPIC, VERTEX_GEMINI, BEDROCK, RESPONSES],
+		),
+		(
+			"reasoning_replay",
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES],
+		),
 		(
 			"reasoning_replay_unsigned",
-			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI],
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES],
 		),
-		("image-url", &[ANTHROPIC, VERTEX_GEMINI]),
-		("image-inline", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
-		("image-file", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
-		("file-inline", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("file-uri", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
-		("structured-output", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
-		("multi-turn-tools", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		("image-url", &[ANTHROPIC, VERTEX_GEMINI, RESPONSES]),
+		(
+			"image-inline",
+			&[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES],
+		),
+		(
+			"image-file",
+			&[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES],
+		),
+		(
+			"file-inline",
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES],
+		),
+		("file-uri", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES]),
+		(
+			"structured-output",
+			&[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES],
+		),
+		(
+			"multi-turn-tools",
+			&[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES],
+		),
 		// Stands in for `full`, whose remote HTTP image the Gemini path rejects.
-		("generation-config", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
-		("history-edge-cases", &[BEDROCK, ANTHROPIC, VERTEX_GEMINI]),
-		("service-tier-priority", &[ANTHROPIC, BEDROCK]),
+		(
+			"generation-config",
+			&[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES],
+		),
+		(
+			"history-edge-cases",
+			&[BEDROCK, ANTHROPIC, VERTEX_GEMINI, RESPONSES],
+		),
+		("service-tier-priority", &[ANTHROPIC, BEDROCK, RESPONSES]),
 	];
 	const MESSAGES_REQUESTS: &[(&str, &[&str])] = &[
 		(
@@ -539,6 +572,10 @@ mod requests {
 							conversion::generate_content::from_completions::translate(&resolved)
 						},
 					),
+					RESPONSES => test_request(RESPONSES, &path, |i: &mut types::completions::Request| {
+						conversion::responses::from_completions::translate_request(i.clone())
+							.and_then(|r| serde_json::to_vec(&r).map_err(AIError::RequestMarshal))
+					}),
 					other => panic!("unsupported provider in COMPLETION_REQUESTS: {other}"),
 				}
 			}
@@ -1286,6 +1323,7 @@ mod responses {
 	const RESPONSES_TO_RESPONSES: &str = "responses-responses";
 	const RESPONSES_TO_DETECT: &str = "responses-detect";
 	const RESPONSES_TO_MESSAGES: &str = "responses-messages";
+	const RESPONSES_TO_COMPLETIONS: &str = "responses-completions";
 	const VERTEX_GEMINI_TO_COMPLETIONS: &str = "vertex-gemini-completions";
 	const VERTEX_GEMINI_TO_MESSAGES: &str = "vertex-gemini-messages";
 	const VERTEX_GEMINI_TO_RESPONSES: &str = "vertex-gemini-responses";
@@ -1341,6 +1379,7 @@ mod responses {
 	const ALL_RESPONSES: &[&str] = &[
 		RESPONSES_TO_RESPONSES,
 		RESPONSES_TO_MESSAGES,
+		RESPONSES_TO_COMPLETIONS,
 		RESPONSES_TO_DETECT,
 	];
 	const COMPLETIONS_RESPONSES: &[(&str, &[&str])] = &[
@@ -1423,28 +1462,52 @@ mod responses {
 				RESPONSES_TO_RESPONSES,
 				RESPONSES_TO_DETECT,
 				RESPONSES_TO_MESSAGES,
+				RESPONSES_TO_COMPLETIONS,
 			],
 		),
 		(
 			"tool",
 			&[
 				RESPONSES_TO_MESSAGES,
+				RESPONSES_TO_COMPLETIONS,
 				RESPONSES_TO_RESPONSES,
 				RESPONSES_TO_DETECT,
 			],
 		),
-		("reasoning", &[RESPONSES_TO_MESSAGES]),
+		(
+			"reasoning",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
 		("custom-tool", &[RESPONSES_TO_RESPONSES]),
 		(
 			"truncated_tool_call",
-			&[RESPONSES_TO_RESPONSES, RESPONSES_TO_MESSAGES],
+			&[
+				RESPONSES_TO_RESPONSES,
+				RESPONSES_TO_MESSAGES,
+				RESPONSES_TO_COMPLETIONS,
+			],
 		),
-		("max_tokens", &[RESPONSES_TO_MESSAGES]),
-		("incomplete_no_details", &[RESPONSES_TO_MESSAGES]),
-		("content_filter", &[RESPONSES_TO_MESSAGES]),
-		("context_window", &[RESPONSES_TO_MESSAGES]),
-		("failed", &[RESPONSES_TO_MESSAGES]),
-		("empty_tool_call", &[RESPONSES_TO_MESSAGES]),
+		(
+			"max_tokens",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"incomplete_no_details",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"content_filter",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"context_window",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		("failed", &[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS]),
+		(
+			"empty_tool_call",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
 	];
 	const EMBEDDING_RESPONSES: &[(&str, &str)] = &[
 		("response/bedrock-titan/embeddings.json", BEDROCK_TITAN),
@@ -1773,6 +1836,9 @@ mod responses {
 					}),
 					RESPONSES_TO_MESSAGES => test_response(provider, &path, |i| {
 						conversion::responses::from_messages::translate_response(&i)
+					}),
+					RESPONSES_TO_COMPLETIONS => test_response(provider, &path, |i| {
+						conversion::responses::from_completions::translate_response(&i)
 					}),
 					other => panic!("unsupported provider in RESPONSES_RESPONSES: {other}"),
 				}
@@ -2221,6 +2287,7 @@ mod responses {
 			"response/completions/stream_tool_empty_content.json",
 		),
 		(RESPONSES_TO_MESSAGES, "response/responses/stream.json"),
+		(RESPONSES_TO_COMPLETIONS, "response/responses/stream.json"),
 		(
 			VERTEX_GEMINI_TO_COMPLETIONS,
 			"response/vertex-gemini/stream_thinking_tools.json",
@@ -2518,6 +2585,14 @@ mod responses {
 			}),
 			RESPONSES_TO_MESSAGES => response.map(|body| {
 				conversion::responses::from_messages::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					reporter,
+					LOG_CONTENT,
+				)
+			}),
+			RESPONSES_TO_COMPLETIONS => response.map(|body| {
+				conversion::responses::from_completions::translate_stream(
 					body,
 					BUFFER_LIMIT,
 					reporter,
@@ -3328,6 +3403,128 @@ data: {"type":"message_stop"}
 			sse_events(&output.sent).last().unwrap()["type"],
 			"message_stop"
 		);
+	}
+
+	#[tokio::test]
+	async fn done_preserves_the_messages_refusal_stop_reason() {
+		let messages = run_stream(vec![refusal_without_completed_event()], |response, log| {
+			translate_stream(RESPONSES_TO_MESSAGES, response, log)
+		})
+		.await;
+		let message_delta = sse_events(&messages.sent)
+			.into_iter()
+			.find(|event| event["type"] == "message_delta")
+			.unwrap();
+		assert_eq!(message_delta["delta"]["stop_reason"], "refusal");
+	}
+
+	mod responses_to_completions {
+		use super::*;
+
+		#[rstest::rstest]
+		#[case::after_text(
+			"response/responses/stream.json",
+			&[("call_xxx", "get_weather", r#"{"location":"San Francisco"}"#)],
+		)]
+		#[case::after_reasoning(
+			"response/responses/stream-reasoning-tools.json",
+			&[
+				("call_0m5XTkq6comyj3r4SONpBTXZ", "get_weather", r#"{"location":"Lima"}"#),
+				("call_EhD84f4ZTehLjOmF8AP5r0ph", "get_time", r#"{"location":"Lima"}"#),
+			],
+		)]
+		#[tokio::test]
+		async fn reassembles_tool_calls_by_consecutive_index(
+			#[case] fixture: &str,
+			#[case] expected: &[(&str, &str, &str)],
+		) {
+			let input = fs::read(fixture_path(fixture)).unwrap();
+			let chunks = stream_chunks(input.into()).await;
+			// SDKs concatenate deltas by tool index.
+			let mut calls: Vec<(String, String, String)> = Vec::new();
+			for chunk in chunks {
+				for call in chunk["choices"][0]["delta"]["tool_calls"]
+					.as_array()
+					.into_iter()
+					.flatten()
+				{
+					let index = usize::try_from(call["index"].as_u64().unwrap()).unwrap();
+					assert!(index <= calls.len(), "call {index} skips an index");
+					if index == calls.len() {
+						calls.push(Default::default());
+					}
+					let (id, name, arguments) = &mut calls[index];
+					for (field, value) in [
+						(id, &call["id"]),
+						(name, &call["function"]["name"]),
+						(arguments, &call["function"]["arguments"]),
+					] {
+						field.push_str(value.as_str().unwrap_or_default());
+					}
+				}
+			}
+			let expected: Vec<(String, String, String)> = expected
+				.iter()
+				.map(|(id, name, arguments)| (id.to_string(), name.to_string(), arguments.to_string()))
+				.collect();
+			assert_eq!(calls, expected);
+		}
+
+		#[rstest::rstest]
+		#[case::streamed("response/responses/stream-refusal.json")]
+		#[case::final_only("response/responses/stream-refusal-final-only.json")]
+		#[tokio::test]
+		async fn keeps_refusal_out_of_content_and_finishes_with_stop(#[case] fixture: &str) {
+			let input = fs::read(fixture_path(fixture)).unwrap();
+			let chunks = stream_chunks(input.into()).await;
+			let delta = |field: &str| -> String {
+				chunks
+					.iter()
+					.filter_map(|chunk| chunk["choices"][0]["delta"][field].as_str())
+					.collect()
+			};
+			assert_eq!(delta("refusal"), "I cannot help with that.");
+			assert_eq!(delta("content"), "");
+			assert_eq!(
+				chunks.last().unwrap()["choices"][0]["finish_reason"],
+				"stop"
+			);
+		}
+
+		#[tokio::test]
+		async fn done_emits_one_stop_for_a_refusal() {
+			let chunks = stream_chunks(refusal_without_completed_event()).await;
+			let finish_reasons: Vec<_> = chunks
+				.iter()
+				.filter_map(|chunk| chunk["choices"][0]["finish_reason"].as_str())
+				.collect();
+			assert_eq!(finish_reasons, ["stop"]);
+		}
+
+		async fn stream_chunks(input: Bytes) -> Vec<Value> {
+			let output = run_stream(vec![input], |response, log| {
+				translate_stream(RESPONSES_TO_COMPLETIONS, response, log)
+			})
+			.await;
+			assert!(output.error.is_none());
+			std::str::from_utf8(&output.sent)
+				.unwrap()
+				.lines()
+				.filter_map(|line| line.strip_prefix("data: "))
+				.filter(|data| *data != "[DONE]")
+				.map(|data| serde_json::from_str(data).unwrap())
+				.collect()
+		}
+	}
+
+	fn refusal_without_completed_event() -> Bytes {
+		let input = fs::read_to_string(fixture_path("response/responses/stream-refusal.json")).unwrap();
+		let input: String = input
+			.split_inclusive("\n\n")
+			.filter(|event| !event.contains("response.completed"))
+			.collect();
+		assert!(input.ends_with("data: [DONE]\n\n"));
+		Bytes::from(input)
 	}
 
 	#[tokio::test]

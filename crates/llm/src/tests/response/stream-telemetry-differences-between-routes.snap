@@ -33,76 +33,76 @@ response/completions/stream_tool_empty_content.json
   output_messages[0].finish_reason: "tool_calls" (completions-completions) | "tool_use" (completions-messages) | "completed" (completions-responses)
 
 response/responses/stream-content_filter.json
-  cache_creation_input_tokens: - (responses-responses) | 30 (responses-messages, responses-detect)
-  cached_input_tokens: - (responses-responses) | 20 (responses-messages, responses-detect)
-  input_tokens: - (responses-responses) | 100 (responses-messages, responses-detect)
-  output_tokens: - (responses-responses) | 5 (responses-messages, responses-detect)
-  reasoning_tokens: - (responses-responses) | 3 (responses-messages, responses-detect)
-  total_tokens: - (responses-responses) | 105 (responses-messages, responses-detect)
+  cache_creation_input_tokens: - (responses-responses) | 30 (responses-messages, responses-completions, responses-detect)
+  cached_input_tokens: - (responses-responses) | 20 (responses-messages, responses-completions, responses-detect)
+  input_tokens: - (responses-responses) | 100 (responses-messages, responses-completions, responses-detect)
+  output_tokens: - (responses-responses) | 5 (responses-messages, responses-completions, responses-detect)
+  reasoning_tokens: - (responses-responses) | 3 (responses-messages, responses-completions, responses-detect)
+  total_tokens: - (responses-responses) | 105 (responses-messages, responses-completions, responses-detect)
 
 response/responses/stream-context_window.json
-  cache_creation_input_tokens: - (responses-responses) | 30 (responses-messages, responses-detect)
-  cached_input_tokens: - (responses-responses) | 20 (responses-messages, responses-detect)
-  input_tokens: - (responses-responses) | 100 (responses-messages, responses-detect)
-  output_tokens: - (responses-responses) | 5 (responses-messages, responses-detect)
-  reasoning_tokens: - (responses-responses) | 3 (responses-messages, responses-detect)
-  total_tokens: - (responses-responses) | 105 (responses-messages, responses-detect)
+  cache_creation_input_tokens: - (responses-responses) | 30 (responses-messages, responses-completions, responses-detect)
+  cached_input_tokens: - (responses-responses) | 20 (responses-messages, responses-completions, responses-detect)
+  input_tokens: - (responses-responses) | 100 (responses-messages, responses-completions, responses-detect)
+  output_tokens: - (responses-responses) | 5 (responses-messages, responses-completions, responses-detect)
+  reasoning_tokens: - (responses-responses) | 3 (responses-messages, responses-completions, responses-detect)
+  total_tokens: - (responses-responses) | 105 (responses-messages, responses-completions, responses-detect)
 
 response/responses/stream-custom-tool.json
-  output_messages[0].content[0].arguments: "const r = await tools.exec_command({cmd:"… (responses-responses) | - (responses-messages)
-  output_messages[0].content[0].id: "call_123" (responses-responses) | - (responses-messages)
-  output_messages[0].content[0].name: "exec" (responses-responses) | - (responses-messages)
-  output_messages[0].content[0].type: "tool_call" (responses-responses) | - (responses-messages)
-  output_messages[0].finish_reason: "completed" (responses-responses) | - (responses-messages)
-  output_messages[0].role: "assistant" (responses-responses) | - (responses-messages)
+  output_messages[0].content[0].arguments: "const r = await tools.exec_command({cmd:"… (responses-responses) | - (responses-messages, responses-completions)
+  output_messages[0].content[0].id: "call_123" (responses-responses) | - (responses-messages, responses-completions)
+  output_messages[0].content[0].name: "exec" (responses-responses) | - (responses-messages, responses-completions)
+  output_messages[0].content[0].type: "tool_call" (responses-responses) | - (responses-messages, responses-completions)
+  output_messages[0].finish_reason: "completed" (responses-responses) | - (responses-messages, responses-completions)
+  output_messages[0].role: "assistant" (responses-responses) | - (responses-messages, responses-completions)
 
 response/responses/stream-error.json
-  completion[0]: "This must not appear." (responses-responses) | "" (responses-messages)
+  completion[0]: "This must not appear." (responses-responses) | "" (responses-messages, responses-completions)
 
 response/responses/stream-failed.json
-  completion[0]: "Let me check.This must not appear." (responses-responses) | "Let me check." (responses-messages)
-  finish_reasons[0]: "stop" (responses-responses) | "error" (responses-messages)
+  completion[0]: "Let me check.This must not appear." (responses-responses) | "Let me check." (responses-messages, responses-completions)
+  finish_reasons[0]: "stop" (responses-responses) | "error" (responses-messages, responses-completions)
 
 response/responses/stream-incomplete_no_details.json
-  cache_creation_input_tokens: - (responses-responses) | 30 (responses-messages, responses-detect)
-  cached_input_tokens: - (responses-responses) | 20 (responses-messages, responses-detect)
-  input_tokens: - (responses-responses) | 100 (responses-messages, responses-detect)
-  output_tokens: - (responses-responses) | 5 (responses-messages, responses-detect)
-  reasoning_tokens: - (responses-responses) | 3 (responses-messages, responses-detect)
-  total_tokens: - (responses-responses) | 105 (responses-messages, responses-detect)
+  cache_creation_input_tokens: - (responses-responses) | 30 (responses-messages, responses-completions, responses-detect)
+  cached_input_tokens: - (responses-responses) | 20 (responses-messages, responses-completions, responses-detect)
+  input_tokens: - (responses-responses) | 100 (responses-messages, responses-completions, responses-detect)
+  output_tokens: - (responses-responses) | 5 (responses-messages, responses-completions, responses-detect)
+  reasoning_tokens: - (responses-responses) | 3 (responses-messages, responses-completions, responses-detect)
+  total_tokens: - (responses-responses) | 105 (responses-messages, responses-completions, responses-detect)
 
 response/responses/stream-max_tokens.json
-  cache_creation_input_tokens: - (responses-responses) | 30 (responses-messages, responses-detect)
-  cached_input_tokens: - (responses-responses) | 20 (responses-messages, responses-detect)
-  input_tokens: - (responses-responses) | 100 (responses-messages, responses-detect)
-  output_tokens: - (responses-responses) | 5 (responses-messages, responses-detect)
-  reasoning_tokens: - (responses-responses) | 3 (responses-messages, responses-detect)
-  total_tokens: - (responses-responses) | 105 (responses-messages, responses-detect)
+  cache_creation_input_tokens: - (responses-responses) | 30 (responses-messages, responses-completions, responses-detect)
+  cached_input_tokens: - (responses-responses) | 20 (responses-messages, responses-completions, responses-detect)
+  input_tokens: - (responses-responses) | 100 (responses-messages, responses-completions, responses-detect)
+  output_tokens: - (responses-responses) | 5 (responses-messages, responses-completions, responses-detect)
+  reasoning_tokens: - (responses-responses) | 3 (responses-messages, responses-completions, responses-detect)
+  total_tokens: - (responses-responses) | 105 (responses-messages, responses-completions, responses-detect)
 
 response/responses/stream-reasoning-tools.json
-  output_messages[0].finish_reason: "completed" (responses-responses) | "tool_use" (responses-messages)
+  output_messages[0].finish_reason: "completed" (responses-responses) | "tool_use" (responses-messages) | "tool_calls" (responses-completions)
 
 response/responses/stream-refusal-final-only.json
-  completion[0]: "" (responses-responses) | "I cannot help with that." (responses-messages)
+  completion[0]: "" (responses-responses) | "I cannot help with that." (responses-messages, responses-completions)
 
 response/responses/stream-refusal.json
-  completion[0]: "" (responses-responses) | "I cannot help with that." (responses-messages)
+  completion[0]: "" (responses-responses) | "I cannot help with that." (responses-messages, responses-completions)
 
 response/responses/stream-truncated_tool_call.json
-  cache_creation_12h_input_tokens: - (responses-responses) | 0 (responses-messages, responses-detect)
-  cache_creation_input_tokens: - (responses-responses) | 0 (responses-messages, responses-detect)
-  cached_input_tokens: - (responses-responses) | 0 (responses-messages, responses-detect)
-  completion[0]: - (responses-responses) | "" (responses-messages)
-  input_tokens: - (responses-responses) | 97 (responses-messages, responses-detect)
-  output_messages[0].content[0].id: - (responses-responses) | "call_A4ilocH9Mv7I6qhsn1NCyeQ9" (responses-messages)
-  output_messages[0].content[0].name: - (responses-responses) | "get_weather" (responses-messages)
-  output_messages[0].content[0].type: - (responses-responses) | "tool_call" (responses-messages)
-  output_messages[0].finish_reason: - (responses-responses) | "max_tokens" (responses-messages)
-  output_messages[0].role: - (responses-responses) | "assistant" (responses-messages)
-  output_tokens: - (responses-responses) | 16 (responses-messages, responses-detect)
-  reasoning_tokens: - (responses-responses) | 0 (responses-messages, responses-detect)
-  service_tier: "auto" (responses-responses) | "default" (responses-messages, responses-detect)
-  total_tokens: - (responses-responses) | 113 (responses-messages, responses-detect)
+  cache_creation_12h_input_tokens: - (responses-responses) | 0 (responses-messages, responses-completions, responses-detect)
+  cache_creation_input_tokens: - (responses-responses) | 0 (responses-messages, responses-completions, responses-detect)
+  cached_input_tokens: - (responses-responses) | 0 (responses-messages, responses-completions, responses-detect)
+  completion[0]: - (responses-responses) | "" (responses-messages, responses-completions)
+  input_tokens: - (responses-responses) | 97 (responses-messages, responses-completions, responses-detect)
+  output_messages[0].content[0].id: - (responses-responses) | "call_A4ilocH9Mv7I6qhsn1NCyeQ9" (responses-messages, responses-completions)
+  output_messages[0].content[0].name: - (responses-responses) | "get_weather" (responses-messages, responses-completions)
+  output_messages[0].content[0].type: - (responses-responses) | "tool_call" (responses-messages, responses-completions)
+  output_messages[0].finish_reason: - (responses-responses) | "max_tokens" (responses-messages) | "length" (responses-completions)
+  output_messages[0].role: - (responses-responses) | "assistant" (responses-messages, responses-completions)
+  output_tokens: - (responses-responses) | 16 (responses-messages, responses-completions, responses-detect)
+  reasoning_tokens: - (responses-responses) | 0 (responses-messages, responses-completions, responses-detect)
+  service_tier: "auto" (responses-responses) | "default" (responses-messages, responses-completions, responses-detect)
+  total_tokens: - (responses-responses) | 113 (responses-messages, responses-completions, responses-detect)
 
 response/responses/stream.json
-  output_messages[0].finish_reason: "completed" (responses-responses) | "tool_use" (responses-messages)
+  output_messages[0].finish_reason: "completed" (responses-responses) | "tool_use" (responses-messages) | "tool_calls" (responses-completions)

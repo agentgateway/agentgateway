@@ -24,6 +24,8 @@ pub struct StreamWriter {
 	tools: HashMap<u32, Tool>,
 	open_tool_blocks: BTreeSet<usize>,
 	tool_bytes: usize,
+	/// Messages signals refusal in the stop reason.
+	refused: bool,
 	ended_as: Option<Strng>,
 	output: BytesMut,
 }
@@ -53,6 +55,7 @@ impl StreamWriter {
 			tools: HashMap::new(),
 			open_tool_blocks: BTreeSet::new(),
 			tool_bytes: 0,
+			refused: false,
 			ended_as: None,
 			output: BytesMut::new(),
 		}
@@ -61,6 +64,7 @@ impl StreamWriter {
 
 impl WriteEvents for StreamWriter {
 	fn write(&mut self, event: Event<'_>, drops: &mut Drops) -> bool {
+		self.refused |= matches!(event, Event::Refusal(_));
 		match event {
 			Event::Start(Start {
 				id,
@@ -110,7 +114,7 @@ impl WriteEvents for StreamWriter {
 				false
 			},
 			// An empty text event can mark the start of a part.
-			Event::Text(text) => {
+			Event::Text(text) | Event::Refusal(text) => {
 				let index = self.open_text();
 				if text.is_empty() {
 					return false;
@@ -151,7 +155,7 @@ impl WriteEvents for StreamWriter {
 		}) {
 			drops.unsupported("usage audio tokens");
 		}
-		let (stop_reason, stop_sequence) = stop_reason(reason);
+		let (stop_reason, stop_sequence) = stop_reason(reason, self.refused);
 		self.ended_as = crate::types::serialize_str(&stop_reason);
 		self.close_thinking();
 		self.close_text();
@@ -416,10 +420,10 @@ impl StreamWriter {
 	}
 }
 
-fn stop_reason(reason: Option<StopReason>) -> (Stop, Option<String>) {
+fn stop_reason(reason: Option<StopReason>, refused: bool) -> (Stop, Option<String>) {
 	match reason {
 		Some(StopReason::StopSequence(sequence)) => (Stop::StopSequence, sequence),
-		Some(reason) => (write_stop_reason(&reason, false, false), None),
+		Some(reason) => (write_stop_reason(&reason, false, refused), None),
 		None => (Stop::EndTurn, None),
 	}
 }

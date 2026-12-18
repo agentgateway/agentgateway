@@ -25,6 +25,8 @@ pub use serve::serve;
 pub enum Event<'a> {
 	Start(Start),
 	Text(Cow<'a, str>),
+	/// `TextDone` also ends a refusal.
+	Refusal(Cow<'a, str>),
 	/// The provider finished the text it was sending. Text after this starts a new part.
 	TextDone,
 	Reasoning(Cow<'a, str>),
@@ -348,7 +350,7 @@ impl Telemetry {
 	fn event<R: ReadEvents>(&mut self, event: &Event<'_>, logged: &mut LogBudget) {
 		match event {
 			Event::Start(start) => R::log_start(start, &self.log),
-			Event::Text(text) => {
+			Event::Text(text) | Event::Refusal(text) => {
 				if let Some(completion) = &mut self.completion {
 					logged.append(completion, text);
 				}

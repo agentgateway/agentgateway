@@ -76,6 +76,34 @@ fn llm_request_with_tokens(input_tokens: Option<u64>) -> LLMRequest {
 	}
 }
 
+#[rstest::rstest]
+#[case::responses_only(
+	custom_provider(custom::ProviderFormat::Responses),
+	"gpt-5",
+	ChatFormat::OpenAIResponses
+)]
+#[case::copilot_responses_only(
+	AIProvider::Copilot(copilot::Provider { model_override: None }),
+	"gpt-5",
+	ChatFormat::OpenAIResponses,
+)]
+#[case::copilot_supports_both(
+	AIProvider::Copilot(copilot::Provider { model_override: None }),
+	"gpt-5-mini",
+	ChatFormat::OpenAICompletions,
+)]
+fn prefers_native_completions_over_responses(
+	#[case] provider: AIProvider,
+	#[case] model: &str,
+	#[case] expected: ChatFormat,
+	#[values(false, true)] streaming: bool,
+) {
+	let route = provider
+		.chat_translation(InputFormat::Completions, model, streaming, None)
+		.unwrap();
+	assert_eq!(route.output, expected);
+}
+
 #[test]
 fn vertex_gemini_uses_native_chat_and_compat_streams() {
 	let provider = AIProvider::Vertex(vertex::Provider {
