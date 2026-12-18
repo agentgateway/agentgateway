@@ -38,6 +38,21 @@ pub fn translate_google_error(bytes: &Bytes) -> Result<Bytes, crate::AIError> {
 	))
 }
 
+// Use upstream metadata for accounting across client formats.
+fn provider_usage(resp: &types::completions::typed::Response) -> Option<super::ProviderUsage> {
+	resp.usage.as_ref().map(|u| super::ProviderUsage {
+		input_tokens: u.prompt_tokens as u64,
+		total_tokens: u.total_tokens as u64,
+		reasoning_tokens: u
+			.completion_tokens_details
+			.as_ref()
+			.and_then(|d| d.reasoning_tokens),
+		// Price at the tier OpenAI reported, which the client format may not be able to name.
+		service_tier: resp.service_tier.as_ref().map(|tier| tier.as_str().into()),
+		..Default::default()
+	})
+}
+
 pub mod from_messages {
 	use agent_core::strng;
 	use agent_http::Body;
@@ -70,17 +85,7 @@ pub mod from_messages {
 		if resp.model.is_empty() {
 			resp.model = model.to_string();
 		}
-		let provider_usage = resp.usage.as_ref().map(|u| super::super::ProviderUsage {
-			input_tokens: u.prompt_tokens as u64,
-			total_tokens: u.total_tokens as u64,
-			reasoning_tokens: u
-				.completion_tokens_details
-				.as_ref()
-				.and_then(|d| d.reasoning_tokens),
-			// Messages has fewer tiers, so price at the one OpenAI reported.
-			service_tier: resp.service_tier.as_ref().map(|tier| tier.as_str().into()),
-			..Default::default()
-		});
+		let provider_usage = super::provider_usage(&resp);
 		let id = Some(strng::new(&resp.id));
 		let finish_reasons = resp.finish_reasons();
 		let tool_calls = types::completions::typed_tool_calls(&resp);
