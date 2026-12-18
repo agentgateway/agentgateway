@@ -23,7 +23,7 @@ const pages = [
 	['/llm/analytics', 'Analytics'],
 	['/access/api-keys', 'API Keys'],
 	['/llm/playground', 'LLM Playground'],
-	['/llm/client-setup', 'Client Setup'],
+	['/access/client-setup', 'Client Setup'],
 	['/mcp/servers', 'MCP Servers'],
 	['/mcp/policies', 'MCP Policies'],
 	['/mcp/playground', 'MCP Playground'],
@@ -653,11 +653,12 @@ test('creates a weighted virtual model with a concrete wildcard target', async (
 
 test('dropdown menu fits its longest option', async ({ page }) => {
 	await mockGateway(page, populatedConfig());
-	await page.goto('/llm/client-setup');
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 	// A compact dropdown whose trigger only fits a short selected label.
-	await page.addStyleTag({ content: '.client-recipe-select { width: 64px; }' });
+	await page.addStyleTag({ content: '.client-fields .custom-select { width: 64px; }' });
 
-	await page.getByRole('combobox', { name: 'Integration' }).click();
+	await page.getByRole('combobox', { name: 'Model', exact: true }).click();
 	const menu = page.locator('.custom-select-menu');
 	await expect(menu).toBeVisible();
 	// antd animates the menu in; measure it once the appear transition ends.
@@ -670,20 +671,22 @@ test('dropdown menu fits its longest option', async ({ page }) => {
 		.evaluateAll(labels => labels.filter(label => label.scrollWidth > label.clientWidth).length);
 	expect(truncated).toBe(0);
 
-	// Searching down to one short option keeps the menu steady.
-	await page.getByRole('combobox', { name: 'Integration' }).fill('OpenAI JavaScript');
+	// Filtering down to one option keeps the menu steady.
+	await page.getByRole('combobox', { name: 'Model', exact: true }).fill('anthropic');
 	await expect(page.getByRole('option')).toHaveCount(1);
 	expect((await menu.boundingBox())?.width).toBe(box?.width);
 });
 
 test('dropdown menu stays on screen at the right edge', async ({ page }) => {
 	await mockGateway(page, populatedConfig());
-	await page.goto('/llm/client-setup');
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 	await page.addStyleTag({
-		content: '.client-recipe-select { position: fixed; top: 80px; right: 8px; width: 64px; }'
+		content:
+			'.client-fields .custom-select { position: fixed; top: 80px; right: 8px; width: 64px; }'
 	});
 
-	await page.getByRole('combobox', { name: 'Integration' }).click();
+	await page.getByRole('combobox', { name: 'Model', exact: true }).click();
 	await expect(page.locator('.custom-select-menu')).toBeVisible();
 	// antd animates the menu in; measure it once the appear transition ends.
 	await expect(page.locator('.custom-select-menu')).not.toHaveClass(/ant-slide-up-appear/);
@@ -879,17 +882,18 @@ test('XDS mode counts targetRef policies on dump routes', async ({ page }) => {
 
 test('XDS mode offers Client Setup with models from the config dump', async ({ page }) => {
 	const gateway = await mockXdsGateway(page);
-	await page.goto('/llm/client-setup');
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 
 	const nav = page.getByRole('navigation', { name: 'Primary' });
-	const llmSetup = nav.locator('a[href="/llm/client-setup"]');
+	const llmSetup = nav.locator('a[href="/access/client-setup"]');
 	await expect(llmSetup).toBeVisible();
 	await expect(llmSetup).toHaveAccessibleName('Client Setup');
-	await expect(page.getByText('This page configures the client only')).toBeVisible();
+
 	await expect(page.getByText('Enter the gateway base URL')).toBeVisible();
 
 	const modelInput = page.getByRole('combobox', { name: 'Model', exact: true });
-	await expect(modelInput).toHaveValue('gpt-4o');
+	await expect(modelInput).toHaveValue('');
 	await page.getByRole('button', { name: 'Show Model options' }).click();
 	const modelOptions = page.getByRole('listbox');
 	await expect(modelOptions.getByRole('option')).toHaveText([
@@ -902,13 +906,11 @@ test('XDS mode offers Client Setup with models from the config dump', async ({ p
 	await expect(modelInput).toHaveValue('smart');
 
 	await modelInput.fill('custom/model-x');
-	await expect(page.locator('.client-setup-summary')).toContainText('custom/model-x');
+	await expect(modelInput).toHaveValue('custom/model-x');
 
 	await page.getByLabel('Gateway base URL').fill('https://gw.example.com/llm');
 	await expect(page.getByText('Enter the gateway base URL')).toHaveCount(0);
-	await expect(page.locator('.client-setup-summary')).toContainText(
-		'https://gw.example.com/llm/v1'
-	);
+	await expect(page.locator('.client-code-block')).toContainText('https://gw.example.com/llm/v1');
 
 	expect(gateway.writeRequests).toEqual([]);
 });
@@ -917,44 +919,52 @@ test('XDS mode Client Setup keeps a cleared model and asks for a concrete name',
 	page
 }) => {
 	await mockXdsGateway(page, xdsDump([...xdsDumpModels(), xdsWildcardModel()]));
-	await page.goto('/llm/client-setup');
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 	await page.getByLabel('Gateway base URL').fill('https://gw.example.com');
 
 	const modelInput = page.getByRole('combobox', { name: 'Model', exact: true });
-	const summary = page.locator('.client-setup-summary');
+	const snippet = page.locator('.client-code-block');
 
 	await modelInput.fill('');
 	await modelInput.press('Escape');
 	await expect(modelInput).toHaveValue('');
-	await expect(summary).toContainText('No model selected');
+	await expect(snippet).toHaveCount(0);
 
 	await modelInput.fill('gpt-5-*');
 	await modelInput.press('Escape');
 	const specificModel = page.getByRole('textbox', { name: 'Specific model' });
 	await expect(specificModel).toBeVisible();
-	await expect(summary).toContainText('gpt-5-<model>');
+	await expect(snippet).toHaveCount(0);
 
 	await specificModel.fill('nano');
-	await expect(summary).toContainText('gpt-5-nano');
+	await expect(snippet).toContainText('gpt-5-nano');
 });
 
 test('Client Setup hides client snippets until the gateway URL is set', async ({ page }) => {
-	await mockGateway(page);
-	await page.goto('/llm/client-setup');
+	await mockXdsGateway(page);
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 
-	await expect(page.getByText('Enter the gateway base URL')).toHaveCount(0);
+	await page.getByRole('combobox', { name: 'Model', exact: true }).fill('gpt-4o');
+	await page.getByLabel('Gateway base URL').fill('https://example.com');
+	await expect(page.locator('.client-code-block')).toBeVisible();
+
 	await page.getByLabel('Gateway base URL').fill('');
 
 	await expect(page.getByText('Enter the gateway base URL')).toBeVisible();
-	await expect(page.locator('.client-setup-summary')).toContainText('Not set');
+	await expect(page.locator('.client-code-block')).toHaveCount(0);
 });
 
 test('native Field hint describes its input and label focuses it', async ({ page }) => {
-	await mockGateway(page);
-	await page.goto('/llm/client-setup');
+	await mockXdsGateway(page);
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 
 	const baseUrl = page.getByLabel('Gateway base URL');
-	await expect(baseUrl).toHaveAccessibleDescription('SDK snippets use this URL with /v1 appended.');
+	await expect(baseUrl).toHaveAccessibleDescription(
+		'Enter the URL your clients use, including any route prefix.'
+	);
 	await page.getByText('Gateway base URL', { exact: true }).click();
 	await expect(baseUrl).toBeFocused();
 });
@@ -970,28 +980,24 @@ test('Field without a hint has no description reference', async ({ page }) => {
 
 test('render-prop Field hint describes its input', async ({ page }) => {
 	await mockXdsGateway(page, xdsDump([...xdsDumpModels(), xdsWildcardModel()]));
-	await page.goto('/llm/client-setup');
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 
 	const model = page.getByRole('combobox', { name: 'Model', exact: true });
 	await model.fill('gpt-5-*');
 	await model.press('Escape');
 	await expect(page.getByRole('textbox', { name: 'Specific model' })).toHaveAccessibleDescription(
-		'The dump lists a pattern; clients have to request a concrete model.'
+		'Enter the model name after the prefix.'
 	);
 });
 
 test('catalog composite describes its focused input and label focuses it', async ({ page }) => {
-	const config = populatedConfig();
-	const llm = config.llm as { models: Array<Record<string, unknown>>; virtualModels: unknown[] };
-	llm.models = llm.models.slice(0, 1);
-	llm.virtualModels = [];
-	await mockGateway(page, config);
-	await page.goto('/llm/client-setup');
+	await mockGateway(page, populatedConfig());
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 
 	const specificModel = page.getByRole('combobox', { name: 'Specific model' });
-	await expect(specificModel).toHaveAccessibleDescription(
-		'Model uses a wildcard; specify the specific model.'
-	);
+	await expect(specificModel).toHaveAccessibleDescription('Choose a model or type its name.');
 	await page.getByText('Specific model', { exact: true }).click();
 	await expect(specificModel).toBeFocused();
 	await expect(page.getByRole('listbox')).toBeVisible();
@@ -1152,15 +1158,19 @@ test('hybrid model edits use the unified resource API', async ({ page }) => {
 		name: 'db-model-renamed'
 	});
 
-	await page.goto('/llm/client-setup');
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
+	await expect(page.locator('.client-code-block')).toHaveCount(0);
 	await page.getByRole('combobox', { name: 'Model', exact: true }).click();
 	await expect(page.getByRole('option', { name: 'db-model-renamed' })).toBeVisible();
 	await page.getByRole('option', { name: 'db-model-renamed' }).click();
+
 	const clientRecipe = page.locator('.client-recipe-card');
 	await expect(clientRecipe).not.toContainText('Authorization: Bearer');
 	await expect(clientRecipe).not.toContainText('agw_sk_...');
-	await page.getByRole('combobox', { name: 'Integration' }).click();
-	await page.getByRole('option', { name: 'OpenAI JavaScript SDK' }).click();
+	await page.getByRole('button', { name: 'All clients' }).click();
+	await page.getByRole('button', { name: 'OpenAI JavaScript SDK' }).click();
+
 	await expect(clientRecipe).toContainText('dummy_key');
 
 	await page.goto('/llm/playground');

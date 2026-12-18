@@ -33,12 +33,12 @@ import { WildcardModelSelector } from '@/components/WildcardModelSelector';
 import { providerLabel } from '@/config';
 import { contentKeys } from '@/contentKeys';
 import { corsNeedsUpdate, currentOrigin, playgroundCorsPolicy, waitForLlmCors } from '@/cors';
-import { isSameOriginUrl, llmGatewayOrigin, mcpPlaygroundEndpoint } from '@/gatewayUrls';
+import { isSameOriginUrl, llmGatewayOrigin, mcpGatewayUrl } from '@/gatewayUrls';
 import {
 	useConfigResourcesByKind,
 	useLlmClientData,
+	useMcpClientAuth,
 	useMcpEndpoints,
-	useMcpPlaygroundAuth,
 	useRuntimeInfo,
 	useStoredStringState,
 	useUpsertPolicyResource
@@ -164,8 +164,7 @@ export function PlaygroundPage() {
 
 	const [storedModel, setStoredModel] = useStoredStringState(storageKeys.model, '');
 	const [model, setModel] = useState(() => queryModel() ?? storedModel);
-	const endpoints = runtime.data?.config?.endpoints;
-	const derivedLlmBaseUrl = llmGatewayOrigin(endpoints?.llm);
+	const derivedLlmBaseUrl = llmGatewayOrigin(runtime.data);
 	const [baseUrlOverride, setBaseUrlOverride] = useState('');
 	const [baseUrlTouched, setBaseUrlTouched] = useState(false);
 	const llmBaseUrl = (baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl).trim();
@@ -198,8 +197,7 @@ export function PlaygroundPage() {
 	const [runSteps, setRunSteps] = useState<RunStep[]>([]);
 	// Tools come from the first MCP endpoint: the top-level targets when there are any.
 	const firstMcpEndpoint = mcp.endpoints[0];
-	const mcpEndpoint = mcpPlaygroundEndpoint(endpoints?.mcp, firstMcpEndpoint?.path);
-	const derivedMcpBaseUrl = mcpEndpoint.baseUrl;
+	const derivedMcpBaseUrl = mcpGatewayUrl(runtime.data, firstMcpEndpoint?.path);
 	const [mcpEnabled, setMcpEnabled] = useState(false);
 	const [mcpSessionId, setMcpSessionId] = useState('');
 	const [mcpTools, setMcpTools] = useState<PlaygroundTool[]>([]);
@@ -229,14 +227,14 @@ export function PlaygroundPage() {
 		(authMode === null || authMode === 'session' || (authMode === 'saved' && !selectedKey));
 	const usingSaved = !usingSession && (authMode === null || authMode === 'saved') && selectedKey;
 	const selectedKeyValue = usingSession ? '' : usingSaved ? selectedKey.key : apiKey;
-	const mcpAccess = useMcpPlaygroundAuth(firstMcpEndpoint);
+	const mcpAccess = useMcpClientAuth(firstMcpEndpoint);
 	const mcpToken =
 		!configuredUrl || (usingSaved && (selectedKey.kind === 'llm.apiKey' || !mcpAccess.acceptsKeys))
 			? ''
 			: selectedKeyValue;
 	const usingMcpSession = Boolean(
 		runtime.data?.user &&
-			mcpEndpoint.sameOrigin &&
+			isSameOriginUrl(derivedMcpBaseUrl) &&
 			mcpAccess.acceptsSession &&
 			(usingSession || (usingSaved && !mcpToken))
 	);
@@ -276,7 +274,7 @@ export function PlaygroundPage() {
 			applyCors.isError ||
 			(llmPolicyQuery.data && !llmSameOrigin ? corsNeedsUpdate(llmCors, 'llm') : false));
 	const needsMcpCors =
-		mcpEnabled && mcpCors && !mcpEndpoint.sameOrigin
+		mcpEnabled && mcpCors && !isSameOriginUrl(derivedMcpBaseUrl)
 			? corsNeedsUpdate(mcpCors.policy, 'mcp')
 			: false;
 	const sendBlockers = sendReadinessBlockers({

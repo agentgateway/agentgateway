@@ -6,6 +6,7 @@ use super::{
 	DEFAULT_LLM_PORT, DEFAULT_MCP_PORT, GatewayRouteKind, LocalGatewayReference,
 	LocalGatewayReferences, LocalLLMConfig, LocalSimpleMcpConfig, LocalUIConfig, Strng,
 };
+use crate::ui::client_setup::ClientSetup;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +20,8 @@ pub(crate) struct RuntimeConfigInfo {
 	/// Whether `config.database` is set.
 	database: bool,
 	endpoints: RuntimeEndpoints,
+	#[serde(skip)]
+	pub(crate) client_setup: Option<ClientSetup>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -88,6 +91,7 @@ impl RuntimeConfigInfo {
 			}
 		};
 		Self {
+			client_setup: None,
 			llm: llm.is_some(),
 			mcp: mcp.is_some(),
 			ui: ui.is_some(),

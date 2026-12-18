@@ -6,8 +6,10 @@ import { useState } from 'react';
 import { type CatalogModel, getModelCatalog } from '@/api/costsApi';
 import { catalogProviderKeys } from '@/components/CatalogModelSelector';
 import { ProviderIcon } from '@/components/ProviderIcon';
-import { providerDisplayName } from '@/config';
+import { providerDisplayName, providerReferenceName } from '@/config';
 import { isWildcardModelName, wildcardMatchesModel } from '@/modelResolution';
+import { outgoingModel } from '@/outgoingModel';
+import type { LlmModel, LlmProvider } from '@/types';
 
 export type RoutingUpstream =
 	| { kind: 'same' }
@@ -34,17 +36,43 @@ const PROVIDER_FAMILIES: Record<string, string> = {
 
 const RECENT_MS = 90 * 24 * 60 * 60 * 1000;
 
-/** The routing diagram and the chat test use the same client request. */
+export function routingUpstream(model: LlmModel, providers: LlmProvider[]): RoutingUpstream {
+	const source = model.provider ? outgoingModel(model, providers) : null;
+	if (source?.kind === 'fixed') return { kind: 'fixed', model: source.value };
+	if (source?.kind === 'expression') {
+		const prefix = strippedModelPrefix(source.value);
+		return prefix ? { kind: 'strip', prefix } : { kind: 'expression' };
+	}
+	return { kind: 'same' };
+}
+
+export function strippedModelPrefix(expression: string) {
+	return /^llmRequest\.model\.stripPrefix\(\s*(["'])([^"'\\]+)\1\s*\)$/.exec(
+		expression.trim()
+	)?.[2];
+}
+
+/** Client Setup, the routing diagram and the chat test share the same suggested request. */
 export function useModelRoutingPreview(props: {
-	match: string;
-	upstream: RoutingUpstream;
+	model: LlmModel | undefined;
+	providers: LlmProvider[];
 	provider: string | null;
-	bedrockRegion?: string | null;
-	/** Model names already configured for this provider, preferred as examples. */
-	configuredModels: string[];
+	otherModels: LlmModel[];
 	onCustomize?: () => void;
 }) {
-	const match = props.match.trim();
+	const { model } = props;
+	const match = model?.name.trim() ?? '';
+	const upstream: RoutingUpstream = model
+		? routingUpstream(model, props.providers)
+		: { kind: 'same' };
+	const reference = providerReferenceName(model?.provider ?? null);
+	const shared = reference ? props.providers.find(item => item.name === reference) : undefined;
+	const params = shared?.params ?? model?.params;
+	const bedrockRegion =
+		(shared?.provider ?? model?.provider) === 'bedrock' &&
+		!params?.bedrockEndpointPreference?.startsWith('mantle')
+			? params?.awsRegion
+			: undefined;
 	const wildcard = isWildcardModelName(match);
 	const catalog = useQuery({
 		enabled: Boolean(match && props.provider),
@@ -67,29 +95,39 @@ export function useModelRoutingPreview(props: {
 		: [];
 	const clientName = (id: string) => {
 		const candidates =
-			props.upstream.kind === 'strip'
-				? [`${props.upstream.prefix}${id}`]
-				: [id, match.replace('*', id)];
+			upstream.kind === 'strip' ? [`${upstream.prefix}${id}`] : [id, match.replace('*', id)];
 		return candidates.find(name => wildcardMatchesModel(match, name));
 	};
-	const example = wildcard
-		? ((typed?.match === match ? typed.name : undefined) ??
-			exampleModel(
-				props.configuredModels,
+	const suggested = wildcard
+		? exampleModel(
+				props.otherModels
+					.filter(
+						other =>
+							!isWildcardModelName(other.name) &&
+							JSON.stringify(other.provider) === JSON.stringify(model?.provider)
+					)
+					.map(other => other.name),
 				chatModels,
 				props.provider,
 				clientName,
-				props.bedrockRegion
-			) ??
+				bedrockRegion
+			)
+		: undefined;
+	const example = wildcard
+		? ((typed?.match === match ? typed.name : undefined) ??
+			suggested ??
 			match.replace('*', 'model'))
 		: match;
 	const matched = !wildcard || wildcardMatchesModel(match, example);
-	const upstreamModel = matched ? forwardedModel(props.upstream, example.trim()) : null;
+	const upstreamModel = matched ? forwardedModel(upstream, example.trim()) : null;
 	const catalogModel = upstreamModel
 		? providers.map(([, provider]) => provider.models[upstreamModel]).find(Boolean)
 		: undefined;
 	return {
-		...props,
+		provider: props.provider,
+		onCustomize: props.onCustomize,
+		upstream,
+		suggested,
 		matched,
 		upstreamModel,
 		supportsChat:
@@ -106,7 +144,7 @@ export function useModelRoutingPreview(props: {
 }
 
 export function ModelRoutingPreview(props: ReturnType<typeof useModelRoutingPreview>) {
-	const { match, wildcard, example, matched, upstreamModel } = props;
+	const { match, wildcard, example, matched, upstreamModel, upstream } = props;
 	if (!match) return null;
 	const providerName = props.provider ? providerDisplayName(props.provider) : 'the provider';
 	const customize = props.onCustomize ? (
@@ -177,13 +215,13 @@ export function ModelRoutingPreview(props: ReturnType<typeof useModelRoutingPrev
 						</code>
 					) : (
 						<span className="route-pill route-pill-empty">
-							{matched ? upstreamPlaceholder(props.upstream) : 'No match'}
+							{matched ? upstreamPlaceholder(upstream) : 'No match'}
 						</span>
 					)}
 				</span>
 				<span className="route-caption">Client sends</span>
 				<span />
-				<span className="route-caption">{gatewayCaption(props.upstream, matched)}</span>
+				<span className="route-caption">{gatewayCaption(upstream, matched)}</span>
 				<span />
 				<span className="route-caption">
 					{props.provider ? <ProviderIcon provider={props.provider} /> : null}

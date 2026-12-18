@@ -45,6 +45,7 @@ pub(crate) struct PreparedOidcPolicy {
 	pub login: Option<OidcLogin>,
 	pub logout: Option<OidcLogout>,
 	pub credentials: OidcCredentials,
+	pub bearer_audiences: Option<Vec<String>>,
 }
 
 /// Credentials an OIDC policy accepts.
@@ -56,8 +57,8 @@ pub enum OidcCredentials {
 	Session,
 	/// Browser sessions, or a JWT sent as `Authorization: Bearer <token>`.
 	/// This lets non-browser clients authenticate with a token obtained from the provider directly.
-	/// Any token signed by the issuer whose `aud` includes this client is accepted, including access
-	/// tokens. To accept fewer tokens, check claims in `authorization` rules, for example
+	/// Bearer tokens must be signed by the issuer and have an `aud` matching one of
+	/// `bearer.audiences` (default: `clientId`). To restrict claims, use `authorization`, for example
 	/// `!has(jwt.azp) || jwt.azp == "<client-id>"`.
 	SessionOrBearer,
 	/// Like `sessionOrBearer`, but lets unauthenticated non-navigation requests continue to later
@@ -110,6 +111,14 @@ pub struct OidcLogout {
 	pub redirect: Option<String>,
 }
 
+/// Validation settings for JWTs sent in the Authorization header.
+#[apply(schema_de!)]
+pub struct OidcBearer {
+	/// Accepted bearer token audiences.
+	#[cfg_attr(feature = "schema", schemars(length(min = 1), inner(length(min = 1))))]
+	pub audiences: Vec<String>,
+}
+
 /// Browser-based OIDC authentication policy.
 ///
 /// Explicit mode is still OIDC: it supplies provider metadata manually instead of using discovery.
@@ -152,7 +161,7 @@ pub struct LocalOidcConfig {
 	#[serde(default)]
 	pub token_endpoint_auth: Option<TokenEndpointAuth>,
 
-	/// JWKS source used to validate returned ID tokens.
+	/// JWKS source used to validate ID tokens and bearer JWTs.
 	#[serde(default)]
 	pub jwks: Option<FileInlineOrRemote>,
 
@@ -209,6 +218,11 @@ pub struct LocalOidcConfig {
 	/// for `ui.policies.oidc`.
 	#[serde(default)]
 	pub credentials: Option<OidcCredentials>,
+
+	/// Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.
+	/// When omitted, bearer tokens must include `clientId` in their audience.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub bearer: Option<OidcBearer>,
 }
 
 struct DiscoveredProviderMetadata {
@@ -257,7 +271,16 @@ impl LocalOidcConfig {
 			login,
 			logout,
 			credentials,
+			bearer,
 		} = self;
+		let bearer_audiences = bearer.map(|b| b.audiences);
+		if let Some(audiences) = &bearer_audiences
+			&& (audiences.is_empty() || audiences.iter().any(|aud| aud.trim().is_empty()))
+		{
+			return Err(Error::Config(
+				"bearer.audiences must contain at least one audience and no blank entries".into(),
+			));
+		}
 		let client_auth = match (client_secret, private_key_jwt) {
 			(Some(secret), None) => ClientAuthInput::ClientSecret(secret),
 			(None, Some(private_key_jwt)) => {
@@ -350,6 +373,7 @@ impl LocalOidcConfig {
 			login,
 			logout,
 			credentials: credentials.unwrap_or_default(),
+			bearer_audiences,
 		})
 	}
 }
@@ -553,25 +577,37 @@ async fn load_jwks(
 }
 
 impl PreparedOidcProvider {
-	fn compile(self, client_id: String) -> Result<Provider, Error> {
-		let provider = crate::http::jwt::Provider::from_jwks(
-			self.id_token_jwks,
-			self.issuer.clone(),
-			Some(vec![client_id]),
-			crate::http::jwt::JWTValidationOptions::default(),
-		)
-		.map_err(|e| Error::Config(format!("failed to create id token validator: {e}")))?;
+	fn compile(
+		self,
+		client_id: String,
+		bearer_audiences: Option<Vec<String>>,
+	) -> Result<Provider, Error> {
+		let validator = |jwks, audiences, kind: &str| -> Result<_, Error> {
+			let provider = crate::http::jwt::Provider::from_jwks(
+				jwks,
+				self.issuer.clone(),
+				Some(audiences),
+				crate::http::jwt::JWTValidationOptions::default(),
+			)
+			.map_err(|e| Error::Config(format!("failed to create {kind} token validator: {e}")))?;
+			Ok(crate::http::jwt::Jwt::from_providers(
+				vec![provider],
+				crate::http::jwt::Mode::Strict,
+				crate::http::auth::AuthorizationLocation::bearer_header(),
+				false,
+			))
+		};
+		let bearer_validator = bearer_audiences
+			.map(|audiences| validator(self.id_token_jwks.clone(), audiences, "bearer"))
+			.transpose()?;
+		let id_token_validator = validator(self.id_token_jwks, vec![client_id], "id")?;
 
 		Ok(Provider {
 			issuer: self.issuer,
 			authorization_endpoint: self.authorization_endpoint,
 			token_endpoint: self.token_endpoint,
-			id_token_validator: crate::http::jwt::Jwt::from_providers(
-				vec![provider],
-				crate::http::jwt::Mode::Strict,
-				crate::http::auth::AuthorizationLocation::bearer_header(),
-				false,
-			),
+			id_token_validator,
+			bearer_validator,
 		})
 	}
 }
@@ -595,6 +631,7 @@ impl PreparedOidcPolicy {
 			login,
 			logout,
 			credentials,
+			bearer_audiences,
 		} = self;
 		if let Some(param) = authorization_params.keys().find(|k| {
 			RESERVED_AUTHORIZATION_PARAMS
@@ -606,7 +643,7 @@ impl PreparedOidcPolicy {
 			)));
 		}
 		let scopes = dedupe_scopes(scopes);
-		let provider = Arc::new(provider.compile(client.client_id.clone())?);
+		let provider = Arc::new(provider.compile(client.client_id.clone(), bearer_audiences)?);
 
 		Ok(OidcPolicy {
 			refresh_cache,

@@ -10,6 +10,14 @@ export interface RuntimeUser {
 	canLogout: boolean;
 }
 
+export interface ClientOAuthDefaults {
+	issuer?: string;
+	clientId?: string;
+	scopes?: string[];
+	authorizationUrl?: string;
+	tokenUrl?: string;
+}
+
 export interface RuntimeInfo {
 	user?: RuntimeUser | null;
 	modelHints?: ModelHints;
@@ -21,6 +29,10 @@ export interface RuntimeInfo {
 		buildTarget: string;
 	};
 	ui: {
+		clientSetup?: {
+			llm?: { baseUrl?: string; oauth?: ClientOAuthDefaults };
+			mcp?: { baseUrl?: string };
+		};
 		gatewayMode: 'standalone' | 'xds';
 		configStoreMode: 'file' | 'hybrid' | 'readOnly';
 	};

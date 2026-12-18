@@ -62,7 +62,7 @@ const credentialOptions: Array<{
 	{
 		value: 'sessionOrBearer',
 		label: 'Session or bearer',
-		description: 'Also accept an ID token in the Authorization header.'
+		description: 'Also accept a signed JWT in the Authorization header.'
 	},
 	{
 		value: 'permissive',

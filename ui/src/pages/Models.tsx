@@ -68,7 +68,6 @@ import type {
 	LocalLLMParams,
 	LocalLLMWeightedRouting
 } from '@/gateway-config';
-import { llmGatewayOrigin } from '@/gatewayUrls';
 import {
 	resetFinishedSaves,
 	useConfigDumpMode,
@@ -99,7 +98,8 @@ import {
 } from '@/pages/models/ModelPolicyEditors';
 import {
 	ModelRoutingPreview,
-	type RoutingUpstream,
+	routingUpstream,
+	strippedModelPrefix,
 	useModelRoutingPreview
 } from '@/pages/models/ModelRoutingPreview';
 import { ModelTargetCombobox } from '@/pages/models/ModelTargetCombobox';
@@ -224,7 +224,7 @@ function ModelsEditorPage() {
 	const useSession = auth.acceptsSession && !!runtime.data?.user?.canLogout;
 	const testConnection =
 		sameOrigin && auth.readyForTest && (!auth.requiresCredential || useSession)
-			? { baseUrl: llmGatewayOrigin(endpoint), useSession }
+			? { baseUrl: window.location.origin + endpoint.basePath, useSession }
 			: undefined;
 	const deleteResource = useDeleteConfigResource();
 	const help = useSchemaHelp();
@@ -879,7 +879,7 @@ function ModelEditor(props: {
 		? props.providers.find(item => item.name === reference)
 		: undefined;
 	const provider = sharedProvider?.provider ?? preview?.provider;
-	const providerParams = sharedProvider?.params ?? model.params;
+
 	const formats =
 		provider && typeof provider === 'object' && 'custom' in provider
 			? provider.custom.formats
@@ -1013,20 +1013,10 @@ function ModelEditor(props: {
 		: null;
 	const routed = preview?.name ? preview : model;
 	const routing = useModelRoutingPreview({
-		match: routed.name,
-		upstream: routingUpstream(routed, props.providers),
+		model: routed,
+		providers: props.providers,
 		provider: catalogProvider,
-		bedrockRegion:
-			provider === 'bedrock' && !providerParams?.bedrockEndpointPreference?.startsWith('mantle')
-				? providerParams?.awsRegion
-				: undefined,
-		configuredModels: props.otherModels
-			.filter(
-				other =>
-					!isWildcardModelName(other.name) &&
-					JSON.stringify(other.provider) === JSON.stringify(model.provider)
-			)
-			.map(other => other.name),
+		otherModels: props.otherModels,
 		onCustomize: exposeMode === 'custom' ? undefined : () => setExposeMode('custom')
 	});
 	const routingPreview = <ModelRoutingPreview {...routing} />;
@@ -2246,22 +2236,6 @@ function initialExposeMode(model: LlmModel, upstreamMode: UpstreamModelMode): Ex
 		return 'all';
 	if (!isWildcardModelName(model.name) && upstreamMode === 'incoming') return 'single';
 	return 'custom';
-}
-
-function routingUpstream(model: LlmModel, providers: LlmProvider[]): RoutingUpstream {
-	const source = model.provider ? outgoingModel(model, providers) : null;
-	if (source?.kind === 'fixed') return { kind: 'fixed', model: source.value };
-	if (source?.kind === 'expression') {
-		const prefix = strippedModelPrefix(source.value);
-		return prefix ? { kind: 'strip', prefix } : { kind: 'expression' };
-	}
-	return { kind: 'same' };
-}
-
-function strippedModelPrefix(expression: string) {
-	return /^llmRequest\.model\.stripPrefix\(\s*(["'])([^"'\\]+)\1\s*\)$/.exec(
-		expression.trim()
-	)?.[2];
 }
 
 function stripPrefixCandidate(name: string) {

@@ -138,6 +138,7 @@ fn test_oidc_policy() -> super::FilterOrPolicy {
 			login: None,
 			logout: None,
 			credentials: Default::default(),
+			bearer: None,
 		}),
 		..Default::default()
 	}
