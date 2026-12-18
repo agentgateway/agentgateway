@@ -1053,12 +1053,53 @@
           "format": "uint32",
           "minimum": 1,
           "default": null
+        },
+        "auth": {
+          "description": "Authentication to use instead of a password in the URL.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DatabaseAuth"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
         "url"
       ]
+    },
+    "DatabaseAuth": {
+      "oneOf": [
+        {
+          "description": "Log in to Postgres with an AWS IAM authentication token, for example for Amazon RDS or an\nRDS Proxy. Credentials come from the ambient AWS configuration.",
+          "type": "object",
+          "properties": {
+            "aws": {
+              "$ref": "#/$defs/DatabaseAwsAuth"
+            }
+          },
+          "required": [
+            "aws"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "DatabaseAwsAuth": {
+      "type": "object",
+      "properties": {
+        "region": {
+          "description": "AWS region of the database. Defaults to the ambient AWS region.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "RawStorageConfig": {
       "type": "object",
@@ -1462,13 +1503,24 @@
           ]
         },
         "maxConnections": {
-          "description": "Maximum number of connections to open in this database's connection pool. Defaults to 5.\nCan only be set together with `url`. Without a `url`, the `config.database` pool and its limit\nare used. With a `url`, the pool is shared only when both `url` and `maxConnections` match\n`config.database`.",
+          "description": "Maximum number of connections to open in this database's connection pool. Defaults to 5.\nCan only be set together with `url`. Without a `url`, the `config.database` pool and its limit\nare used. With a `url`, the pool is shared only when `url`, `maxConnections` and `auth` match\n`config.database`.",
           "type": [
             "integer",
             "null"
           ],
           "format": "uint32",
           "minimum": 0
+        },
+        "auth": {
+          "description": "Authentication for the request log database. Can only be set together with `url`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DatabaseAuth"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1492,13 +1544,27 @@
           }
         },
         "if": {
-          "properties": {
-            "maxConnections": {
-              "type": "integer"
+          "anyOf": [
+            {
+              "properties": {
+                "maxConnections": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "maxConnections"
+              ]
+            },
+            {
+              "properties": {
+                "auth": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "auth"
+              ]
             }
-          },
-          "required": [
-            "maxConnections"
           ]
         },
         "then": {

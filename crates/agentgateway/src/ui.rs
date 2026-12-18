@@ -1721,10 +1721,14 @@ mod tests {
 		state.storage.mode = ConfigStoreMode::Hybrid;
 		state.xds.local_config = Some(ConfigSource::File(path));
 		app.config_resource_store = Some(
-			crate::config_store::setup(&crate::database::DatabaseConfig {
-				url: format!("sqlite://{}", dir.path().join("config.db").display()),
-				max_connections: None,
-			})
+			crate::config_store::setup(
+				&crate::database::DatabaseConfig {
+					url: format!("sqlite://{}", dir.path().join("config.db").display()),
+					max_connections: None,
+					auth: None,
+				},
+				&Client::new(&app.state.dns, None, Default::default(), None),
+			)
 			.await
 			.unwrap(),
 		);
@@ -1789,10 +1793,14 @@ mod tests {
 		state.storage.mode = ConfigStoreMode::Hybrid;
 		state.xds.local_config = Some(ConfigSource::File(path));
 		app.config_resource_store = Some(
-			crate::config_store::setup(&crate::database::DatabaseConfig {
-				url: format!("sqlite://{}", dir.path().join("config.db").display()),
-				max_connections: None,
-			})
+			crate::config_store::setup(
+				&crate::database::DatabaseConfig {
+					url: format!("sqlite://{}", dir.path().join("config.db").display()),
+					max_connections: None,
+					auth: None,
+				},
+				&Client::new(&app.state.dns, None, Default::default(), None),
+			)
 			.await
 			.unwrap(),
 		);
@@ -1917,10 +1925,14 @@ mod tests {
 		let state = Arc::get_mut(&mut app.state).unwrap();
 		state.storage.mode = ConfigStoreMode::Hybrid;
 		state.xds.local_config = Some(ConfigSource::File(path.clone()));
-		let store = crate::config_store::setup(&crate::database::DatabaseConfig {
-			url: format!("sqlite://{}", dir.path().join("config.db").display()),
-			max_connections: None,
-		})
+		let store = crate::config_store::setup(
+			&crate::database::DatabaseConfig {
+				url: format!("sqlite://{}", dir.path().join("config.db").display()),
+				max_connections: None,
+				auth: None,
+			},
+			&Client::new(&app.state.dns, None, Default::default(), None),
+		)
 		.await
 		.unwrap();
 		let db_key = store.session_key().await.unwrap();
