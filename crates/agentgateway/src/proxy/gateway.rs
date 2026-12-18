@@ -945,11 +945,9 @@ impl Gateway {
 			protocol: transport_protocol,
 		};
 
-		inputs
+		let transport_metrics = inputs
 			.metrics
-			.downstream_connection
-			.get_or_create(&transport_labels)
-			.inc();
+			.track_downstream_connection(&transport_labels);
 
 		let unverified_workload = crate::cel::WorkloadContext::from_stores(
 			&inputs.stores,
@@ -989,7 +987,6 @@ impl Gateway {
 		stream.ext_mut().insert(src);
 		stream.ext_mut().insert(dst);
 
-		let transport_metrics = inputs.metrics.clone();
 		let proxy = super::httpproxy::HTTPProxy {
 			bind_name,
 			inputs,
@@ -999,7 +996,7 @@ impl Gateway {
 		let connection = Arc::new(stream.get_ext());
 		// export rx/tx bytes on drop
 		let mut stream = stream;
-		stream.set_transport_metrics(transport_metrics, transport_labels);
+		stream.set_transport_metrics(transport_metrics);
 
 		let tunneled_buffer = stream.ext::<BufferLimit>().map(|b| b.0);
 		let buffer = policies

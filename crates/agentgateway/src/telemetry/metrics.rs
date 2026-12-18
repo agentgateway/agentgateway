@@ -391,7 +391,8 @@ pub struct Metrics {
 
 	pub tls_handshake_duration: Histogram<TCPLabels>,
 
-	pub downstream_connection: TCPCounter,
+	downstream_connection: TCPCounter,
+	downstream_connections_active: Family<TCPLabels, Gauge>,
 	pub tcp_downstream_rx_bytes: Family<TCPLabels, counter::Counter>,
 	pub tcp_downstream_tx_bytes: Family<TCPLabels, counter::Counter>,
 	pub downstream_connections_shed: Family<AdmissionLabels, counter::Counter>,
@@ -584,7 +585,29 @@ impl<R: MetricRegistry> FilteredRegistry<'_, R> {
 	}
 }
 
+#[derive(Debug)]
+pub struct DownstreamMetrics {
+	_active: GaugeGuard,
+	pub rx_bytes: counter::Counter,
+	pub tx_bytes: counter::Counter,
+}
+
 impl Metrics {
+	#[must_use]
+	pub fn track_downstream_connection(&self, labels: &TCPLabels) -> DownstreamMetrics {
+		self.downstream_connection.get_or_create(labels).inc();
+		DownstreamMetrics {
+			_active: GaugeGuard::new(
+				self
+					.downstream_connections_active
+					.get_or_create(labels)
+					.clone(),
+			),
+			rx_bytes: self.tcp_downstream_rx_bytes.get_or_create(labels).clone(),
+			tx_bytes: self.tcp_downstream_tx_bytes.get_or_create(labels).clone(),
+		}
+	}
+
 	pub fn with_label_value_limit(mut self, limit: usize) -> Self {
 		self.label_limits = LabelLimits::new(limit);
 		self
@@ -695,6 +718,15 @@ impl Metrics {
 				"downstream_connections",
 				"The total number of downstream connections and UDP sessions established",
 			),
+			downstream_connections_active: {
+				let m = Family::<TCPLabels, Gauge>::default();
+				registry.register(
+					"downstream_connections_active",
+					"Number of currently open downstream connections and UDP sessions",
+					m.clone(),
+				);
+				m
+			},
 			downstream_connections_shed: build(
 				&mut registry,
 				"downstream_connections_shed",
