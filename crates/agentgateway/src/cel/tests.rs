@@ -305,6 +305,29 @@ async fn log_only_response_body_records_without_buffering() {
 }
 
 #[tokio::test]
+async fn log_only_response_body_captures_stream_replacing_buffered_body() {
+	let exp = Expression::new_strict("response.body").unwrap();
+	let mut cb = ContextBuilder::new();
+	cb.register_log_expression(&exp);
+	let mut resp = ::http::Response::new(Body::from("original"));
+	cb.maybe_buffer_response_body(&mut resp).await;
+
+	// ext_proc replaces the buffered response with a stream before the log snapshot.
+	resp
+		.body_mut()
+		.replace_content(Body::from("processed").into_boxed().into());
+	let snapshot = cb.maybe_snapshot_response(&mut resp).unwrap();
+	let sent = resp.into_body().collect().await.unwrap().to_bytes();
+	assert_eq!(sent, "processed");
+
+	let exec = Executor::new_logger(None, Some(&snapshot), None, None, None, None, None);
+	assert_eq!(
+		helpers::value_as_byte_or_json(exec.eval(&exp).unwrap()).unwrap(),
+		sent
+	);
+}
+
+#[tokio::test]
 async fn log_only_response_body_prefix_records_up_to_buffer_limit() {
 	let exp = Expression::new_strict("response.bodyPrefix").unwrap();
 	let mut cb = ContextBuilder::new();
