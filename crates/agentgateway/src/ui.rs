@@ -318,6 +318,8 @@ struct RuntimeInfo {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	config: Option<RuntimeConfigInfo>,
 	config_reload: RuntimeConfigReloadInfo,
+	/// JWKS URLs that have not loaded yet; tokens they verify are rejected until a retry succeeds.
+	unavailable_jwks: Vec<String>,
 }
 
 /// Standalone config reload outcome, mirroring the `config_synchronized` metric.
@@ -533,6 +535,7 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 				synchronized: reload.last_error.is_none(),
 				last_error: reload.last_error.clone(),
 			},
+			unavailable_jwks: app.resource_manager.unavailable_jwks(),
 		}),
 	)
 }
