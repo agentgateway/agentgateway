@@ -518,6 +518,43 @@ mod tests {
 		let llm = resp.to_llm_response(crate::LogContentFields::default());
 		assert_eq!(llm.service_tier.as_deref(), Some("fast"));
 	}
+
+	#[test]
+	fn unknown_stop_reason_finishes_as_stop() {
+		let reply = serde_json::json!({
+			"id": "msg_new",
+			"type": "message",
+			"role": "assistant",
+			"model": "claude-opus-4-6",
+			"content": [{"type": "text", "text": "Hi"}],
+			"stop_reason": "new_reason",
+			"stop_sequence": null,
+			"usage": {"input_tokens": 10, "output_tokens": 2}
+		});
+		let resp = from_completions::translate_response(&Bytes::from(reply.to_string())).unwrap();
+		let body: serde_json::Value = serde_json::from_slice(&resp.serialize().unwrap()).unwrap();
+		assert_eq!(body["choices"][0]["message"]["content"], "Hi");
+		assert_eq!(body["choices"][0]["finish_reason"], "stop");
+		assert_eq!(body["usage"]["completion_tokens"], 2);
+	}
+
+	#[tokio::test]
+	async fn unknown_stop_reason_preserves_stream_usage() {
+		use http_body_util::BodyExt;
+
+		let input = include_str!("../tests/response/anthropic/stream_basic.json")
+			.replace("end_turn", "new_reason");
+		let body = from_completions::translate_stream(
+			Body::from(input),
+			1024 * 1024,
+			StreamingUsageGuard::default(),
+			crate::LogContentFields::default(),
+		);
+		let output = body.collect().await.unwrap().to_bytes();
+		let output = std::str::from_utf8(&output).unwrap();
+		assert!(output.contains(r#""completion_tokens":21"#), "{output}");
+		assert!(!output.contains(r#""finish_reason":""#), "{output}");
+	}
 }
 
 fn anthropic_error_type(status: ::http::StatusCode) -> &'static str {
