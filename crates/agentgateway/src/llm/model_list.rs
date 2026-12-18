@@ -7,9 +7,12 @@ use std::sync::Arc;
 
 use agent_core::prelude::Strng;
 use agent_core::strng;
+use rust_decimal::Decimal;
 use serde::Serialize;
 
-use crate::llm::catalog::{Capabilities, Limits, Modalities, Model, Reasoning};
+use crate::llm::catalog::{
+	Capabilities, Limits, Modalities, Model, Money, Rates, Reasoning, TOKENS_PER_UNIT,
+};
 
 pub type ModelMetadata = Arc<serde_json::Map<String, serde_json::Value>>;
 
@@ -24,6 +27,7 @@ pub struct ModelInfo {
 	pub modalities: Modalities,
 	pub capabilities: Capabilities,
 	pub reasoning: Reasoning,
+	pub(crate) rates: Rates,
 	pub preferred_endpoints: Vec<&'static str>,
 	pub metadata: Option<ModelMetadata>,
 }
@@ -58,6 +62,7 @@ impl ModelInfo {
 			modalities: m.modalities.clone(),
 			capabilities: m.capabilities.clone(),
 			reasoning: m.reasoning.clone(),
+			rates: m.rates.clone(),
 			preferred_endpoints: Vec::new(),
 			metadata,
 		}
@@ -131,6 +136,11 @@ impl ModelInfo {
 				effort: shared(|t| &t.reasoning.effort),
 				..Default::default()
 			},
+			rates: if rest.iter().all(|t| t.rates == first.rates) {
+				first.rates.clone()
+			} else {
+				Rates::default()
+			},
 			preferred_endpoints: first
 				.preferred_endpoints
 				.iter()
@@ -191,6 +201,12 @@ struct Entry<'a> {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	max_tokens: Option<u64>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	max_output_tokens: Option<u64>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	reasoning: Option<EntryReasoning<'a>>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pricing: Option<Pricing>,
+	#[serde(skip_serializing_if = "Option::is_none")]
 	architecture: Option<Architecture<'a>>,
 	#[serde(skip_serializing_if = "EntryCapabilities::is_empty")]
 	capabilities: EntryCapabilities,
@@ -198,6 +214,49 @@ struct Entry<'a> {
 	supported_parameters: Vec<&'static str>,
 	#[serde(skip_serializing_if = "<[&str]>::is_empty")]
 	preferred_endpoints: &'a [&'static str],
+}
+
+#[derive(Serialize)]
+struct EntryReasoning<'a> {
+	supported_efforts: &'a [String],
+}
+
+#[derive(Default, PartialEq, Serialize)]
+struct Pricing {
+	#[serde(skip_serializing_if = "Option::is_none")]
+	prompt: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	completion: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	input_cache_read: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	input_cache_write: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	input_cache_write_1h: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	internal_reasoning: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	audio: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	audio_output: Option<String>,
+}
+
+impl Pricing {
+	fn from_rates(rates: &Rates) -> Option<Self> {
+		let unit = Decimal::from(TOKENS_PER_UNIT);
+		let per_token = |rate: &Money| (rate.0 / unit).normalize().to_string();
+		let pricing = Self {
+			prompt: rates.input.as_ref().map(per_token),
+			completion: rates.output.as_ref().map(per_token),
+			input_cache_read: rates.cache_read.as_ref().map(per_token),
+			input_cache_write: rates.cache_write.as_ref().map(per_token),
+			input_cache_write_1h: rates.cache_write_details.get("1h").map(per_token),
+			internal_reasoning: rates.reasoning.as_ref().map(per_token),
+			audio: rates.input_audio.as_ref().map(per_token),
+			audio_output: rates.output_audio.as_ref().map(per_token),
+		};
+		(pricing != Self::default()).then_some(pricing)
+	}
 }
 
 #[derive(Serialize)]
@@ -267,6 +326,11 @@ impl<'a> Entry<'a> {
 			context_length: m.limits.context,
 			max_input_tokens: m.limits.input.or(m.limits.context),
 			max_tokens: m.limits.output,
+			max_output_tokens: m.limits.output,
+			reasoning: (!m.reasoning.effort.is_empty()).then_some(EntryReasoning {
+				supported_efforts: &m.reasoning.effort,
+			}),
+			pricing: Pricing::from_rates(&m.rates),
 			architecture: (!m.modalities.input.is_empty() || !m.modalities.output.is_empty()).then(
 				|| Architecture {
 					input_modalities: modalities(&m.modalities.input),
