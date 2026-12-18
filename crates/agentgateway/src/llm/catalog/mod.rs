@@ -8,7 +8,8 @@ use arc_swap::ArcSwap;
 pub use model::{
 	Breakdown, Capabilities, Catalog, CatalogMetadata, Limits, Modalities, Model, Reasoning,
 };
-use model::{Catalog as CatalogData, Rates, Usage};
+use model::{Catalog as CatalogData, Usage};
+pub(crate) use model::{Money, Rates, TOKENS_PER_UNIT};
 use prometheus_client::encoding::EncodeLabelValue;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
