@@ -33,6 +33,8 @@ pub struct StreamWriter {
 	message: Message,
 	reasoning: Option<Reasoning>,
 	calls: HashMap<u32, Call>,
+	/// The item the provider is still writing, which a cut reply leaves unfinished.
+	open_item: Option<u32>,
 	finished_items: BTreeMap<u32, OutputItem>,
 	queued_events: VecDeque<Closing>,
 	held_bytes: usize,
@@ -96,6 +98,7 @@ impl StreamWriter {
 			},
 			reasoning: None,
 			calls: HashMap::new(),
+			open_item: None,
 			finished_items: BTreeMap::new(),
 			queued_events: VecDeque::new(),
 			held_bytes: 0,
@@ -127,6 +130,7 @@ impl WriteEvents for StreamWriter {
 			Event::Reasoning(delta) => {
 				self.ensure_response_open();
 				let (id, index) = self.open_reasoning();
+				self.open_item = Some(index);
 				self.event(|sequence_number| {
 					ResponseStreamEvent::ResponseReasoningTextDelta(ResponseReasoningTextDeltaEvent {
 						sequence_number,
@@ -145,6 +149,7 @@ impl WriteEvents for StreamWriter {
 			Event::Text(delta) => {
 				self.ensure_response_open();
 				let index = self.open_message();
+				self.open_item = Some(index);
 				if !std::mem::replace(&mut self.message.text_opened, true) {
 					let id = self.message.id.clone();
 					self.event(|sequence_number| {
@@ -197,6 +202,7 @@ impl WriteEvents for StreamWriter {
 						true
 					},
 				};
+				self.open_item = Some(self.calls[&call_index].index);
 				let Some(arguments) = arguments.filter(|arguments| !arguments.is_empty()) else {
 					return opened_call;
 				};
@@ -220,17 +226,18 @@ impl WriteEvents for StreamWriter {
 				self.ensure_response_open();
 				self.finish_reasoning(None);
 				self.add_redacted_reasoning(&data);
+				self.open_item = None;
 				false
 			},
 			// A signature delta ends the reasoning block even when the provider sends an empty signature.
 			Event::Signature(signature) if signature.is_empty() => {
-				self.finish_reasoning(None);
+				self.finish_reasoning_block(None);
 				false
 			},
 			Event::Signature(signature) => {
 				self.ensure_response_open();
 				self.open_reasoning();
-				self.finish_reasoning(Some(&signature));
+				self.finish_reasoning_block(Some(&signature));
 				false
 			},
 			// Every item finishes as the reply ends.
@@ -257,7 +264,7 @@ impl WriteEvents for StreamWriter {
 		let terminal = match status {
 			Status::Completed => Terminal::Completed,
 			Status::Incomplete => {
-				self.mark_last_unfinished_item_incomplete();
+				self.mark_open_item_incomplete();
 				Terminal::Incomplete
 			},
 			Status::Failed => Terminal::Failed(ResponseError {
@@ -522,6 +529,12 @@ impl StreamWriter {
 		);
 	}
 
+	/// A signature ends the provider's current block, so a cut that follows leaves no item open.
+	fn finish_reasoning_block(&mut self, signature: Option<&str>) {
+		self.open_item = None;
+		self.finish_reasoning(signature);
+	}
+
 	fn finish_reasoning(&mut self, signature: Option<&str>) {
 		let Some(Reasoning { id, index, text }) = self.reasoning.take() else {
 			return;
@@ -615,21 +628,12 @@ impl StreamWriter {
 		}
 	}
 
-	// A previously emitted item.done fixes that item's status.
-	fn mark_last_unfinished_item_incomplete(&mut self) {
-		let last_unfinished_index = self
-			.queued_events
-			.iter()
-			.filter_map(|closing| match closing {
-				Closing::ItemDone(index) => Some(*index),
-				_ => None,
-			})
-			.max();
-		if let Some(index) = last_unfinished_index {
+	fn mark_open_item_incomplete(&mut self) {
+		if let Some(index) = self.open_item {
 			let item = self
 				.finished_items
 				.get_mut(&index)
-				.expect("queued item.done refers to a stored output item");
+				.expect("every item finishes as the reply closes");
 			super::mark_incomplete(item);
 		}
 	}

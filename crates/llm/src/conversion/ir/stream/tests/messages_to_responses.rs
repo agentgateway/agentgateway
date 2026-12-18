@@ -222,58 +222,80 @@ fn ends_with_failure(
 	assert_eq!(output.error.as_deref(), body_error);
 }
 
-#[test]
-fn marks_only_truncated_call_incomplete() {
-	let output = run(vec![
-		start(),
-		thinking_block(0),
-		thinking(0, "plan"),
-		signature(0, "sig-1"),
-		stop(0),
-		tool_block(1, "toolu_1", "lookup"),
-		arguments(1, r#"{"q": "Llanfair"#),
+/// Anthropic stops every block, the cut one included, so the item the provider wrote last is the
+/// one `max_tokens` cut, as in buffered replies. A signature shows its reasoning finished.
+#[rstest]
+#[case::call_after_reasoning(vec![
+	thinking_block(0), thinking(0, "plan"), signature(0, "sig-1"), stop(0),
+	tool_block(1, "toolu_1", "lookup"), arguments(1, r#"{"q": "Llanfair"#), stop(1),
+], &["reasoning completed", "message completed", "function_call incomplete"])]
+#[case::text_after_call(vec![
+	tool_block(0, "toolu_1", "lookup"), arguments(0, r#"{"q": "x"}"#), stop(0),
+	text_block(1), text(1, "Looking"), stop(1),
+], &["message incomplete", "function_call completed"])]
+#[case::call_between_text(vec![
+	text_block(0), text(0, "One"), stop(0),
+	tool_block(1, "toolu_1", "lookup"), arguments(1, r#"{"q": "x"}"#), stop(1),
+	text_block(2), text(2, "Two"), stop(2),
+], &["message incomplete", "function_call completed"])]
+#[case::reasoning_after_call(vec![
+	tool_block(0, "toolu_1", "lookup"), arguments(0, r#"{"q": "x"}"#), stop(0),
+	thinking_block(1), thinking(1, "more"), stop(1),
+], &["message completed", "function_call completed", "reasoning incomplete"])]
+#[case::signed_reasoning_last(vec![
+	text_block(0), text(0, "One"), stop(0),
+	thinking_block(1), thinking(1, "more"), signature(1, "sig-1"), stop(1),
+], &["message completed", "reasoning completed"])]
+#[case::signature_only_reasoning_last(vec![
+	text_block(0), text(0, "One"), stop(0),
+	thinking_block(1), signature(1, "sig-1"), stop(1),
+], &["message completed", "reasoning completed"])]
+#[case::redacted_reasoning_last(vec![
+	text_block(0), text(0, "One"), stop(0),
+	block(1, &json!({"type": "redacted_thinking", "data": "opaque"})), stop(1),
+], &["message completed", "reasoning completed"])]
+fn max_tokens_marks_the_last_written_item_incomplete(
+	#[case] blocks: Vec<Piece>,
+	#[case] expected: &[&str],
+) {
+	let mut pieces = vec![start()];
+	pieces.extend(blocks);
+	pieces.extend([
 		end("max_tokens", &json!({"output_tokens": 9})),
 		message_stop(),
 	]);
+	let output = run(pieces);
 	let reply = &output.terminal()["response"];
 	assert_eq!(output.terminal()["type"], "response.incomplete");
 	assert_eq!(
 		reply["incomplete_details"],
 		json!({"reason": "max_output_tokens"})
 	);
-	let statuses = |items: Vec<&Value>| -> Vec<String> {
-		items
-			.into_iter()
-			.map(|item| {
-				format!(
-					"{} {}",
-					item["type"].as_str().unwrap(),
-					item["status"].as_str().unwrap()
-				)
-			})
-			.collect()
+	let status = |item: &Value| {
+		format!(
+			"{} {}",
+			item["type"].as_str().unwrap(),
+			item["status"].as_str().unwrap()
+		)
 	};
-	let terminal_item_statuses = [
-		"reasoning completed",
-		"message completed",
-		"function_call incomplete",
-	];
 	assert_eq!(
-		statuses(reply["output"].as_array().unwrap().iter().collect()),
-		terminal_item_statuses
+		reply["output"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(status)
+			.collect::<Vec<_>>(),
+		expected
 	);
-	let done = output
-		.of_type("response.output_item.done")
-		.into_iter()
-		.map(|event| &event["item"])
-		.collect();
+	let mut done = output.of_type("response.output_item.done");
+	done.sort_by_key(|event| event["output_index"].as_u64());
 	assert_eq!(
-		statuses(done),
-		[
-			"reasoning completed",
-			"function_call incomplete",
-			"message completed"
-		]
+		done
+			.iter()
+			.map(|event| status(&event["item"]))
+			.collect::<Vec<_>>(),
+		expected,
+		"item.done events agree with the final response"
 	);
 }
 
