@@ -35,7 +35,10 @@ impl ReadIntoIr<ir::Reply> for completions::Response {
 			id,
 			model,
 			parts,
-			stop_reason: read_stop_reason(choice.finish_reason, &choice.rest),
+			stop_reason: read_stop_reason(
+				choice.finish_reason,
+				super::choice_stop_sequence(&choice.rest),
+			),
 			speed,
 			service_tier,
 			usage: usage.as_ref().map(Usage::from),
@@ -45,7 +48,7 @@ impl ReadIntoIr<ir::Reply> for completions::Response {
 
 pub(super) fn read_stop_reason(
 	reason: Option<completions::FinishReason>,
-	rest: &Value,
+	stop_sequence: Option<String>,
 ) -> ir::StopReason {
 	match reason {
 		Some(completions::FinishReason::Length) => ir::StopReason::Length,
@@ -54,7 +57,7 @@ pub(super) fn read_stop_reason(
 		Some(completions::FinishReason::ToolCalls | completions::FinishReason::FunctionCall) | None => {
 			ir::StopReason::Completed
 		},
-		Some(completions::FinishReason::Stop) => super::choice_stop_sequence(rest)
+		Some(completions::FinishReason::Stop) => stop_sequence
 			.map_or(ir::StopReason::Completed, |sequence| {
 				ir::StopReason::StopSequence(Some(sequence))
 			}),

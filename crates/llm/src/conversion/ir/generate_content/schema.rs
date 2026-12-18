@@ -10,7 +10,7 @@ pub const INLINE_BUDGET: usize = 1 << 20;
 /// the result is later serialized and dropped recursively.
 pub const MAX_DEPTH: usize = 256;
 
-#[derive(Debug, PartialEq, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Limit {
 	#[error("grow past the gemini schema size limit once allOf is flattened")]
 	Size,

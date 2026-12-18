@@ -4,13 +4,14 @@ use agent_core::strng::{self, Strng};
 use serde_json::Value;
 
 use super::decode::{read_service_tier, read_stop_reason};
+use super::stop_sequence;
 use crate::conversion::completions::{
 	build_output_messages, finalize_streaming_tool_calls, record_completions_usage,
 };
 use crate::conversion::ir::stream::{Ending, Event, Progress, ReadEvents, Start, StreamState};
 use crate::conversion::ir::{ProviderError, ProviderErrorKind, StopReason};
 use crate::types::completions::typed::{
-	ChatCompletionErrorResponse, FinishReason, StreamResponse, StreamResponseDelta, Usage,
+	ChatCompletionErrorResponse, FinishReason, ServiceTier, StreamResponseDelta, Usage,
 };
 use crate::{LogBudget, StreamingUsageGuard};
 
@@ -20,13 +21,13 @@ pub struct StreamReader {
 	started: bool,
 	pending_ending: Option<Ending>,
 	logged_tools: Option<HashMap<u32, LoggedTool>>,
-	usage: Option<Usage>,
+	has_usage: bool,
+	unlogged_usage: Option<Usage>,
 	/// The finish reason the provider last sent, with the index of its choice.
 	finish_reason: Option<(u32, Strng)>,
 	service_tier: Option<Strng>,
 	/// Set once the tier was emitted or reported as dropped.
 	tier_accounted_for: bool,
-	unlogged_usage: bool,
 	unlogged_tier: bool,
 }
 
@@ -43,11 +44,11 @@ impl StreamReader {
 			started: false,
 			pending_ending: None,
 			logged_tools: log_tool_calls.then(HashMap::new),
-			usage: None,
+			has_usage: false,
+			unlogged_usage: None,
 			finish_reason: None,
 			service_tier: None,
 			tier_accounted_for: false,
-			unlogged_usage: false,
 			unlogged_tier: false,
 		}
 	}
@@ -61,7 +62,7 @@ impl ReadEvents for StreamReader {
 		mut emit: impl FnMut(Event<'_>, &mut StreamState),
 	) -> Result<Progress, ProviderError> {
 		if data == b"[DONE]" {
-			// Messages requires a `message_start` even for an empty reply.
+			// Even an empty reply needs a start event before it can end.
 			if !std::mem::replace(&mut self.started, true) {
 				emit(
 					Event::Start(Start {
@@ -82,21 +83,15 @@ impl ReadEvents for StreamReader {
 			}
 			return Ok(Progress::Done);
 		}
-		let (chunk, failed) = match serde_json::from_slice::<StreamResponse>(data) {
-			Ok(chunk) => (chunk, false),
-			Err(_) => match read_failed_chunk(data) {
-				Some(chunk) => (chunk, true),
-				None => {
-					if let Ok(failure) = serde_json::from_slice::<ChatCompletionErrorResponse>(data) {
-						return Err(failure.error.into());
-					}
-					state.drops.unread("chunk");
-					return Ok(Progress::More);
-				},
-			},
+		let Ok(chunk) = serde_json::from_slice::<Chunk>(data) else {
+			if let Ok(failure) = serde_json::from_slice::<ChatCompletionErrorResponse>(data) {
+				return Err(failure.error.into());
+			}
+			state.drops.unread("chunk");
+			return Ok(Progress::More);
 		};
 		// Skip Azure's prompt-filter preamble when choosing reply metadata.
-		let preamble = chunk.choices.is_empty() && chunk.usage.is_none() && chunk.id.is_empty();
+		let preamble = chunk.choices.first.is_none() && chunk.usage.is_none() && chunk.id.is_empty();
 		if self.service_tier.is_none()
 			&& let Some(tier) = &chunk.service_tier
 		{
@@ -105,8 +100,8 @@ impl ReadEvents for StreamReader {
 		}
 		if let Some(usage) = chunk.usage {
 			state.usage = Some((&usage).into());
-			self.usage = Some(usage);
-			self.unlogged_usage = true;
+			self.has_usage = true;
+			self.unlogged_usage = Some(usage);
 		}
 		if state.finished() {
 			return Ok(Progress::More);
@@ -135,30 +130,44 @@ impl ReadEvents for StreamReader {
 				state,
 			);
 		}
-		for position in 1..chunk.choices.len() {
+		for position in 1..=chunk.choices.skipped {
 			state.drops.unread(|| format!("choices[{position}]"));
 		}
-		let Some(choice) = chunk.choices.into_iter().next() else {
+		let Some(choice) = chunk.choices.first else {
 			return Ok(self.progress(state));
 		};
 		self.read_delta(&choice.delta, state, &mut emit);
-		if failed {
-			self.finish_reason = Some((choice.index, strng::literal!("error")));
-			self.pending_ending = None;
-			state.ending = Some(Err(ProviderError {
-				kind: ProviderErrorKind::Server,
-				message: "Upstream chat completion ended with finish_reason: error".to_string(),
-			}));
-		} else if let Some(reason) = choice.finish_reason {
-			self.finish_reason = crate::types::serialize_str(&reason).map(|name| (choice.index, name));
-			let reason = match reason {
-				FinishReason::ToolCalls | FinishReason::FunctionCall => StopReason::ToolUse,
-				reason => read_stop_reason(Some(reason), &choice.rest),
-			};
-			self.pending_ending = Some(Ending {
-				reason: Some(reason),
-			});
-			state.ending = None;
+		match choice.finish_reason {
+			Some(ChunkFinishReason::Error) => {
+				self.finish_reason = Some((choice.index, strng::literal!("error")));
+				self.pending_ending = None;
+				state.ending = Some(Err(ProviderError {
+					kind: ProviderErrorKind::Server,
+					message: "Upstream chat completion ended with finish_reason: error".to_string(),
+				}));
+			},
+			Some(ChunkFinishReason::Standard(reason)) => {
+				self.finish_reason = crate::types::serialize_str(&reason).map(|name| (choice.index, name));
+				let reason = match reason {
+					FinishReason::ToolCalls | FinishReason::FunctionCall => StopReason::ToolUse,
+					reason => read_stop_reason(
+						Some(reason),
+						stop_sequence(choice.stop_reason.as_ref(), choice.matched_stop.as_ref()),
+					),
+				};
+				self.pending_ending = Some(Ending {
+					reason: Some(reason),
+				});
+				state.ending = None;
+			},
+			Some(ChunkFinishReason::Other(reason)) => {
+				self.finish_reason = Some((choice.index, strng::new(&reason)));
+				self.pending_ending = Some(Ending {
+					reason: Some(StopReason::Completed),
+				});
+				state.ending = None;
+			},
+			None => {},
 		}
 		Ok(self.progress(state))
 	}
@@ -179,12 +188,10 @@ impl ReadEvents for StreamReader {
 
 	fn log_read(&mut self, log: &StreamingUsageGuard) {
 		if std::mem::take(&mut self.unlogged_tier) {
-			log.update(|r| r.response.service_tier = self.service_tier.clone());
+			log.update(|r| r.response.service_tier.clone_from(&self.service_tier));
 		}
-		if std::mem::take(&mut self.unlogged_usage)
-			&& let Some(usage) = &self.usage
-		{
-			log.update(|r| record_completions_usage(&mut r.response, usage));
+		if let Some(usage) = self.unlogged_usage.take() {
+			log.update(|r| record_completions_usage(&mut r.response, &usage));
 		}
 	}
 
@@ -215,15 +222,16 @@ impl ReadEvents for StreamReader {
 
 impl StreamReader {
 	fn progress(&mut self, state: &mut StreamState) -> Progress {
-		if self.usage.is_none() {
+		if !self.has_usage {
 			return Progress::More;
 		}
 		if let Some(ending) = self.pending_ending.take() {
 			state.ending = Some(Ok(ending));
 		}
-		match state.ending.is_some() {
-			true => Progress::Ended,
-			false => Progress::More,
+		if state.ending.is_some() {
+			Progress::Ended
+		} else {
+			Progress::More
 		}
 	}
 
@@ -258,6 +266,10 @@ impl StreamReader {
 			emit(Event::Text(text.into()), state);
 		}
 		for call in delta.tool_calls.iter().flatten() {
+			// A buffer failure mid-chunk must also stop logging later calls.
+			if state.finished() {
+				break;
+			}
 			let function = call.function.as_ref();
 			let name = function.and_then(|f| f.name.as_ref());
 			let arguments = function.and_then(|f| f.arguments.as_deref());
@@ -288,16 +300,66 @@ impl StreamReader {
 	}
 }
 
-// Strip Copilot's `error` finish reason so the shared decoder can read the rest of the chunk.
-fn read_failed_chunk(data: &[u8]) -> Option<StreamResponse> {
-	let mut chunk: Value = serde_json::from_slice(data).ok()?;
-	let reason = chunk
-		.get_mut("choices")?
-		.get_mut(0)?
-		.get_mut("finish_reason")?;
-	if reason != "error" {
-		return None;
+/// Omit unused fields so malformed metadata cannot invalidate a whole chunk.
+#[derive(serde::Deserialize)]
+struct Chunk {
+	id: String,
+	#[serde(default)]
+	model: String,
+	service_tier: Option<ServiceTier>,
+	usage: Option<Usage>,
+	choices: Choices,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ChunkFinishReason {
+	Error,
+	#[serde(untagged)]
+	Standard(FinishReason),
+	/// Preserve unknown finish reasons for logging.
+	#[serde(untagged)]
+	Other(String),
+}
+
+/// Count skipped choices for drop reporting without parsing their deltas.
+struct Choices {
+	first: Option<Choice>,
+	skipped: usize,
+}
+
+#[derive(serde::Deserialize)]
+struct Choice {
+	#[serde(default)]
+	index: u32,
+	#[serde(default)]
+	delta: StreamResponseDelta,
+	finish_reason: Option<ChunkFinishReason>,
+	stop_reason: Option<Value>,
+	matched_stop: Option<Value>,
+}
+
+impl<'de> serde::Deserialize<'de> for Choices {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		struct FirstChoice;
+
+		impl<'de> serde::de::Visitor<'de> for FirstChoice {
+			type Value = Choices;
+
+			fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+				formatter.write_str("a list of choices")
+			}
+
+			fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Choices, A::Error> {
+				let first = seq.next_element()?;
+				let mut skipped = 0;
+				while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+					skipped += 1;
+				}
+				Ok(Choices { first, skipped })
+			}
+		}
+
+		deserializer.deserialize_seq(FirstChoice)
 	}
-	*reason = Value::Null;
-	serde_json::from_value(chunk).ok()
 }

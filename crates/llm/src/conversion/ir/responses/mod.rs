@@ -11,9 +11,11 @@ mod decode;
 mod parse;
 mod render;
 mod write;
+mod write_stream;
 
 pub use decode::read_incomplete_reason;
 pub use write::mark_incomplete;
+pub use write_stream::StreamWriter;
 
 /// Clients may omit `content` on replay, so `encrypted_content` carries the complete
 /// signed or redacted Anthropic thinking blocks. Owned once decoded.

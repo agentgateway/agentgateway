@@ -24,6 +24,7 @@ use crate::{
 
 // TODO(mk): Share lifecycle tests across routes as they move onto `serve`.
 mod completions_to_messages;
+mod completions_to_responses;
 mod messages_to_completions;
 
 const DONE: &str = "[DONE]";
@@ -188,6 +189,10 @@ fn read(
 				let Ok(data) = frame.into_data() else {
 					continue;
 				};
+				assert!(
+					data.is_unique(),
+					"the translation keeps no reference to a frame it sent"
+				);
 				frame_sizes.push(data.len());
 				let text = String::from_utf8(data.to_vec()).unwrap();
 				assert!(text.ends_with("\n\n"), "whole client events: {text:?}");
@@ -298,7 +303,7 @@ fn assert_chunk_boundaries_preserve_reply(
 	let runs = [run(pieces()), run(vec![raw(&data)]), run(fragments)];
 	let [apart, rest @ ..] = runs.map(|output| {
 		(
-			events_without_timestamps(&output),
+			events_without_made_up_values(&output, &data),
 			telemetry_without_durations(&output),
 			json!(output.dropped),
 		)
@@ -323,6 +328,50 @@ fn events_without_timestamps(output: &Output) -> Vec<Value> {
 			event
 		})
 		.collect()
+}
+
+/// The client's events without their times, with each ID the gateway made up named by the order it
+/// first appeared. IDs the provider sent are kept.
+fn events_without_made_up_values(output: &Output, provider: &str) -> Vec<Value> {
+	let mut made_up = Vec::new();
+	output
+		.sent()
+		.into_iter()
+		.map(|event| {
+			let mut event = event.clone();
+			name_made_up(&mut event, provider, &mut made_up);
+			event
+		})
+		.collect()
+}
+
+fn name_made_up(value: &mut Value, provider: &str, made_up: &mut Vec<String>) {
+	match value {
+		Value::Object(fields) => {
+			fields.remove("created");
+			fields.remove("created_at");
+			for (key, field) in fields.iter_mut() {
+				if let ("id" | "item_id" | "call_id", Value::String(id)) = (key.as_str(), &mut *field)
+					&& !provider.contains(&format!("\"{id}\""))
+				{
+					let order = made_up
+						.iter()
+						.position(|seen| seen == id)
+						.unwrap_or_else(|| {
+							made_up.push(id.clone());
+							made_up.len() - 1
+						});
+					*id = format!("made-up-{order}");
+				} else {
+					name_made_up(field, provider, made_up);
+				}
+			}
+		},
+		Value::Array(items) => items
+			.iter_mut()
+			.for_each(|item| name_made_up(item, provider, made_up)),
+		_ => {},
+	}
 }
 
 fn telemetry_without_durations(output: &Output) -> Value {

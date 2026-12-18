@@ -209,6 +209,7 @@ impl From<ir::Usage> for messages::Usage {
 			reasoning_tokens: _,
 			input_audio_tokens: _,
 			output_audio_tokens: _,
+			total_tokens: _,
 		} = usage;
 		Self {
 			input_tokens: token_count(

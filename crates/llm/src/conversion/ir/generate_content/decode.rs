@@ -190,12 +190,13 @@ impl From<&generate_content::UsageMetadata> for ir::Usage {
 			reasoning_tokens: metadata.thoughts_token_count,
 			input_audio_tokens: None,
 			output_audio_tokens: None,
+			total_tokens: None,
 		}
 	}
 }
 
 /// Bound the reply ID repeated in synthesized tool call IDs.
-pub(crate) fn call_id_seed(reply_id: &str) -> Cow<'_, str> {
+pub fn call_id_seed(reply_id: &str) -> Cow<'_, str> {
 	const MAX_LEN: usize = 64;
 	if reply_id.len() <= MAX_LEN {
 		return Cow::Borrowed(reply_id);

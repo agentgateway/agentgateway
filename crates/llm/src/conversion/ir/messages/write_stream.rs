@@ -154,7 +154,7 @@ impl WriteEvents for StreamWriter {
 		self.event(&MessagesStreamEvent::MessageStop);
 	}
 
-	fn fail(&mut self, error: ProviderError) {
+	fn fail(&mut self, error: ProviderError, _usage: Option<ir::Usage>) {
 		self.release_tools();
 		self.signature = None;
 		self.event(&MessagesStreamEvent::Error {
@@ -322,7 +322,7 @@ impl StreamWriter {
 			let content_block = ContentBlock::ToolUse {
 				id: opened.id.clone(),
 				name: opened.name.clone(),
-				input: Value::Object(Default::default()),
+				input: Value::Object(serde_json::Map::default()),
 				cache_control: None,
 			};
 			self.event(&MessagesStreamEvent::ContentBlockStart {
@@ -365,9 +365,10 @@ impl StreamWriter {
 		self.tool_bytes = 0;
 	}
 
-	fn new_block(&mut self) -> usize {
+	const fn new_block(&mut self) -> usize {
+		let block = self.next_block;
 		self.next_block += 1;
-		self.next_block - 1
+		block
 	}
 
 	fn delta(&mut self, index: usize, delta: Delta<'_>) {

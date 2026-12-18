@@ -86,7 +86,7 @@ impl WriteEvents for StreamWriter {
 	}
 
 	/// After model output, omit `[DONE]` so clients can detect the incomplete reply.
-	fn fail(&mut self, error: ProviderError) {
+	fn fail(&mut self, error: ProviderError, _usage: Option<ir::Usage>) {
 		let error = WrappedError {
 			error: error.into(),
 		};

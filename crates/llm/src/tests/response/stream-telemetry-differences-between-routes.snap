@@ -16,11 +16,6 @@ response/bedrock/tool.bin
 response/bedrock/tool_no_args.bin
   output_messages[0].finish_reason: "tool_calls" (bedrock-completions) | "tool_use" (bedrock-messages) | "completed" (bedrock-responses)
 
-response/completions/stream-azure_prompt_filter.json
-  provider_model: "gpt-5-2025-08-07" (completions-completions, completions-messages, completions-detect) | "" (completions-responses)
-  response_id: "chatcmpl-1" (completions-completions, completions-messages) | "" (completions-responses)
-  service_tier: "flex" (completions-completions, completions-messages, completions-detect) | - (completions-responses)
-
 response/completions/stream-gemini_thinking.json
   output_tokens: 50 (completions-completions, completions-messages, completions-responses) | 30 (completions-detect)
 
