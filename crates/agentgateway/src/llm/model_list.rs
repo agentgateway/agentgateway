@@ -221,10 +221,12 @@ struct EntryReasoning<'a> {
 	supported_efforts: &'a [String],
 }
 
-#[derive(Serialize)]
+#[derive(Default, PartialEq, Serialize)]
 struct Pricing {
-	prompt: String,
-	completion: String,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	prompt: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	completion: Option<String>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	input_cache_read: Option<String>,
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -243,16 +245,17 @@ impl Pricing {
 	fn from_rates(rates: &Rates) -> Option<Self> {
 		let unit = Decimal::from(TOKENS_PER_UNIT);
 		let per_token = |rate: &Money| (rate.0 / unit).normalize().to_string();
-		Some(Self {
-			prompt: per_token(rates.input.as_ref()?),
-			completion: per_token(rates.output.as_ref()?),
+		let pricing = Self {
+			prompt: rates.input.as_ref().map(per_token),
+			completion: rates.output.as_ref().map(per_token),
 			input_cache_read: rates.cache_read.as_ref().map(per_token),
 			input_cache_write: rates.cache_write.as_ref().map(per_token),
 			input_cache_write_1h: rates.cache_write_details.get("1h").map(per_token),
 			internal_reasoning: rates.reasoning.as_ref().map(per_token),
 			audio: rates.input_audio.as_ref().map(per_token),
 			audio_output: rates.output_audio.as_ref().map(per_token),
-		})
+		};
+		(pricing != Self::default()).then_some(pricing)
 	}
 }
 

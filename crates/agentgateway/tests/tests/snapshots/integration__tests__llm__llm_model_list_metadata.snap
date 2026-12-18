@@ -87,6 +87,9 @@ expression: models
           "medium"
         ]
       },
+      "pricing": {
+        "prompt": "0.00000002"
+      },
       "architecture": {
         "input_modalities": [
           "text",
@@ -191,6 +194,9 @@ expression: models
           "low",
           "medium"
         ]
+      },
+      "pricing": {
+        "prompt": "0.00000002"
       },
       "architecture": {
         "input_modalities": [
