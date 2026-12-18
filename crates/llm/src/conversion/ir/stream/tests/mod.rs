@@ -26,6 +26,7 @@ use crate::{
 mod completions_to_messages;
 mod completions_to_responses;
 mod messages_to_completions;
+mod responses_to_messages;
 
 const DONE: &str = "[DONE]";
 const LOG_ALL: LogContentFields = LogContentFields {

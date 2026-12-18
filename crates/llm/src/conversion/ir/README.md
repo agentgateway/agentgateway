@@ -34,6 +34,10 @@ telemetry. On success, it calls the writer's `finish` once with the stop
 reason and usage collected by the reader. After a provider error, the
 reader can still collect usage without sending further output.
 
+A reader whose provider splits text into parts, or finishes each tool call,
+says so with `TextDone` and `ToolDone`, so a Messages client gets a block
+for each part and each call's block closes when the call is done.
+
 ## Adding a provider
 
 If the provider uses an existing wire format, reuse its implementations

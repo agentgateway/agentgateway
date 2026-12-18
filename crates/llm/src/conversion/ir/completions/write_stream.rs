@@ -49,6 +49,8 @@ impl WriteEvents for StreamWriter {
 				return false;
 			},
 			Event::Text(text) => delta.content = Some(text),
+			// Chat Completions has no per-part terminators.
+			Event::TextDone | Event::ToolDone { .. } => return false,
 			Event::Reasoning(text) => delta.reasoning_content = Some(text),
 			Event::Signature(signature) => delta.reasoning_signature = Some(signature),
 			Event::ToolDelta {

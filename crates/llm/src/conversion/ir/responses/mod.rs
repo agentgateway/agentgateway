@@ -9,11 +9,12 @@ use crate::types::responses::typed as responses;
 
 mod decode;
 mod parse;
+mod read_stream;
 mod render;
 mod write;
 mod write_stream;
 
-pub use decode::read_incomplete_reason;
+pub use read_stream::StreamReader;
 pub use write::mark_incomplete;
 pub use write_stream::StreamWriter;
 
