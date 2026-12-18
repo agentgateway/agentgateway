@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use agent_core::strng;
 use serde::Deserialize;
@@ -15,10 +15,12 @@ use crate::types::messages::typed::{
 use crate::types::messages::{AccountingUsage, UsageIteration, served_tier, usage_lines};
 use crate::{LogBudget, StreamingUsageGuard};
 
-/// Skips unrecognized Anthropic events and deltas.
+/// Skips the Anthropic events, blocks and deltas it cannot read, and marks them as dropped.
 pub struct StreamReader {
 	/// Open tool blocks, by Anthropic's block index.
 	tools: HashMap<usize, Tool>,
+	/// Open blocks left out of the client's reply. Their tool arguments are still logged.
+	skipped: HashSet<usize>,
 	next_tool: u32,
 	usage: AccountingUsage,
 	tool_calls: StreamingToolCalls,
@@ -39,6 +41,7 @@ impl StreamReader {
 	pub fn new(log_tool_calls: bool) -> Self {
 		Self {
 			tools: HashMap::new(),
+			skipped: HashSet::new(),
 			next_tool: 0,
 			usage: AccountingUsage::default(),
 			tool_calls: StreamingToolCalls::new(log_tool_calls),
@@ -54,17 +57,18 @@ impl ReadEvents for StreamReader {
 		&mut self,
 		data: &[u8],
 		state: &mut StreamState,
-		mut emit: impl FnMut(Event<'_>, &mut LogBudget),
+		mut emit: impl FnMut(Event<'_>, &mut StreamState),
 	) -> Result<Progress, ProviderError> {
 		if let Ok(frame) = serde_json::from_slice::<DeltaFrame>(data)
 			&& frame.kind == "content_block_delta"
 		{
 			if let Some(event) = self.read_delta(frame, state) {
-				emit(event, &mut state.logged);
+				emit(event, state);
 			}
 			return Ok(Progress::More);
 		}
 		let Ok(wire) = serde_json::from_slice::<Wire>(data) else {
+			state.drops.unread("event");
 			return Ok(Progress::More);
 		};
 		match wire {
@@ -79,7 +83,7 @@ impl ReadEvents for StreamReader {
 						speed: read_served_speed(message.usage.speed.as_ref()),
 						service_tier: message.usage.service_tier,
 					}),
-					&mut state.logged,
+					state,
 				);
 			},
 			// Anthropic runs a server tool itself, so only the log has its call.
@@ -89,6 +93,8 @@ impl ReadEvents for StreamReader {
 					id, name, input, ..
 				},
 			} if !state.finished() => {
+				state.drops.unread(|| format!("content[{index}]"));
+				self.skipped.insert(index);
 				self
 					.tool_calls
 					.start(&mut state.logged, index, id.as_str(), name.as_str(), &input);
@@ -118,11 +124,12 @@ impl ReadEvents for StreamReader {
 						name: Some(name),
 						arguments: None,
 					},
-					&mut state.logged,
+					state,
 				);
 			},
 			// Chat Completions clients expect a JSON object even when the tool takes no arguments.
 			Wire::ContentBlockStop { index } => {
+				self.skipped.remove(&index);
 				if let Some(Tool {
 					index,
 					has_arguments: false,
@@ -135,7 +142,7 @@ impl ReadEvents for StreamReader {
 							name: None,
 							arguments: Some("{}".into()),
 						},
-						&mut state.logged,
+						state,
 					);
 				}
 			},
@@ -155,7 +162,23 @@ impl ReadEvents for StreamReader {
 			},
 			Wire::MessageStop => return Ok(Progress::Done),
 			Wire::Error { error } => return Err(error.into()),
-			Wire::ContentBlockStart { .. } | Wire::ContentBlockDelta { .. } | Wire::Ping => {},
+			Wire::ContentBlockStart {
+				content_block: ContentBlock::Text(_) | ContentBlock::Thinking { .. },
+				..
+			}
+			| Wire::Ping => {},
+			Wire::ContentBlockStart { index, .. } => {
+				if !state.finished() {
+					state.drops.unread(|| format!("content[{index}]"));
+					self.skipped.insert(index);
+				}
+			},
+			// A delta that `DeltaFrame` could not read.
+			Wire::ContentBlockDelta { .. } => {
+				if !state.finished() {
+					state.drops.unread("event");
+				}
+			},
 		}
 		Ok(Progress::More)
 	}
@@ -202,31 +225,48 @@ impl StreamReader {
 		DeltaFrame { index, delta, .. }: DeltaFrame<'a>,
 		state: &mut StreamState,
 	) -> Option<Event<'a>> {
-		match delta.kind.as_ref() {
+		if state.finished() {
+			return None;
+		}
+		if delta.kind == "input_json_delta"
+			&& let Some(Payload(arguments)) = &delta.partial_json
+		{
+			self
+				.tool_calls
+				.append_arguments(&mut state.logged, index, arguments);
+		}
+		if self.skipped.contains(&index) {
+			return None;
+		}
+		let event = match delta.kind.as_ref() {
 			"text_delta" => delta.text.map(|Payload(text)| Event::Text(text)),
 			"thinking_delta" => delta.thinking.map(|Payload(text)| Event::Reasoning(text)),
 			"signature_delta" => delta.signature.map(|Payload(text)| Event::Signature(text)),
-			"input_json_delta" => {
-				let Payload(arguments) = delta.partial_json?;
-				if !state.finished() {
-					self
-						.tool_calls
-						.append_arguments(&mut state.logged, index, &arguments);
-				}
-				let tool = self.tools.get_mut(&index)?;
-				if arguments.is_empty() {
-					return None;
-				}
-				tool.has_arguments = true;
-				Some(Event::ToolDelta {
-					index: tool.index,
-					id: None,
-					name: None,
-					arguments: Some(arguments),
-				})
+			"input_json_delta" => match (delta.partial_json, self.tools.get_mut(&index)) {
+				(Some(Payload(arguments)), _) if arguments.is_empty() => return None,
+				(Some(Payload(arguments)), Some(tool)) => {
+					tool.has_arguments = true;
+					Some(Event::ToolDelta {
+						index: tool.index,
+						id: None,
+						name: None,
+						arguments: Some(arguments),
+					})
+				},
+				_ => None,
+			},
+			"citations_delta" => {
+				state
+					.drops
+					.unsupported(|| format!("content[{index}].citations"));
+				return None;
 			},
 			_ => None,
+		};
+		if event.is_none() {
+			state.drops.unread(|| format!("content[{index}].delta"));
 		}
+		event
 	}
 }
 
@@ -258,3 +298,28 @@ struct Delta<'a> {
 #[derive(Deserialize)]
 #[serde(transparent)]
 struct Payload<'a>(#[serde(borrow)] Cow<'a, str>);
+
+#[cfg(test)]
+mod tests {
+	use serde_json::json;
+
+	use super::*;
+
+	#[test]
+	fn closed_blocks_are_forgotten() {
+		let mut reader = StreamReader::new(false);
+		let mut state = StreamState::default();
+		for index in 0..40 {
+			for frame in [
+				json!({"type": "content_block_start", "index": index, "content_block":
+					{"type": "server_tool_use", "id": "srvtoolu_a", "name": "web_search", "input": {}}}),
+				json!({"type": "content_block_stop", "index": index}),
+			] {
+				reader
+					.read(frame.to_string().as_bytes(), &mut state, |_, _| {})
+					.unwrap();
+			}
+		}
+		assert_eq!(reader.skipped, HashSet::new());
+	}
+}

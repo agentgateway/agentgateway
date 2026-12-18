@@ -16,9 +16,9 @@ For buffered translations, readers implement `ReadIntoIr` and writers
 implement `WriteFromIr`. Their conversion contexts carry any additional
 settings or information the format needs.
 
-The reader and writer share one `Drops` per buffered translation. With debug
-logging enabled, it records fields the reader left unread and fields the
-writer could not represent.
+The reader and writer share one `Drops` per translation. With debug logging
+enabled, it records fields the reader left unread and fields the writer
+could not represent.
 
 ## Streamed replies
 

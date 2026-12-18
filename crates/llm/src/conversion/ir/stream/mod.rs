@@ -10,7 +10,7 @@ use std::time::Instant;
 use bytes::{Bytes, BytesMut};
 use tokio_util::codec::Decoder;
 
-use super::{ProviderError, ProviderErrorKind, Speed, StopReason, Usage};
+use super::{Drops, ProviderError, ProviderErrorKind, Speed, StopReason, Usage};
 use crate::parse::sse_decoder::{SseDecoder, SseFrame};
 use crate::parse::transform::MAX_BATCH_BYTES;
 use crate::{LogBudget, StreamingUsageGuard};
@@ -50,7 +50,7 @@ pub trait ReadEvents {
 		&mut self,
 		data: &[u8],
 		state: &mut StreamState,
-		emit: impl FnMut(Event<'_>, &mut LogBudget),
+		emit: impl FnMut(Event<'_>, &mut StreamState),
 	) -> Result<Progress, ProviderError>;
 
 	fn log_start(start: &Start, log: &StreamingUsageGuard);
@@ -77,8 +77,9 @@ pub trait WriteEvents {
 	/// Returns whether the event emitted model output that should count toward token timing.
 	fn write(&mut self, event: Event<'_>) -> bool;
 
-	/// `ending` is absent after EOF without a provider reply ending.
-	fn finish(&mut self, ending: Option<Ending>, usage: Option<Usage>);
+	/// `ending` is absent after EOF without a provider reply ending. What the client format cannot
+	/// express goes in `drops`.
+	fn finish(&mut self, ending: Option<Ending>, usage: Option<Usage>, drops: &mut Drops);
 
 	fn fail(&mut self, error: ProviderError);
 
@@ -96,6 +97,8 @@ pub struct StreamState {
 	pub ending: Option<Ending>,
 	/// Text and tool calls share the same logging budget.
 	pub logged: LogBudget,
+	/// What the reader and writer left out, until the reply is logged.
+	pub drops: Drops,
 	phase: Phase,
 }
 
@@ -131,7 +134,10 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 			input: BytesMut::new(),
 			reader,
 			writer,
-			state: StreamState::default(),
+			state: StreamState {
+				drops: Drops::when_logged(),
+				..StreamState::default()
+			},
 		}
 	}
 
@@ -189,13 +195,12 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 	}
 
 	fn read(&mut self, frame: &[u8], telemetry: &mut Telemetry) {
-		let streaming = !self.state.finished();
 		let writer = &mut self.writer;
-		let result = self.reader.read(frame, &mut self.state, |event, logged| {
-			if !streaming {
+		let result = self.reader.read(frame, &mut self.state, |event, state| {
+			if state.finished() {
 				return;
 			}
-			telemetry.event::<R>(&event, logged);
+			telemetry.event::<R>(&event, &mut state.logged);
 			if writer.write(event) {
 				telemetry.token();
 			}
@@ -213,9 +218,10 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 
 	fn end(&mut self) {
 		if self.state.phase == Phase::Streaming {
+			let state = &mut self.state;
 			self
 				.writer
-				.finish(self.state.ending.take(), self.state.usage);
+				.finish(state.ending.take(), state.usage, &mut state.drops);
 			self.state.phase = Phase::Finished;
 		}
 	}

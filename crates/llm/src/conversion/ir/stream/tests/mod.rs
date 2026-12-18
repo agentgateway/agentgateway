@@ -15,6 +15,7 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use super::serve::MAX_FRAMES_PER_POLL;
+use crate::conversion::ir::{CapturedDrops, capture_drops};
 use crate::parse::transform::MAX_BATCH_BYTES;
 use crate::{
 	CacheTokenConvention, InputFormat, LLMInfo, LLMRequest, LLMResponse, LogContentFields,
@@ -40,6 +41,8 @@ struct Output {
 	frame_sizes: Vec<usize>,
 	error: Option<String>,
 	telemetry: LLMResponse,
+	/// What the translation logged as dropped.
+	dropped: CapturedDrops,
 }
 
 impl Output {
@@ -75,6 +78,16 @@ fn together(pieces: Vec<Piece>) -> Piece {
 
 /// With `close` disabled, drop the client body while upstream is still open.
 fn drive(
+	translate: impl FnOnce(Body, StreamingUsageGuard) -> Body,
+	pieces: Vec<Piece>,
+	close: bool,
+) -> Output {
+	let (mut output, dropped) = capture_drops(|| drive_uncaptured(translate, pieces, close));
+	output.dropped = dropped;
+	output
+}
+
+fn drive_uncaptured(
 	translate: impl FnOnce(Body, StreamingUsageGuard) -> Body,
 	pieces: Vec<Piece>,
 	close: bool,
@@ -127,6 +140,7 @@ fn drive(
 		frame_sizes,
 		error,
 		telemetry,
+		dropped: CapturedDrops::default(),
 	}
 }
 
@@ -285,11 +299,13 @@ fn assert_chunk_boundaries_preserve_reply(
 		(
 			events_without_timestamps(&output),
 			telemetry_without_durations(&output),
+			json!(output.dropped),
 		)
 	});
-	for (events, log) in rest {
+	for (events, log, dropped) in rest {
 		assert_eq!(events, apart.0, "the client gets the same events");
 		assert_eq!(log, apart.1, "the log is the same");
+		assert_eq!(dropped, apart.2, "the drops are the same");
 	}
 	apart.1
 }

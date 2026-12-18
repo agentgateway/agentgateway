@@ -17,6 +17,7 @@ use crate::StreamingUsageGuard;
 pub const MAX_FRAMES_PER_POLL: usize = 32;
 
 /// Translate an SSE body on demand. `buffer_limit` applies to each provider event.
+/// The route supplies the log message for dropped fields in `dropped`.
 pub fn serve<R, W>(
 	body: Body,
 	buffer_limit: usize,
@@ -24,6 +25,7 @@ pub fn serve<R, W>(
 	writer: W,
 	log: StreamingUsageGuard,
 	log_completion: bool,
+	dropped: &'static str,
 ) -> Body
 where
 	R: ReadEvents + Send + 'static,
@@ -32,6 +34,7 @@ where
 	let served = Served {
 		reply: Translation::new(buffer_limit, reader, writer),
 		telemetry: Telemetry::new(log, log_completion),
+		dropped,
 		closed: false,
 	};
 	body.transform_stream(|upstream| {
@@ -128,6 +131,8 @@ impl<R: ReadEvents, W: WriteEvents> HttpBody for IrBody<R, W> {
 struct Served<R: ReadEvents, W: WriteEvents> {
 	reply: Translation<R, W>,
 	telemetry: Telemetry,
+	/// The message the reply's drops are logged under.
+	dropped: &'static str,
 	closed: bool,
 }
 
@@ -153,11 +158,13 @@ impl<R: ReadEvents, W: WriteEvents> Served<R, W> {
 		self.reply.take_output()
 	}
 
-	/// Logs what the reply produced, once, at the end of input or when the client goes away.
+	/// Logs what the reply produced and dropped, once, at the end of input or when the client goes
+	/// away.
 	fn close(&mut self) {
 		if std::mem::replace(&mut self.closed, true) {
 			return;
 		}
+		self.reply.state.drops.log(self.dropped);
 		let log = &self.telemetry.log;
 		self.reply.reader.log_close(log, &self.reply.state.logged);
 		if let Some(completion) = self.telemetry.completion.take() {

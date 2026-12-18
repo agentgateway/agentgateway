@@ -21,8 +21,6 @@ fn run_with(
 	)
 }
 
-/// A Chat Completions chunk or error in short: each part of its delta, then its finish reason
-/// and usage.
 fn describe(event: &Value) -> String {
 	if event == DONE {
 		return DONE.to_string();
@@ -568,7 +566,7 @@ fn events_after_message_stop_do_not_reach_the_client() {
 }
 
 #[test]
-fn usage_updates_before_message_stop_end_the_reply_once() {
+fn usage_updates_produce_one_final_chunk() {
 	let output = run(vec![
 		start(),
 		text_block(0),
@@ -577,7 +575,9 @@ fn usage_updates_before_message_stop_end_the_reply_once() {
 		event(&json!({"type": "message_delta",
 			"delta": {"stop_reason": null, "stop_sequence": null},
 			"usage": {"output_tokens": 2}})),
-		text(0, " there"),
+		text_block(1),
+		text(1, " there"),
+		stop(1),
 		end("end_turn", &json!({"output_tokens": 9})),
 		message_stop(),
 	]);
@@ -595,7 +595,7 @@ fn usage_updates_before_message_stop_end_the_reply_once() {
 }
 
 #[test]
-fn output_of_one_upstream_chunk_is_sent_in_bounded_frames() {
+fn large_upstream_chunks_are_batched() {
 	let mut pieces = vec![start(), text_block(0)];
 	pieces.extend((0..1000).map(|_| text(0, "Hi")));
 	let output = run(vec![together(pieces)]);
@@ -614,9 +614,9 @@ fn output_of_one_upstream_chunk_is_sent_in_bounded_frames() {
 }
 
 #[test]
-fn a_poll_reads_a_bounded_number_of_upstream_frames() {
+fn poll_yields_after_the_frame_limit() {
 	let upstream = Upstream::default();
-	for _ in 0..1000 {
+	for _ in 0..=MAX_FRAMES_PER_POLL {
 		upstream.push(Ok(Bytes::from("data: {\"type\": \"ping\"}\n\n")));
 	}
 	let (_, log) = log();
@@ -634,11 +634,11 @@ fn a_poll_reads_a_bounded_number_of_upstream_frames() {
 		woken.0.load(Ordering::SeqCst),
 		"the body wakes itself to read on"
 	);
-	assert_eq!(upstream.waiting(), 1000 - MAX_FRAMES_PER_POLL);
+	assert_eq!(upstream.waiting(), 1);
 }
 
 #[test]
-fn calls_after_the_reply_failed_are_not_logged() {
+fn tool_calls_after_failure_are_not_logged() {
 	let output = run(vec![
 		start(),
 		tool_block(0, "t1", "f"),
@@ -654,4 +654,114 @@ fn calls_after_the_reply_failed_are_not_logged() {
 	let calls = &telemetry(&output)["output_messages"][0]["content"];
 	assert_eq!(calls.as_array().map(Vec::len), Some(1), "{calls}");
 	assert_eq!(calls[0]["id"], "t1");
+}
+
+fn unreadable() -> Piece {
+	raw("data: {not json\n\n")
+}
+
+#[test]
+fn logs_reader_and_writer_drops() {
+	let pieces = || {
+		vec![
+			start(),
+			unreadable(),
+			text_block(0),
+			unreadable(),
+			block(1, &json!({"type": "new_block"})),
+			unreadable(),
+			event(
+				&json!({"type": "message_delta", "usage": {"output_tokens": 2},
+				"delta": {"stop_reason": "stop_sequence", "stop_sequence": "END"}}),
+			),
+			message_stop(),
+		]
+	};
+	assert_chunk_boundaries_preserve_reply(run, pieces);
+	assert_eq!(
+		json!(run(pieces()).dropped),
+		json!({
+			"unread": ["event", "content[1]"],
+			"unsupported": ["stop_sequence"],
+			"repeated": {"event": 3},
+		})
+	);
+}
+
+#[rstest]
+#[case::provider_error(vec![overloaded()], true)]
+#[case::event_over_the_limit(vec![raw(&format!("data: {}\n\n", "x".repeat(LIMIT)))], true)]
+#[case::input_cut_inside_an_event(vec![raw("data: {\"type\": \"mess")], true)]
+#[case::upstream_failure(vec![Piece::Fail], true)]
+#[case::client_goes_away(vec![], false)]
+#[case::upstream_ends_without_an_ending(vec![], true)]
+fn logs_drops_on_stream_close(#[case] ending: Vec<Piece>, #[case] close: bool) {
+	let mut pieces = vec![start(), unreadable()];
+	pieces.extend(ending);
+	let output = run_with(pieces, LIMIT, LOG_ALL, close);
+	assert_eq!(json!(output.dropped), json!({"unread": ["event"]}));
+}
+
+#[test]
+fn logs_drops_without_content_logging() {
+	let nothing = LogContentFields {
+		completion: false,
+		tool_calls: false,
+	};
+	let output = run_with(
+		vec![
+			start(),
+			unreadable(),
+			end("end_turn", &json!({"output_tokens": 2})),
+			message_stop(),
+		],
+		LIMIT,
+		nothing,
+		true,
+	);
+	assert_eq!(json!(output.dropped), json!({"unread": ["event"]}));
+}
+
+#[test]
+fn server_tool_arguments_count_as_part_of_one_drop() {
+	let output = run(vec![
+		start(),
+		block(
+			0,
+			&json!({"type": "server_tool_use", "id": "srvtoolu_a", "name": "web_search", "input": {}}),
+		),
+		arguments(0, r#"{"query":"Paris"}"#),
+		stop(0),
+		text_block(1),
+		text(1, "Hi"),
+		end("end_turn", &json!({"output_tokens": 2})),
+		message_stop(),
+	]);
+	assert_eq!(json!(output.dropped), json!({"unread": ["content[0]"]}));
+}
+
+#[test]
+fn drop_limit_preserves_the_client_reply() {
+	let mut pieces = vec![start()];
+	for index in 0..40 {
+		pieces.push(block(index, &json!({"type": "new_block"})));
+		pieces.push(stop(index));
+	}
+	pieces.extend([
+		text_block(40),
+		text(40, "Hi"),
+		stop(40),
+		end("end_turn", &json!({"output_tokens": 2})),
+		message_stop(),
+	]);
+	let output = run(pieces);
+	let kept: Vec<String> = (0..32).map(|index| format!("content[{index}]")).collect();
+	assert_eq!(json!(output.dropped), json!({"unread": kept, "omitted": 8}));
+	assert_eq!(telemetry(&output)["completion"], json!(["Hi"]));
+	let sent: Vec<_> = output.sent().into_iter().map(describe).collect();
+	assert_eq!(
+		sent,
+		[r#"role, content "Hi""#, "finish stop, usage 10+2=12", DONE]
+	);
+	assert_eq!(output.error, None);
 }

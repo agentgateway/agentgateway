@@ -809,6 +809,7 @@ pub mod from_completions {
 			ir::completions::StreamWriter::new(created),
 			log,
 			log_content.completion,
+			"messages stream fields not sent to completions",
 		)
 	}
 }

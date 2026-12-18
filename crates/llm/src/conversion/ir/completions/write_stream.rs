@@ -72,10 +72,9 @@ impl WriteEvents for StreamWriter {
 	}
 
 	/// If the provider sent no ending, send only `[DONE]`.
-	fn finish(&mut self, ending: Option<Ending>, usage: Option<ir::Usage>) {
+	fn finish(&mut self, ending: Option<Ending>, usage: Option<ir::Usage>, drops: &mut Drops) {
 		if let Some(Ending { reason }) = ending {
-			let finish =
-				reason.map(|reason| finish_reason(&reason, self.calls_tool, &mut Drops::new(false)));
+			let finish = reason.map(|reason| finish_reason(&reason, self.calls_tool, drops));
 			self.emit(
 				finish.map(|_| Delta::default()),
 				finish,
