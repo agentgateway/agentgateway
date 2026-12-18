@@ -168,8 +168,29 @@ pub fn vertex_publisher_model_path(path: &str) -> Option<(&str, &str, &str)> {
 	Some((prefix, model, method))
 }
 
+/// Returns the path prefix before `/openai/deployments/`, the deployment segment, and the operation.
+pub fn azure_deployment_path(path: &str) -> Option<(&str, &str, &str)> {
+	let (prefix, rest) = path.split_once("/openai/deployments/")?;
+	let (deployment, operation) = rest.split_once('/')?;
+	[
+		"chat/completions",
+		"completions",
+		"embeddings",
+		"responses",
+		"images/generations",
+		"images/edits",
+		"audio/speech",
+		"audio/transcriptions",
+		"audio/translations",
+	]
+	.contains(&operation)
+	.then_some((prefix, deployment, operation))
+}
+
 pub fn extract_model_from_path(path: &str) -> Option<Strng> {
 	let model = if let Some((_, model, _)) = vertex_publisher_model_path(path) {
+		Some(model)
+	} else if let Some((_, model, _)) = azure_deployment_path(path) {
 		Some(model)
 	} else if path.ends_with(":streamGenerateContent")
 		|| path.ends_with(":generateContent")
@@ -341,6 +362,27 @@ mod tests {
 		assert_eq!(
 			extract_model_from_path("/v1beta/models/gemini-2.5-flash:countTokens").as_deref(),
 			Some("gemini-2.5-flash")
+		);
+	}
+
+	#[test]
+	fn extract_model_from_path_handles_azure_deployments() {
+		assert_eq!(
+			extract_model_from_path("/openai/deployments/gpt-5/chat/completions").as_deref(),
+			Some("gpt-5")
+		);
+		assert_eq!(
+			extract_model_from_path("/proxy/openai/deployments/text-embedding-3-small/embeddings")
+				.as_deref(),
+			Some("text-embedding-3-small")
+		);
+		assert_eq!(
+			extract_model_from_path("/openai/deployments/gpt-5/extensions/chat/completions"),
+			None
+		);
+		assert_eq!(
+			extract_model_from_path("/openai/deployments/gpt-5%2F..%2Fx/chat/completions"),
+			None
 		);
 	}
 
