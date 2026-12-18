@@ -27,6 +27,7 @@ mod agreement;
 // TODO(mk): Share lifecycle tests across routes as they move onto `serve`.
 mod bedrock_events;
 mod bedrock_to_completions;
+mod bedrock_to_messages;
 mod completions_to_messages;
 mod completions_to_responses;
 mod gemini_to_completions;

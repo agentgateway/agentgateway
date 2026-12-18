@@ -636,34 +636,10 @@ pub mod from_completions {
 			"bedrock converse stream fields not sent to completions",
 		)
 	}
-
-	pub fn translate_stop_reason(
-		resp: &bedrock::StopReason,
-	) -> types::completions::typed::FinishReason {
-		match resp {
-			bedrock::StopReason::EndTurn => types::completions::typed::FinishReason::Stop,
-			bedrock::StopReason::MaxTokens => types::completions::typed::FinishReason::Length,
-			bedrock::StopReason::StopSequence => types::completions::typed::FinishReason::Stop,
-			bedrock::StopReason::ContentFiltered => {
-				types::completions::typed::FinishReason::ContentFilter
-			},
-			bedrock::StopReason::GuardrailIntervened => {
-				types::completions::typed::FinishReason::ContentFilter
-			},
-			bedrock::StopReason::ToolUse => types::completions::typed::FinishReason::ToolCalls,
-			bedrock::StopReason::ModelContextWindowExceeded => {
-				types::completions::typed::FinishReason::Length
-			},
-		}
-	}
 }
 
 pub mod from_messages {
-	use std::collections::{HashMap, HashSet};
-	use std::time::Instant;
-
 	use agent_http::Body;
-	use base64::Engine;
 	use bytes::Bytes;
 	use types::bedrock;
 	use types::messages::typed as messages;
@@ -673,7 +649,7 @@ pub mod from_messages {
 	use crate::conversion::ToolCallSource;
 	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::types::ResponseType;
-	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, parse, types};
+	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, types};
 
 	/// translate an Anthropic messages request to a Bedrock converse request
 	pub fn translate(
@@ -728,8 +704,6 @@ pub mod from_messages {
 			.map_err(logged_response_parsing(bytes))?;
 		let provider_usage = resp.usage.as_ref().map(super::super::ProviderUsage::from);
 		let finish_reasons = types::finish_reasons([types::serialize_str(&resp.stop_reason)]);
-		// The IR keeps no cache write lifetimes, so they come straight from the Bedrock usage.
-		let cache_creation = resp.usage.as_ref().and_then(helpers::cache_creation);
 		let mut dropped = ir::Drops::logged("bedrock reply fields not sent to messages");
 		let reply = resp.into_ir(ir::bedrock::ReplyContext {
 			id: helpers::generate_anthropic_message_id(),
@@ -741,8 +715,7 @@ pub mod from_messages {
 		let options = ir::messages::ReplyOptions {
 			keep_unparsed_tool_input: true,
 		};
-		let Ok(mut anthropic) = messages::MessagesResponse::from_ir(reply, (options, &mut dropped));
-		anthropic.usage.cache_creation = cache_creation;
+		let Ok(anthropic) = messages::MessagesResponse::from_ir(reply, (options, &mut dropped));
 		let passthrough = json::convert::<_, types::messages::Response>(&anthropic)
 			.map_err(AIError::ResponseParsing)?;
 		Ok(Box::new(super::super::ProviderResponse {
@@ -768,6 +741,8 @@ pub mod from_messages {
 		))
 	}
 
+	/// Converse names no reply or model, so the reply gets a new message ID and the requested model.
+	#[must_use]
 	pub fn translate_stream(
 		b: Body,
 		buffer_limit: usize,
@@ -777,316 +752,20 @@ pub mod from_messages {
 		log_content: crate::LogContentFields,
 		tool_name_map: Option<super::BedrockToolNameMap>,
 	) -> Body {
-		let mut last_token_at: Option<Instant> = None;
-		let mut seen_blocks: HashSet<i32> = HashSet::new();
-		let mut redacted_blocks: HashMap<i32, Vec<u8>> = HashMap::new();
-		let mut redacted_bytes = 0usize;
-		let mut pending_reasoning_blocks: HashSet<i32> = HashSet::new();
-		let mut pending_stop_reason: Option<bedrock::StopReason> = None;
-		let mut pending_usage: Option<bedrock::TokenUsage> = None;
-		let mut completion = log_content.completion.then(String::new);
-		let mut logged = crate::LogBudget::default();
-		let mut tool_calls =
-			crate::conversion::messages::StreamingToolCalls::new(log_content.tool_calls);
-		let model = model.to_string();
-		let mut failed = false;
-		parse::aws_sse::transform_multi(b, buffer_limit, move |aws_event| {
-			if failed {
-				return vec![];
-			}
-			let event = match bedrock::ConverseStreamOutput::deserialize(aws_event) {
-				Ok(e) => e,
-				Err(e) => {
-					tracing::error!(error = %e, "failed to deserialize bedrock stream event");
-					return vec![(
-						"error",
-						serde_json::json!({
-							"type": "error",
-							"error": {
-								"type": "api_error",
-								"message": "Stream processing error"
-							}
-						}),
-					)];
-				},
-			};
-
-			match event {
-				bedrock::ConverseStreamOutput::MessageStart(_start) => {
-					let event = messages::MessagesStreamEvent::MessageStart {
-						message: messages::MessagesResponse::start(
-							helpers::generate_anthropic_message_id(),
-							model.to_string(),
-						),
-					};
-					let (event_name, event_data) = event.into_sse_tuple();
-					vec![(event_name, serde_json::to_value(event_data).unwrap())]
-				},
-				bedrock::ConverseStreamOutput::ContentBlockStart(start) => {
-					if matches!(
-						start.start,
-						Some(bedrock::ContentBlockStart::ReasoningContent)
-					) {
-						pending_reasoning_blocks.insert(start.content_block_index);
-						return vec![];
-					}
-					seen_blocks.insert(start.content_block_index);
-					let content_block = match start.start {
-						Some(bedrock::ContentBlockStart::ToolUse(s)) => {
-							let name = super::restore_tool_name(tool_name_map.as_ref(), &s.name);
-							let input = serde_json::json!({});
-							tool_calls.start(
-								&mut logged,
-								start.content_block_index as usize,
-								s.tool_use_id.as_str(),
-								name.as_str(),
-								&input,
-							);
-							messages::ContentBlock::ToolUse {
-								id: s.tool_use_id,
-								name,
-								input,
-								cache_control: None,
-							}
-						},
-						_ => messages::ContentBlock::text(String::new()),
-					};
-
-					let event = messages::MessagesStreamEvent::ContentBlockStart {
-						index: start.content_block_index as usize,
-						content_block,
-					};
-					let (event_name, event_data) = event.into_sse_tuple();
-					vec![(event_name, serde_json::to_value(event_data).unwrap())]
-				},
-				bedrock::ConverseStreamOutput::ContentBlockDelta(delta) => {
-					let mut out = Vec::new();
-
-					// Synthesize ContentStart for first text/thinking delta on this index
-					let first_for_index = !seen_blocks.contains(&delta.content_block_index);
-					if first_for_index {
-						seen_blocks.insert(delta.content_block_index);
-
-						if let Some(ref d) = delta.delta {
-							let content_block = match d {
-								bedrock::ContentBlockDelta::Text(_) => {
-									Some(messages::ContentBlock::text(String::new()))
-								},
-								bedrock::ContentBlockDelta::ReasoningContent(
-									bedrock::ReasoningContentBlockDelta::RedactedContent(_),
-								) => None,
-								bedrock::ContentBlockDelta::ReasoningContent(_) => {
-									Some(messages::ContentBlock::Thinking {
-										thinking: String::new(),
-										signature: String::new(),
-									})
-								},
-								bedrock::ContentBlockDelta::ToolUse(_) => None,
-							};
-
-							if let Some(cb) = content_block {
-								let event = messages::MessagesStreamEvent::ContentBlockStart {
-									index: delta.content_block_index as usize,
-									content_block: cb,
-								};
-								let (event_name, event_data) = event.into_sse_tuple();
-								out.push((event_name, serde_json::to_value(event_data).unwrap()));
-							}
-						}
-					}
-
-					if let Some(d) = delta.delta {
-						log.update(|r| crate::conversion::record_token(&mut last_token_at, &mut r.response));
-
-						let anthropic_delta = match d {
-							bedrock::ContentBlockDelta::Text(text) => {
-								if let Some(c) = completion.as_mut() {
-									logged.append(c, &text);
-								}
-								messages::ContentBlockDelta::TextDelta { text }
-							},
-							bedrock::ContentBlockDelta::ReasoningContent(rc) => match rc {
-								bedrock::ReasoningContentBlockDelta::Text(t) => {
-									messages::ContentBlockDelta::ThinkingDelta { thinking: t }
-								},
-								bedrock::ReasoningContentBlockDelta::Signature(sig) => {
-									messages::ContentBlockDelta::SignatureDelta { signature: sig }
-								},
-								// Redacted content is emitted as a single block once it is complete.
-								bedrock::ReasoningContentBlockDelta::RedactedContent(data) => {
-									// Fragments produce no output until the block stops, so bound what is held.
-									redacted_bytes += data.len();
-									if redacted_bytes > buffer_limit {
-										tracing::error!("bedrock redacted reasoning exceeded buffer limit");
-										failed = true;
-										redacted_blocks.clear();
-										return vec![(
-											"error",
-											serde_json::json!({
-												"type": "error",
-												"error": {
-													"type": "api_error",
-													"message": "Stream processing error"
-												}
-											}),
-										)];
-									}
-									redacted_blocks
-										.entry(delta.content_block_index)
-										.or_default()
-										.extend(data);
-									return out;
-								},
-								bedrock::ReasoningContentBlockDelta::Unknown => {
-									messages::ContentBlockDelta::ThinkingDelta {
-										thinking: String::new(),
-									}
-								},
-							},
-							bedrock::ContentBlockDelta::ToolUse(tu) => {
-								tool_calls.append_arguments(
-									&mut logged,
-									delta.content_block_index as usize,
-									&tu.input,
-								);
-								messages::ContentBlockDelta::InputJsonDelta {
-									partial_json: tu.input,
-								}
-							},
-						};
-
-						let event = messages::MessagesStreamEvent::ContentBlockDelta {
-							index: delta.content_block_index as usize,
-							delta: anthropic_delta,
-						};
-						let (event_name, event_data) = event.into_sse_tuple();
-						out.push((event_name, serde_json::to_value(event_data).unwrap()));
-					}
-
-					out
-				},
-				bedrock::ConverseStreamOutput::ContentBlockStop(stop) => {
-					let saw_delta = seen_blocks.remove(&stop.content_block_index);
-					let pending_reasoning = pending_reasoning_blocks.remove(&stop.content_block_index);
-					// Emit the deferred start for redacted or empty reasoning blocks.
-					let content_block = if let Some(data) = redacted_blocks.remove(&stop.content_block_index)
-					{
-						redacted_bytes -= data.len();
-						Some(messages::ContentBlock::RedactedThinking {
-							data: base64::prelude::BASE64_STANDARD.encode(data),
-						})
-					} else if pending_reasoning && !saw_delta {
-						Some(messages::ContentBlock::Thinking {
-							thinking: String::new(),
-							signature: String::new(),
-						})
-					} else {
-						None
-					};
-					let mut out = Vec::new();
-					if let Some(content_block) = content_block {
-						let event = messages::MessagesStreamEvent::ContentBlockStart {
-							index: stop.content_block_index as usize,
-							content_block,
-						};
-						let (event_name, event_data) = event.into_sse_tuple();
-						out.push((event_name, serde_json::to_value(event_data).unwrap()));
-					}
-					let event = messages::MessagesStreamEvent::ContentBlockStop {
-						index: stop.content_block_index as usize,
-					};
-					let (event_name, event_data) = event.into_sse_tuple();
-					out.push((event_name, serde_json::to_value(event_data).unwrap()));
-					out
-				},
-				bedrock::ConverseStreamOutput::MessageStop(stop) => {
-					if let Some(reason) = crate::types::serialize_str(&stop.stop_reason) {
-						log.update(|r| r.response.set_finish_reason(0, reason.clone()));
-					}
-					pending_stop_reason = Some(stop.stop_reason);
-					vec![]
-				},
-				bedrock::ConverseStreamOutput::Metadata(meta) => {
-					if let Some(usage) = meta.usage {
-						log.update(|r| {
-							r.response.output_tokens = Some(usage.output_tokens as u64);
-							r.response.input_tokens = Some(usage.input_tokens as u64);
-							r.response.total_tokens = Some(usage.total_tokens as u64);
-							r.response.cached_input_tokens = usage.cache_read_input_tokens.map(|i| i as u64);
-							r.response.cache_creation_input_tokens =
-								usage.cache_write_input_tokens.map(|i| i as u64);
-							r.response.cache_creation_1h_input_tokens =
-								usage.cache_write_input_tokens_for("1h").map(|i| i as u64);
-							if let Some(c) = completion.take() {
-								r.response.completion = Some(vec![c]);
-							}
-						});
-						pending_usage = Some(usage);
-					}
-
-					let mut out = Vec::new();
-					let stop = pending_stop_reason.take();
-					let usage = pending_usage.take();
-					let finish_reason = stop
-						.as_ref()
-						.map(|stop_reason| translate_stop_reason(*stop_reason))
-						.as_ref()
-						.and_then(crate::types::serialize_str);
-					let mut output_messages = tool_calls.take_output_messages(&logged, finish_reason);
-					log.update(|r| {
-						if let Some(output_messages) = output_messages.take() {
-							r.response.output_messages = Some(output_messages);
-						}
-					});
-
-					if let (Some(stop_reason), Some(usage_data)) = (stop, usage) {
-						let event = messages::MessagesStreamEvent::MessageDelta {
-							delta: messages::MessageDelta {
-								stop_reason: Some(translate_stop_reason(stop_reason)),
-								stop_sequence: None,
-							},
-							usage: to_anthropic_message_delta_usage(usage_data),
-						};
-						let (event_name, event_data) = event.into_sse_tuple();
-						out.push((event_name, serde_json::to_value(event_data).unwrap()));
-					}
-
-					let event = messages::MessagesStreamEvent::MessageStop;
-					let (event_name, event_data) = event.into_sse_tuple();
-					out.push((event_name, serde_json::to_value(event_data).unwrap()));
-
-					out
-				},
-			}
-		})
-	}
-
-	pub fn translate_stop_reason(
-		stop_reason: bedrock::StopReason,
-	) -> types::messages::typed::StopReason {
-		match stop_reason {
-			bedrock::StopReason::EndTurn => types::messages::typed::StopReason::EndTurn,
-			bedrock::StopReason::MaxTokens => types::messages::typed::StopReason::MaxTokens,
-			bedrock::StopReason::ModelContextWindowExceeded => {
-				types::messages::typed::StopReason::ModelContextWindowExceeded
-			},
-			bedrock::StopReason::StopSequence => types::messages::typed::StopReason::StopSequence,
-			bedrock::StopReason::ToolUse => types::messages::typed::StopReason::ToolUse,
-			bedrock::StopReason::ContentFiltered | bedrock::StopReason::GuardrailIntervened => {
-				types::messages::typed::StopReason::Refusal
-			},
-		}
-	}
-
-	fn to_anthropic_message_delta_usage(usage: bedrock::TokenUsage) -> messages::MessageDeltaUsage {
-		messages::MessageDeltaUsage {
-			cache_creation: helpers::cache_creation(&usage),
-			input_tokens: Some(usage.input_tokens),
-			output_tokens: Some(usage.output_tokens),
-			cache_creation_input_tokens: usage.cache_write_input_tokens,
-			cache_read_input_tokens: usage.cache_read_input_tokens,
-			..Default::default()
-		}
+		ir::stream::serve(
+			b,
+			buffer_limit,
+			ir::bedrock::StreamReader::new(
+				helpers::generate_anthropic_message_id(),
+				model.to_string(),
+				tool_name_map.map(|map| map.reply),
+				log_content.tool_calls,
+			),
+			ir::messages::StreamWriter::new(),
+			log,
+			log_content.completion,
+			"bedrock converse stream fields not sent to messages",
+		)
 	}
 }
 
@@ -1925,7 +1604,6 @@ pub(super) mod helpers {
 
 	use crate::AIError;
 	use crate::conversion::ir;
-	use crate::types::messages::typed::CacheCreation;
 
 	// Betas Bedrock accepts (Runtime, Mantle, and Converse); it rejects any other value. Checked
 	// against Bedrock 2026-11-15. AGENTGATEWAY_BEDROCK_ANTHROPIC_BETA_HEADERS replaces this list,
@@ -2032,13 +1710,6 @@ pub(super) mod helpers {
 		if !adaptive && !ir::bedrock::reasons_by_effort(model) {
 			request.reasoning.effort = None;
 		}
-	}
-
-	pub fn cache_creation(usage: &bedrock::TokenUsage) -> Option<CacheCreation> {
-		(!usage.cache_details.is_empty()).then(|| CacheCreation {
-			ephemeral_5m_input_tokens: Some(usage.cache_write_input_tokens_for("5m").unwrap_or_default()),
-			ephemeral_1h_input_tokens: Some(usage.cache_write_input_tokens_for("1h").unwrap_or_default()),
-		})
 	}
 
 	pub fn create_cache_point() -> bedrock::CachePointBlock {

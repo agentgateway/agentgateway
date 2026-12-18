@@ -8,6 +8,7 @@ use serde_json::json;
 
 use super::*;
 use crate::bedrock::Provider;
+use crate::conversion::ir;
 use crate::types::{self, messages};
 
 #[tokio::test]
@@ -1943,13 +1944,14 @@ fn test_messages_cache_creation_has_both_ttl_counts() {
 			json!({"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 0}),
 		),
 	] {
-		let usage = serde_json::from_value(json!({
+		let usage: bedrock::TokenUsage = serde_json::from_value(json!({
 			"inputTokens": 3, "outputTokens": 1, "totalTokens": 4,
 			"cacheDetails": details,
 		}))
 		.unwrap();
 		assert_eq!(
-			serde_json::to_value(helpers::cache_creation(&usage)).unwrap(),
+			serde_json::to_value(messages::typed::Usage::from(ir::Usage::from(&usage)).cache_creation)
+				.unwrap(),
 			expected
 		);
 	}

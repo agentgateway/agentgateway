@@ -134,6 +134,13 @@ impl From<&bedrock::TokenUsage> for ir::Usage {
 			output_tokens: usage.output_tokens as u64,
 			cache_read_tokens,
 			cache_write_tokens,
+			cache_write_lifetimes: (!usage.cache_details.is_empty()).then(|| {
+				let written = |ttl| usage.cache_write_input_tokens_for(ttl).unwrap_or_default() as u64;
+				ir::CacheWriteLifetimes {
+					five_minutes: written("5m"),
+					one_hour: written("1h"),
+				}
+			}),
 			reasoning_tokens: None,
 			input_audio_tokens: None,
 			output_audio_tokens: None,

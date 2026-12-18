@@ -227,6 +227,7 @@ pub(super) fn response_usage(usage: &Usage) -> responses::ResponseUsage {
 		output_tokens,
 		cache_read_tokens,
 		cache_write_tokens,
+		cache_write_lifetimes: _,
 		reasoning_tokens,
 		input_audio_tokens: _,
 		output_audio_tokens: _,

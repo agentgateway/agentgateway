@@ -191,6 +191,7 @@ impl WriteEvents for StreamWriter {
 				output_tokens: Some(usage.as_ref().map_or(0, |u| u.output_tokens)),
 				cache_creation_input_tokens: usage.as_ref().and_then(|u| u.cache_creation_input_tokens),
 				cache_read_input_tokens: usage.as_ref().and_then(|u| u.cache_read_input_tokens),
+				cache_creation: usage.and_then(|u| u.cache_creation),
 				..Default::default()
 			},
 		});
