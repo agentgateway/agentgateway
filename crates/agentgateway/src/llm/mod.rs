@@ -105,7 +105,9 @@ impl AIBackend {
 		availability: impl Fn(&NamedAIProvider) -> Option<f64>,
 	) -> Option<(Arc<NamedAIProvider>, ActiveHandle)> {
 		let (provider, info) = self.providers.select_active_by_key(name)?;
-		availability(&provider)?;
+		if availability(&provider)? <= 0.0 {
+			return None;
+		}
 		let handle = self.providers.start_request(provider.name.clone(), &info);
 		Some((provider, handle))
 	}
