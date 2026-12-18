@@ -6443,10 +6443,12 @@ textarea {
 	border-end-end-radius: 7px;
 }
 
-/* Raised so its purple outline isn't covered by the next option's border. */
-.segmented-buttons .ant-segmented-item-selected {
+/* Keep the selected border above the adjacent shared edge. */
+.segmented-buttons.ant-segmented .ant-segmented-item-selected {
 	position: relative;
 	z-index: 1;
+	border-color: currentColor;
+	box-shadow: none;
 	background: var(--accent-soft);
 }
 
@@ -6454,6 +6456,8 @@ textarea {
 	display: flex;
 	align-items: center;
 	justify-content: center;
+	white-space: normal;
+	overflow-wrap: anywhere;
 }
 
 .ant-segmented-item-selected .segmented-option {

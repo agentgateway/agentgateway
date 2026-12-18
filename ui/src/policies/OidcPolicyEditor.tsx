@@ -185,7 +185,7 @@ export function OidcPolicyEditor(props: {
 					<SegmentedControl
 						ariaLabel="Credentials"
 						value={credentials}
-						options={credentialOptions}
+						options={credentialOptions.map(({ value, label }) => ({ value, label }))}
 						onChange={setCredentials}
 					/>
 				</FieldGroup>
