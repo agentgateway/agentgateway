@@ -151,18 +151,6 @@ export function OidcPolicyEditor(props: {
 	}
 
 	function save() {
-		if (
-			providerMode === 'discovery'
-				? missingDiscovery
-				: missingAuthorization || missingToken || missingKeys
-		) {
-			setStep(0);
-			return;
-		}
-		if (useSecret ? !clientSecret.trim() : !privateKey.signingKey) {
-			setStep(1);
-			return;
-		}
 		props.onSave(merged.value);
 	}
 
