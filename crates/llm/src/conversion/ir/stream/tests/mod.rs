@@ -26,10 +26,17 @@ use crate::{
 mod completions_to_messages;
 mod completions_to_responses;
 mod gemini_to_completions;
+mod messages_events;
 mod messages_to_completions;
+mod messages_to_responses;
 mod responses_to_messages;
 
 const DONE: &str = "[DONE]";
+const RESPONSES_TERMINAL_EVENTS: [&str; 3] = [
+	"response.completed",
+	"response.incomplete",
+	"response.failed",
+];
 const LOG_ALL: LogContentFields = LogContentFields {
 	completion: true,
 	tool_calls: true,
@@ -52,6 +59,32 @@ struct Output {
 impl Output {
 	fn sent(&self) -> Vec<&Value> {
 		self.after.iter().flatten().chain(&self.at_end).collect()
+	}
+
+	fn types(&self) -> Vec<&str> {
+		self
+			.sent()
+			.into_iter()
+			.map(|event| event["type"].as_str().unwrap())
+			.collect()
+	}
+
+	fn of_type(&self, kind: &str) -> Vec<&Value> {
+		self
+			.sent()
+			.into_iter()
+			.filter(|event| event["type"] == kind)
+			.collect()
+	}
+
+	fn terminal(&self) -> &Value {
+		let terminal: Vec<&Value> = self
+			.sent()
+			.into_iter()
+			.filter(|event| RESPONSES_TERMINAL_EVENTS.contains(&event["type"].as_str().unwrap()))
+			.collect();
+		assert_eq!(terminal.len(), 1, "{:?}", self.types());
+		terminal[0]
 	}
 }
 

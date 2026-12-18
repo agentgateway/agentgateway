@@ -398,7 +398,7 @@ static CHAT_TRANSLATIONS: LazyLock<Vec<ChatTranslation>> = LazyLock::new(|| {
 		// Responses
 		chat(InputFormat::Responses, ChatFormat::OpenAICompletions),
 		chat(InputFormat::Responses, ChatFormat::BedrockConverse),
-		buffered(InputFormat::Responses, ChatFormat::AnthropicMessages),
+		chat(InputFormat::Responses, ChatFormat::AnthropicMessages),
 	]
 });
 
@@ -848,6 +848,15 @@ impl ChatTranslation {
 						ctx.buffer_limit,
 						ctx.logger,
 						ctx.log_content,
+					)
+				}),
+				InputFormat::Responses => resp.map(|b| {
+					conversion::messages::from_responses::translate_stream(
+						b,
+						ctx.buffer_limit,
+						ctx.logger,
+						ctx.log_content,
+						ctx.namespaces,
 					)
 				}),
 				_ => resp,

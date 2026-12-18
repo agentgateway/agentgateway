@@ -1,12 +1,6 @@
 use super::*;
 use crate::conversion::namespace_tools::NamespaceToolMap;
 
-const TERMINAL: [&str; 3] = [
-	"response.completed",
-	"response.incomplete",
-	"response.failed",
-];
-
 #[test]
 fn opens_response_on_first_chunk() {
 	let output = run(vec![text("Hi"), finish("stop"), usage(3, 1, 4)]);
@@ -576,7 +570,7 @@ fn early_eof_sends_no_ending(#[case] pieces: Vec<Piece>) {
 	assert_eq!(output.at_end, Vec::<Value>::new());
 	assert!(output.sent().iter().all(|event| {
 		let kind = event["type"].as_str().unwrap();
-		kind.rsplit('.').next() != Some("done") && !TERMINAL.contains(&kind)
+		kind.rsplit('.').next() != Some("done") && !RESPONSES_TERMINAL_EVENTS.contains(&kind)
 	}));
 	assert_eq!(output.error, None);
 }
@@ -601,9 +595,13 @@ fn length_leaves_response_incomplete() {
 	assert_eq!(response["status"], "incomplete");
 	assert_eq!(
 		response["incomplete_details"],
-		json!({"reason": "max_tokens"})
+		json!({"reason": "max_output_tokens"})
 	);
-	assert_eq!(response["output"][0]["status"], "completed");
+	assert_eq!(response["output"][0]["status"], "incomplete");
+	assert_eq!(
+		output.of_type("response.output_item.done")[0]["item"],
+		response["output"][0]
+	);
 	assert_eq!(response["usage"]["total_tokens"], 2);
 }
 
@@ -972,6 +970,34 @@ fn chunk_boundaries_preserve_reply() {
 }
 
 #[test]
+fn signature_closes_and_encodes_reasoning() {
+	let output = run(vec![
+		reasoning("Think"),
+		delta(&json!({"reasoning_signature": "sig-1"})),
+		text("Hi"),
+		finish("stop"),
+		usage(3, 2, 5),
+	]);
+	let reasoning = &output.terminal()["response"]["output"][0];
+	assert_eq!(
+		reasoning["encrypted_content"],
+		crate::conversion::ir::responses::ReasoningCarrier::Thinking {
+			thinking: "Think",
+			signature: "sig-1",
+		}
+		.encode()
+	);
+	assert_eq!(
+		output.after[1]
+			.iter()
+			.map(|event| event["type"].as_str().unwrap())
+			.collect::<Vec<_>>(),
+		["response.reasoning_text.done", "response.output_item.done"],
+		"the signature finishes the reasoning"
+	);
+}
+
+#[test]
 fn reports_unsupported_fields_in_drop_order() {
 	let output = run(vec![
 		event(
@@ -992,7 +1018,6 @@ fn reports_unsupported_fields_in_drop_order() {
 		json!(output.dropped),
 		json!({"unsupported": [
 			"service_tier",
-			"reasoning signature",
 			"tool call signature",
 			"stop_sequence",
 			"usage audio tokens",
@@ -1001,32 +1026,6 @@ fn reports_unsupported_fields_in_drop_order() {
 }
 
 impl Output {
-	fn types(&self) -> Vec<&str> {
-		self
-			.sent()
-			.into_iter()
-			.map(|event| event["type"].as_str().unwrap())
-			.collect()
-	}
-
-	fn of_type(&self, kind: &str) -> Vec<&Value> {
-		self
-			.sent()
-			.into_iter()
-			.filter(|event| event["type"] == kind)
-			.collect()
-	}
-
-	fn terminal(&self) -> &Value {
-		let terminal: Vec<&Value> = self
-			.sent()
-			.into_iter()
-			.filter(|event| TERMINAL.contains(&event["type"].as_str().unwrap()))
-			.collect();
-		assert_eq!(terminal.len(), 1, "{:?}", self.types());
-		terminal[0]
-	}
-
 	fn telemetry(&self) -> Value {
 		serde_json::to_value(&self.telemetry).unwrap()
 	}

@@ -90,10 +90,10 @@ event: event
 data: {"type":"response.content_part.done","sequence_number":29,"item_id":"","output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"logprobs":null,"text":"Paris, a city whose history stretches from ancient settlement to global metropolis, began as the Roman Lutetia on the"}}
 
 event: event
-data: {"type":"response.output_item.done","sequence_number":30,"output_index":0,"item":{"type":"message","content":[{"type":"output_text","annotations":[],"logprobs":null,"text":"Paris, a city whose history stretches from ancient settlement to global metropolis, began as the Roman Lutetia on the"}],"id":"","role":"assistant","status":"completed"}}
+data: {"type":"response.output_item.done","sequence_number":30,"output_index":0,"item":{"type":"message","content":[{"type":"output_text","annotations":[],"logprobs":null,"text":"Paris, a city whose history stretches from ancient settlement to global metropolis, began as the Roman Lutetia on the"}],"id":"","role":"assistant","status":"incomplete"}}
 
 event: event
-data: {"type":"response.incomplete","sequence_number":31,"response":{"created_at":123,"id":"","incomplete_details":{"reason":"max_tokens"},"model":"gpt-5-mini-2025-08-07","object":"response","output":[{"type":"message","content":[{"type":"output_text","annotations":[],"logprobs":null,"text":"Paris, a city whose history stretches from ancient settlement to global metropolis, began as the Roman Lutetia on the"}],"id":"","role":"assistant","status":"completed"}],"status":"incomplete","usage":{"input_tokens":32,"input_tokens_details":{"cached_tokens":0},"output_tokens":40,"output_tokens_details":{"reasoning_tokens":8},"total_tokens":72}}}
+data: {"type":"response.incomplete","sequence_number":31,"response":{"created_at":123,"id":"","incomplete_details":{"reason":"max_output_tokens"},"model":"gpt-5-mini-2025-08-07","object":"response","output":[{"type":"message","content":[{"type":"output_text","annotations":[],"logprobs":null,"text":"Paris, a city whose history stretches from ancient settlement to global metropolis, began as the Roman Lutetia on the"}],"id":"","role":"assistant","status":"incomplete"}],"status":"incomplete","usage":{"input_tokens":32,"input_tokens_details":{"cached_tokens":0},"output_tokens":40,"output_tokens_details":{"reasoning_tokens":8},"total_tokens":72}}}
 
 
 
