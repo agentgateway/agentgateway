@@ -43,9 +43,12 @@ use crate::types::discovery::Service;
 use crate::types::frontend;
 use crate::{ProxyInputs, Stores, client};
 
-// Every in-flight request holds this future until it completes, so its size is paid per
-// concurrent request. A larger future usually means some value is now held across an await.
-const PROXY_REQUEST_FUTURE_SIZE: usize = 18 * 1024;
+// Each downstream connection retains the task and, for HTTP, a separate proxy future.
+const CONNECTION_TASK_SIZE: usize = 4 * 1024;
+const HTTP_CONNECTION_FUTURE_SIZE: usize = 4 * 1024;
+// Hyper HTTP/1 reserves the service future even when idle. Only active requests pay for the box.
+const HTTP_SERVICE_FUTURE_SIZE: usize = 128;
+const PROXY_REQUEST_FUTURE_SIZE: usize = 16 * 1024;
 
 #[cfg(test)]
 #[path = "gateway_test.rs"]
@@ -357,7 +360,7 @@ impl Gateway {
 					debug!(bind = ?name, src.addr = %stream.tcp().peer_addr, "downstream connection rejected: connection limit");
 					return;
 				};
-				tokio::spawn(telemetry::connection_scope(async move {
+				let connection = telemetry::connection_scope(async move {
 					let bind = bind_config.borrow().clone();
 					debug!(bind=?name, "connection started");
 					tokio::select! {
@@ -369,7 +372,8 @@ impl Gateway {
 					}
 					drop(connection_permit);
 					debug!(bind=?name, dur=?start.elapsed(), "connection completed");
-				}));
+				});
+				tokio::spawn(connection.assert_size::<CONNECTION_TASK_SIZE>());
 			};
 			let wait = drain_watch.wait_for_drain();
 			tokio::pin!(wait);
@@ -464,7 +468,7 @@ impl Gateway {
 				stream,
 				warn_on_error,
 			} => {
-				let result = Box::pin(Self::proxy(
+				let proxy = Self::proxy(
 					bind_name,
 					inputs,
 					listener,
@@ -472,8 +476,8 @@ impl Gateway {
 					stream,
 					Arc::new(policies),
 					drain,
-				))
-				.await;
+				);
+				let result = Box::pin(proxy.assert_size::<HTTP_CONNECTION_FUTURE_SIZE>()).await;
 				if let Err(e) = result
 					&& warn_on_error
 				{
@@ -674,15 +678,21 @@ impl Gateway {
 				// No tunnel
 				Self::proxy_bind(bind_name, bind_protocol, raw_stream, inputs, drain).await
 			},
+			// Keep the larger HBONE and CONNECT futures out of ordinary HTTP connection tasks.
 			TunnelProtocol::HboneWaypoint => {
-				let err =
-					Self::terminate_waypoint_hbone(bind_name, inputs, raw_stream, policies, drain).await;
+				let err = Box::pin(Self::terminate_waypoint_hbone(
+					bind_name, inputs, raw_stream, policies, drain,
+				))
+				.await;
 				if let Err(e) = err {
 					warn!(src.addr = %peer_addr, "hbone error: {e}");
 				}
 			},
 			TunnelProtocol::HboneGateway => {
-				let err = Self::terminate_gateway_hbone(inputs, raw_stream, policies, drain).await;
+				let err = Box::pin(Self::terminate_gateway_hbone(
+					inputs, raw_stream, policies, drain,
+				))
+				.await;
 				if let Err(e) = err {
 					warn!(src.addr = %peer_addr, "hbone error: {e}");
 				}
@@ -695,13 +705,13 @@ impl Gateway {
 				// TLS is terminated separately when the tunnel re-enters the destination
 				// bind (maybe_terminate_tls in proxy_bind).
 				let stream = if matches!(bind_protocol, BindProtocol::tls) {
-					match Self::maybe_terminate_tls(
+					match Box::pin(Self::maybe_terminate_tls(
 						inputs.clone(),
 						raw_stream,
 						&policies,
 						bind_name.clone(),
 						true,
-					)
+					))
 					.await
 					{
 						Ok((listener, tls_stream)) => {
@@ -729,7 +739,10 @@ impl Gateway {
 				} else {
 					raw_stream
 				};
-				let err = Self::terminate_connect_tunnel(bind_name, inputs, stream, policies, drain).await;
+				let err = Box::pin(Self::terminate_connect_tunnel(
+					bind_name, inputs, stream, policies, drain,
+				))
+				.await;
 				if let Err(e) = err {
 					warn!(src.addr = %peer_addr, "connect tunnel error: {e}");
 				}
@@ -1058,16 +1071,12 @@ impl Gateway {
 					req.map(crate::http::Body::new)
 				};
 
-				Either::Right(async move {
-					let mut response = telemetry::request_scope(
-						// This is the per-request HTTP flow future. It is the baseline task state
-						// multiplied by concurrent in-flight requests on this connection.
-						dtrace::DebugTracer::maybe_scope(req, |req| async move {
+				let request = async move {
+					let mut response =
+						telemetry::request_scope(dtrace::DebugTracer::maybe_scope(req, |req| async move {
 							proxy.proxy(connection, req).map(Ok::<_, Infallible>).await
-						})
-						.assert_size::<{ PROXY_REQUEST_FUTURE_SIZE }>(),
-					)
-					.await?;
+						}))
+						.await?;
 					close_if_draining(
 						is_http1,
 						drain_observer.as_ref(),
@@ -1075,7 +1084,9 @@ impl Gateway {
 						&mut response,
 					);
 					Ok(response.map(|body| body.with_drop_guard(request_permit)))
-				})
+				};
+				Either::Right(Box::pin(request.assert_size::<PROXY_REQUEST_FUTURE_SIZE>()))
+					.assert_size::<HTTP_SERVICE_FUTURE_SIZE>()
 			}),
 		);
 
