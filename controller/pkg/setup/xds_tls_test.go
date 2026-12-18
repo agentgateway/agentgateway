@@ -14,11 +14,15 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"istio.io/istio/pkg/kube/controllers"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 func TestGenerateLeafFromCAIncludesXdsHosts(t *testing.T) {
@@ -237,6 +241,47 @@ func TestXdsTLSMaterialSyncerRefreshesChangedSecret(t *testing.T) {
 	require.Equal(t, "watch-ca", cert.Leaf.Issuer.CommonName)
 }
 
+func TestXdsTLSMaterialSyncerRearmsEarlyRenewal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		caCert, caKey, err := generateCA("test-ca")
+		require.NoError(t, err)
+		secret := xdsSecret(map[string][]byte{xdsCACertKey: caCert, xdsCAKeyKey: caKey})
+		secret.ResourceVersion = "1"
+		s := &xdsTLSMaterialSyncer{
+			ctx:      ctx,
+			hosts:    []string{"xds.default.svc"},
+			material: &xdsTLSMaterial{},
+		}
+		var attempts atomic.Int32
+		s.queue = controllers.NewQueue("test-renewal", controllers.WithReconciler(func(types.NamespacedName) error {
+			attempts.Add(1)
+			return s.refreshSecret(secret, false)
+		}))
+		go s.queue.Run(ctx.Done())
+		require.NoError(t, s.refreshSecret(secret, true))
+		initial, err := s.material.GetCertificate(nil)
+		require.NoError(t, err)
+
+		early := time.Until(initial.Leaf.NotAfter.Add(-xdsLeafCertRenewBefore)) - time.Second
+		s.renewalTimer.Reset(early)
+		time.Sleep(early)
+		synctest.Wait()
+		require.Equal(t, int32(1), attempts.Load())
+		current, err := s.material.GetCertificate(nil)
+		require.NoError(t, err)
+		require.Same(t, initial, current)
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(2), attempts.Load())
+		renewed, err := s.material.GetCertificate(nil)
+		require.NoError(t, err)
+		require.True(t, renewed.Leaf.NotAfter.After(initial.Leaf.NotAfter))
+	})
+}
+
 func TestRefreshSecretUpdatesCertMetrics(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -288,6 +333,8 @@ func TestRefreshSecretHandlesShortLivedCert(t *testing.T) {
 
 	// refreshSecret should succeed and load the short-lived cert without panic.
 	require.NoError(t, s.refreshSecret(secret, true))
+	require.NoError(t, s.refreshSecret(secret, false))
+	require.Nil(t, s.renewalTimer)
 
 	cert, err := material.GetCertificate(nil)
 	require.NoError(t, err)
