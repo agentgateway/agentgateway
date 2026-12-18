@@ -110,6 +110,7 @@ export function JwtPolicyEditor(props: {
 								<IssuerField
 									value={issuer}
 									onChange={setIssuer}
+									onJwksUrl={keys.setUrl}
 									tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'issuer')}
 								/>
 								<AuthList

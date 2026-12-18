@@ -7,20 +7,38 @@ import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
 import { InlineRows } from '@/policies/InlineRows';
 import { isRecord } from '@/policies/policyUtils';
 
-const issuerSuggestions = [
-	{ label: 'Google', value: 'https://accounts.google.com' },
+const issuerPresets = [
+	{
+		label: 'Google',
+		value: 'https://accounts.google.com',
+		jwks: 'https://www.googleapis.com/oauth2/v3/certs'
+	},
 	{
 		label: 'Microsoft Entra',
-		value: 'https://login.microsoftonline.com/{tenant}/v2.0'
+		value: 'https://login.microsoftonline.com/{tenant}/v2.0',
+		jwks: 'https://login.microsoftonline.com/{tenant}/discovery/v2.0/keys'
 	},
-	{ label: 'Okta', value: 'https://{yourOktaDomain}/oauth2/default' },
-	{ label: 'Auth0', value: 'https://{yourDomain}.auth0.com/' },
-	{ label: 'Keycloak', value: 'http://localhost:7080/realms/{realm}' }
+	{
+		label: 'Okta',
+		value: 'https://{yourOktaDomain}/oauth2/default',
+		jwks: 'https://{yourOktaDomain}/oauth2/default/v1/keys'
+	},
+	{
+		label: 'Auth0',
+		value: 'https://{yourDomain}.auth0.com/',
+		jwks: 'https://{yourDomain}.auth0.com/.well-known/jwks.json'
+	},
+	{
+		label: 'Keycloak',
+		value: 'http://localhost:7080/realms/{realm}',
+		jwks: 'http://localhost:7080/realms/{realm}/protocol/openid-connect/certs'
+	}
 ];
 
 export function IssuerField(props: {
 	value: string;
 	onChange: (value: string) => void;
+	onJwksUrl?: (url: string) => void;
 	tooltip?: string;
 }) {
 	return (
@@ -38,8 +56,12 @@ export function IssuerField(props: {
 					<InputSuggestions
 						inline
 						label="Issuer presets"
-						suggestions={issuerSuggestions}
-						onPick={props.onChange}
+						suggestions={issuerPresets}
+						onPick={issuer => {
+							props.onChange(issuer);
+							const preset = issuerPresets.find(preset => preset.value === issuer);
+							if (preset) props.onJwksUrl?.(preset.jwks);
+						}}
 					/>
 				</>
 			)}
@@ -205,10 +227,15 @@ export function useSigningKeys(initial: unknown) {
 			</>
 		);
 	}
+	function setUrl(url: string) {
+		setMode('url');
+		setValues({ ...values, url });
+	}
 	return {
 		value,
 		validate,
 		fields,
+		setUrl,
 		summary: sources.find(source => source.value === mode)?.label ?? ''
 	};
 }

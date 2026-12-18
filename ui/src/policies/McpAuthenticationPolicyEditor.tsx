@@ -109,6 +109,7 @@ export function McpAuthenticationPolicyEditor(props: {
 								<IssuerField
 									value={issuer}
 									onChange={setIssuer}
+									onJwksUrl={keys.setUrl}
 									tooltip={props.help.field<LocalMcpAuthentication>(
 										'LocalMcpAuthentication',
 										'issuer'
