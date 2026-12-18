@@ -11096,7 +11096,7 @@
           ]
         },
         "formats": {
-          "description": "Supported API payload formats and optional path overrides for this provider.",
+          "description": "Supported API payload formats and optional path overrides for this provider.\nWith baseUrl, a path starting with / replaces the base path. A relative path is appended to it.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/ProviderFormatConfig"
@@ -14176,7 +14176,7 @@
           ]
         },
         "baseUrl": {
-          "description": "Base URL for the upstream provider. Expands to hostOverride, pathPrefix, and tls for https URLs.\nThe URL path is the upstream base path and defaults to / when omitted.\nProvider-specific endpoint paths are appended to this base path.\nFor example, `https://api.openai.com/v1` sends completions to `/v1/chat/completions`,\nwhile `https://api.openai.com` sends them to `/chat/completions`.",
+          "description": "Base URL for the upstream provider. Expands to hostOverride, pathPrefix, and tls for https URLs.\nThe URL path is the upstream base path and defaults to / when omitted.\nDefault endpoint paths and relative custom format paths are appended to this base path.\nCustom format paths starting with / replace the base path.\nFor example, `https://api.openai.com/v1` sends completions to `/v1/chat/completions`,\nwhile `https://api.openai.com` sends them to `/chat/completions`.",
           "type": [
             "string",
             "null"

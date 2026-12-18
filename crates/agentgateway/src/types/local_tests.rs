@@ -1079,6 +1079,70 @@ llm:
 	);
 }
 
+#[rstest::rstest]
+#[case::omitted("/a/b", None, "/a/b/chat/completions")]
+#[case::absolute("/a/b", Some("/v1/chat/completions"), "/v1/chat/completions")]
+#[case::relative("/a/b", Some("v1/chat/completions"), "/a/b/v1/chat/completions")]
+#[case::root("", Some("v1/chat/completions"), "/v1/chat/completions")]
+#[case::trailing_slash("/a/b/", Some("v1/chat/completions"), "/a/b/v1/chat/completions")]
+#[case::repeated_segments("/a/b", Some("a/b/messages"), "/a/b/a/b/messages")]
+#[tokio::test]
+async fn test_llm_custom_format_paths_use_base_url(
+	#[case] base_path: &str,
+	#[case] path: Option<&str>,
+	#[case] expected: &str,
+) {
+	use crate::llm::RouteType;
+
+	let mut completions = serde_json::json!({"type": "completions"});
+	if let Some(path) = path {
+		completions["path"] = path.into();
+	}
+	let config = serde_json::json!({
+		"llm": {
+			"providers": [{
+				"name": "upstream",
+				"params": {"baseUrl": format!("http://upstream.example{base_path}")},
+				"provider": {"custom": {"formats": [
+					completions,
+					{"type": "rerank", "path": "v2/rerank"},
+					{"type": "speech", "path": "/custom/tts"},
+				]}},
+			}],
+			"models": [{"name": "local-custom", "provider": {"reference": "upstream"}}],
+		},
+	});
+	let normalized = normalize_test_config(&config.to_string()).await.unwrap();
+	let provider = selected_ai_provider(&normalized);
+	let rerank = format!("{}/v2/rerank", base_path.trim_end_matches('/'));
+	for (route, incoming, expected) in [
+		(RouteType::Completions, "/v1/chat/completions", expected),
+		(RouteType::Rerank, "/v1/rerank", rerank.as_str()),
+		(RouteType::Detect, "/v1/audio/speech", "/custom/tts"),
+	] {
+		let mut req = crate::http::tests_common::request(
+			&format!("http://gateway.example{incoming}?trace=1"),
+			http::Method::POST,
+			&[],
+		);
+		provider
+			.provider
+			.setup_request(
+				&mut req,
+				route,
+				None,
+				provider.path_override.as_deref(),
+				provider.path_prefix.as_deref(),
+				provider.host_override.is_some(),
+				None,
+				None,
+			)
+			.unwrap();
+		assert_eq!(req.uri().path(), expected);
+		assert_eq!(req.uri().query(), Some("trace=1"));
+	}
+}
+
 #[tokio::test]
 async fn test_llm_openai_inline_moderation_config() {
 	let normalized = normalize_test_yaml(
