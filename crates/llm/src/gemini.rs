@@ -1,6 +1,5 @@
 use agent_core::strng;
 use agent_core::strng::Strng;
-use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 
 use crate::{RouteType, apply};
 
@@ -48,13 +47,15 @@ pub fn native_gemini_path(route: RouteType, request_model: &str, streaming: bool
 /// and the router percent-encodes a target's `/` to keep it in one segment, so both arrive here.
 /// The id is escaped rather than interpolated: it can never open a path segment of its own.
 fn model_resource_name(request_model: &str) -> String {
-	const MODEL_SEGMENT: &AsciiSet = &CONTROLS.add(b'/').add(b'%');
 	let (collection, id) = match request_model.split_once('/') {
 		Some(("models", id)) => ("models", id),
 		Some(("tunedModels", id)) => ("tunedModels", id),
 		_ => ("models", request_model),
 	};
-	format!("{collection}/{}", utf8_percent_encode(id, MODEL_SEGMENT))
+	format!(
+		"{collection}/{}",
+		crate::model_path::encode_segment(id, crate::model_path::GOOGLE_SEGMENT)
+	)
 }
 
 #[cfg(test)]
