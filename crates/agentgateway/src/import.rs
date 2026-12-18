@@ -3124,7 +3124,8 @@ router_settings:
 	fn maps_vertex_credentials_file_to_gcp_auth() {
 		let result = import_config(
 			"litellm",
-			r#"
+			&with_native_vertex_secrets(
+				r#"
 model_list:
 - model_name: absolute
   litellm_params:
@@ -3145,27 +3146,28 @@ model_list:
     vertex_location: us-central1
     vertex_credentials: secrets/credentials.json
 "#,
+			),
 		)
 		.expect("import litellm config");
 
 		for (name, path, location, field, status) in [
 			(
 				"absolute",
-				"/var/run/secrets/vertex/credentials.json",
+				vertex_secret("credentials.json"),
 				"us-central1",
 				"model_list[0].litellm_params.vertex_credentials",
 				ImportStatus::Exact,
 			),
 			(
 				"alias",
-				"/var/run/secrets/vertex/alias.json",
+				vertex_secret("alias.json"),
 				"europe-west4",
 				"model_list[1].litellm_params.vertex_ai_credentials",
 				ImportStatus::Exact,
 			),
 			(
 				"relative",
-				"secrets/credentials.json",
+				"secrets/credentials.json".to_string(),
 				"us-central1",
 				"model_list[2].litellm_params.vertex_credentials",
 				ImportStatus::Approximate,
@@ -3180,6 +3182,52 @@ model_list:
 				json!({"gcp": {"credential": {"file": path}}})
 			);
 			assert_eq!(find_status(&result, field), status, "{field}");
+		}
+	}
+
+	/// agentgateway opens the credential file on the host it runs on, so only paths that host treats
+	/// as absolute are exact; any other path is resolved against the working directory.
+	#[test]
+	fn classifies_vertex_credential_paths_like_the_host() {
+		let unix = "/var/run/secrets/vertex/credentials.json";
+		let drive = r"C:\secrets\vertex\credentials.json";
+		let drive_slash = "C:/secrets/vertex/credentials.json";
+		let unc = r"\\server\share\vertex\credentials.json";
+		let (absolute, relative) = if cfg!(windows) {
+			(vec![drive, drive_slash, unc], vec![unix])
+		} else {
+			(vec![unix], vec![drive, drive_slash, unc])
+		};
+		for (path, status) in absolute
+			.into_iter()
+			.map(|path| (path, ImportStatus::Exact))
+			.chain(
+				["secrets/credentials.json", r"..\credentials.json"]
+					.into_iter()
+					.chain(relative)
+					.map(|path| (path, ImportStatus::Approximate)),
+			) {
+			let result = import_config(
+				"litellm",
+				&format!(
+					r#"
+model_list:
+- model_name: vertex
+  litellm_params:
+    model: vertex_ai/gemini-2.5-flash
+    vertex_project: example-project
+    vertex_credentials: '{path}'
+"#
+				),
+			)
+			.expect("import litellm config");
+			let model = imported_model(&result, "vertex").unwrap_or_else(|| panic!("{path}"));
+			assert_eq!(model["auth"], gcp_credential_file(path), "{path}");
+			assert_eq!(
+				find_status(&result, "model_list[0].litellm_params.vertex_credentials"),
+				status,
+				"{path}"
+			);
 		}
 	}
 
@@ -3267,7 +3315,8 @@ model_list:
 	fn resolves_conflicting_vertex_credential_settings_like_litellm() {
 		let result = import_config(
 			"litellm",
-			r#"
+			&with_native_vertex_secrets(
+				r#"
 credential_list:
 - credential_name: shared-vertex
   credential_values:
@@ -3297,13 +3346,14 @@ model_list:
     litellm_credential_name: shared-vertex
     vertex_ai_credentials: /var/run/secrets/vertex/alias.json
 "#,
+			),
 		)
 		.expect("import litellm config");
 
 		let alias = imported_model(&result, "model-alias").expect("model-alias emitted");
 		assert_eq!(
 			alias["auth"],
-			json!({"gcp": {"credential": {"file": "/var/run/secrets/vertex/shared.json"}}})
+			json!({"gcp": {"credential": {"file": vertex_secret("shared.json")}}})
 		);
 		assert_eq!(
 			find_status(
@@ -3320,7 +3370,7 @@ model_list:
 		let both = imported_model(&result, "both-keys").expect("both-keys emitted");
 		assert_eq!(
 			both["auth"],
-			json!({"gcp": {"credential": {"file": "/var/run/secrets/vertex/primary.json"}}})
+			json!({"gcp": {"credential": {"file": vertex_secret("primary.json")}}})
 		);
 		assert_eq!(
 			find_status(
@@ -3333,7 +3383,7 @@ model_list:
 		let shared = imported_model(&result, "shared").expect("shared emitted");
 		assert_eq!(
 			shared["auth"],
-			json!({"gcp": {"credential": {"file": "/var/run/secrets/vertex/shared.json"}}})
+			json!({"gcp": {"credential": {"file": vertex_secret("shared.json")}}})
 		);
 		assert_eq!(
 			find_status(
@@ -3356,7 +3406,7 @@ model_list:
 		let overridden = imported_model(&result, "model-override").expect("model-override emitted");
 		assert_eq!(
 			overridden["auth"],
-			json!({"gcp": {"credential": {"file": "/var/run/secrets/vertex/override.json"}}})
+			json!({"gcp": {"credential": {"file": vertex_secret("override.json")}}})
 		);
 		let providers = result.config["llm"]["providers"]
 			.as_array()
@@ -3456,6 +3506,23 @@ model_list:
 
 	fn gcp_credential_file(path: &str) -> Value {
 		json!({"gcp": {"credential": {"file": path}}})
+	}
+
+	/// A credential directory that is absolute on the test host. `Path::is_absolute` needs a drive
+	/// or UNC prefix on Windows, so the Unix path alone would be imported as a relative file there.
+	const VERTEX_SECRETS_DIR: &str = if cfg!(windows) {
+		r"C:\var\run\secrets\vertex\"
+	} else {
+		"/var/run/secrets/vertex/"
+	};
+
+	fn vertex_secret(name: &str) -> String {
+		format!("{VERTEX_SECRETS_DIR}{name}")
+	}
+
+	/// Points the `/var/run/secrets/vertex/` paths in a fixture at [`VERTEX_SECRETS_DIR`].
+	fn with_native_vertex_secrets(config: &str) -> String {
+		config.replace("/var/run/secrets/vertex/", VERTEX_SECRETS_DIR)
 	}
 
 	#[test]
@@ -3626,7 +3693,8 @@ model_list:
     vertex_ai_credentials: '{{"type": "service_account", "private_key": "{CREDENTIAL_SENTINEL}"}}'
 "#
 		);
-		let result = import_config("litellm", &input).expect("import litellm config");
+		let result =
+			import_config("litellm", &with_native_vertex_secrets(&input)).expect("import litellm config");
 
 		// LiteLLM reads the credential's `vertex_credentials` before the model's alias.
 		let emitted = [
@@ -3640,7 +3708,7 @@ model_list:
 			let model = imported_model(&result, name).expect("model emitted");
 			assert_eq!(
 				model["auth"],
-				gcp_credential_file("/var/run/secrets/vertex/shared.json"),
+				gcp_credential_file(&vertex_secret("shared.json")),
 				"{name}"
 			);
 			assert_eq!(
@@ -3714,7 +3782,8 @@ model_list:
 	fn does_not_emit_vertex_alias_models_when_duplicated_credentials_set_vertex_credentials() {
 		let result = import_config(
 			"litellm",
-			r#"
+			&with_native_vertex_secrets(
+				r#"
 credential_list:
 - credential_name: duplicated
   credential_values:
@@ -3755,6 +3824,7 @@ model_list:
     vertex_credentials: ""
     vertex_ai_credentials: /var/run/secrets/vertex/kept.json
 "#,
+			),
 		)
 		.expect("import litellm config");
 
@@ -3796,24 +3866,24 @@ model_list:
 				1,
 				"own-file",
 				"vertex_credentials",
-				"/var/run/secrets/vertex/own.json",
+				vertex_secret("own.json"),
 			),
 			(
 				2,
 				"alias-unaffected",
 				"vertex_ai_credentials",
-				"/var/run/secrets/vertex/unaffected.json",
+				vertex_secret("unaffected.json"),
 			),
 			(
 				3,
 				"empty-then-alias",
 				"vertex_ai_credentials",
-				"/var/run/secrets/vertex/kept.json",
+				vertex_secret("kept.json"),
 			),
 		] {
 			assert_eq!(
 				imported_model(&result, name).expect("model emitted")["auth"],
-				gcp_credential_file(path),
+				gcp_credential_file(&path),
 				"{name}"
 			);
 			assert_eq!(
@@ -3857,7 +3927,8 @@ model_list:
 	fn keeps_model_vertex_alias_when_vertex_credentials_is_an_empty_string() {
 		let result = import_config(
 			"litellm",
-			r#"
+			&with_native_vertex_secrets(
+				r#"
 credential_list:
 - credential_name: shared-vertex
   credential_values:
@@ -3913,6 +3984,7 @@ model_list:
     litellm_credential_name: alias-only
     vertex_ai_credentials: ""
 "#,
+			),
 		)
 		.expect("import litellm config");
 
@@ -3922,7 +3994,7 @@ model_list:
 		let model = imported_model(&result, "empty-credential-both").expect("model emitted");
 		assert_eq!(
 			model["auth"]["gcp"]["credential"]["file"],
-			"/var/run/secrets/vertex/both-alias.json"
+			vertex_secret("both-alias.json")
 		);
 		assert_eq!(
 			model["provider"]["reference"],
@@ -3954,7 +4026,7 @@ model_list:
 
 		assert_eq!(
 			imported_model(&result, "empty-with-alias").expect("model emitted")["auth"],
-			gcp_credential_file("/var/run/secrets/vertex/alias.json")
+			gcp_credential_file(&vertex_secret("alias.json"))
 		);
 		assert_eq!(
 			model_names(&result),
@@ -3991,7 +4063,7 @@ model_list:
 
 		assert_eq!(
 			imported_model(&result, "null-with-alias").expect("model emitted")["auth"],
-			gcp_credential_file("/var/run/secrets/vertex/shared.json")
+			gcp_credential_file(&vertex_secret("shared.json"))
 		);
 		let finding = find_finding(
 			&result,
@@ -4009,7 +4081,7 @@ model_list:
 		let model = imported_model(&result, "empty-credential-alias").expect("model emitted");
 		assert_eq!(
 			model["auth"],
-			gcp_credential_file("/var/run/secrets/vertex/credential-alias.json")
+			gcp_credential_file(&vertex_secret("credential-alias.json"))
 		);
 		assert_eq!(
 			model["provider"]["reference"],
@@ -4063,7 +4135,8 @@ model_list:
 	fn does_not_use_shared_vertex_alias_when_model_alias_is_an_empty_string() {
 		let result = import_config(
 			"litellm",
-			r#"
+			&with_native_vertex_secrets(
+				r#"
 credential_list:
 - credential_name: alias-only
   credential_values:
@@ -4101,6 +4174,7 @@ model_list:
     vertex_project: example-project
     vertex_ai_credentials: ""
 "#,
+			),
 		)
 		.expect("import litellm config");
 
@@ -4140,7 +4214,7 @@ model_list:
 
 		assert_eq!(
 			imported_model(&result, "null-alias").expect("model emitted")["auth"],
-			gcp_credential_file("/var/run/secrets/vertex/credential-alias.json")
+			gcp_credential_file(&vertex_secret("credential-alias.json"))
 		);
 		assert_eq!(
 			find_status(
@@ -4151,7 +4225,7 @@ model_list:
 		);
 		assert_eq!(
 			imported_model(&result, "empty-alias-shared-primary").expect("model emitted")["auth"],
-			gcp_credential_file("/var/run/secrets/vertex/shared.json")
+			gcp_credential_file(&vertex_secret("shared.json"))
 		);
 		assert_eq!(
 			find_status(
