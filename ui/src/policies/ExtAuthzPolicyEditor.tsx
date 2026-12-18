@@ -128,18 +128,19 @@ export function ExtAuthzPolicyEditor(props: {
 		}) as ExtAuthzDraft;
 	}
 
+	function validateSettings() {
+		setAttempted(true);
+		if (errors.length) setStep(2);
+		return !errors.length;
+	}
+
 	return (
 		<form
 			id={props.formId}
 			className="policy-editor-stack"
 			onSubmit={event => {
 				event.preventDefault();
-				setAttempted(true);
-				if (errors.length) {
-					setStep(2);
-					return;
-				}
-				props.onSave(merged.value);
+				if (validateSettings()) props.onSave(merged.value);
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
@@ -267,6 +268,7 @@ export function ExtAuthzPolicyEditor(props: {
 					},
 					{
 						title: protocolMode === 'grpc' ? 'gRPC settings' : 'HTTP settings',
+						validate: validateSettings,
 						content: (
 							<>
 								{attempted && errors.length > 0 && <div className="field-error">{errors[0]}</div>}

@@ -123,7 +123,6 @@ export function OAuthTokenExchangeFields(props: {
 	const exchange = draft.grantType === 'tokenExchange';
 	return (
 		<AuthSteps
-			guided
 			steps={[
 				{
 					title: 'Token endpoint',

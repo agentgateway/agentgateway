@@ -1317,15 +1317,7 @@ function ModelEditor(props: {
 				summary={credentialSummary(model)}
 				onOpen={() => openStep(2)}
 			>
-				<StepFields
-					actionLabel={
-						model.auth && backendAuthKind(model.auth) === 'oauthTokenExchange'
-							? 'Continue to models'
-							: undefined
-					}
-					actionClassName="model-step-actions"
-					onComplete={continueToModels}
-				>
+				<StepFields actionClassName="model-step-actions" onComplete={continueToModels}>
 					{providerEditor('credentials')}
 				</StepFields>
 			</SetupStep>

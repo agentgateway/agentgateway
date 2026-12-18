@@ -217,7 +217,7 @@ function revealFirst(fields: Set<FormField>, errors: ConfigValueError[] = []) {
 const FieldErrorsContext = createContext<{
 	schemaPath: string[];
 	// Errors for the current value once a save was attempted; null before.
-	errors: () => ConfigValueError[] | null;
+	errors: (stepChecked?: boolean) => ConfigValueError[] | null;
 	reset: () => void;
 	fields: Set<FormField>;
 } | null>(null);
@@ -252,7 +252,7 @@ function pathsOverlap(error: string, field: string) {
 
 // Check just the current step without triggering errors elsewhere in the drawer.
 type StepValidation = {
-	missing: Set<FormField>;
+	fields: Set<FormField>;
 	checked: boolean;
 	reset: () => void;
 	parent: StepValidation | null;
@@ -267,34 +267,38 @@ export function StepFields(props: {
 	actionLabel?: string;
 }) {
 	const parent = useContext(StepFieldsContext);
-	const [missing] = useState(() => new Set<FormField>());
+	const drawer = useContext(FieldErrorsContext);
+	const [fields] = useState(() => new Set<FormField>());
 	const [checked, setChecked] = useState(false);
 	return (
 		<StepFieldsContext.Provider
 			value={{
-				missing,
+				fields,
 				checked: checked || !!parent?.checked,
 				reset: () => setChecked(false),
 				parent
 			}}
 		>
 			{props.children}
-			<div className={props.actionClassName}>
-				<Button
-					type="primary"
-					htmlType="button"
-					onClick={() => {
-						if (revealFirst(missing)) {
-							setChecked(true);
-							return;
-						}
-						setChecked(false);
-						props.onComplete();
-					}}
-				>
-					{props.actionLabel ?? (props.last ? 'Done' : 'Continue')}
-				</Button>
-			</div>
+			{/* The enclosing step's action covers a nested last step. */}
+			{!(props.last && parent) && (
+				<div className={props.actionClassName}>
+					<Button
+						type="primary"
+						htmlType="button"
+						onClick={() => {
+							if (revealFirst(fields, drawer?.errors(true) ?? [])) {
+								setChecked(true);
+								return;
+							}
+							setChecked(false);
+							props.onComplete();
+						}}
+					>
+						{props.actionLabel ?? (props.last ? 'Done' : 'Continue')}
+					</Button>
+				</div>
+			)}
 		</StepFieldsContext.Provider>
 	);
 }
@@ -311,14 +315,14 @@ function useFieldError<T extends HTMLElement>(
 		if (!context || !ref.current || (!missing && !path)) return;
 		const field = { element: ref.current, missing, path, reveal };
 		context.fields.add(field);
-		if (missing) for (let scope = step; scope; scope = scope.parent) scope.missing.add(field);
+		for (let scope = step; scope; scope = scope.parent) scope.fields.add(field);
 		return () => {
 			context.fields.delete(field);
-			for (let scope = step; scope; scope = scope.parent) scope.missing.delete(field);
+			for (let scope = step; scope; scope = scope.parent) scope.fields.delete(field);
 		};
 	}, [context, step, missing, path, reveal]);
 	if (!context) return { ref, required: false, error: undefined };
-	const errors = context.errors();
+	const errors = context.errors(step?.checked);
 	return {
 		ref,
 		required: missing !== undefined || (path ? schemaRequires(context.schemaPath, path) : false),
@@ -667,7 +671,7 @@ export function Drawer(props: {
 			schemaPathKey !== undefined && rawRef.current
 				? {
 						schemaPath: rawRef.current.schemaPath,
-						errors: () => (checked ? formErrors() : null),
+						errors: (stepChecked = false) => (checked || stepChecked ? formErrors() : null),
 						reset: () => setChecked(false),
 						fields: fields.current
 					}
