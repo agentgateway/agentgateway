@@ -878,17 +878,12 @@ impl ModelRouter {
 				&& model.serves(requested_model, route)
 				&& header_matches(&model.header_matches, req)
 		};
-		let Some(model) = self
-			.models
-			.iter()
-			.find(|model| matches(model) && model_authorized(model, req))
-		else {
-			return if self.models.iter().any(matches) {
-				Err(())
-			} else {
-				Ok(None)
-			};
+		let Some(model) = self.models.iter().find(|model| matches(model)) else {
+			return Ok(None);
 		};
+		if !model_authorized(model, req) {
+			return Err(());
+		}
 		Ok(Some(ResolvedBackend {
 			backend: model.backend.clone(),
 			route_type: model
@@ -2136,6 +2131,25 @@ mod tests {
 
 		assert!(model_authorized(&model, &allowed));
 		assert!(!model_authorized(&model, &denied));
+
+		let wildcard = ModelRoute {
+			name: "gpt-*".to_string(),
+			policies: ModelRoutePolicies {
+				authorization: None,
+				..model.policies.clone()
+			},
+			..model.clone()
+		};
+		let router = ModelRouter::new(vec![model, wildcard], vec![]);
+		assert!(matches!(
+			router.resolve_concrete_model("gpt-5-mini", None, false, &allowed),
+			Ok(Some(_))
+		));
+		assert!(
+			router
+				.resolve_concrete_model("gpt-5-mini", None, false, &denied)
+				.is_err()
+		);
 	}
 
 	#[test]
