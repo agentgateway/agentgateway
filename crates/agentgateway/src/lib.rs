@@ -841,6 +841,9 @@ pub struct Config {
 	/// Process-wide budget policy used by standalone configuration.
 	#[serde(skip)]
 	pub budget_policy: Arc<http::budget::BudgetPolicy>,
+	/// Process-wide store for stateful session affinity bindings.
+	#[serde(skip)]
+	pub session_affinity_store: Arc<http::sessionaffinity::Store>,
 	/// Tracks standalone config reload outcomes so the admin API can report the
 	/// configuration the runtime is actually running, even when a newer config
 	/// was rejected.

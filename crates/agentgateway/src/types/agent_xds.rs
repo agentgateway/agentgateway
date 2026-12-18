@@ -2655,6 +2655,7 @@ fn backend_policy_from_proto(
 					"backend.sessionAffinity.source",
 					&sa.source,
 				),
+				ttl: None,
 			})
 		},
 		Some(bps::Kind::BackendHttp(bhttp)) => {

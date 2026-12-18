@@ -2816,23 +2816,96 @@ async fn make_backend_call(
 
 	let (backend_call, maybe_inference) = match backend {
 		Backend::AI(n, ai) => {
-			let affinity_key = policies
-				.session_affinity
-				.as_ref()
-				.and_then(|policy| policy.affinity_key(&req));
 			// A provider backed by a Service is scaled by the mean health of the Service's endpoints,
 			// and is unavailable when all of them are evicted.
-			let (provider, handle) = {
-				let discovery = inputs.stores.read_discovery();
-				ai.select_provider(affinity_key, |p| match &p.provider_backend {
-					Some(SimpleBackendReference::Service { name, .. }) => discovery
-						.services
-						.get_by_namespaced_host(name)
-						.and_then(|svc| svc.endpoints.mean_health()),
-					_ => Some(1.0),
-				})
-			}
-			.ok_or(ProxyError::NoHealthyEndpoints)?;
+			let (provider, handle) = match policies
+				.session_affinity
+				.as_ref()
+				.and_then(|policy| policy.affinity_key(&req).map(|key| (key, policy.ttl)))
+			{
+				Some((affinity_key, Some(ttl))) if !ttl.is_zero() => {
+					let backend_key = session_affinity_backend_key(n);
+					let store = &inputs.cfg.session_affinity_store;
+					let now_ms = chrono::Utc::now().timestamp_millis();
+					let select_named = |name: &Strng| {
+						let discovery = inputs.stores.read_discovery();
+						ai.select_named_provider(name, |p| match &p.provider_backend {
+							Some(SimpleBackendReference::Service { name, .. }) => discovery
+								.services
+								.get_by_namespaced_host(name)
+								.and_then(|svc| svc.endpoints.mean_health()),
+							_ => Some(1.0),
+						})
+					};
+					let select_fresh = || {
+						let discovery = inputs.stores.read_discovery();
+						ai.select_provider_with_health(Some(affinity_key), |p| match &p.provider_backend {
+							Some(SimpleBackendReference::Service { name, .. }) => discovery
+								.services
+								.get_by_namespaced_host(name)
+								.and_then(|svc| svc.endpoints.mean_health()),
+							_ => Some(1.0),
+						})
+					};
+					if let Some(pinned) = store.get(&backend_key, affinity_key, now_ms).await {
+						if let Some(selected) = select_named(&pinned) {
+							store.touch(&backend_key, affinity_key, ttl, now_ms).await;
+							selected
+						} else {
+							let (selected, is_active) = select_fresh().ok_or(ProxyError::NoHealthyEndpoints)?;
+							if is_active {
+								let winner = store
+									.rebind(
+										&backend_key,
+										affinity_key,
+										&pinned,
+										&selected.0.name,
+										ttl,
+										now_ms,
+									)
+									.await;
+								if winner != selected.0.name
+									&& let Some(winner_selected) = select_named(&winner)
+								{
+									winner_selected
+								} else {
+									selected
+								}
+							} else {
+								selected
+							}
+						}
+					} else {
+						let (selected, is_active) = select_fresh().ok_or(ProxyError::NoHealthyEndpoints)?;
+						if is_active {
+							let winner = store
+								.bind_if_absent(&backend_key, affinity_key, &selected.0.name, ttl, now_ms)
+								.await;
+							if winner != selected.0.name
+								&& let Some(winner_selected) = select_named(&winner)
+							{
+								winner_selected
+							} else {
+								selected
+							}
+						} else {
+							selected
+						}
+					}
+				},
+				affinity => {
+					let affinity_key = affinity.map(|(key, _)| key);
+					let discovery = inputs.stores.read_discovery();
+					ai.select_provider(affinity_key, |p| match &p.provider_backend {
+						Some(SimpleBackendReference::Service { name, .. }) => discovery
+							.services
+							.get_by_namespaced_host(name)
+							.and_then(|svc| svc.endpoints.mean_health()),
+						_ => Some(1.0),
+					})
+					.ok_or(ProxyError::NoHealthyEndpoints)?
+				},
+			};
 			if provider.provider_backend.is_some() {
 				log.add(move |l| l.delegated_provider_request_handle = Some(handle));
 			} else {
@@ -4850,6 +4923,468 @@ mod tests {
 				.count(),
 			1
 		);
+	}
+
+	const AFFINITY_HEADER: &str = "x-session-id";
+
+	struct AffinityGateway {
+		io: hyper_util::client::legacy::Client<proxymock::MemoryConnector, http::Body>,
+		mocks: [wiremock::MockServer; 2],
+		_bind: proxymock::TestBind,
+	}
+
+	impl AffinityGateway {
+		/// Two openAI models behind a priority-0 failover virtual model `pinned` with header affinity.
+		async fn start() -> Self {
+			let mocks = [
+				wiremock::MockServer::start().await,
+				wiremock::MockServer::start().await,
+			];
+			for mock in &mocks {
+				Mock::given(wiremock::matchers::any())
+					.respond_with(ResponseTemplate::new(200).set_body_raw(
+						include_bytes!("../../../llm/src/tests/response/completions/basic.json").to_vec(),
+						"application/json",
+					))
+					.with_priority(5)
+					.mount(mock)
+					.await;
+			}
+			let yaml = format!(
+				r#"
+llm:
+  models:
+  - name: model-a
+    provider: openAI
+    params:
+      apiKey: sk-a
+      baseUrl: http://{a}
+    health:
+      unhealthyExpression: response.code >= 500
+      eviction:
+        duration: 1m
+  - name: model-b
+    provider: openAI
+    params:
+      apiKey: sk-b
+      baseUrl: http://{b}
+    health:
+      unhealthyExpression: response.code >= 500
+      eviction:
+        duration: 1m
+  virtualModels:
+  - name: pinned
+    routing:
+      failover:
+        sessionAffinity:
+          source: coalesce(request.headers["{AFFINITY_HEADER}"], "")
+        targets:
+        - model: model-a
+          priority: 0
+        - model: model-b
+          priority: 0
+"#,
+				a = mocks[0].address(),
+				b = mocks[1].address(),
+			);
+			let bind = proxymock::setup_proxy_test("{}").expect("proxy test harness");
+			let resources = crate::resource_manager::ResourceFetcher::direct(bind.pi.upstream.clone());
+			let normalized = crate::types::local::NormalizedLocalConfig::from(
+				&bind.pi.cfg,
+				&resources,
+				crate::types::agent::ListenerTarget {
+					gateway_name: "name".into(),
+					gateway_namespace: "ns".into(),
+					listener_name: None,
+					port: None,
+				},
+				&yaml,
+			)
+			.await
+			.expect("local config normalizes");
+			let bind_key = normalized.binds[0].bind.key.clone();
+			let mut bind = bind;
+			for snapshot in normalized.binds {
+				bind = bind.with_bind(snapshot);
+			}
+			{
+				let mut binds = bind.pi.stores.binds.write();
+				for backend in normalized.backends {
+					binds.insert_backend(backend.backend.name(), backend);
+				}
+				for (listener, routes) in normalized.listener_routes {
+					for route in routes {
+						binds.insert_route(route, listener.clone());
+					}
+				}
+			}
+			let io = bind.serve_http(bind_key);
+			Self {
+				io,
+				mocks,
+				_bind: bind,
+			}
+		}
+
+		/// Sends one completion for `pinned`, returning the status and the index of the mock that
+		/// received it, if any.
+		async fn send(&self, session: Option<&str>) -> (u16, Option<usize>) {
+			let before = self.counts().await;
+			let mut builder = RequestBuilder::new(Method::POST, "http://lo/v1/chat/completions");
+			if let Some(session) = session {
+				builder = builder.header(AFFINITY_HEADER, session);
+			}
+			let body = String::from_utf8(
+				include_bytes!("../../../llm/src/tests/requests/completions/basic.json").to_vec(),
+			)
+			.unwrap()
+			.replacen("replaceme", "pinned", 1);
+			assert!(
+				body.contains("pinned"),
+				"request fixture must name the virtual model"
+			);
+			let response = builder
+				.body(http::Body::from(body))
+				.send(self.io.clone())
+				.await
+				.expect("request completes");
+			let status = response.status().as_u16();
+			proxymock::read_body_raw(response.into_body()).await;
+			let after = self.counts().await;
+			let hit = (0..2).find(|i| after[*i] > before[*i]);
+			(status, hit)
+		}
+
+		async fn counts(&self) -> [usize; 2] {
+			[
+				self.mocks[0].received_requests().await.unwrap().len(),
+				self.mocks[1].received_requests().await.unwrap().len(),
+			]
+		}
+	}
+
+	#[tokio::test]
+	async fn virtual_model_failover_session_affinity_pins_target() {
+		let gw = AffinityGateway::start().await;
+
+		let mut target_of = Vec::new();
+		for i in 0..16 {
+			let session = format!("session-{i}");
+			let (status, first) = gw.send(Some(&session)).await;
+			assert_eq!(status, 200);
+			let first = first.expect("one mock receives the request");
+			for _ in 0..7 {
+				assert_eq!(
+					gw.send(Some(&session)).await,
+					(200, Some(first)),
+					"{session} must stay on one target"
+				);
+			}
+			target_of.push(first);
+		}
+		assert!(
+			target_of.contains(&0) && target_of.contains(&1),
+			"distinct sessions must spread over both targets, got {target_of:?}"
+		);
+
+		// Missing and empty values keep the default selection and still succeed.
+		assert_eq!(gw.send(None).await.0, 200);
+		assert_eq!(gw.send(Some("")).await.0, 200);
+	}
+
+	#[tokio::test]
+	async fn virtual_model_failover_session_affinity_fails_over_after_eviction() {
+		let gw = AffinityGateway::start().await;
+		let session = "session-evict";
+		let (status, pinned) = gw.send(Some(session)).await;
+		assert_eq!(status, 200);
+		let pinned = pinned.expect("one mock receives the request");
+		let other = 1 - pinned;
+
+		Mock::given(wiremock::matchers::any())
+			.respond_with(ResponseTemplate::new(503).insert_header("retry-after", "60"))
+			.with_priority(1)
+			.mount(&gw.mocks[pinned])
+			.await;
+
+		tokio::time::timeout(std::time::Duration::from_secs(5), async {
+			loop {
+				match gw.send(Some(session)).await {
+					(200, Some(hit)) if hit == other => break,
+					(status, hit) => {
+						assert!(
+							hit == Some(pinned) && status == 503,
+							"unexpected ({status}, {hit:?}) while waiting for eviction"
+						);
+						tokio::task::yield_now().await;
+					},
+				}
+			}
+		})
+		.await
+		.expect("the pinned target is evicted and the session moves");
+
+		for _ in 0..5 {
+			assert_eq!(gw.send(Some(session)).await, (200, Some(other)));
+		}
+	}
+
+	async fn start_sticky_gateway(
+		mocks: &[wiremock::MockServer; 2],
+		eviction_duration: &str,
+		ttl: &str,
+		pool: Option<crate::database::DatabasePool>,
+	) -> (
+		hyper_util::client::legacy::Client<proxymock::MemoryConnector, http::Body>,
+		proxymock::TestBind,
+	) {
+		let yaml = format!(
+			r#"
+llm:
+  models:
+  - name: model-a
+    provider: openAI
+    params:
+      apiKey: sk-a
+      baseUrl: http://{a}
+    health:
+      unhealthyExpression: response.code >= 500
+      eviction:
+        duration: {eviction_duration}
+  - name: model-b
+    provider: openAI
+    params:
+      apiKey: sk-b
+      baseUrl: http://{b}
+    health:
+      unhealthyExpression: response.code >= 500
+      eviction:
+        duration: {eviction_duration}
+  virtualModels:
+  - name: pinned
+    routing:
+      failover:
+        sessionAffinity:
+          source: coalesce(request.headers["{AFFINITY_HEADER}"], "")
+          ttl: {ttl}
+        targets:
+        - model: model-a
+          priority: 0
+        - model: model-b
+          priority: 0
+"#,
+			a = mocks[0].address(),
+			b = mocks[1].address(),
+		);
+		let bind = proxymock::setup_proxy_test("{}").expect("proxy test harness");
+		if let Some(pool) = pool {
+			bind
+				.pi
+				.cfg
+				.session_affinity_store
+				.initialize(pool)
+				.await
+				.expect("session affinity store initializes");
+		}
+		let resources = crate::resource_manager::ResourceFetcher::direct(bind.pi.upstream.clone());
+		let normalized = crate::types::local::NormalizedLocalConfig::from(
+			&bind.pi.cfg,
+			&resources,
+			crate::types::agent::ListenerTarget {
+				gateway_name: "name".into(),
+				gateway_namespace: "ns".into(),
+				listener_name: None,
+				port: None,
+			},
+			&yaml,
+		)
+		.await
+		.expect("local config normalizes");
+		let bind_key = normalized.binds[0].bind.key.clone();
+		let mut bind = bind;
+		for snapshot in normalized.binds {
+			bind = bind.with_bind(snapshot);
+		}
+		{
+			let mut binds = bind.pi.stores.binds.write();
+			for backend in normalized.backends {
+				binds.insert_backend(backend.backend.name(), backend);
+			}
+			for (listener, routes) in normalized.listener_routes {
+				for route in routes {
+					binds.insert_route(route, listener.clone());
+				}
+			}
+		}
+		let io = bind.serve_http(bind_key);
+		(io, bind)
+	}
+
+	async fn send_sticky(
+		io: &hyper_util::client::legacy::Client<proxymock::MemoryConnector, http::Body>,
+		mocks: &[wiremock::MockServer; 2],
+		session: &str,
+	) -> (u16, Option<usize>) {
+		let before = [
+			mocks[0].received_requests().await.unwrap().len(),
+			mocks[1].received_requests().await.unwrap().len(),
+		];
+		let req = RequestBuilder::new(Method::POST, "http://lo/v1/chat/completions")
+			.header(AFFINITY_HEADER, session)
+			.body(http::Body::from(
+				serde_json::to_vec(&json!({
+					"model": "pinned",
+					"messages": [{"role": "user", "content": "hi"}]
+				}))
+				.unwrap(),
+			));
+		let response = req.send(io.clone()).await.expect("request succeeds");
+		let status = response.status().as_u16();
+		proxymock::read_body_raw(response.into_body()).await;
+		let after = [
+			mocks[0].received_requests().await.unwrap().len(),
+			mocks[1].received_requests().await.unwrap().len(),
+		];
+		let hit = match [after[0] - before[0], after[1] - before[1]] {
+			[1, 0] => Some(0),
+			[0, 1] => Some(1),
+			[0, 0] => None,
+			delta => panic!("expected at most one target hit, got {delta:?}"),
+		};
+		(status, hit)
+	}
+
+	#[tokio::test]
+	async fn virtual_model_failover_stateful_session_affinity_stays_after_recovery() {
+		let mocks = [
+			wiremock::MockServer::start().await,
+			wiremock::MockServer::start().await,
+		];
+		for mock in &mocks {
+			Mock::given(wiremock::matchers::any())
+				.respond_with(ResponseTemplate::new(200).set_body_raw(
+					include_bytes!("../../../llm/src/tests/response/completions/basic.json").to_vec(),
+					"application/json",
+				))
+				.with_priority(5)
+				.mount(mock)
+				.await;
+		}
+		let (io, _bind) = start_sticky_gateway(&mocks, "100ms", "1h", None).await;
+		let session = "session-sticky-recovery";
+		let (status, pinned) = send_sticky(&io, &mocks, session).await;
+		assert_eq!(status, 200);
+		let pinned = pinned.expect("initial mock hit");
+		let other = 1 - pinned;
+
+		let guard = Mock::given(wiremock::matchers::any())
+			.respond_with(ResponseTemplate::new(503))
+			.with_priority(1)
+			.mount_as_scoped(&mocks[pinned])
+			.await;
+
+		tokio::time::timeout(std::time::Duration::from_secs(5), async {
+			loop {
+				match send_sticky(&io, &mocks, session).await {
+					(200, Some(hit)) if hit == other => break,
+					(503, Some(hit)) if hit == pinned => tokio::task::yield_now().await,
+					other_res => panic!("unexpected {other_res:?}"),
+				}
+			}
+		})
+		.await
+		.expect("session fails over to healthy provider");
+
+		// Original provider recovers and eviction expires.
+		drop(guard);
+		tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+
+		for _ in 0..5 {
+			assert_eq!(
+				send_sticky(&io, &mocks, session).await,
+				(200, Some(other)),
+				"session must remain pinned to failover provider after original recovers"
+			);
+		}
+	}
+
+	#[tokio::test]
+	async fn virtual_model_failover_stateful_session_affinity_shared_across_replicas() {
+		let mocks = [
+			wiremock::MockServer::start().await,
+			wiremock::MockServer::start().await,
+		];
+		for mock in &mocks {
+			Mock::given(wiremock::matchers::any())
+				.respond_with(ResponseTemplate::new(200).set_body_raw(
+					include_bytes!("../../../llm/src/tests/response/completions/basic.json").to_vec(),
+					"application/json",
+				))
+				.with_priority(5)
+				.mount(mock)
+				.await;
+		}
+		let pool =
+			crate::database::DatabasePool::connect_with_max_connections("sqlite::memory:", Some(1))
+				.await
+				.expect("sqlite memory pool");
+		let (io_a, _bind_a) = start_sticky_gateway(&mocks, "1m", "1h", Some(pool.clone())).await;
+		let (io_b, _bind_b) = start_sticky_gateway(&mocks, "1m", "1h", Some(pool)).await;
+
+		let session = "session-multi-replica";
+		let (status, pinned) = send_sticky(&io_a, &mocks, session).await;
+		assert_eq!(status, 200);
+		let pinned = pinned.expect("replica A initial hit");
+		let other = 1 - pinned;
+
+		// Replica B observes the same initial pin.
+		assert_eq!(
+			send_sticky(&io_b, &mocks, session).await,
+			(200, Some(pinned))
+		);
+
+		// Replica A triggers failover to `other`, then `pinned` recovers.
+		let guard = Mock::given(wiremock::matchers::any())
+			.respond_with(ResponseTemplate::new(503))
+			.with_priority(1)
+			.mount_as_scoped(&mocks[pinned])
+			.await;
+		tokio::time::timeout(std::time::Duration::from_secs(5), async {
+			loop {
+				match send_sticky(&io_a, &mocks, session).await {
+					(200, Some(hit)) if hit == other => break,
+					(503, Some(hit)) if hit == pinned => tokio::task::yield_now().await,
+					other_res => panic!("unexpected {other_res:?}"),
+				}
+			}
+		})
+		.await
+		.expect("replica A fails over");
+		drop(guard);
+
+		// Replica B never evicted `pinned`, yet it must read the updated binding from the shared DB.
+		for _ in 0..3 {
+			assert_eq!(
+				send_sticky(&io_b, &mocks, session).await,
+				(200, Some(other)),
+				"replica B must follow failover rebind stored in shared DB"
+			);
+		}
+	}
+}
+
+fn session_affinity_backend_key(n: &ResourceName) -> String {
+	if let Some(rest) = n.name.strip_prefix("llm:virtual-model:")
+		&& let Some((model, idx)) = rest.rsplit_once(':')
+		&& !idx.is_empty()
+		&& idx.bytes().all(|b| b.is_ascii_digit())
+	{
+		return format!("llm:virtual-model:{model}");
+	}
+	if n.namespace.is_empty() {
+		n.name.to_string()
+	} else {
+		format!("{}/{}", n.namespace, n.name)
 	}
 }
 

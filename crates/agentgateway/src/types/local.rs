@@ -599,6 +599,12 @@ pub struct LocalLLMWeightedTarget {
 pub struct LocalLLMFailoverRouting {
 	/// targets are grouped by priority. Lower priority values are tried first.
 	targets: Vec<LocalLLMFailoverTarget>,
+	/// sessionAffinity pins requests that evaluate to the same `source` value to the same healthy
+	/// target model, chosen among the best healthy priority group. When that target is evicted or
+	/// unhealthy, the requests fail over normally. Requests whose value is missing or empty keep the
+	/// default selection.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	session_affinity: Option<http::sessionaffinity::Policy>,
 }
 
 #[apply(schema_de!)]
@@ -5564,7 +5570,12 @@ async fn convert_llm_config(
 							provider_groups,
 						)),
 					),
-					inline_policies: vec![],
+					inline_policies: failover
+						.session_affinity
+						.clone()
+						.map(BackendTrafficPolicy::SessionAffinity)
+						.into_iter()
+						.collect(),
 				});
 				llm::model_router::VirtualModelRouting::Failover {
 					backend: RouteBackendReference {

@@ -65,7 +65,8 @@ pub(crate) fn execute(args: RunArgs) -> anyhow::Result<()> {
 				None => None,
 			};
 			if let Some(pool) = database_pool.clone() {
-				config.budget_policy.initialize(pool).await?;
+				config.budget_policy.initialize(pool.clone()).await?;
+				config.session_affinity_store.initialize(pool).await?;
 			}
 			let config_resource_store = if config.storage.mode == ConfigStoreMode::Hybrid {
 				Some(
