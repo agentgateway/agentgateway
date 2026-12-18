@@ -22,7 +22,7 @@ pub struct StreamWriter {
 	next_block: usize,
 	text: Option<usize>,
 	thinking: Option<usize>,
-	signature: Option<String>,
+	after_signature: bool,
 	tools: HashMap<u32, Tool>,
 	/// The call each open block belongs to.
 	open_tool_blocks: BTreeMap<usize, u32>,
@@ -55,7 +55,7 @@ impl StreamWriter {
 			next_block: 0,
 			text: None,
 			thinking: None,
-			signature: None,
+			after_signature: false,
 			tools: HashMap::new(),
 			open_tool_blocks: BTreeMap::new(),
 			tool_bytes: 0,
@@ -95,11 +95,18 @@ impl WriteEvents for StreamWriter {
 				);
 				true
 			},
-			// The provider can send a signature for withheld reasoning.
+			// A signature on its own can represent withheld reasoning.
 			Event::Signature(signature) => {
-				if self.thinking.is_some() || self.next_block == 0 {
-					self.open_thinking();
-					self.signature = Some(signature.into_owned());
+				if self.thinking.is_some() || self.next_block == 0 || self.after_signature {
+					let index = self.open_thinking();
+					self.delta(
+						index,
+						Delta::SignatureDelta {
+							signature: &signature,
+						},
+					);
+					self.close_thinking();
+					self.after_signature = true;
 				} else {
 					drops.unsupported("reasoning signature");
 				}
@@ -188,7 +195,6 @@ impl WriteEvents for StreamWriter {
 
 	fn fail(&mut self, error: ProviderError, _usage: Option<ir::Usage>) {
 		self.release_tools();
-		self.signature = None;
 		self.event(&MessagesStreamEvent::Error {
 			error: error.into(),
 		});
@@ -203,7 +209,7 @@ impl WriteEvents for StreamWriter {
 	}
 
 	fn held_bytes(&self) -> usize {
-		self.tool_bytes + self.signature.as_ref().map_or(0, String::len)
+		self.tool_bytes
 	}
 
 	fn output(&mut self) -> &mut BytesMut {
@@ -347,6 +353,7 @@ impl StreamWriter {
 	}
 
 	fn open_tool(&mut self, call: u32) -> usize {
+		self.after_signature = false;
 		self.close_text();
 		self.close_thinking();
 		let opened = self.tools[&call]
@@ -377,14 +384,6 @@ impl StreamWriter {
 
 	fn close_thinking(&mut self) {
 		if let Some(index) = self.thinking.take() {
-			if let Some(signature) = self.signature.take() {
-				self.delta(
-					index,
-					Delta::SignatureDelta {
-						signature: &signature,
-					},
-				);
-			}
 			self.event(&MessagesStreamEvent::ContentBlockStop { index });
 		}
 	}
@@ -427,6 +426,7 @@ impl StreamWriter {
 	}
 
 	const fn new_block(&mut self) -> usize {
+		self.after_signature = false;
 		let block = self.next_block;
 		self.next_block += 1;
 		block

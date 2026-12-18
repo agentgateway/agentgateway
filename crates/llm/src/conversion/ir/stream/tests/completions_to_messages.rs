@@ -487,6 +487,55 @@ fn interleaved_calls_keep_separate_blocks() {
 }
 
 #[test]
+fn keeps_each_signed_reasoning_block_apart() {
+	let output = run(vec![
+		chunk(&json!({"index": 0, "delta": {"reasoning_content": "a"}})),
+		chunk(&json!({"index": 0, "delta": {"reasoning_signature": "sig0"}})),
+		chunk(&json!({"index": 0, "delta": {"reasoning_content": "b"}})),
+		chunk(&json!({"index": 0, "delta": {"reasoning_signature": "sig1"}})),
+		chunk(&json!({"index": 0, "delta": {"reasoning_signature": "sig2"}})),
+		finish("stop"),
+		usage(1, 1, 2),
+	]);
+	assert_eq!(
+		shapes(&output),
+		[
+			"message_start",
+			"content_block_start 0 thinking",
+			"content_block_delta 0 thinking_delta",
+			"content_block_delta 0 signature_delta",
+			"content_block_stop 0",
+			"content_block_start 1 thinking",
+			"content_block_delta 1 thinking_delta",
+			"content_block_delta 1 signature_delta",
+			"content_block_stop 1",
+			"content_block_start 2 thinking",
+			"content_block_delta 2 signature_delta",
+			"content_block_stop 2",
+			"message_delta",
+			"message_stop",
+		]
+	);
+	let deltas: Vec<&Value> = output
+		.sent()
+		.into_iter()
+		.filter(|event| event["type"] == "content_block_delta")
+		.map(|event| &event["delta"])
+		.collect();
+	assert_eq!(
+		deltas,
+		[
+			&json!({"type": "thinking_delta", "thinking": "a"}),
+			&json!({"type": "signature_delta", "signature": "sig0"}),
+			&json!({"type": "thinking_delta", "thinking": "b"}),
+			&json!({"type": "signature_delta", "signature": "sig1"}),
+			&json!({"type": "signature_delta", "signature": "sig2"}),
+		]
+	);
+	assert_eq!(json!(output.dropped), json!({}));
+}
+
+#[test]
 fn sends_tool_call_signatures_in_thinking_blocks() {
 	let signature = json!({"google": {"thought_signature": "sig"}});
 	let output = run(vec![
@@ -622,33 +671,35 @@ fn ignores_calls_after_message_stop() {
 }
 
 #[rstest]
-#[case::pending_arguments(
-	vec![
+#[case::unnamed(json!({}), &[], &["error"])]
+#[case::named(
+	json!({"name": "f"}),
+	&["content_block_stop 0", "content_block_start 1 tool_use", "content_block_delta 1 input_json_delta"],
+	&["content_block_delta 1 input_json_delta", "error"],
+)]
+fn buffer_limit_counts_tool_arguments(
+	#[case] mut function: Value,
+	#[case] first: &[&str],
+	#[case] crossing: &[&str],
+) {
+	function["arguments"] = json!("x".repeat(100));
+	let more = || calls(&json!([{"index": 0, "function": {"arguments": "x".repeat(100)}}]));
+	let pieces = vec![
 		text("Hi"),
-		calls(&json!([{"index": 0, "id": "call_1", "function": {"arguments": "x".repeat(100)}}])),
-		calls(&json!([{"index": 0, "function": {"arguments": "x".repeat(100)}}])),
-		calls(&json!([{"index": 0, "function": {"arguments": "x".repeat(100)}}])),
-	],
-	&REPLY[..3],
-)]
-#[case::signature_and_arguments(
-	vec![
-		chunk(&json!({"index": 0, "delta": {"reasoning_content": "r"}})),
-		chunk(&json!({"index": 0, "delta": {"reasoning_signature": "s".repeat(200)}})),
-		calls(&json!([{"index": 0, "id": "call_1", "function": {"arguments": "x".repeat(150)}}])),
-	],
-	&["message_start", "content_block_start 0 thinking", "content_block_delta 0 thinking_delta"],
-)]
-fn buffer_limit_rejects_held_output(#[case] mut pieces: Vec<Piece>, #[case] start: &[&str]) {
-	pieces.extend([finish("tool_calls"), usage(1, 1, 2)]);
+		calls(&json!([{"index": 0, "id": "call_1", "function": function}])),
+		more(),
+		more(),
+		finish("tool_calls"),
+		usage(1, 1, 2),
+	];
 	let output = run_with(pieces, 300, LOG_ALL, true);
 	let events = events_by_piece(&output, shape);
-	assert_eq!(events[0], start);
-	assert_eq!(events[1], Vec::<String>::new());
-	assert_eq!(events[2], ["error"]);
+	assert_eq!(events[0], REPLY[..3]);
+	assert_eq!(events[1], first);
+	assert_eq!(events[2], crossing);
 	assert!(events[3..].iter().all(Vec::is_empty));
 	assert_eq!(
-		output.sent()[3]["error"],
+		output.sent().last().unwrap()["error"],
 		json!({"type": "api_error", "message": "response was too large"})
 	);
 }
@@ -672,6 +723,36 @@ fn maps_matched_stop_and_cache_usage() {
 	assert_eq!(output.telemetry.input_tokens, Some(10));
 	assert_eq!(output.telemetry.cache_creation_input_tokens, Some(2));
 	assert_eq!(output.telemetry.cached_input_tokens, Some(3));
+}
+
+#[test]
+fn drops_signature_after_a_call_that_follows_signed_reasoning() {
+	let output = run(vec![
+		chunk(&json!({"index": 0, "delta": {"reasoning_content": "a", "reasoning_signature": "sig0"}})),
+		tool(0, "p", "f", "{}"),
+		chunk(&json!({"index": 0, "delta": {"reasoning_signature": "sig1"}})),
+		finish("tool_calls"),
+		usage(1, 1, 2),
+	]);
+	assert_eq!(
+		shapes(&output),
+		[
+			"message_start",
+			"content_block_start 0 thinking",
+			"content_block_delta 0 thinking_delta",
+			"content_block_delta 0 signature_delta",
+			"content_block_stop 0",
+			"content_block_start 1 tool_use",
+			"content_block_delta 1 input_json_delta",
+			"content_block_stop 1",
+			"message_delta",
+			"message_stop",
+		]
+	);
+	assert_eq!(
+		json!(output.dropped),
+		json!({"unsupported": ["reasoning signature"]})
+	);
 }
 
 #[test]
