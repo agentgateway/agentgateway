@@ -916,7 +916,7 @@ impl ChatTranslation {
 					conversion::generate_content::to_completions::translate_stream(
 						b,
 						ctx.buffer_limit,
-						strng::new(&ctx.model),
+						&ctx.model,
 						ctx.logger,
 						ctx.log_content,
 					)

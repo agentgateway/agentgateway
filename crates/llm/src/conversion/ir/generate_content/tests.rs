@@ -334,6 +334,7 @@ fn reads_reply_parts() {
 			output_tokens: 8,
 			cache_read_tokens: Some(4),
 			reasoning_tokens: Some(3),
+			total_tokens: Some(18),
 			..ir::Usage::default()
 		})
 	);

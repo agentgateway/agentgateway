@@ -62,6 +62,15 @@ pub trait ReadEvents {
 		emit: impl FnMut(Event<'_>, &mut StreamState),
 	) -> Result<Progress, ProviderError>;
 
+	/// Emits one more part of the current provider event before the driver reads the next.
+	fn read_queued(
+		&mut self,
+		_state: &mut StreamState,
+		_emit: impl FnMut(Event<'_>, &mut StreamState),
+	) -> bool {
+		false
+	}
+
 	/// Whether EOF without a reply ending should emit a client error.
 	fn incomplete_is_error(&self) -> bool {
 		true
@@ -199,6 +208,12 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 			if self.state.phase == Phase::Closed {
 				return;
 			}
+			if self.reader.read_queued(
+				&mut self.state,
+				Self::emitter(telemetry, &mut self.writer, self.buffer_limit),
+			) {
+				continue;
+			}
 			match self.frames.decode(&mut self.input) {
 				Ok(Some(SseFrame::Event(data))) => self.read(&data, telemetry),
 				Ok(Some(SseFrame::TooLarge)) => {
@@ -248,8 +263,29 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 	}
 
 	fn read(&mut self, frame: &[u8], telemetry: &mut Telemetry) {
-		let (writer, buffer_limit) = (&mut self.writer, self.buffer_limit);
-		let result = self.reader.read(frame, &mut self.state, |event, state| {
+		let result = self.reader.read(
+			frame,
+			&mut self.state,
+			Self::emitter(telemetry, &mut self.writer, self.buffer_limit),
+		);
+		match result {
+			Ok(Progress::More) => {},
+			Ok(Progress::Ended) => self.end(),
+			Ok(Progress::Done) => {
+				self.end();
+				self.state.phase = Phase::Closed;
+			},
+			Err(error) => self.fail(error),
+		}
+		self.reader.log_read(&telemetry.log);
+	}
+
+	fn emitter<'a>(
+		telemetry: &'a mut Telemetry,
+		writer: &'a mut W,
+		buffer_limit: usize,
+	) -> impl FnMut(Event<'_>, &mut StreamState) + 'a {
+		move |event, state| {
 			if state.finished() {
 				return;
 			}
@@ -262,17 +298,7 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 				writer.fail_too_large();
 				state.phase = Phase::Finished;
 			}
-		});
-		match result {
-			Ok(Progress::More) => {},
-			Ok(Progress::Ended) => self.end(),
-			Ok(Progress::Done) => {
-				self.end();
-				self.state.phase = Phase::Closed;
-			},
-			Err(error) => self.fail(error),
 		}
-		self.reader.log_read(&telemetry.log);
 	}
 
 	fn end(&mut self) {

@@ -139,7 +139,7 @@ impl Reader<'_> {
 }
 
 /// Gemini does not say which stop sequence matched.
-fn read_stop_reason(reason: Option<&str>) -> StopReason {
+pub(super) fn read_stop_reason(reason: Option<&str>) -> StopReason {
 	match reason {
 		Some("MAX_TOKENS") => StopReason::Length,
 		Some(
@@ -163,7 +163,7 @@ fn read_stop_reason(reason: Option<&str>) -> StopReason {
 }
 
 /// Gemini service tiers and Vertex traffic types, as OpenAI service tiers.
-fn service_tier(metadata: &generate_content::UsageMetadata) -> Option<String> {
+pub(super) fn service_tier(metadata: &generate_content::UsageMetadata) -> Option<String> {
 	let tier = match metadata
 		.service_tier
 		.as_deref()
@@ -181,7 +181,7 @@ fn service_tier(metadata: &generate_content::UsageMetadata) -> Option<String> {
 /// Gemini counts thoughts apart from the candidates; the IR counts them within the output.
 impl From<&generate_content::UsageMetadata> for ir::Usage {
 	fn from(metadata: &generate_content::UsageMetadata) -> Self {
-		let (input_tokens, output_tokens, _) = metadata.counts();
+		let (input_tokens, output_tokens, total_tokens) = metadata.counts();
 		Self {
 			input_tokens,
 			output_tokens,
@@ -190,7 +190,7 @@ impl From<&generate_content::UsageMetadata> for ir::Usage {
 			reasoning_tokens: metadata.thoughts_token_count,
 			input_audio_tokens: None,
 			output_audio_tokens: None,
-			total_tokens: None,
+			total_tokens: Some(total_tokens),
 		}
 	}
 }
