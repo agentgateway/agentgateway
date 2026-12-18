@@ -3,6 +3,7 @@
 use agent_core::strng;
 
 use super::*;
+use crate::conversion::ir::ToolCallSignatureCarrier;
 
 const REPLY: [&str; 6] = [
 	"message_start",
@@ -353,6 +354,56 @@ fn interleaved_calls_keep_separate_blocks() {
 	};
 	assert_eq!(arguments(0), "{\"a\":1}");
 	assert_eq!(arguments(1), "{\"b\":2}");
+}
+
+#[test]
+fn sends_tool_call_signatures_in_thinking_blocks() {
+	let signature = json!({"google": {"thought_signature": "sig"}});
+	let output = run(vec![
+		calls(json!([{"index": 0, "id": "call_a", "extra_content": signature}])),
+		calls(json!([{"index": 0, "function": {"name": "f", "arguments": "{}"}}])),
+		tool(1, "call_b", "g", "{}"),
+		calls(json!([{"index": 1, "extra_content": signature}])),
+		finish("tool_calls"),
+		usage(1, 1, 2),
+	]);
+	assert_eq!(
+		shapes(&output),
+		[
+			"message_start",
+			"content_block_start 0 thinking",
+			"content_block_delta 0 signature_delta",
+			"content_block_stop 0",
+			"content_block_start 1 tool_use",
+			"content_block_delta 1 input_json_delta",
+			"content_block_start 2 tool_use",
+			"content_block_delta 2 input_json_delta",
+			"content_block_start 3 thinking",
+			"content_block_delta 3 signature_delta",
+			"content_block_stop 3",
+			"content_block_stop 1",
+			"content_block_stop 2",
+			"message_delta",
+			"message_stop",
+		]
+	);
+	let carriers: Vec<_> = output
+		.sent()
+		.into_iter()
+		.filter_map(|e| e["delta"]["signature"].as_str())
+		.map(|carrier| {
+			let carrier = ToolCallSignatureCarrier::decode(carrier).unwrap();
+			(carrier.call_id, carrier.signature)
+		})
+		.collect();
+	assert_eq!(
+		carriers,
+		[
+			("call_a".into(), "sig".into()),
+			("call_b".into(), "sig".into())
+		]
+	);
+	assert_eq!(json!(output.dropped), json!({}));
 }
 
 #[test]

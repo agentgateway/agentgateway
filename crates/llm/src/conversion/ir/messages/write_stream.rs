@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::write::write_stop_reason;
 use crate::conversion::ir::stream::{Ending, Event, Start, WriteEvents};
-use crate::conversion::ir::{self, Drops, ProviderError, StopReason};
+use crate::conversion::ir::{self, Drops, ProviderError, StopReason, ToolCallSignatureCarrier};
 use crate::types::messages::typed::{
 	ContentBlock, MessageDelta, MessageDeltaUsage, MessagesResponse, MessagesStreamEvent, Speed,
 	StopReason as Stop, Usage,
@@ -32,6 +32,7 @@ pub struct StreamWriter {
 struct Tool {
 	pending_id: Option<String>,
 	pending_arguments: String,
+	pending_signature: Option<String>,
 	opened: Option<Opened>,
 }
 
@@ -111,12 +112,7 @@ impl WriteEvents for StreamWriter {
 				name,
 				arguments,
 				signature,
-			} => {
-				if signature.is_some() {
-					drops.unsupported("tool call signature");
-				}
-				self.tool_delta(index, id, name, arguments)
-			},
+			} => self.tool_delta(index, id, name, arguments, signature),
 		}
 	}
 
@@ -223,16 +219,32 @@ impl StreamWriter {
 		id: Option<String>,
 		name: Option<String>,
 		arguments: Option<Cow<'_, str>>,
+		signature: Option<String>,
 	) -> bool {
 		let tool = self.tools.entry(call).or_insert_with(|| {
 			self.tool_bytes += std::mem::size_of::<(u32, Tool)>();
 			Tool::default()
 		});
-		if tool.opened.is_none() {
+		// Gemini needs the signature back with the call, so it goes to the client in a thinking block.
+		let mut signature_block = None;
+		if let Some(opened) = &tool.opened {
+			if let Some(signature) = signature {
+				signature_block = Some((
+					self.next_block,
+					ToolCallSignatureCarrier::encode(&opened.id, &signature),
+				));
+				self.next_block += 1;
+			}
+		} else {
 			if let Some(id) = id {
 				self.tool_bytes =
 					self.tool_bytes - tool.pending_id.as_ref().map_or(0, String::len) + id.len();
 				tool.pending_id = Some(id);
+			}
+			if let Some(signature) = signature {
+				self.tool_bytes = self.tool_bytes - tool.pending_signature.as_ref().map_or(0, String::len)
+					+ signature.len();
+				tool.pending_signature = Some(signature);
 			}
 			let Some(name) = name else {
 				self.tool_bytes += arguments.as_ref().map_or(0, |args| args.len());
@@ -247,6 +259,14 @@ impl StreamWriter {
 				id
 			});
 			self.tool_bytes += name.len();
+			if let Some(signature) = tool.pending_signature.take() {
+				self.tool_bytes -= signature.len();
+				signature_block = Some((
+					self.next_block,
+					ToolCallSignatureCarrier::encode(&id, &signature),
+				));
+				self.next_block += 1;
+			}
 			self.next_block += 1;
 			tool.opened = Some(Opened {
 				block: self.next_block - 1,
@@ -259,6 +279,9 @@ impl StreamWriter {
 			pending if pending.is_empty() => arguments.unwrap_or_default(),
 			pending => Cow::Owned(pending + arguments.as_deref().unwrap_or_default()),
 		};
+		if let Some((index, signature)) = signature_block {
+			self.signature_block(index, &signature);
+		}
 		// An empty delta can still reopen an interrupted tool block.
 		let block = self.open_tool(call);
 		if arguments.is_empty() {
@@ -271,6 +294,20 @@ impl StreamWriter {
 			},
 		);
 		true
+	}
+
+	fn signature_block(&mut self, index: usize, signature: &str) {
+		self.close_text();
+		self.close_thinking();
+		self.event(&MessagesStreamEvent::ContentBlockStart {
+			index,
+			content_block: ContentBlock::Thinking {
+				thinking: String::new(),
+				signature: String::new(),
+			},
+		});
+		self.delta(index, Delta::SignatureDelta { signature });
+		self.event(&MessagesStreamEvent::ContentBlockStop { index });
 	}
 
 	fn open_tool(&mut self, call: u32) -> usize {
