@@ -1,0 +1,70 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: extauthz-invalid-kind
+  namespace: default
+spec:
+  targetRefs:
+  - kind: Gateway
+    name: test
+    group: gateway.networking.k8s.io
+  traffic:
+    extAuth:
+      backendRef:
+        name: extauthz
+        kind: service # lowercase: kinds are case-sensitive, so this is invalid
+        port: 1024
+      forwardBody:
+        maxSize: 1024
+      grpc: {}
+
+---
+# Output
+output:
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      key: traffic/default/extauthz-invalid-kind:extauth:default/test
+      name:
+        kind: AgentgatewayPolicy
+        name: extauthz-invalid-kind
+        namespace: default
+      target:
+        gateway:
+          name: test
+          namespace: default
+      traffic:
+        extAuthz:
+          grpc: {}
+          includeRequestBody:
+            allowPartialMessage: true
+            maxRequestBytes: 1024
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: extauthz-invalid-kind
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: 'failed to build extAuth: unsupported backend kind "service" in group
+          ""; kinds are case-sensitive (for example Service or AgentgatewayBackend)'
+        reason: Invalid
+        status: "False"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Policy is not attached due to invalid status
+        reason: Pending
+        status: "False"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway
