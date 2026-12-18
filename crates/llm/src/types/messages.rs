@@ -1462,17 +1462,8 @@ pub mod typed {
 		pub content: Vec<ContentBlock>,
 		/// The model that handled the request.
 		pub model: String,
-		/// The reason that we stopped.
-		/// This may be one the following values:
-		/// - "end_turn": the model reached a natural stopping point
-		/// - "max_tokens": we exceeded the requested max_tokens or the model's maximum
-		/// - "stop_sequence": one of your provided custom stop_sequences was generated
-		///
-		/// Note that these values are different than those in /v1/complete, where end_turn and
-		/// stop_sequence were not differentiated.
-		///
-		/// In non-streaming mode this value is always non-null. In streaming mode, it is null
-		/// in the message_start event and non-null otherwise.
+		/// The provider's stop reason, if present and recognized.
+		#[serde(default, deserialize_with = "known_stop_reason")]
 		pub stop_reason: Option<StopReason>,
 		/// Which custom stop sequence was generated, if any.
 		/// This value will be a non-null string if one of your custom stop sequences was generated.
@@ -1649,17 +1640,8 @@ pub mod typed {
 
 	#[derive(Clone, Serialize, Deserialize, Debug, Eq, PartialEq)]
 	pub struct MessageDelta {
-		/// The reason that we stopped.
-		/// This may be one the following values:
-		/// - "end_turn": the model reached a natural stopping point
-		/// - "max_tokens": we exceeded the requested max_tokens or the model's maximum
-		/// - "stop_sequence": one of your provided custom stop_sequences was generated
-		///
-		/// Note that these values are different than those in /v1/complete, where end_turn and
-		/// stop_sequence were not differentiated.
-		///
-		/// In non-streaming mode this value is always non-null. In streaming mode, it is null
-		/// in the message_start event and non-null otherwise.
+		/// The provider's stop reason, if present and recognized.
+		#[serde(default, deserialize_with = "known_stop_reason")]
 		pub stop_reason: Option<StopReason>,
 		/// Which custom stop sequence was generated, if any.
 		/// This value will be a non-null string if one of your custom stop sequences was generated.
@@ -1697,6 +1679,19 @@ pub mod typed {
 		PauseTurn,
 		/// The model exceeded the context window.
 		ModelContextWindowExceeded,
+	}
+
+	/// Treat unknown stop reasons as `None` so the reply and its usage still decode.
+	fn known_stop_reason<'de, D: Deserializer<'de>>(
+		deserializer: D,
+	) -> Result<Option<StopReason>, D::Error> {
+		use serde::de::IntoDeserializer;
+		let Some(reason) = Option::<String>::deserialize(deserializer)? else {
+			return Ok(None);
+		};
+		let reason: Result<_, serde::de::value::Error> =
+			StopReason::deserialize(reason.into_deserializer());
+		Ok(reason.ok())
 	}
 
 	/// Billing and rate-limit usage.

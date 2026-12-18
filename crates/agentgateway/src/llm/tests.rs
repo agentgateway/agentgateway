@@ -3228,6 +3228,182 @@ async fn process_streaming_bedrock_completions_normalizes_sse_headers_and_done()
 	);
 }
 
+mod messages_to_completions_stream {
+	use std::convert::Infallible;
+	use std::sync::Arc;
+	use std::sync::atomic::{AtomicUsize, Ordering};
+
+	use bytes::Bytes;
+	use futures_util::StreamExt;
+
+	use super::*;
+	use crate::proxy::httpproxy::PolicyClient;
+	use crate::telemetry::log::AsyncLog;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+
+	const MODEL: &str = "claude-haiku-4-5-20251001";
+
+	#[test]
+	fn route_selects_anthropic_messages() {
+		let translation = provider()
+			.chat_translation(InputFormat::Completions, MODEL, true, None)
+			.expect("a streaming translation");
+		assert_eq!(translation.output, ChatFormat::AnthropicMessages);
+	}
+
+	#[tokio::test]
+	async fn serves_tool_call_finish_and_usage_and_logs_both_calls() {
+		let input = fs::read(fixture_path(
+			"response/anthropic/stream_thinking_parallel_tools.json",
+		))
+		.unwrap();
+		let (resp, log) = start(Body::from(input));
+		let body = resp.into_body().collect().await.unwrap().to_bytes();
+		let text = String::from_utf8(body.to_vec()).unwrap();
+		let mut events: Vec<&str> = text
+			.split_terminator("\n\n")
+			.map(|event| event.strip_prefix("data: ").unwrap())
+			.collect();
+		assert_eq!(events.pop(), Some("[DONE]"));
+		let last: Value = serde_json::from_str(events.last().unwrap()).unwrap();
+		assert_eq!(last["choices"][0]["finish_reason"], "tool_calls");
+		assert_eq!(last["usage"]["total_tokens"], 907);
+
+		let log = log.load_clone().unwrap().response;
+		assert_eq!(log.provider_model.as_deref(), Some(MODEL));
+		assert_eq!(log.total_tokens, Some(907));
+		assert_eq!(
+			log.finish_reasons.as_deref(),
+			Some(&[strng::literal!("tool_use")][..])
+		);
+		assert_eq!(log.output_messages.unwrap()[0].tool_calls().len(), 2);
+		assert!(log.first_token.is_some());
+	}
+
+	#[tokio::test]
+	async fn client_disconnect_logs_what_was_read() {
+		let input = [
+			json!({"type": "message_start", "message": {
+				"id": "msg_test", "type": "message", "role": "assistant", "model": MODEL,
+				"content": [], "stop_reason": null, "stop_sequence": null,
+				"usage": {"input_tokens": 10, "output_tokens": 1}}}),
+			json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+			json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hi"}}),
+		];
+		let (resp, log) = start(Body::from_stream(futures_util::stream::iter(
+			input.map(|event| Ok::<_, Infallible>(sse(event))),
+		)));
+		let mut body = resp.into_body();
+		body.frame().await.unwrap().unwrap();
+		drop(body);
+		let response = log.load_clone().unwrap().response;
+		assert_eq!(response.provider_model.as_deref(), Some(MODEL));
+		assert_eq!(response.input_tokens, Some(10));
+		assert_eq!(response.completion, Some(vec!["Hi".to_string()]));
+	}
+
+	#[tokio::test]
+	async fn upstream_reads_pause_when_client_stops_polling() {
+		const DELTAS: usize = 200;
+		let mut input = vec![
+			json!({"type": "message_start", "message": {
+				"id": "msg_test", "type": "message", "role": "assistant", "model": MODEL,
+				"content": [], "stop_reason": null, "stop_sequence": null,
+				"usage": {"input_tokens": 10, "output_tokens": 1}}}),
+			json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+		];
+		for i in 0..DELTAS {
+			input.push(json!({"type": "content_block_delta", "index": 0,
+				"delta": {"type": "text_delta", "text": format!("{i} ")}}));
+		}
+		input.push(json!({"type": "content_block_stop", "index": 0}));
+		input.push(json!({"type": "message_delta",
+			"delta": {"stop_reason": "end_turn", "stop_sequence": null},
+			"usage": {"output_tokens": 200}}));
+		input.push(json!({"type": "message_stop"}));
+		let total = input.len();
+
+		let pulled = Arc::new(AtomicUsize::new(0));
+		let counter = pulled.clone();
+		let upstream = Body::from_stream(
+			futures_util::stream::iter(
+				input
+					.into_iter()
+					.map(|event| Ok::<_, Infallible>(sse(event))),
+			)
+			.inspect(move |_| {
+				counter.fetch_add(1, Ordering::SeqCst);
+			}),
+		);
+		let (resp, _) = start(upstream);
+		let mut body = resp.into_body();
+		let mut frames = 0;
+		while let Some(frame) = body.frame().await {
+			frame.unwrap();
+			frames += 1;
+			let read = pulled.load(Ordering::SeqCst);
+			assert!(
+				read <= frames + 4,
+				"{read} upstream reads for {frames} frames"
+			);
+			if frames == 5 {
+				for _ in 0..10 {
+					tokio::task::yield_now().await;
+				}
+				assert_eq!(pulled.load(Ordering::SeqCst), read, "nothing reads ahead");
+			}
+		}
+		assert_eq!(pulled.load(Ordering::SeqCst), total);
+	}
+
+	fn provider() -> AIProvider {
+		AIProvider::Anthropic(anthropic::Provider {
+			model_override: None,
+		})
+	}
+
+	fn start(upstream: Body) -> (Response, AsyncLog<LLMInfo>) {
+		let log = AsyncLog::default();
+		let mut resp = Response::new(upstream);
+		resp.headers_mut().insert(
+			::http::header::CONTENT_TYPE,
+			"text/event-stream".parse().unwrap(),
+		);
+		let translated = provider()
+			.process_streaming(
+				PolicyClient::new(setup_proxy_test("{}").unwrap().pi),
+				LLMRequest {
+					input_format: InputFormat::Completions,
+					cache_convention: CacheTokenConvention::pending(),
+					request_model: MODEL.into(),
+					streaming: true,
+					..Default::default()
+				},
+				LLMResponsePolicies::default(),
+				None,
+				LLMLogging {
+					response: log.clone(),
+					content: agent_llm::LogContentFields {
+						completion: true,
+						tool_calls: true,
+					},
+					..Default::default()
+				},
+				None,
+				resp,
+			)
+			.expect("Messages to Completions streams");
+		(translated, log)
+	}
+
+	fn sse(event: Value) -> Bytes {
+		Bytes::from(format!(
+			"event: {}\ndata: {event}\n\n",
+			event["type"].as_str().unwrap()
+		))
+	}
+}
+
 #[tokio::test]
 async fn process_streaming_exposes_request_llm_context_to_response_cel() {
 	use crate::cel::{Executor, Expression, LLMContext};

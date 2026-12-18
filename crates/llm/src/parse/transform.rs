@@ -28,7 +28,7 @@ pin_project! {
 /// Translation stops for a poll once this much output is ready, so one large read is not translated
 /// in one go. Each frame holds whole events, as guardrails and clients read them, so a frame can pass
 /// this by the output of the event that reached it.
-const MAX_BATCH_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_BATCH_BYTES: usize = 64 * 1024;
 
 pub enum TransformEvent<T> {
 	Item(T),

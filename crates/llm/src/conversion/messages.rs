@@ -6,7 +6,6 @@ use agent_http::Body;
 use bytes::Bytes;
 
 use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
-use crate::types::completions::typed as completions;
 use crate::types::messages::typed as messages;
 use crate::{AIError, StreamingUsageGuard, parse, types};
 
@@ -518,6 +517,43 @@ mod tests {
 		let llm = resp.to_llm_response(crate::LogContentFields::default());
 		assert_eq!(llm.service_tier.as_deref(), Some("fast"));
 	}
+
+	#[test]
+	fn unknown_stop_reason_finishes_as_stop() {
+		let reply = serde_json::json!({
+			"id": "msg_new",
+			"type": "message",
+			"role": "assistant",
+			"model": "claude-opus-4-6",
+			"content": [{"type": "text", "text": "Hi"}],
+			"stop_reason": "new_reason",
+			"stop_sequence": null,
+			"usage": {"input_tokens": 10, "output_tokens": 2}
+		});
+		let resp = from_completions::translate_response(&Bytes::from(reply.to_string())).unwrap();
+		let body: serde_json::Value = serde_json::from_slice(&resp.serialize().unwrap()).unwrap();
+		assert_eq!(body["choices"][0]["message"]["content"], "Hi");
+		assert_eq!(body["choices"][0]["finish_reason"], "stop");
+		assert_eq!(body["usage"]["completion_tokens"], 2);
+	}
+
+	#[tokio::test]
+	async fn unknown_stop_reason_preserves_stream_usage() {
+		use http_body_util::BodyExt;
+
+		let input = include_str!("../tests/response/anthropic/stream_basic.json")
+			.replace("end_turn", "new_reason");
+		let body = from_completions::translate_stream(
+			Body::from(input),
+			1024 * 1024,
+			StreamingUsageGuard::default(),
+			crate::LogContentFields::default(),
+		);
+		let output = body.collect().await.unwrap().to_bytes();
+		let output = std::str::from_utf8(&output).unwrap();
+		assert!(output.contains(r#""completion_tokens":21"#), "{output}");
+		assert!(!output.contains(r#""finish_reason":""#), "{output}");
+	}
 }
 
 fn anthropic_error_type(status: ::http::StatusCode) -> &'static str {
@@ -701,19 +737,14 @@ fn translate_reply<T>(
 }
 
 pub mod from_completions {
-	use std::collections::HashMap;
-	use std::time::Instant;
-
-	use agent_core::strng;
 	use agent_http::Body;
 	use bytes::Bytes;
 
 	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::types::ResponseType;
 	use crate::types::completions::typed as completions;
-	use crate::types::completions::typed::UsagePromptDetails;
 	use crate::types::messages::typed as messages;
-	use crate::{AIError, StreamingUsageGuard, json, parse, types};
+	use crate::{AIError, StreamingUsageGuard, json, types};
 
 	/// Translates a Chat Completions request to a Messages request.
 	pub fn translate(
@@ -740,7 +771,7 @@ pub mod from_completions {
 
 	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {
 		let error = match serde_json::from_slice::<messages::MessagesErrorResponse>(bytes) {
-			Ok(res) => openai_error(res.error),
+			Ok(res) => ir::ProviderError::from(res.error).into(),
 			Err(_) => async_openai::error::ApiError {
 				message: String::from_utf8_lossy(bytes).into_owned(),
 				r#type: Some("invalid_request_error".to_string()),
@@ -764,304 +795,22 @@ pub mod from_completions {
 		))
 	}
 
-	// Same shape as OpenAI's mid-stream error, which the SDKs raise on.
-	fn stream_error(error: messages::MessagesError) -> async_openai::error::WrappedError {
-		async_openai::error::WrappedError {
-			error: openai_error(error),
-		}
-	}
-
-	fn openai_error(error: messages::MessagesError) -> async_openai::error::ApiError {
-		let (r#type, code) = match error.r#type.as_str() {
-			"rate_limit_error" => ("rate_limit_error", Some("rate_limit_exceeded")),
-			"overloaded_error" => ("server_error", Some("server_is_overloaded")),
-			"billing_error" => ("insufficient_quota", Some("insufficient_quota")),
-			"api_error" => ("server_error", None),
-			other => (other, None),
-		};
-		async_openai::error::ApiError {
-			message: error.message,
-			r#type: Some(r#type.to_string()),
-			param: None,
-			code: code.map(str::to_string),
-			misalignment: None,
-		}
-	}
-
 	pub fn translate_stream(
 		b: Body,
 		buffer_limit: usize,
 		log: StreamingUsageGuard,
 		log_content: crate::LogContentFields,
 	) -> Body {
-		/// An ongoing `tool_use` block. `emitted_arguments` tracks whether we have put any argument
-		/// text on the wire yet, so `content_block_stop` can synthesize `{}` when Anthropic
-		/// streamed nothing at all.
-		struct OngoingToolCall {
-			tool_index: u32,
-			emitted_arguments: bool,
-		}
-
-		let mut message_id = None;
-		let mut model = String::new();
-		// Anthropic states the role once in `message_start`, but the OpenAI chunk has no top-level
-		// role field — it belongs on `choices[].delta`, so hold it until there is a chunk for it.
-		let mut pending_role = None;
-		let mut service_tier = None;
-		let mut usage_acc = crate::types::messages::AccountingUsage::default();
 		let created = chrono::Utc::now().timestamp() as u32;
-		// let mut finish_reason = None;
-		let mut last_token_at: Option<Instant> = None;
-		let mut next_tool_index = 0u32;
-		let mut ongoing_tool_calls: HashMap<usize, OngoingToolCall> = HashMap::new();
-		let mut completion = log_content.completion.then(String::new);
-		let mut logged = crate::LogBudget::default();
-		let mut tool_calls = super::StreamingToolCalls::new(log_content.tool_calls);
-
-		// https://docs.anthropic.com/en/docs/build-with-claude/streaming
-		let body = parse::sse::json_transform::<
-			messages::MessagesStreamEvent,
-			completions::ChatStreamEvent,
-		>(b, buffer_limit, move |f| {
-			let mut mk = |mut choices: Vec<completions::ChatChoiceStream>,
-			              usage: Option<completions::Usage>| {
-				if let Some(first) = choices.first_mut() {
-					first.delta.role = pending_role.take();
-				}
-				Some(completions::ChatStreamEvent::Chunk(
-					completions::StreamResponse {
-						id: message_id.clone().unwrap_or_else(|| "unknown".to_string()),
-						model: model.clone(),
-						object: "chat.completion.chunk".to_string(),
-						system_fingerprint: None,
-						service_tier: service_tier.clone(),
-						created,
-						choices,
-						usage,
-					},
-				))
-			};
-			// ignore errors... what else can we do?
-			let f = f.ok()?;
-
-			// Extract info we need
-			match f {
-				messages::MessagesStreamEvent::MessageStart { message } => {
-					usage_acc = message.usage.accounting();
-					pending_role = Some(match message.role {
-						messages::Role::Assistant => completions::Role::Assistant,
-						messages::Role::User => completions::Role::User,
-						messages::Role::System => completions::Role::System,
-					});
-					service_tier = ir::completions::write_service_tier(
-						ir::messages::read_served_speed(message.usage.speed.as_ref()),
-						message.usage.service_tier.clone(),
-					);
-					log.update(|r| {
-						usage_acc.apply(&mut r.response);
-						r.response.service_tier = crate::types::messages::served_tier(
-							message.usage.service_tier.as_deref(),
-							message.usage.speed.as_ref(),
-						);
-						r.response.provider_model = Some(strng::new(&message.model));
-						r.response.response_id = Some(strng::new(&message.id));
-					});
-					message_id = Some(crate::conversion::stream_label(message.id));
-					model = crate::conversion::stream_label(message.model);
-					// no need to respond with anything yet
-					None
-				},
-
-				messages::MessagesStreamEvent::ContentBlockStart {
-					index,
-					content_block,
-				} => match content_block {
-					messages::ContentBlock::ToolUse {
-						id, name, input, ..
-					}
-					| messages::ContentBlock::ServerToolUse {
-						id, name, input, ..
-					} => {
-						let tool_index = next_tool_index;
-						next_tool_index += 1;
-						tool_calls.start(&mut logged, index, id.as_str(), name.as_str(), &input);
-						// `input` is always `{}` here: the payload arrives as `input_json_delta`s.
-						ongoing_tool_calls.insert(
-							index,
-							OngoingToolCall {
-								tool_index,
-								emitted_arguments: false,
-							},
-						);
-
-						let choice = completions::ChatChoiceStream::with_delta(
-							completions::StreamResponseDelta::with_tool_calls(vec![
-								completions::ChatCompletionMessageToolCallChunk {
-									index: tool_index,
-									id: Some(id),
-									r#type: Some(completions::FunctionType::Function),
-									function: Some(completions::FunctionCallStream {
-										name: Some(name),
-										arguments: None,
-									}),
-									extra_content: None,
-								},
-							]),
-						);
-						mk(vec![choice], None)
-					},
-					_ => None,
-				},
-				messages::MessagesStreamEvent::ContentBlockDelta { delta, index } => {
-					log.update(|r| crate::conversion::record_token(&mut last_token_at, &mut r.response));
-					let mut dr = completions::StreamResponseDelta::default();
-					let mut emit_chunk = true;
-					match delta {
-						messages::ContentBlockDelta::TextDelta { text } => {
-							if let Some(completion) = completion.as_mut() {
-								logged.append(completion, &text);
-							}
-							dr.content = Some(text);
-						},
-						messages::ContentBlockDelta::ThinkingDelta { thinking } => {
-							dr.reasoning_content = Some(thinking)
-						},
-						messages::ContentBlockDelta::InputJsonDelta { partial_json } => {
-							tool_calls.append_arguments(&mut logged, index, &partial_json);
-							match ongoing_tool_calls.get_mut(&index) {
-								Some(_) if partial_json.is_empty() => emit_chunk = false,
-								Some(ongoing) => {
-									ongoing.emitted_arguments = true;
-									dr.tool_calls = Some(vec![completions::ChatCompletionMessageToolCallChunk {
-										index: ongoing.tool_index,
-										id: None,
-										r#type: None,
-										function: Some(completions::FunctionCallStream {
-											name: None,
-											arguments: Some(partial_json),
-										}),
-										extra_content: None,
-									}]);
-								},
-								None => emit_chunk = false,
-							}
-						},
-						messages::ContentBlockDelta::SignatureDelta { signature } => {
-							dr.reasoning_signature = Some(signature)
-						},
-						messages::ContentBlockDelta::CitationsDelta { .. } => {
-							emit_chunk = false;
-						},
-					};
-					if emit_chunk {
-						let choice = completions::ChatChoiceStream::with_delta(dr);
-						mk(vec![choice], None)
-					} else {
-						None
-					}
-				},
-				messages::MessagesStreamEvent::MessageDelta { usage, delta } => {
-					usage_acc = usage.accumulate(usage_acc);
-					let finish_reason = delta.stop_reason.as_ref().map(super::translate_stop_reason);
-					let log_finish_reason = delta
-						.stop_reason
-						.as_ref()
-						.and_then(crate::types::serialize_str);
-					log.update(|r| {
-						usage_acc.apply(&mut r.response);
-						if !usage.iterations.is_empty() {
-							r.response.usage_lines = crate::types::messages::usage_lines(&usage.iterations);
-						}
-						if let Some(completion) = completion.take() {
-							r.response.completion = Some(vec![completion]);
-						}
-						if let Some(reason) = &log_finish_reason {
-							r.response.set_finish_reason(0, reason.clone());
-						}
-						r.response.output_messages =
-							tool_calls.take_output_messages(&logged, log_finish_reason.clone());
-					});
-					let choices = finish_reason.map_or_else(Vec::new, |finish_reason| {
-						vec![completions::ChatChoiceStream::with_finish_reason(
-							finish_reason,
-						)]
-					});
-					let cache_read_input_tokens = usage_acc.cache_read_input_tokens;
-					let cache_creation_input_tokens = usage_acc.cache_creation_input_tokens;
-					let prompt_tokens = usage_acc
-						.input_tokens
-						.saturating_add(cache_read_input_tokens.unwrap_or_default())
-						.saturating_add(cache_creation_input_tokens.unwrap_or_default());
-					let output_tokens = usage_acc.output_tokens;
-					mk(
-						choices,
-						Some(completions::Usage {
-							prompt_tokens: prompt_tokens as u32,
-							completion_tokens: output_tokens as u32,
-							total_tokens: prompt_tokens.saturating_add(output_tokens) as u32,
-							cache_read_input_tokens,
-							prompt_tokens_details: UsagePromptDetails::from_cache_tokens(
-								cache_read_input_tokens,
-								cache_creation_input_tokens,
-							),
-							cache_creation_input_tokens,
-							..Default::default()
-						}),
-					)
-				},
-				messages::MessagesStreamEvent::ContentBlockStop { index } => {
-					match ongoing_tool_calls.remove(&index) {
-						Some(ongoing) if !ongoing.emitted_arguments => {
-							// If no arguments were emitted for a tool call, send a synthetic `{}`
-							// for compatibility.
-							let choice = completions::ChatChoiceStream::with_delta(
-								completions::StreamResponseDelta::with_tool_calls(vec![
-									completions::ChatCompletionMessageToolCallChunk {
-										index: ongoing.tool_index,
-										id: None,
-										r#type: None,
-										function: Some(completions::FunctionCallStream {
-											name: None,
-											arguments: Some("{}".to_string()),
-										}),
-										extra_content: None,
-									},
-								]),
-							);
-							mk(vec![choice], None)
-						},
-						_ => None,
-					}
-				},
-				messages::MessagesStreamEvent::MessageStop => {
-					log.update(|r| {
-						if let Some(completion) = completion.take() {
-							r.response.completion = Some(vec![completion]);
-						}
-						if r.response.output_messages.is_none() {
-							r.response.output_messages = tool_calls.take_output_messages(&logged, None);
-						}
-					});
-					None
-				},
-				messages::MessagesStreamEvent::Ping => None,
-				messages::MessagesStreamEvent::Error { error } => {
-					log.update(|r| {
-						if let Some(completion) = completion.take() {
-							r.response.completion = Some(vec![completion]);
-						}
-						if r.response.output_messages.is_none() {
-							r.response.output_messages = tool_calls.take_output_messages(&logged, None);
-						}
-					});
-					// Send the error instead of ending the stream as a success.
-					Some(completions::ChatStreamEvent::Error(stream_error(error)))
-				},
-			}
-		});
-
-		// [DONE] still follows the error; clients stop at the error.
-		parse::sse::append_done_on_success(body)
+		ir::stream::serve(
+			b,
+			buffer_limit,
+			ir::messages::StreamReader::new(log_content.tool_calls),
+			ir::completions::StreamWriter::new(created),
+			log,
+			log_content.completion,
+			"messages stream fields not sent to completions",
+		)
 	}
 }
 
@@ -1159,18 +908,6 @@ pub mod from_responses {
 			return Ok(());
 		};
 		Err(AIError::UnsupportedConversion(strng::new(refused)))
-	}
-}
-
-fn translate_stop_reason(resp: &messages::StopReason) -> completions::FinishReason {
-	match resp {
-		messages::StopReason::EndTurn => completions::FinishReason::Stop,
-		messages::StopReason::MaxTokens => completions::FinishReason::Length,
-		messages::StopReason::StopSequence => completions::FinishReason::Stop,
-		messages::StopReason::ToolUse => completions::FinishReason::ToolCalls,
-		messages::StopReason::Refusal => completions::FinishReason::ContentFilter,
-		messages::StopReason::PauseTurn => completions::FinishReason::Stop,
-		messages::StopReason::ModelContextWindowExceeded => completions::FinishReason::Length,
 	}
 }
 
