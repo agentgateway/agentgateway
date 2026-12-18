@@ -17,6 +17,7 @@ pub mod completions;
 pub mod generate_content;
 pub mod messages;
 pub mod responses;
+pub mod stream;
 
 /// Reads a wire value into an IR request or reply using the source format's context.
 pub trait ReadIntoIr<Ir>: Sized {

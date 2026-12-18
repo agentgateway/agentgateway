@@ -7,9 +7,11 @@ use crate::types::messages::typed as messages;
 
 mod decode;
 mod parse;
+mod read_stream;
 mod render;
 mod write;
 
+pub use read_stream::StreamReader;
 pub(in crate::conversion::ir) use render::write_effort;
 pub use write::{ReplyOptions, write_stop_reason};
 

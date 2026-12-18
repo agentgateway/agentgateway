@@ -1,0 +1,174 @@
+//! Drain buffered output before polling upstream. A batch can exceed `MAX_BATCH_BYTES`
+//! to keep an event whole.
+
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
+
+use ::http::HeaderMap;
+use agent_http::{Body, RawBody};
+use bytes::Bytes;
+use http_body::{Body as HttpBody, Frame};
+use pin_project_lite::pin_project;
+
+use super::{ReadEvents, Telemetry, Translation, WriteEvents};
+use crate::StreamingUsageGuard;
+
+/// Yield after this many upstream frames even if none produced client output.
+pub const MAX_FRAMES_PER_POLL: usize = 32;
+
+/// Translate an SSE body on demand. `buffer_limit` applies to each provider event.
+pub fn serve<R, W>(
+	body: Body,
+	buffer_limit: usize,
+	reader: R,
+	writer: W,
+	log: StreamingUsageGuard,
+	log_completion: bool,
+) -> Body
+where
+	R: ReadEvents + Send + 'static,
+	W: WriteEvents + Send + 'static,
+{
+	let served = Served {
+		reply: Translation::new(buffer_limit, reader, writer),
+		telemetry: Telemetry::new(log, log_completion),
+		closed: false,
+	};
+	body.transform_stream(|upstream| {
+		RawBody::new(IrBody {
+			upstream,
+			served,
+			trailers: None,
+			state: State::Reading,
+		})
+	})
+}
+
+pin_project! {
+	struct IrBody<R: ReadEvents, W: WriteEvents> {
+		#[pin]
+		upstream: RawBody,
+		served: Served<R, W>,
+		trailers: Option<HeaderMap>,
+		state: State,
+	}
+}
+
+enum State {
+	Reading,
+	/// Return the body error after sending any final output.
+	Failed(axum_core::Error),
+	Done,
+}
+
+impl<R: ReadEvents, W: WriteEvents> HttpBody for IrBody<R, W> {
+	type Data = Bytes;
+	type Error = axum_core::Error;
+
+	fn poll_frame(
+		self: Pin<&mut Self>,
+		cx: &mut Context<'_>,
+	) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+		let mut this = self.project();
+		let mut frames_read = 0;
+		loop {
+			match this.state {
+				State::Reading => {},
+				State::Failed(_) => {
+					let State::Failed(error) = std::mem::replace(this.state, State::Done) else {
+						unreachable!("matched as failed");
+					};
+					return Poll::Ready(Some(Err(error)));
+				},
+				State::Done => {
+					return Poll::Ready(this.trailers.take().map(|t| Ok(Frame::trailers(t))));
+				},
+			}
+			let output = this.served.read_buffered();
+			if !output.is_empty() {
+				return Poll::Ready(Some(Ok(Frame::data(output))));
+			}
+			if frames_read == MAX_FRAMES_PER_POLL {
+				cx.waker().wake_by_ref();
+				return Poll::Pending;
+			}
+			let output = match ready!(this.upstream.as_mut().poll_frame(cx)) {
+				Some(Ok(frame)) => {
+					frames_read += 1;
+					match frame.into_data() {
+						Ok(data) => this.served.push(&data),
+						Err(frame) => {
+							if let Ok(trailers) = frame.into_trailers() {
+								*this.trailers = Some(trailers);
+							}
+						},
+					}
+					continue;
+				},
+				Some(Err(error)) => {
+					*this.state = if this.served.reply.state.finished() {
+						State::Done
+					} else {
+						State::Failed(error)
+					};
+					this.served.abort()
+				},
+				None => {
+					*this.state = State::Done;
+					this.served.finish()
+				},
+			};
+			if !output.is_empty() {
+				return Poll::Ready(Some(Ok(Frame::data(output))));
+			}
+		}
+	}
+}
+
+struct Served<R: ReadEvents, W: WriteEvents> {
+	reply: Translation<R, W>,
+	telemetry: Telemetry,
+	closed: bool,
+}
+
+impl<R: ReadEvents, W: WriteEvents> Served<R, W> {
+	fn push(&mut self, chunk: &[u8]) {
+		self.reply.push(chunk);
+	}
+
+	fn read_buffered(&mut self) -> Bytes {
+		self.reply.read_buffered(&mut self.telemetry);
+		self.reply.take_output()
+	}
+
+	fn finish(&mut self) -> Bytes {
+		self.reply.finish(&mut self.telemetry);
+		self.close();
+		self.reply.take_output()
+	}
+
+	fn abort(&mut self) -> Bytes {
+		self.reply.abort(&mut self.telemetry);
+		self.close();
+		self.reply.take_output()
+	}
+
+	/// Logs what the reply produced, once, at the end of input or when the client goes away.
+	fn close(&mut self) {
+		if std::mem::replace(&mut self.closed, true) {
+			return;
+		}
+		let log = &self.telemetry.log;
+		self.reply.reader.log_close(log, &self.reply.state.logged);
+		if let Some(completion) = self.telemetry.completion.take() {
+			let mut completion = Some(vec![completion]);
+			log.update(|r| r.response.completion = completion.take());
+		}
+	}
+}
+
+impl<R: ReadEvents, W: WriteEvents> Drop for Served<R, W> {
+	fn drop(&mut self) {
+		self.close();
+	}
+}

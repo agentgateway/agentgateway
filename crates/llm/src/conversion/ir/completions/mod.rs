@@ -12,9 +12,10 @@ mod decode;
 mod parse;
 mod render;
 mod write;
+mod write_stream;
 
 pub use render::RequestOptions;
-pub use write::write_service_tier;
+pub use write_stream::StreamWriter;
 
 impl From<async_openai::types::chat::ImageDetail> for ir::ImageDetail {
 	fn from(detail: async_openai::types::chat::ImageDetail) -> Self {

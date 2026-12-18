@@ -17,5 +17,23 @@ data: [DONE]
   "output_tokens": 1,
   "total_tokens": 16,
   "provider_model": "claude-haiku-4-5-20251001",
-  "response_id": "msg_tool"
+  "response_id": "msg_tool",
+  "completion": [
+    ""
+  ],
+  "output_messages": [
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "toolu_01A",
+          "name": "get_weather",
+          "arguments": {
+            "location": "San Francisco"
+          }
+        }
+      ]
+    }
+  ]
 }
