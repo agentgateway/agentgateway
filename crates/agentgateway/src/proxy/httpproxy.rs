@@ -1407,11 +1407,22 @@ impl HTTPProxy {
 		response_policies: &mut ResponsePolicies,
 		req: &mut Request,
 	) -> Result<Response, ProxyError> {
-		let substrate_selection = Box::pin(handle_substrate_backend_selection(
+		let selection = Box::pin(handle_substrate_backend_selection(
 			req,
 			&selected_backend.backend.backend,
-		))
-		.await;
+		));
+		let substrate_selection = if let Some(timeout) = response_policies
+			.timeout
+			.as_ref()
+			.and_then(|policy| policy.request_timeout)
+		{
+			let deadline = tokio::time::Instant::from_std(log.start.as_instant() + timeout);
+			tokio::time::timeout_at(deadline, selection)
+				.await
+				.unwrap_or(Err(ProxyError::RequestTimeout))
+		} else {
+			selection.await
+		};
 		if let Some(state) = req
 			.extensions()
 			.get::<http::substrate::SubstrateRequestState>()
