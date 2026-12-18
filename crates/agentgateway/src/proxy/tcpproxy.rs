@@ -151,12 +151,7 @@ impl TCPProxy {
 				TransportProtocol::tcp
 			},
 		};
-		self
-			.inputs
-			.metrics
-			.downstream_connection
-			.get_or_create(&tcp_labels)
-			.inc();
+		let transport_metrics = self.inputs.metrics.track_downstream_connection(&tcp_labels);
 
 		let selected_listener = self.selected_listener.clone();
 		let inputs = self.inputs.clone();
@@ -243,7 +238,7 @@ impl TCPProxy {
 
 		// export rx/tx bytes on drop
 		let mut connection = connection;
-		connection.set_transport_metrics(self.inputs.metrics.clone(), tcp_labels);
+		connection.set_transport_metrics(transport_metrics);
 
 		inputs
 			.upstream
