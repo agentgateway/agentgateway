@@ -5,7 +5,9 @@ use rand::RngExt;
 use serde_json::{Map, Value};
 
 use super::decode::{read_incomplete_reason, read_service_tier};
-use crate::conversion::ir::stream::{Ending, Event, Progress, ReadEvents, Start, StreamState};
+use crate::conversion::ir::stream::{
+	Ending, Event, Progress, ReadEvents, SseDecoder, Start, StreamState,
+};
 use crate::conversion::ir::{self, ProviderError, ProviderErrorKind, StopReason};
 use crate::conversion::responses::{record_provider_response, take_output_messages};
 use crate::types::responses::typed::{
@@ -65,6 +67,8 @@ impl StreamReader {
 }
 
 impl ReadEvents for StreamReader {
+	type Frames = SseDecoder;
+
 	fn read(
 		&mut self,
 		data: &[u8],

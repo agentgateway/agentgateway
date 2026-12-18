@@ -6,7 +6,9 @@ use serde::Deserialize;
 
 use super::decode::read_stop_reason;
 use super::read_served_speed;
-use crate::conversion::ir::stream::{Ending, Event, Progress, ReadEvents, Start, StreamState};
+use crate::conversion::ir::stream::{
+	Ending, Event, Progress, ReadEvents, SseDecoder, Start, StreamState,
+};
 use crate::conversion::ir::{ProviderError, ProviderErrorKind};
 use crate::conversion::messages::StreamingToolCalls;
 use crate::types::messages::typed::{
@@ -58,6 +60,8 @@ impl StreamReader {
 }
 
 impl ReadEvents for StreamReader {
+	type Frames = SseDecoder;
+
 	fn read(
 		&mut self,
 		data: &[u8],

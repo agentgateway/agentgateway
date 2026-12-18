@@ -29,6 +29,7 @@ pub fn serve<R, W>(
 ) -> Body
 where
 	R: ReadEvents + Send + 'static,
+	R::Frames: Send,
 	W: WriteEvents + Send + 'static,
 {
 	let served = Served {

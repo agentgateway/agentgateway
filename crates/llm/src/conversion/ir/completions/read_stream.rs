@@ -8,7 +8,9 @@ use super::stop_sequence;
 use crate::conversion::completions::{
 	build_output_messages, finalize_streaming_tool_calls, record_completions_usage,
 };
-use crate::conversion::ir::stream::{Ending, Event, Progress, ReadEvents, Start, StreamState};
+use crate::conversion::ir::stream::{
+	Ending, Event, Progress, ReadEvents, SseDecoder, Start, StreamState,
+};
 use crate::conversion::ir::{ProviderError, ProviderErrorKind, StopReason};
 use crate::types::completions::typed::{
 	ChatCompletionErrorResponse, FinishReason, ServiceTier, StreamResponseDelta, Usage,
@@ -63,6 +65,8 @@ impl StreamReader {
 }
 
 impl ReadEvents for StreamReader {
+	type Frames = SseDecoder;
+
 	fn read(
 		&mut self,
 		data: &[u8],
