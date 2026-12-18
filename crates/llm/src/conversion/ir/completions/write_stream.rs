@@ -1,10 +1,12 @@
 use std::borrow::Cow;
 
+use agent_core::strng::Strng;
 use async_openai::error::WrappedError;
 use bytes::{BufMut, BytesMut};
 use serde::Serialize;
 
 use super::write::{finish_reason, write_service_tier};
+use crate::conversion::generate_content::join_tool_call_id;
 use crate::conversion::ir::stream::{Ending, Event, Start, WriteEvents};
 use crate::conversion::ir::{self, Drops, ProviderError};
 use crate::types::completions::typed::{FinishReason, FunctionType, Role, ServiceTier, Usage};
@@ -16,6 +18,7 @@ pub struct StreamWriter {
 	service_tier: Option<ServiceTier>,
 	started: bool,
 	calls_tool: bool,
+	client_finish_reason: Option<Strng>,
 	output: BytesMut,
 }
 
@@ -28,13 +31,14 @@ impl StreamWriter {
 			service_tier: None,
 			started: false,
 			calls_tool: false,
+			client_finish_reason: None,
 			output: BytesMut::new(),
 		}
 	}
 }
 
 impl WriteEvents for StreamWriter {
-	fn write(&mut self, event: Event<'_>, _drops: &mut Drops) -> bool {
+	fn write(&mut self, event: Event<'_>, drops: &mut Drops) -> bool {
 		let mut delta = Delta::default();
 		match event {
 			Event::Start(Start {
@@ -58,10 +62,19 @@ impl WriteEvents for StreamWriter {
 				id,
 				name,
 				arguments,
-				signature: _,
+				signature,
 			} => {
 				self.calls_tool = true;
 				let starts = id.is_some() || name.is_some();
+				// Clients echo a call's ID, so it carries the signature Gemini needs back with the call.
+				let id = match (id, signature) {
+					(Some(id), signature) => Some(join_tool_call_id(id, signature.as_deref())),
+					(None, Some(_)) => {
+						drops.unsupported(|| format!("tool call {index} signature"));
+						None
+					},
+					(None, None) => None,
+				};
 				delta.tool_calls = Some([ToolCall {
 					index,
 					id,
@@ -78,6 +91,7 @@ impl WriteEvents for StreamWriter {
 	fn finish(&mut self, ending: Option<Ending>, usage: Option<ir::Usage>, drops: &mut Drops) {
 		if let Some(Ending { reason }) = ending {
 			let finish = reason.map(|reason| finish_reason(&reason, self.calls_tool, drops));
+			self.client_finish_reason = finish.as_ref().and_then(crate::types::serialize_str);
 			self.emit(
 				finish.map(|_| Delta::default()),
 				finish,
@@ -102,8 +116,8 @@ impl WriteEvents for StreamWriter {
 		self.started
 	}
 
-	fn ending_name(&self) -> Option<agent_core::strng::Strng> {
-		None
+	fn ending_name(&self) -> Option<Strng> {
+		self.client_finish_reason.clone()
 	}
 
 	fn output(&mut self) -> &mut BytesMut {

@@ -25,6 +25,7 @@ use crate::{
 // TODO(mk): Share lifecycle tests across routes as they move onto `serve`.
 mod completions_to_messages;
 mod completions_to_responses;
+mod gemini_to_completions;
 mod messages_to_completions;
 mod responses_to_messages;
 

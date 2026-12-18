@@ -8,7 +8,11 @@ data: {"id":"gemini-stream-thoughts","choices":[{"index":0,"delta":{"content":"L
 
 data: {"id":"gemini-stream-thoughts","choices":[{"index":0,"delta":{"content":"warmest — café weather, 日本語 too 🚀. "}}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
 
-data: {"id":"gemini-stream-thoughts","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":0,"id":"call_gemini-stream-thoughts_0__thought__c2lnLWNhbGwtMQ==","type":"function","function":{"name":"get_weather","arguments":"{\"location\":\"Lima\"}"}},{"index":1,"id":"call_gemini-stream-thoughts_1","type":"function","function":{"name":"get_time","arguments":"{\"location\":\"Lima\"}"}}]},"finish_reason":"tool_calls"}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":{"prompt_tokens":42,"completion_tokens":49,"total_tokens":91,"completion_tokens_details":{"reasoning_tokens":18},"prompt_tokens_details":{"cached_tokens":12}}}
+data: {"id":"gemini-stream-thoughts","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":0,"id":"call_gemini-stream-thoughts_0__thought__c2lnLWNhbGwtMQ==","type":"function","function":{"name":"get_weather","arguments":"{\"location\":\"Lima\"}"}}]}}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"gemini-stream-thoughts","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":1,"id":"call_gemini-stream-thoughts_1","type":"function","function":{"name":"get_time","arguments":"{\"location\":\"Lima\"}"}}]}}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"gemini-stream-thoughts","choices":[{"index":0,"delta":{"content":null},"finish_reason":"tool_calls"}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":{"prompt_tokens":42,"completion_tokens":49,"total_tokens":91,"completion_tokens_details":{"reasoning_tokens":18},"prompt_tokens_details":{"cached_tokens":12},"cache_read_input_tokens":12}}
 
 data: [DONE]
 

@@ -400,30 +400,31 @@ pub mod from_completions {
 }
 
 pub mod to_completions {
-	use std::collections::HashMap;
-	use std::time::Instant;
-
+	use agent_core::strng;
 	use agent_http::Body;
-	use serde_json::Value;
+	use bytes::Bytes;
 
-	use super::*;
+	use super::join_tool_call_id;
 	use crate::conversion::ToolCallSource;
 	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
+	use crate::types::ResponseType;
 	use crate::types::completions::typed as completions;
-	use crate::{StreamingUsageGuard, json, parse};
+	use crate::types::generate_content::typed as generate_content;
+	use crate::{AIError, StreamingUsageGuard, json, logged_response_parsing, types};
 
-	type LoggedToolCall = (Option<String>, Option<String>, String);
-	type LoggedToolCalls = HashMap<u32, LoggedToolCall>;
-
+	/// # Errors
+	///
+	/// Returns an error if the Gemini response cannot be parsed or the translated response cannot
+	/// be converted into the client response type.
+	///
+	/// # Panics
+	///
+	/// Panics if the Chat Completions writer violates its invariant of one choice per IR reply.
 	pub fn translate_response(bytes: &Bytes) -> Result<Box<dyn ResponseType>, AIError> {
 		let mut resp: generate_content::GenerateContentResponse =
 			serde_json::from_slice(bytes).map_err(logged_response_parsing(bytes))?;
 		let id = resp.response_id.as_deref().map(strng::new);
 		let finish_reasons = resp.finish_reasons();
-		let reported_total = resp
-			.usage_metadata
-			.as_ref()
-			.map(|metadata| metadata.counts().2);
 		let mut dropped =
 			ir::Drops::logged("gemini generateContent reply fields not sent to completions");
 		// An IR reply holds one candidate, so each further candidate is read on its own and becomes
@@ -451,10 +452,6 @@ pub mod to_completions {
 				.expect("a completions reply has one choice");
 			choice.index = u32::try_from(index).unwrap_or(u32::MAX);
 			typed.choices.push(choice);
-		}
-		// The IR derives the total, but Gemini's can count more, such as tool-use prompt tokens.
-		if let (Some(usage), Some(total)) = (typed.usage.as_mut(), reported_total) {
-			usage.total_tokens = u32::try_from(total).unwrap_or(u32::MAX);
 		}
 		let inner =
 			json::convert::<_, types::completions::Response>(&typed).map_err(AIError::ResponseParsing)?;
@@ -525,390 +522,29 @@ pub mod to_completions {
 		}
 	}
 
-	#[derive(Default)]
-	struct DecodedParts<'a> {
-		content: String,
-		reasoning: String,
-		calls: Vec<DecodedCall<'a>>,
-	}
-
-	/// Borrows the function-call fields from the source content; the callers own the single
-	/// `String`/`Value` allocation the typed message requires, so the decode itself clones nothing.
-	struct DecodedCall<'a> {
-		id: Option<&'a str>,
-		name: &'a str,
-		args: &'a Value,
-		thought_signature: Option<&'a str>,
-	}
-
-	fn decode_parts<'a>(content: Option<&'a generate_content::Content>) -> DecodedParts<'a> {
-		let mut out = DecodedParts::default();
-		let Some(content) = content else {
-			return out;
-		};
-		for part in &content.parts {
-			match part {
-				generate_content::Part::Text(t) if t.thought == Some(true) => {
-					out.reasoning.push_str(&t.text)
-				},
-				generate_content::Part::Text(t) => out.content.push_str(&t.text),
-				generate_content::Part::FunctionCall(fc) => out.calls.push(DecodedCall {
-					id: fc.function_call.id.as_deref(),
-					name: &fc.function_call.name,
-					args: &fc.function_call.args,
-					thought_signature: fc.thought_signature.as_deref(),
-				}),
-				_ => {},
-			}
-		}
-		out
-	}
-
-	fn encode_args(args: &Value) -> String {
-		serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string())
-	}
-
-	fn map_finish_reason(reason: Option<&str>) -> completions::FinishReason {
-		use completions::FinishReason;
-		match reason {
-			Some("MAX_TOKENS") => FinishReason::Length,
-			Some(
-				"SAFETY"
-				| "RECITATION"
-				| "LANGUAGE"
-				| "BLOCKLIST"
-				| "PROHIBITED_CONTENT"
-				| "SPII"
-				| "UNEXPECTED_TOOL_CALL"
-				| "TOO_MANY_TOOL_CALLS"
-				| "IMAGE_SAFETY"
-				| "IMAGE_PROHIBITED_CONTENT"
-				| "IMAGE_RECITATION",
-			) => FinishReason::ContentFilter,
-			// STOP, MALFORMED_FUNCTION_CALL, IMAGE_OTHER, NO_IMAGE, OTHER,
-			// FINISH_REASON_UNSPECIFIED, None, and any future value.
-			_ => FinishReason::Stop,
-		}
-	}
-
-	fn finish_with_tool_override(
-		reason: Option<&str>,
-		saw_tool_call: bool,
-	) -> completions::FinishReason {
-		let mapped = map_finish_reason(reason);
-		if saw_tool_call && matches!(mapped, completions::FinishReason::Stop) {
-			completions::FinishReason::ToolCalls
-		} else {
-			mapped
-		}
-	}
-
-	/// Per-stream state for translating native Gemini SSE chunks into OpenAI
-	/// `chat.completion.chunk`s. Carries the cross-chunk invariants: `role` is emitted
-	/// once, tool-call ids/indices are assigned in order, and the finish reason gets the
-	/// tool-call override if any function call was seen in the stream.
-	pub(super) struct StreamState {
-		created: u32,
-		stream_id: Option<String>,
-		call_id_seed: Option<String>,
-		model_version: String,
-		role_emitted: bool,
-		saw_function_call: bool,
-		tool_index: u32,
-	}
-
-	impl StreamState {
-		pub(super) fn new() -> Self {
-			Self {
-				created: chrono::Utc::now().timestamp() as u32,
-				stream_id: None,
-				call_id_seed: None,
-				model_version: String::new(),
-				role_emitted: false,
-				saw_function_call: false,
-				tool_index: 0,
-			}
-		}
-		pub(super) fn translate(
-			&mut self,
-			chunk: &generate_content::GenerateContentResponse,
-		) -> Option<completions::StreamResponse> {
-			let id = self
-				.stream_id
-				.get_or_insert_with(|| {
-					chunk.response_id.clone().map_or_else(
-						|| format!("vertex-gemini-{}", self.created),
-						crate::conversion::stream_label,
-					)
-				})
-				.clone();
-			if self.model_version.is_empty()
-				&& let Some(m) = &chunk.model_version
-			{
-				self.model_version = crate::conversion::stream_label(m.clone());
-			}
-
-			let mut delta = completions::StreamResponseDelta::default();
-			if !self.role_emitted {
-				self.role_emitted = true;
-				delta.role = Some(completions::Role::Assistant);
-			}
-
-			// Use only the first answer; streaming multiple `candidates` is rare (most models return
-			// one, some reject asking for more) and unsupported here. Non-streaming returns all.
-			let cand = chunk.candidates.first();
-			let decoded = decode_parts(cand.and_then(|c| c.content.as_ref()));
-
-			let mut tool_calls = Vec::new();
-			for call in &decoded.calls {
-				self.saw_function_call = true;
-				let idx = self.tool_index;
-				self.tool_index += 1;
-				tool_calls.push(completions::ChatCompletionMessageToolCallChunk {
-					index: idx,
-					id: Some(join_tool_call_id(
-						call.id.map(str::to_owned).unwrap_or_else(|| {
-							let seed = self
-								.call_id_seed
-								.get_or_insert_with(|| ir::generate_content::call_id_seed(&id).into_owned());
-							format!("call_{seed}_{idx}")
-						}),
-						call.thought_signature,
-					)),
-					r#type: Some(completions::FunctionType::Function),
-					function: Some(completions::FunctionCallStream {
-						name: Some(call.name.to_string()),
-						arguments: Some(encode_args(call.args)),
-					}),
-					extra_content: None,
-				});
-			}
-
-			// `saw_function_call` carries across chunks, so a finish reason in a later chunk still
-			// upgrades to `tool_calls` when an earlier chunk emitted the call.
-			let finish = match cand.and_then(|c| c.finish_reason.as_deref()) {
-				Some(reason) => Some(finish_with_tool_override(
-					Some(reason),
-					self.saw_function_call,
-				)),
-				None
-					if chunk.candidates.is_empty()
-						&& chunk
-							.prompt_feedback
-							.as_ref()
-							.and_then(|pf| pf.block_reason.as_ref())
-							.is_some() =>
-				{
-					Some(completions::FinishReason::ContentFilter)
-				},
-				None => None,
-			};
-
-			if !decoded.content.is_empty() {
-				delta.content = Some(decoded.content);
-			}
-			if !decoded.reasoning.is_empty() {
-				delta.reasoning_content = Some(decoded.reasoning);
-			}
-			if !tool_calls.is_empty() {
-				delta.tool_calls = Some(tool_calls);
-			}
-
-			let has_delta = delta.role.is_some()
-				|| delta.content.is_some()
-				|| delta.reasoning_content.is_some()
-				|| delta.tool_calls.is_some();
-			// Gemini attaches cumulative usageMetadata to interim content chunks too; only surface it
-			// on a terminal chunk (one carrying finish_reason, or a usage-only chunk with no delta) so
-			// the client sees a single OpenAI-style final usage rather than a growing total on every
-			// chunk. Telemetry and rate-limit accounting read the cumulative counts separately in
-			// translate_stream, so suppressing it here does not affect them.
-			let usage = chunk
-				.usage_metadata
-				.as_ref()
-				.filter(|_| finish.is_some() || !has_delta)
-				.map(build_usage);
-			let choices = if has_delta || finish.is_some() {
-				vec![completions::ChatChoiceStream {
-					delta,
-					finish_reason: finish,
-					..Default::default()
-				}]
-			} else {
-				vec![]
-			};
-			if choices.is_empty() && usage.is_none() {
-				return None;
-			}
-
-			Some(completions::StreamResponse {
-				id,
-				choices,
-				created: self.created,
-				model: self.model_version.clone(),
-				service_tier: chunk.usage_metadata.as_ref().and_then(openai_service_tier),
-				system_fingerprint: None,
-				object: "chat.completion.chunk".to_string(),
-				usage,
-			})
-		}
-	}
-
-	/// Translate a native Gemini `:streamGenerateContent?alt=sse` stream into OpenAI
-	/// `chat.completion.chunk` SSE. Gemini ends the HTTP stream without a `[DONE]`
-	/// sentinel, so one is appended on successful close.
+	/// All chunks use the first Gemini event's model, falling back to `model` if absent.
+	#[must_use]
 	pub fn translate_stream(
 		b: Body,
 		buffer_limit: usize,
-		model: Strng,
+		model: &str,
 		log: StreamingUsageGuard,
 		log_content: crate::LogContentFields,
 	) -> Body {
-		let model = crate::conversion::stream_label(model.to_string());
-		let mut state = StreamState::new();
-		let mut last_token_at: Option<Instant> = None;
-		let mut completion = log_content.completion.then(String::new);
-		let mut logged = crate::LogBudget::default();
-		let mut tool_calls: Option<LoggedToolCalls> = log_content.tool_calls.then(HashMap::new);
-		let body = parse::sse::json_transform_multi::<
-			generate_content::GenerateContentResponse,
-			completions::StreamResponse,
-			_,
-		>(b, buffer_limit, move |ev| {
-			let chunk = match ev {
-				parse::sse::SseJsonEvent::Data(Ok(c)) => c,
-				parse::sse::SseJsonEvent::Data(Err(e)) => {
-					tracing::debug!("failed to parse gemini stream chunk: {e}");
-					return vec![];
-				},
-				parse::sse::SseJsonEvent::Done
-				| parse::sse::SseJsonEvent::Eof
-				| parse::sse::SseJsonEvent::Error => return vec![],
-			};
-
-			log.update(|r| crate::conversion::record_token(&mut last_token_at, &mut r.response));
-			if let Some(m) = &chunk.model_version {
-				log.update(|r| {
-					if r.response.provider_model.is_none() {
-						r.response.provider_model = Some(strng::new(m));
-					}
-				});
-			}
-			record_provider_chunk(&log, &chunk);
-			if let Some(um) = &chunk.usage_metadata {
-				let (prompt, completion, total) = um.counts();
-				log.update(|r| {
-					r.response.input_tokens = Some(prompt);
-					r.response.output_tokens = Some(completion);
-					r.response.total_tokens = Some(total);
-					r.response.cached_input_tokens = um.cached_content_token_count;
-					r.response.reasoning_tokens = um.thoughts_token_count;
-					r.response.service_tier = um
-						.service_tier
-						.as_deref()
-						.or(um.traffic_type.as_deref())
-						.map(strng::new);
-				});
-			}
-
-			match state.translate(&chunk) {
-				// Gemini may omit modelVersion on a chunk
-				Some(mut sr) => {
-					if sr.model.is_empty() {
-						sr.model = model.clone();
-					}
-					if let Some(choice) = sr.choices.first() {
-						if let Some(content) = &choice.delta.content
-							&& let Some(completion) = completion.as_mut()
-						{
-							logged.append(completion, content);
-						}
-						if let Some(calls) = &choice.delta.tool_calls {
-							for call in calls {
-								if let Some(tool_calls) = tool_calls.as_mut()
-									&& let Some(entry) = logged.entry(tool_calls, call.index)
-								{
-									if let Some(id) = &call.id {
-										logged.set(&mut entry.0, id);
-									}
-									if let Some(function) = &call.function {
-										if let Some(name) = &function.name {
-											logged.set(&mut entry.1, name);
-										}
-										if let Some(arguments) = &function.arguments {
-											logged.append(&mut entry.2, arguments);
-										}
-									}
-								}
-							}
-						}
-						if let Some(finish_reason) = choice
-							.finish_reason
-							.as_ref()
-							.and_then(crate::types::serialize_str)
-						{
-							let tool_parts = tool_calls.as_mut().and_then(|tool_calls| {
-								crate::conversion::completions::finalize_streaming_tool_calls(
-									&logged,
-									tool_calls
-										.drain()
-										.map(|(idx, (id, name, arguments))| (idx, id, name, arguments)),
-								)
-							});
-							let mut tool_parts = tool_parts;
-							let mut finish_reason = Some(finish_reason);
-							log.update(|r| {
-								if let Some(completion) = completion.take() {
-									r.response.completion = Some(vec![completion]);
-								}
-								crate::conversion::completions::build_output_messages(
-									&mut r.response,
-									tool_parts.take(),
-									finish_reason.take(),
-								);
-							});
-						}
-					}
-					vec![("", sr)]
-				},
-				None => vec![],
-			}
-		});
-		parse::sse::append_done_on_success(body)
-	}
-
-	/// Maps Gemini service tiers and Vertex traffic types to OpenAI service tiers.
-	fn openai_service_tier(um: &generate_content::UsageMetadata) -> Option<completions::ServiceTier> {
-		let tier = match um.service_tier.as_deref().or(um.traffic_type.as_deref())? {
-			"standard" | "ON_DEMAND" => completions::ServiceTier::Default,
-			"flex" | "ON_DEMAND_FLEX" => completions::ServiceTier::Flex,
-			"priority" | "ON_DEMAND_PRIORITY" => completions::ServiceTier::Priority,
-			"PROVISIONED_THROUGHPUT" => completions::ServiceTier::Scale,
-			_ => return None,
-		};
-		Some(tier)
-	}
-
-	fn build_usage(um: &generate_content::UsageMetadata) -> completions::Usage {
-		let (prompt, completion, total) = um.counts();
-		completions::Usage {
-			prompt_tokens: prompt as u32,
-			completion_tokens: completion as u32,
-			total_tokens: total as u32,
-			prompt_tokens_details: um.cached_content_token_count.map(|c| {
-				completions::UsagePromptDetails {
-					cached_tokens: Some(c),
-					..Default::default()
-				}
-			}),
-			completion_tokens_details: um.thoughts_token_count.map(|t| {
-				completions::UsageCompletionDetails {
-					reasoning_tokens: Some(t),
-					..Default::default()
-				}
-			}),
-			..Default::default()
-		}
+		let created = u32::try_from(chrono::Utc::now().timestamp().max(0)).unwrap_or(u32::MAX);
+		ir::stream::serve(
+			b,
+			buffer_limit,
+			ir::generate_content::StreamReader::new(
+				format!("vertex-gemini-{created}"),
+				model.to_string(),
+				log_content.tool_calls,
+			),
+			ir::completions::StreamWriter::new(created),
+			log,
+			log_content.completion,
+			"gemini generateContent stream fields not sent to completions",
+		)
 	}
 }
 
@@ -1083,7 +719,7 @@ fn split_tool_call_id(raw: &str) -> (&str, Option<&str>) {
 	}
 }
 
-fn join_tool_call_id(base: String, signature: Option<&str>) -> String {
+pub(crate) fn join_tool_call_id(base: String, signature: Option<&str>) -> String {
 	match signature {
 		Some(sig) if !sig.is_empty() => format!("{base}{THOUGHT_SIGNATURE_SEPARATOR}{sig}"),
 		_ => base,

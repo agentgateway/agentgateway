@@ -79,7 +79,7 @@ impl From<ir::Usage> for completions::Usage {
 			reasoning_tokens,
 			input_audio_tokens,
 			output_audio_tokens,
-			total_tokens: _,
+			total_tokens,
 		} = usage;
 		let prompt_tokens_details =
 			(cache_read_tokens.is_some() || cache_write_tokens.is_some() || input_audio_tokens.is_some())
@@ -102,7 +102,9 @@ impl From<ir::Usage> for completions::Usage {
 			completion_tokens_details,
 			prompt_tokens: token_count(input_tokens),
 			prompt_tokens_details,
-			total_tokens: token_count(input_tokens.saturating_add(output_tokens)),
+			total_tokens: token_count(
+				total_tokens.unwrap_or_else(|| input_tokens.saturating_add(output_tokens)),
+			),
 		}
 	}
 }

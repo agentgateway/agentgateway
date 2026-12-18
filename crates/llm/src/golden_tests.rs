@@ -2505,7 +2505,7 @@ mod responses {
 				conversion::generate_content::to_completions::translate_stream(
 					body,
 					BUFFER_LIMIT,
-					strng::literal!("input-model"),
+					"input-model",
 					reporter,
 					LOG_CONTENT,
 				)
@@ -2920,7 +2920,7 @@ data: [DONE]
 		let id = "r".repeat(1025);
 		let mut chunk = json!({
 				"responseId": id,
-				"candidates": [{"content": {"role": "model", "parts": [{"text": "a"}]}}]
+				"candidates": [{"content": {"role": "model", "parts": [{"text": "a"}]}, "finishReason": "STOP"}]
 		});
 		if let Some(version) = &version {
 			chunk["modelVersion"] = json!(version);
@@ -2931,7 +2931,7 @@ data: [DONE]
 				conversion::generate_content::to_completions::translate_stream(
 					body,
 					1024 * 1024,
-					"m".repeat(1025).into(),
+					&"m".repeat(1025),
 					log,
 					LogContentFields::default(),
 				)
