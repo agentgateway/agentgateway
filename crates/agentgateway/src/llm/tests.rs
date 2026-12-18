@@ -406,6 +406,102 @@ fn responses_inbound_to_anthropic_renders_messages() {
 	);
 }
 
+/// The in-process stream tests read a failed body's last output and its error together. Over a
+/// connection the last output must still reach the client before the error ends the connection.
+#[rstest::rstest]
+#[case::responses(InputFormat::Responses, "response.failed")]
+#[case::completions(InputFormat::Completions, "\"error\"")]
+#[tokio::test]
+async fn upstream_failure_still_sends_the_last_output_over_http1(
+	#[case] input_format: InputFormat,
+	#[case] failure: &str,
+) {
+	use std::sync::Mutex;
+
+	use hyper_util::rt::TokioIo;
+	use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+	use crate::proxy::httpproxy::PolicyClient;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+
+	let provider = AIProvider::Anthropic(anthropic::Provider {
+		model_override: None,
+	});
+	let upstream: Vec<Result<Bytes, std::io::Error>> = vec![
+		Ok(Bytes::from(
+			[
+				json!({"type": "message_start", "message": {
+					"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-4",
+					"content": [], "stop_reason": null, "stop_sequence": null,
+					"usage": {"input_tokens": 10, "output_tokens": 1}}}),
+				json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+				json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hello"}}),
+			]
+			.iter()
+			.map(|event| format!("data: {event}\n\n"))
+			.collect::<String>(),
+		)),
+		Err(std::io::Error::other("upstream connection dropped")),
+	];
+	let mut resp = Response::new(Body::from_stream(futures_util::stream::iter(upstream)));
+	resp.headers_mut().insert(
+		::http::header::CONTENT_TYPE,
+		"text/event-stream".parse().unwrap(),
+	);
+	let translated = provider
+		.process_streaming(
+			PolicyClient::new(setup_proxy_test("{}").unwrap().pi),
+			LLMRequest {
+				input_format,
+				cache_convention: CacheTokenConvention::pending(),
+				request_model: "claude-opus-4".into(),
+				streaming: true,
+				..Default::default()
+			},
+			LLMResponsePolicies::default(),
+			None,
+			LLMLogging::default(),
+			None,
+			resp,
+		)
+		.expect("the reply streams");
+
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	let response = Mutex::new(Some(translated));
+	let server = tokio::spawn(async move {
+		let (stream, _) = listener.accept().await.unwrap();
+		let service = hyper::service::service_fn(move |_| {
+			let response = response.lock().unwrap().take().expect("one request");
+			async move { Ok::<_, std::convert::Infallible>(response) }
+		});
+		// The connection ends with the body's error.
+		let _ = hyper::server::conn::http1::Builder::new()
+			.serve_connection(TokioIo::new(stream), service)
+			.await;
+	});
+	let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+	client
+		.write_all(b"POST / HTTP/1.1\r\nhost: localhost\r\ncontent-length: 0\r\n\r\n")
+		.await
+		.unwrap();
+	let mut received = Vec::new();
+	let read_until_closed = async {
+		let mut buffer = [0; 8192];
+		while let Ok(read @ 1..) = client.read(&mut buffer).await {
+			received.extend_from_slice(&buffer[..read]);
+		}
+		server.await.unwrap();
+	};
+	tokio::time::timeout(std::time::Duration::from_secs(10), read_until_closed)
+		.await
+		.expect("the server closes the connection");
+	let received = String::from_utf8_lossy(&received);
+	assert!(received.contains("Hello"), "{received}");
+	assert!(received.contains(failure), "{received}");
+	assert!(received.contains("Upstream stream failed"), "{received}");
+}
+
 #[tokio::test]
 async fn streamed_responses_inbound_to_anthropic_restores_namespaced_calls() {
 	use crate::proxy::httpproxy::PolicyClient;

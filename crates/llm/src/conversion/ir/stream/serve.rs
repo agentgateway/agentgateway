@@ -59,6 +59,9 @@ pin_project! {
 
 enum State {
 	Reading,
+	/// Yield once after the final output, so the connection sends what it buffered before the body
+	/// error closes it.
+	Failing(axum_core::Error),
 	/// Return the body error after sending any final output.
 	Failed(axum_core::Error),
 	Done,
@@ -81,6 +84,14 @@ impl<R: ReadEvents, W: WriteEvents> HttpBody for IrBody<R, W> {
 			}
 			match this.state {
 				State::Reading => {},
+				State::Failing(_) => {
+					let State::Failing(error) = std::mem::replace(this.state, State::Done) else {
+						unreachable!("matched as failing");
+					};
+					*this.state = State::Failed(error);
+					cx.waker().wake_by_ref();
+					return Poll::Pending;
+				},
 				State::Failed(_) => {
 					this.served.close();
 					let State::Failed(error) = std::mem::replace(this.state, State::Done) else {
@@ -114,7 +125,7 @@ impl<R: ReadEvents, W: WriteEvents> HttpBody for IrBody<R, W> {
 					*this.state = if this.served.reply.state.finished() {
 						State::Done
 					} else {
-						State::Failed(error)
+						State::Failing(error)
 					};
 					this.served.abort()
 				},
