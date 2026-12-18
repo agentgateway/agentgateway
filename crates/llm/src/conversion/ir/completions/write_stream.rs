@@ -34,7 +34,7 @@ impl StreamWriter {
 }
 
 impl WriteEvents for StreamWriter {
-	fn write(&mut self, event: Event<'_>) -> bool {
+	fn write(&mut self, event: Event<'_>, _drops: &mut Drops) -> bool {
 		let mut delta = Delta::default();
 		match event {
 			Event::Start(Start {
@@ -56,6 +56,7 @@ impl WriteEvents for StreamWriter {
 				id,
 				name,
 				arguments,
+				signature: _,
 			} => {
 				self.calls_tool = true;
 				let starts = id.is_some() || name.is_some();
@@ -97,6 +98,10 @@ impl WriteEvents for StreamWriter {
 
 	fn started(&self) -> bool {
 		self.started
+	}
+
+	fn ending_name(&self) -> Option<agent_core::strng::Strng> {
+		None
 	}
 
 	fn output(&mut self) -> &mut BytesMut {

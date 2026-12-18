@@ -10,10 +10,12 @@ mod parse;
 mod read_stream;
 mod render;
 mod write;
+mod write_stream;
 
 pub use read_stream::StreamReader;
 pub(in crate::conversion::ir) use render::write_effort;
 pub use write::{ReplyOptions, write_stop_reason};
+pub use write_stream::StreamWriter;
 
 impl From<messages::ThinkingEffort> for ir::Effort {
 	fn from(effort: messages::ThinkingEffort) -> Self {

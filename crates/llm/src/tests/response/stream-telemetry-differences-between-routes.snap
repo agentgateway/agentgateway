@@ -17,51 +17,25 @@ response/bedrock/tool_no_args.bin
   output_messages[0].finish_reason: "tool_calls" (bedrock-completions) | "tool_use" (bedrock-messages) | "completed" (bedrock-responses)
 
 response/completions/stream-azure_prompt_filter.json
-  completion[0]: "ok" (completions-completions, completions-responses) | - (completions-messages)
-  provider_model: "gpt-5-2025-08-07" (completions-completions, completions-detect) | "" (completions-messages, completions-responses)
-  response_id: "chatcmpl-1" (completions-completions) | "" (completions-messages, completions-responses)
-  service_tier: "flex" (completions-completions, completions-detect) | - (completions-messages, completions-responses)
-
-response/completions/stream-content_filter.json
-  completion[0]: "" (completions-completions, completions-responses) | - (completions-messages)
+  provider_model: "gpt-5-2025-08-07" (completions-completions, completions-messages, completions-detect) | "" (completions-responses)
+  response_id: "chatcmpl-1" (completions-completions, completions-messages) | "" (completions-responses)
+  service_tier: "flex" (completions-completions, completions-messages, completions-detect) | - (completions-responses)
 
 response/completions/stream-gemini_thinking.json
-  completion[0]: "Neptune was found by mathematics." (completions-completions, completions-responses) | - (completions-messages)
   output_tokens: 50 (completions-completions, completions-messages, completions-responses) | 30 (completions-detect)
 
 response/completions/stream-gemini_tool_signature.json
-  completion[0]: "" (completions-completions, completions-responses) | - (completions-messages)
   output_messages[0].finish_reason: "tool_calls" (completions-completions) | "tool_use" (completions-messages) | "completed" (completions-responses)
   output_tokens: 36 (completions-completions, completions-messages, completions-responses) | 24 (completions-detect)
 
-response/completions/stream-length.json
-  completion[0]: "Paris, a city whose history stretches fr"… (completions-completions, completions-responses) | - (completions-messages)
-  service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
-
 response/completions/stream-parallel_tool_calls.json
-  completion[0]: "" (completions-completions, completions-responses) | - (completions-messages)
   output_messages[0].finish_reason: "tool_calls" (completions-completions) | "tool_use" (completions-messages) | "completed" (completions-responses)
-  service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
 
 response/completions/stream-truncated_tool_call.json
-  completion[0]: "" (completions-completions, completions-responses) | - (completions-messages)
   output_messages[0].finish_reason: "length" (completions-completions) | "max_tokens" (completions-messages) | "incomplete" (completions-responses)
-  service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
-
-response/completions/stream-vllm_reasoning.json
-  completion[0]: "2 + 2 = 4." (completions-completions, completions-responses) | - (completions-messages)
-
-response/completions/stream.json
-  completion[0]: "Hi there! How can I help today? If you’r"… (completions-completions, completions-responses) | - (completions-messages)
-  service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
-
-response/completions/stream_mistral_reasoning.json
-  completion[0]: "Hi there! How can I help you?" (completions-completions, completions-responses) | - (completions-messages)
 
 response/completions/stream_tool_empty_content.json
-  completion[0]: "" (completions-completions, completions-responses) | - (completions-messages)
   output_messages[0].finish_reason: "tool_calls" (completions-completions) | "tool_use" (completions-messages) | "completed" (completions-responses)
-  service_tier: "default" (completions-completions, completions-responses, completions-detect) | - (completions-messages)
 
 response/responses/stream-content_filter.json
   cache_creation_input_tokens: - (responses-responses) | 30 (responses-messages, responses-detect)

@@ -43,7 +43,10 @@ impl ReadIntoIr<ir::Reply> for completions::Response {
 	}
 }
 
-fn read_stop_reason(reason: Option<completions::FinishReason>, rest: &Value) -> ir::StopReason {
+pub(super) fn read_stop_reason(
+	reason: Option<completions::FinishReason>,
+	rest: &Value,
+) -> ir::StopReason {
 	match reason {
 		Some(completions::FinishReason::Length) => ir::StopReason::Length,
 		Some(completions::FinishReason::ContentFilter) => ir::StopReason::ContentFilter,
@@ -58,8 +61,33 @@ fn read_stop_reason(reason: Option<completions::FinishReason>, rest: &Value) -> 
 	}
 }
 
+impl From<completions::ChatCompletionError> for ir::ProviderError {
+	fn from(error: completions::ChatCompletionError) -> Self {
+		use ir::ProviderErrorKind;
+		let code = error.code.as_ref().and_then(Value::as_str);
+		let kind = match (error.r#type, code) {
+			(_, Some("rate_limit_exceeded")) => ProviderErrorKind::RateLimited,
+			(_, Some("server_is_overloaded")) => ProviderErrorKind::Overloaded,
+			(_, Some("insufficient_quota")) => ProviderErrorKind::Billing,
+			(None, _) => ProviderErrorKind::Server,
+			(Some(r#type), _) => match r#type.as_str() {
+				"rate_limit_error" => ProviderErrorKind::RateLimited,
+				"insufficient_quota" => ProviderErrorKind::Billing,
+				"server_error" => ProviderErrorKind::Server,
+				_ => ProviderErrorKind::Other(r#type),
+			},
+		};
+		Self {
+			kind,
+			message: error.message,
+		}
+	}
+}
+
 /// A faster tier is the speed the reply was served with; any other is its capacity tier.
-fn read_service_tier(tier: Option<completions::ServiceTier>) -> (Option<Speed>, Option<String>) {
+pub(super) fn read_service_tier(
+	tier: Option<completions::ServiceTier>,
+) -> (Option<Speed>, Option<String>) {
 	let Some(tier) = tier else {
 		return (None, None);
 	};

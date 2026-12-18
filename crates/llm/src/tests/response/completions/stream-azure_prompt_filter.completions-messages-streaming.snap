@@ -3,7 +3,7 @@ source: crates/llm/src/golden_tests.rs
 description: src/tests/response/completions/stream-azure_prompt_filter.json
 ---
 event: message_start
-data: {"type":"message_start","message":{"id":"","type":"message","role":"assistant","content":[],"model":"","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}
+data: {"type":"message_start","message":{"id":"chatcmpl-1","type":"message","role":"assistant","content":[],"model":"gpt-5-2025-08-07","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}
 
 event: content_block_start
 data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
@@ -26,9 +26,13 @@ data: {"type":"message_stop"}
   "input_tokens": 3,
   "output_tokens": 1,
   "total_tokens": 4,
-  "provider_model": "",
-  "response_id": "",
+  "service_tier": "flex",
+  "provider_model": "gpt-5-2025-08-07",
+  "response_id": "chatcmpl-1",
   "finish_reasons": [
     "stop"
+  ],
+  "completion": [
+    "ok"
   ]
 }

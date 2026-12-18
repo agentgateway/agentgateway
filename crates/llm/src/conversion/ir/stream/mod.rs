@@ -7,6 +7,7 @@
 use std::borrow::Cow;
 use std::time::Instant;
 
+use agent_core::strng::Strng;
 use bytes::{Bytes, BytesMut};
 use tokio_util::codec::Decoder;
 
@@ -32,6 +33,8 @@ pub enum Event<'a> {
 		id: Option<String>,
 		name: Option<String>,
 		arguments: Option<Cow<'a, str>>,
+		/// The call's thought signature, which Gemini needs back with the call.
+		signature: Option<String>,
 	},
 }
 
@@ -53,17 +56,25 @@ pub trait ReadEvents {
 		emit: impl FnMut(Event<'_>, &mut StreamState),
 	) -> Result<Progress, ProviderError>;
 
+	/// Whether EOF without a reply ending should emit a client error.
+	fn incomplete_is_error(&self) -> bool {
+		true
+	}
+
 	fn log_start(start: &Start, log: &StreamingUsageGuard);
 
 	/// Flush pending log updates after each provider event.
 	fn log_read(&mut self, log: &StreamingUsageGuard);
 
-	/// Finalize the log once, including on client disconnect.
-	fn log_close(&mut self, log: &StreamingUsageGuard, logged: &LogBudget);
+	/// Finalize the log once, including on client disconnect. `ending` is how the client was told the
+	/// reply ended, as `WriteEvents::ending_name` gives it.
+	fn log_close(&mut self, log: &StreamingUsageGuard, logged: &LogBudget, ending: Option<Strng>);
 }
 
 pub enum Progress {
 	More,
+	/// End the client's reply with `StreamState::ending`, and read on for usage.
+	Ended,
 	/// The provider's last event.
 	Done,
 }
@@ -74,17 +85,32 @@ pub struct Ending {
 }
 
 pub trait WriteEvents {
-	/// Returns whether the event emitted model output that should count toward token timing.
-	fn write(&mut self, event: Event<'_>) -> bool;
+	/// Returns whether the event emitted model output that should count toward token timing. What
+	/// the client format cannot express goes in `drops`.
+	fn write(&mut self, event: Event<'_>, drops: &mut Drops) -> bool;
 
-	/// `ending` is absent when the provider ended the reply without saying how. What the client
-	/// format cannot express goes in `drops`.
+	/// `ending` is absent after EOF without a provider reply ending. What the client format cannot
+	/// express goes in `drops`.
 	fn finish(&mut self, ending: Option<Ending>, usage: Option<Usage>, drops: &mut Drops);
 
 	fn fail(&mut self, error: ProviderError);
 
+	fn fail_too_large(&mut self) {
+		self.fail(invalid(crate::AIError::ResponseTooLarge.to_string()));
+	}
+
 	/// Whether the client has had any output.
 	fn started(&self) -> bool;
+
+	/// How the client was told the reply ended, in its format's words, for the log. `None` until it
+	/// was told.
+	fn ending_name(&self) -> Option<Strng>;
+
+	/// Bytes held across events, such as a tool call waiting for its name. Past the event size limit,
+	/// the reply fails.
+	fn held_bytes(&self) -> usize {
+		0
+	}
 
 	fn output(&mut self) -> &mut BytesMut;
 }
@@ -93,8 +119,9 @@ pub trait WriteEvents {
 pub struct StreamState {
 	/// The provider's latest totals, which the writer sends with the reply's ending.
 	pub usage: Option<Usage>,
-	/// How the provider said the reply ended. A provider can say so before its last event.
-	pub ending: Option<Ending>,
+	/// How the provider said the reply ended, or that it failed. A provider can say so before its
+	/// last event.
+	pub ending: Option<Result<Ending, ProviderError>>,
 	/// Text and tool calls share the same logging budget.
 	pub logged: LogBudget,
 	/// What the reader and writer left out, until the reply is logged.
@@ -110,6 +137,7 @@ impl StreamState {
 
 struct Translation<R, W> {
 	frames: SseDecoder,
+	buffer_limit: usize,
 	input: BytesMut,
 	reader: R,
 	writer: W,
@@ -127,10 +155,11 @@ enum Phase {
 }
 
 impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
-	/// `buffer_limit` bounds each provider event.
+	/// `buffer_limit` bounds each provider event, and what the writer holds across events.
 	fn new(buffer_limit: usize, reader: R, writer: W) -> Self {
 		Self {
 			frames: SseDecoder::new(buffer_limit),
+			buffer_limit,
 			input: BytesMut::new(),
 			reader,
 			writer,
@@ -176,7 +205,7 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 			Ok(None) => {},
 			Err(_) => self.fail(invalid("Stream ended inside an event")),
 		}
-		if self.state.ending.is_none() {
+		if self.state.ending.is_none() && self.reader.incomplete_is_error() {
 			self.fail(invalid("Stream ended before the reply finished"));
 		}
 		self.end();
@@ -204,12 +233,17 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 				return;
 			}
 			telemetry.event::<R>(&event, &mut state.logged);
-			if writer.write(event) {
+			if writer.write(event, &mut state.drops) {
 				telemetry.token();
 			}
 		});
+		if self.writer.held_bytes() > self.buffer_limit && self.state.phase == Phase::Streaming {
+			self.writer.fail_too_large();
+			self.state.phase = Phase::Finished;
+		}
 		match result {
 			Ok(Progress::More) => {},
+			Ok(Progress::Ended) => self.end(),
 			Ok(Progress::Done) => {
 				self.end();
 				self.state.phase = Phase::Closed;
@@ -222,9 +256,10 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 	fn end(&mut self) {
 		if self.state.phase == Phase::Streaming {
 			let state = &mut self.state;
-			self
-				.writer
-				.finish(state.ending.take(), state.usage, &mut state.drops);
+			match state.ending.take().transpose() {
+				Ok(ending) => self.writer.finish(ending, state.usage, &mut state.drops),
+				Err(error) => self.writer.fail(error),
+			}
 			self.state.phase = Phase::Finished;
 		}
 	}
