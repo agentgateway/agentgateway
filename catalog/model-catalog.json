@@ -2959,7 +2959,8 @@
         },
         "deepseek.v3.1": {
           "tags": [
-            "mantle"
+            "mantle",
+            "openai_completions"
           ]
         },
         "deepseek.v3.2": {
@@ -2987,6 +2988,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -5506,6 +5508,8 @@
           },
           "tags": [
             "mantle",
+            "openai_completions",
+            "openai_responses",
             "runtime"
           ],
           "limits": {
@@ -5721,6 +5725,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -5769,6 +5774,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -5817,6 +5823,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -5863,7 +5870,9 @@
             }
           ],
           "tags": [
-            "mantle"
+            "mantle",
+            "openai_completions",
+            "openai_responses"
           ],
           "limits": {
             "context": 262144,
@@ -5916,7 +5925,9 @@
             }
           ],
           "tags": [
-            "mantle"
+            "mantle",
+            "openai_completions",
+            "openai_responses"
           ],
           "limits": {
             "context": 262144,
@@ -5969,7 +5980,9 @@
             }
           ],
           "tags": [
-            "mantle"
+            "mantle",
+            "openai_completions",
+            "openai_responses"
           ],
           "limits": {
             "context": 131072,
@@ -7093,6 +7106,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7140,6 +7154,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7186,6 +7201,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7233,6 +7249,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7279,6 +7296,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7327,6 +7345,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7375,6 +7394,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7423,6 +7443,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7480,6 +7501,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7568,6 +7590,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7616,6 +7639,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7664,6 +7688,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7711,6 +7736,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7772,6 +7798,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7819,6 +7846,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7866,6 +7894,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -7912,6 +7941,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -9093,6 +9123,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -9139,6 +9170,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -9165,7 +9197,8 @@
         },
         "qwen.qwen3-coder-30b-a3b-instruct": {
           "tags": [
-            "mantle"
+            "mantle",
+            "openai_completions"
           ]
         },
         "qwen.qwen3-coder-30b-a3b-v1:0": {
@@ -9216,7 +9249,8 @@
         },
         "qwen.qwen3-coder-480b-a35b-instruct": {
           "tags": [
-            "mantle"
+            "mantle",
+            "openai_completions"
           ]
         },
         "qwen.qwen3-coder-480b-a35b-v1:0": {
@@ -9290,6 +9324,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -9336,6 +9371,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -9382,6 +9418,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -11797,6 +11834,8 @@
           },
           "tags": [
             "mantle",
+            "openai_completions",
+            "openai_responses",
             "runtime"
           ],
           "limits": {
@@ -11995,6 +12034,7 @@
           },
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -12105,7 +12145,9 @@
             }
           ],
           "tags": [
-            "mantle"
+            "mantle",
+            "openai_completions",
+            "openai_responses"
           ],
           "limits": {
             "context": 1000000,
@@ -12163,6 +12205,8 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
+            "openai_responses",
             "runtime"
           ],
           "limits": {
@@ -12219,6 +12263,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -12269,6 +12314,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
@@ -12319,6 +12365,7 @@
           ],
           "tags": [
             "mantle",
+            "openai_completions",
             "runtime"
           ],
           "limits": {
