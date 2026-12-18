@@ -253,11 +253,15 @@ pub fn generate_session_key() -> anyhow::Result<String> {
 	Ok(hex::encode(crate::crypto::rand::bytes(32)?))
 }
 
-pub async fn setup(cfg: &crate::database::DatabaseConfig) -> anyhow::Result<ConfigResourceStore> {
-	ConfigResourceStore::connect(&cfg.url, cfg.max_connections).await
+pub async fn setup(
+	cfg: &crate::database::DatabaseConfig,
+	client: &crate::client::Client,
+) -> anyhow::Result<ConfigResourceStore> {
+	ConfigResourceStore::from_pool(DatabasePool::connect_with_config(cfg, client).await?).await
 }
 
 impl ConfigResourceStore {
+	#[cfg(test)]
 	async fn connect(url: &str, max_connections: Option<u32>) -> anyhow::Result<Self> {
 		Self::from_pool(DatabasePool::connect_with_max_connections(url, max_connections).await?).await
 	}
@@ -276,51 +280,51 @@ impl ConfigResourceStore {
 			DatabasePool::Postgres(pool) => {
 				setup_postgres_schema(pool).await?;
 				let notification_id = uuid::Uuid::new_v4().to_string();
-				let listener_options = pool.connect_options();
-				let mut listener = connect_listener(&listener_options).await?;
+				let mut listener = connect_listener(&pool.connect_options()).await?;
+				let listener_pool = pool.clone();
 				let listener_change_tx = change_tx.clone();
 				let listener_notification_id = notification_id.clone();
 				tokio::spawn(async move {
 					loop {
-						let Ok(recv) = tokio::time::timeout(LISTEN_PING_INTERVAL, listener.try_recv()).await
-						else {
-							// A half-open connection never fails a read, so an idle listener is pinged.
-							let ping = tokio::time::timeout(LISTEN_PING_TIMEOUT, async {
-								listener.acquire().await?.ping().await
-							})
-							.await;
-							if matches!(ping, Ok(Ok(()))) {
-								continue;
-							}
-							warn!("postgres config change listener is unresponsive; reconnecting");
-							listener = loop {
-								match connect_listener(&listener_options).await {
-									Ok(listener) => break listener,
-									Err(err) => {
-										error!(?err, "failed to reconnect postgres config change listener");
-										tokio::time::sleep(Duration::from_secs(1)).await;
-									},
-								}
-							};
-							// Notifications sent while the connection was dead are lost.
-							let _ = listener_change_tx.send(());
-							continue;
-						};
-						match recv {
-							Ok(Some(notification)) => {
+						match tokio::time::timeout(LISTEN_PING_INTERVAL, listener.try_recv()).await {
+							Ok(Ok(Some(notification))) => {
 								if notification.payload() != listener_notification_id {
 									let _ = listener_change_tx.send(());
 								}
+								continue;
 							},
-							Ok(None) => {
+							Ok(Ok(None)) => {
 								warn!("postgres config change listener reconnected; reloading config");
 								let _ = listener_change_tx.send(());
+								continue;
 							},
-							Err(err) => {
+							Ok(Err(err)) => {
 								error!(?err, "postgres config change listener failed");
 								tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 							},
+							Err(_) => {
+								// A half-open connection never fails a read, so an idle listener is pinged.
+								let ping = tokio::time::timeout(LISTEN_PING_TIMEOUT, async {
+									listener.acquire().await?.ping().await
+								})
+								.await;
+								if matches!(ping, Ok(Ok(()))) {
+									continue;
+								}
+								warn!("postgres config change listener is unresponsive; reconnecting");
+							},
 						}
+						listener = loop {
+							match connect_listener(&listener_pool.connect_options()).await {
+								Ok(listener) => break listener,
+								Err(err) => {
+									error!(?err, "failed to reconnect postgres config change listener");
+									tokio::time::sleep(Duration::from_secs(1)).await;
+								},
+							}
+						};
+						// Notifications sent while the connection was dead are lost.
+						let _ = listener_change_tx.send(());
 					}
 				});
 				Ok(Self {
