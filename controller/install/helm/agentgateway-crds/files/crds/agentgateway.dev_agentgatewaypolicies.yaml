@@ -9447,6 +9447,7 @@ spec:
                               when `protocol` is `HTTP`. If unset, this defaults to `/v1/logs`.
                             maxLength: 1024
                             minLength: 1
+                            pattern: ^/[^\x00-\x20<>\x60\x7f#]*$
                             type: string
                           protocol:
                             description: OTLP protocol variant to use. Defaults to
@@ -10221,6 +10222,7 @@ spec:
                           `protocol` is `HTTP`. If unset, this defaults to `/v1/traces`.
                         maxLength: 1024
                         minLength: 1
+                        pattern: ^/[^\x00-\x20<>\x60\x7f#]*$
                         type: string
                       protocol:
                         description: OTLP protocol variant to use. Defaults to `GRPC`.
