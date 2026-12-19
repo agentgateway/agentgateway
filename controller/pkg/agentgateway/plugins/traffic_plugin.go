@@ -1762,13 +1762,14 @@ func processExtProcTraffic(
 	}
 	if extProc.ProcessingOptions != nil {
 		spec.ProcessingOptions = &api.TrafficPolicySpec_ExtProc_ProcessingOptions{
-			RequestBodyMode:     api.TrafficPolicySpec_ExtProc_FULL_DUPLEX_STREAMED,
-			ResponseBodyMode:    api.TrafficPolicySpec_ExtProc_FULL_DUPLEX_STREAMED,
-			RequestHeaderMode:   api.TrafficPolicySpec_ExtProc_SEND,
-			ResponseHeaderMode:  api.TrafficPolicySpec_ExtProc_SEND,
-			RequestTrailerMode:  api.TrafficPolicySpec_ExtProc_SEND,
-			ResponseTrailerMode: api.TrafficPolicySpec_ExtProc_SEND,
-			AllowModeOverride:   extProc.ProcessingOptions.AllowModeOverride,
+			RequestBodyMode:           api.TrafficPolicySpec_ExtProc_FULL_DUPLEX_STREAMED,
+			ResponseBodyMode:          api.TrafficPolicySpec_ExtProc_FULL_DUPLEX_STREAMED,
+			RequestHeaderMode:         api.TrafficPolicySpec_ExtProc_SEND,
+			ResponseHeaderMode:        api.TrafficPolicySpec_ExtProc_SEND,
+			RequestTrailerMode:        api.TrafficPolicySpec_ExtProc_SEND,
+			ResponseTrailerMode:       api.TrafficPolicySpec_ExtProc_SEND,
+			AllowModeOverride:         extProc.ProcessingOptions.AllowModeOverride,
+			RequireResponseProcessing: extProc.ProcessingOptions.RequireResponseProcessing,
 		}
 		if extProc.ProcessingOptions.RequestBodyMode != nil {
 			spec.ProcessingOptions.RequestBodyMode = toBodySendMode(*extProc.ProcessingOptions.RequestBodyMode)

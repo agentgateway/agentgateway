@@ -69,6 +69,8 @@ pub enum Error {
 	RequestSend,
 	#[error("no more response messages")]
 	NoMoreResponses,
+	#[error("external processor closed the stream before response processing completed")]
+	ClosedBeforeResponseProcessing,
 	#[error("no more responses")]
 	ResponseDropped,
 	#[error("failed to buffer body: {0}")]
@@ -616,6 +618,14 @@ impl ExtProcInstance {
 		result
 	}
 
+	// The processor closed its stream with an OK status, but the configuration requires it to
+	// process the response.
+	fn closed_before_required_response_processing(&self) -> bool {
+		self.mode_state.require_response_processing
+			&& self.cleanly_closed.load(Ordering::Relaxed)
+			&& self.mode_state.processes_response()
+	}
+
 	fn request_sender(&self) -> Result<Sender<ProcessingRequest>, Error> {
 		self.tx_req.clone().ok_or(Error::RequestSend)
 	}
@@ -882,6 +892,7 @@ impl ExtProcInstance {
 		mut rx: Receiver<ProcessingResponse>,
 		mut tx_chunk: Sender<BodyFrame>,
 		cleanly_closed: Arc<AtomicBool>,
+		require_response_processing: bool,
 		response_trailers: Arc<Mutex<Option<http::HeaderMap>>>,
 		send_response_body: bool,
 		send_response_headers: bool,
@@ -890,6 +901,12 @@ impl ExtProcInstance {
 			let Some(presp) = rx.recv().await else {
 				if !cleanly_closed.load(Ordering::Relaxed) {
 					let _ = tx_chunk.send(Err(Error::NoMoreResponses)).await;
+				} else if require_response_processing {
+					// End the body with an error, so the client sees a reset stream and not a
+					// complete response.
+					let _ = tx_chunk
+						.send(Err(Error::ClosedBeforeResponseProcessing))
+						.await;
 				}
 				return;
 			};
@@ -1553,6 +1570,9 @@ impl ExtProcInstance {
 		request: Option<&RequestSnapshot>,
 		resolved_destination_metadata: Option<SocketAddr>,
 	) -> Result<(http::Response, Option<http::Response>), Error> {
+		if self.closed_before_required_response_processing() {
+			return Err(Error::ClosedBeforeResponseProcessing);
+		}
 		if self.skipped {
 			return Ok((response, None));
 		}
@@ -1633,6 +1653,9 @@ impl ExtProcInstance {
 					observability_mode: false,
 				})
 				.await?;
+			if self.closed_before_required_response_processing() {
+				return Err(Error::ClosedBeforeResponseProcessing);
+			}
 			if self.skipped {
 				return Ok((http::Response::from_parts(parts, body), None));
 			}
@@ -1839,6 +1862,7 @@ impl ExtProcInstance {
 						rx,
 						tx_chunk,
 						self.cleanly_closed.clone(),
+						self.mode_state.require_response_processing,
 						response_trailers.clone(),
 						true,
 						send_response_headers,
@@ -1856,6 +1880,7 @@ impl ExtProcInstance {
 						rx,
 						tx_chunk,
 						self.cleanly_closed.clone(),
+						self.mode_state.require_response_processing,
 						response_trailers.clone(),
 						true,
 						send_response_headers,

@@ -3191,6 +3191,12 @@ type ProcessingOptions struct {
 	// subsequent request/response processing phases for this exchange. Defaults to `false`.
 	// +optional
 	AllowModeOverride bool `json:"allowModeOverride,omitempty"`
+
+	// Requires the external processor to complete response processing. If the external
+	// processor closes its stream before then, the response is aborted instead of passed
+	// through unprocessed. Defaults to `false`.
+	// +optional
+	RequireResponseProcessing bool `json:"requireResponseProcessing,omitempty"`
 }
 
 // NamespacedMetadataContext holds the CEL expressions for a single metadata

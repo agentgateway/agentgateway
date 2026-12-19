@@ -3328,6 +3328,7 @@ fn traffic_policy_from_proto(
 					request_trailer_mode: opts.request_trailer_mode().into(),
 					response_trailer_mode: opts.response_trailer_mode().into(),
 					allow_mode_override: opts.allow_mode_override,
+					require_response_processing: opts.require_response_processing,
 				})
 				.unwrap_or_default();
 			fn to_cel_attrs(
@@ -6083,6 +6084,38 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
 			.processing_options;
 
 		assert!(processing_options.allow_mode_override);
+		Ok(())
+	}
+
+	#[test]
+	fn test_ext_proc_processing_options_require_response_processing() -> Result<(), ProtoError> {
+		let spec = proto::agent::TrafficPolicySpec {
+			phase: proto::agent::traffic_policy_spec::PolicyPhase::Route as i32,
+			kind: Some(proto::agent::traffic_policy_spec::Kind::ExtProc(
+				proto::agent::traffic_policy_spec::ExtProc {
+					processing_options: Some(
+						proto::agent::traffic_policy_spec::ext_proc::ProcessingOptions {
+							require_response_processing: true,
+							..Default::default()
+						},
+					),
+					..Default::default()
+				},
+			)),
+		};
+
+		let policy = traffic_policy_from_proto(&spec, None, &mut Diagnostics::default())?;
+		let TrafficPolicy::ExtProc(policy) = policy else {
+			panic!("expected ext_proc policy");
+		};
+		let processing_options = policy
+			.iter()
+			.next()
+			.expect("expected single ext_proc policy")
+			.pol
+			.processing_options;
+
+		assert!(processing_options.require_response_processing);
 		Ok(())
 	}
 

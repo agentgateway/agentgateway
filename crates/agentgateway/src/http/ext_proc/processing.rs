@@ -119,6 +119,12 @@ pub struct ProcessingOptions {
 	/// Whether the external processing service can change processing modes during a request.
 	#[serde(default)]
 	pub allow_mode_override: bool,
+	/// Whether the external processing service must complete response processing.
+	/// If it closes its stream before then, the response is aborted instead of passed
+	/// through unprocessed: before the response headers are sent, the client gets an error,
+	/// and after that, the response stream is reset.
+	#[serde(default)]
+	pub require_response_processing: bool,
 }
 
 fn default_body_send_mode() -> BodySendMode {
@@ -135,6 +141,7 @@ impl Default for ProcessingOptions {
 			request_trailer_mode: TrailerSendMode::Send,
 			response_trailer_mode: TrailerSendMode::Send,
 			allow_mode_override: false,
+			require_response_processing: false,
 		}
 	}
 }
@@ -164,6 +171,7 @@ pub(super) struct ModeStateMachine {
 	pub(super) request_trailer_mode: TrailerSendMode,
 	pub(super) response_trailer_mode: TrailerSendMode,
 	pub(super) allow_mode_override: bool,
+	pub(super) require_response_processing: bool,
 	request_headers_processed: bool,
 	response_headers_processed: bool,
 }
@@ -178,6 +186,7 @@ impl From<ProcessingOptions> for ModeStateMachine {
 			request_trailer_mode: opts.request_trailer_mode,
 			response_trailer_mode: opts.response_trailer_mode,
 			allow_mode_override: opts.allow_mode_override,
+			require_response_processing: opts.require_response_processing,
 			request_headers_processed: false,
 			response_headers_processed: false,
 		};
@@ -187,6 +196,13 @@ impl From<ProcessingOptions> for ModeStateMachine {
 }
 
 impl ModeStateMachine {
+	/// Whether any part of the response is currently sent to the external processing service.
+	pub(super) fn processes_response(&self) -> bool {
+		self.response_header_mode == HeaderSendMode::Send
+			|| self.response_body_mode != BodySendMode::None
+			|| self.response_trailer_mode == TrailerSendMode::Send
+	}
+
 	fn enforce_full_duplex_trailer_modes(&mut self) {
 		let is_full_duplex = self.request_body_mode == BodySendMode::FullDuplexStreamed
 			|| self.response_body_mode == BodySendMode::FullDuplexStreamed;

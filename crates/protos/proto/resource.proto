@@ -1354,6 +1354,9 @@ message TrafficPolicySpec {
       // Allow ext_proc mode_override values from matching headers responses to update
       // subsequent request/response processing phases for this exchange.
       bool allow_mode_override = 7;
+      // Abort the response if the external processor closes its stream before it has
+      // processed the response, instead of passing the response through unprocessed.
+      bool require_response_processing = 8;
     }
     map<string, NamespacedMetadataContext> metadata_context = 5;
     ProcessingOptions processing_options = 6;
