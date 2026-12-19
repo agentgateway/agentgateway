@@ -1,0 +1,52 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/completions/image-inline.json
+info:
+  model: gemini-2.5-pro
+  messages:
+    - role: user
+      content:
+        - type: text
+          text: "What's in this image?"
+        - type: image_url
+          image_url:
+            url: "data:image/jpg;base64,/9j/4AAQSkZJRgABAQ=="
+---
+{
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "What's in this image?"
+          },
+          {
+            "type": "input_image",
+            "image_url": "data:image/jpg;base64,/9j/4AAQSkZJRgABAQ==",
+            "detail": "auto"
+          }
+        ]
+      }
+    ],
+    "model": "gemini-2.5-pro",
+    "stream": false,
+    "store": false
+  },
+  "parsed": {
+    "input_format": "Completions",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gemini-2.5-pro",
+    "provider": "responses",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "What's in this image?"
+      }
+    ]
+  }
+}

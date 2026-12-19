@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use agent_core::strng::{self, Strng};
 use rand::RngExt;
@@ -27,11 +27,12 @@ pub struct StreamReader {
 	id: Option<String>,
 	model: Option<String>,
 	emitted_tool_call: bool,
-	/// Unfinished function calls whose arguments have gone out, by output index.
-	sent_arguments: HashSet<u32>,
+	emitted_refusal: bool,
+	open_calls: HashMap<u32, Call>,
+	/// Responses indexes all output items, but Chat Completions indexes only tool calls.
+	next_call_index: u32,
 	/// The text or refusal part whose text is going out, by output and content index.
 	active_text_part: Option<(u32, u32)>,
-	refused: bool,
 	dropped_tier: bool,
 	/// Tracked until the output item finishes to avoid replaying the same refusal text.
 	emitted_refusal_parts: HashSet<(u32, u32)>,
@@ -48,9 +49,10 @@ impl StreamReader {
 			id: None,
 			model: None,
 			emitted_tool_call: false,
-			sent_arguments: HashSet::new(),
+			emitted_refusal: false,
+			open_calls: HashMap::new(),
+			next_call_index: 0,
 			active_text_part: None,
-			refused: false,
 			dropped_tier: false,
 			emitted_refusal_parts: HashSet::new(),
 			unlogged: None,
@@ -72,10 +74,13 @@ impl ReadEvents for StreamReader {
 		let emit = &mut emit;
 		if data == b"[DONE]" {
 			self.start(state, emit);
-			let reason = if self.refused {
-				Some(StopReason::ContentFilter)
+			let reason = if self.emitted_tool_call {
+				Some(StopReason::ToolUse)
+			} else if self.emitted_refusal {
+				// Without response.completed, writers still need a reason to finish a refusal.
+				Some(StopReason::Completed)
 			} else {
-				self.emitted_tool_call.then_some(StopReason::ToolUse)
+				None
 			};
 			return Ok(end(state, reason));
 		}
@@ -104,9 +109,12 @@ impl ReadEvents for StreamReader {
 				self.start(state, emit);
 				if let OutputItem::FunctionCall(call) = added.item {
 					self.emitted_tool_call = true;
+					let tracked = self.open_call(added.output_index);
+					tracked.sent_id_and_name = true;
+					let index = tracked.index;
 					emit(
 						Event::ToolDelta {
-							index: added.output_index,
+							index,
 							id: Some(call.call_id),
 							name: Some(call.name),
 							arguments: None,
@@ -120,11 +128,8 @@ impl ReadEvents for StreamReader {
 				self.start(state, emit);
 				let part = (added.output_index, added.content_index);
 				match added.part {
-					OutputContent::OutputText(_) => self.text(part, "", state, emit),
-					OutputContent::Refusal(_) => {
-						self.refused = true;
-						self.text(part, "", state, emit);
-					},
+					OutputContent::OutputText(_) => self.text(part, Event::Text("".into()), state, emit),
+					OutputContent::Refusal(_) => self.text(part, Event::Refusal("".into()), state, emit),
 					OutputContent::ReasoningText(_) => {
 						state
 							.drops
@@ -135,7 +140,7 @@ impl ReadEvents for StreamReader {
 			Wire::ResponseOutputTextDelta(delta) => {
 				self.text(
 					(delta.output_index, delta.content_index),
-					&delta.delta,
+					Event::Text(delta.delta.into()),
 					state,
 					emit,
 				);
@@ -146,11 +151,10 @@ impl ReadEvents for StreamReader {
 			},
 			Wire::ResponseRefusalDelta(delta) => {
 				let part = (delta.output_index, delta.content_index);
-				self.refused = true;
 				if !delta.delta.is_empty() {
 					self.emitted_refusal_parts.insert(part);
 				}
-				self.text(part, &delta.delta, state, emit);
+				self.text(part, Event::Refusal(delta.delta.into()), state, emit);
 			},
 			Wire::ResponseRefusalDone(done) => {
 				self.finish_refusal(
@@ -171,12 +175,12 @@ impl ReadEvents for StreamReader {
 			},
 			Wire::ResponseFunctionCallArgumentsDelta(delta) => {
 				self.start(state, emit);
-				if !delta.delta.is_empty() {
-					self.sent_arguments.insert(delta.output_index);
-				}
+				let call = self.open_call(delta.output_index);
+				call.sent_arguments |= !delta.delta.is_empty();
+				let index = call.index;
 				emit(
 					Event::ToolDelta {
-						index: delta.output_index,
+						index,
 						id: None,
 						name: None,
 						arguments: Some(delta.delta.into()),
@@ -188,17 +192,20 @@ impl ReadEvents for StreamReader {
 			// The call's ID comes only with its item, so the name waits for that too.
 			Wire::ResponseFunctionCallArgumentsDone(done) => {
 				self.start(state, emit);
-				let arguments = self.unsent_arguments(done.output_index, done.arguments);
-				emit(
-					Event::ToolDelta {
-						index: done.output_index,
-						id: None,
-						name: None,
-						arguments: arguments.map(Into::into),
-						signature: None,
-					},
-					state,
-				);
+				let call = self.open_call(done.output_index);
+				if let Some(arguments) = call.unsent_arguments(done.arguments) {
+					let index = call.index;
+					emit(
+						Event::ToolDelta {
+							index,
+							id: None,
+							name: None,
+							arguments: Some(arguments.into()),
+							signature: None,
+						},
+						state,
+					);
+				}
 			},
 			Wire::ResponseOutputItemDone(done) => match done.item {
 				OutputItem::FunctionCall(call) => {
@@ -222,24 +229,32 @@ impl ReadEvents for StreamReader {
 					}
 					self.start(state, emit);
 					self.emitted_tool_call = true;
-					let arguments = self.unsent_arguments(done.output_index, call.arguments);
-					self.sent_arguments.remove(&done.output_index);
-					emit(
-						Event::ToolDelta {
-							index: done.output_index,
-							id: Some(call.call_id),
-							name: Some(call.name),
-							arguments: arguments.map(Into::into),
-							signature: None,
-						},
-						state,
-					);
-					emit(
-						Event::ToolDone {
-							index: done.output_index,
-						},
-						state,
-					);
+					let tracked = self.open_call(done.output_index);
+					let arguments = tracked.unsent_arguments(call.arguments);
+					let Call {
+						index,
+						sent_id_and_name,
+						..
+					} = *tracked;
+					self.open_calls.remove(&done.output_index);
+					let (id, name) = if sent_id_and_name {
+						(None, None)
+					} else {
+						(Some(call.call_id), Some(call.name))
+					};
+					if id.is_some() || arguments.is_some() {
+						emit(
+							Event::ToolDelta {
+								index,
+								id,
+								name,
+								arguments: arguments.map(Into::into),
+								signature: None,
+							},
+							state,
+						);
+					}
+					emit(Event::ToolDone { index }, state);
 				},
 				OutputItem::Message(message) => {
 					for (content, part) in message.content.iter().enumerate() {
@@ -263,27 +278,22 @@ impl ReadEvents for StreamReader {
 					.drops
 					.unread(|| format!("output[{}]", done.output_index)),
 			},
-			// TODO(mk): the IR has no ending for a refusal, so a reply that refused ends as
-			// ContentFilter.
 			Wire::ResponseCompleted(completed) => {
 				self.read_response(completed.response, true, state);
 				self.start(state, emit);
 				let reason = if self.emitted_tool_call {
 					StopReason::ToolUse
-				} else if self.refused {
-					StopReason::ContentFilter
 				} else {
 					StopReason::Completed
 				};
 				return Ok(end(state, Some(reason)));
 			},
 			Wire::ResponseIncomplete(incomplete) => {
-				let reason = incomplete
-					.response
-					.incomplete_details
-					.as_ref()
-					.and_then(|details| read_incomplete_reason(&details.reason).ok())
-					.or_else(|| self.emitted_tool_call.then_some(StopReason::ToolUse));
+				let reason = match &incomplete.response.incomplete_details {
+					// Match the buffered fallback when the provider omits the reason.
+					None => Some(StopReason::Length),
+					Some(details) => read_incomplete_reason(&details.reason).ok(),
+				};
 				self.read_response(incomplete.response, true, state);
 				self.start(state, emit);
 				return Ok(end(state, reason));
@@ -307,7 +317,7 @@ impl ReadEvents for StreamReader {
 			| Wire::ResponseReasoningTextDelta(_)
 			| Wire::ResponseReasoningTextDone(_) => {},
 		}
-		if self.sent_arguments.len() + self.emitted_refusal_parts.len() > MAX_UNFINISHED {
+		if self.open_calls.len() + self.emitted_refusal_parts.len() > MAX_UNFINISHED {
 			return Err(ProviderError {
 				kind: ProviderErrorKind::Server,
 				message: format!(
@@ -374,17 +384,18 @@ impl StreamReader {
 	fn text(
 		&mut self,
 		part: (u32, u32),
-		text: &str,
+		event: Event<'_>,
 		state: &mut StreamState,
 		emit: &mut impl FnMut(Event<'_>, &mut StreamState),
 	) {
 		self.start(state, emit);
+		self.emitted_refusal |= matches!(event, Event::Refusal(_));
 		if let Some(previous) = self.active_text_part.replace(part)
 			&& previous != part
 		{
 			emit(Event::TextDone, state);
 		}
-		emit(Event::Text(text.into()), state);
+		emit(event, state);
 	}
 
 	fn finish_text(
@@ -407,15 +418,37 @@ impl StreamReader {
 		state: &mut StreamState,
 		emit: &mut impl FnMut(Event<'_>, &mut StreamState),
 	) {
-		self.refused = true;
 		if !refusal.is_empty() && self.emitted_refusal_parts.insert(part) {
-			self.text(part, refusal, state, emit);
+			self.text(part, Event::Refusal(refusal.into()), state, emit);
 		}
 		self.finish_text(|text| text == part, state, emit);
 	}
 
-	fn unsent_arguments(&mut self, call: u32, arguments: String) -> Option<String> {
-		(!arguments.is_empty() && self.sent_arguments.insert(call)).then_some(arguments)
+	fn open_call(&mut self, output_index: u32) -> &mut Call {
+		self.open_calls.entry(output_index).or_insert_with(|| {
+			let index = self.next_call_index;
+			self.next_call_index += 1;
+			Call {
+				index,
+				sent_id_and_name: false,
+				sent_arguments: false,
+			}
+		})
+	}
+}
+
+#[derive(Clone, Copy)]
+struct Call {
+	index: u32,
+	sent_id_and_name: bool,
+	sent_arguments: bool,
+}
+
+impl Call {
+	/// The final arguments repeat any streamed deltas.
+	fn unsent_arguments(&mut self, arguments: String) -> Option<String> {
+		(!arguments.is_empty() && !std::mem::replace(&mut self.sent_arguments, true))
+			.then_some(arguments)
 	}
 }
 
@@ -478,7 +511,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn finished_items_clear_tracking() {
+	fn releases_finished_calls_and_refusals() {
 		let mut reader = StreamReader::new(false);
 		let mut state = StreamState::default();
 		for output in 0..=MAX_UNFINISHED {
@@ -495,24 +528,18 @@ mod tests {
 				read(&mut reader, &mut state, &frame).unwrap();
 			}
 		}
-		assert!(reader.sent_arguments.is_empty());
+		assert!(reader.open_calls.is_empty());
 		assert!(reader.emitted_refusal_parts.is_empty());
 	}
 
 	#[rstest]
-	#[case::calls(&["call"])]
-	#[case::refusals(&["refusal"])]
-	#[case::both(&["call", "refusal"])]
-	fn unfinished_item_limit(#[case] kinds: &[&str]) {
+	#[case::calls(arguments)]
+	#[case::refusals(refusal)]
+	#[case::calls_and_refusals(|index| if index % 2 == 0 { arguments(index) } else { refusal(index) })]
+	fn rejects_too_many_unfinished_items(#[case] frame: fn(usize) -> Value) {
 		let mut reader = StreamReader::new(false);
 		let mut state = StreamState::default();
-		let mut unfinished = |output: usize| {
-			let frame = match kinds[output % kinds.len()] {
-				"call" => arguments(output),
-				_ => refusal(output),
-			};
-			read(&mut reader, &mut state, &frame)
-		};
+		let mut unfinished = |index| read(&mut reader, &mut state, &frame(index));
 		for output in 0..MAX_UNFINISHED {
 			assert!(unfinished(output).is_ok());
 		}
@@ -521,6 +548,63 @@ mod tests {
 			error.message,
 			"More than 256 streamed calls and refusal parts are unfinished"
 		);
+	}
+
+	#[test]
+	fn numbers_calls_consecutively_without_repeating_ids_or_names() {
+		let mut reader = StreamReader::new(false);
+		let mut state = StreamState::default();
+		let call = |id: &str| {
+			json!({"type": "function_call", "id": "fc_1", "call_id": id, "name": "f",
+				"arguments": "{}", "status": "completed"})
+		};
+		let message = json!({"type": "message", "id": "msg_1", "role": "assistant",
+			"status": "completed", "content": []});
+		let mut frames = Vec::new();
+		for (output, id) in [(1, "call_a"), (3, "call_b")] {
+			frames.extend([
+				item_done(output - 1, &message),
+				json!({"type": "response.output_item.added", "sequence_number": 0,
+					"output_index": output, "item": call(id)}),
+				arguments(output),
+				json!({"type": "response.function_call_arguments.done", "sequence_number": 0,
+					"item_id": "fc_1", "output_index": output, "arguments": "{}"}),
+				item_done(output, &call(id)),
+			]);
+		}
+		frames.push(item_done(4, &call("call_c")));
+		let mut events = Vec::new();
+		for frame in frames {
+			reader
+				.read(frame.to_string().as_bytes(), &mut state, |event, _| {
+					events.push(match event {
+						Event::ToolDelta {
+							index,
+							id,
+							name,
+							arguments,
+							..
+						} => format!("{index} {id:?} {name:?} {arguments:?}"),
+						Event::ToolDone { index } => format!("{index} done"),
+						_ => return,
+					});
+				})
+				.unwrap();
+		}
+		assert_eq!(
+			events,
+			[
+				r#"0 Some("call_a") Some("f") None"#,
+				r#"0 None None Some("{}")"#,
+				"0 done",
+				r#"1 Some("call_b") Some("f") None"#,
+				r#"1 None None Some("{}")"#,
+				"1 done",
+				r#"2 Some("call_c") Some("f") Some("{}")"#,
+				"2 done",
+			]
+		);
+		assert!(reader.open_calls.is_empty());
 	}
 
 	fn arguments(output: usize) -> Value {

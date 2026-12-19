@@ -146,7 +146,8 @@ impl WriteEvents for StreamWriter {
 				}
 				true
 			},
-			Event::Text(delta) => {
+			// Each message holds one text part, so refusal text joins it.
+			Event::Text(delta) | Event::Refusal(delta) => {
 				self.ensure_response_open();
 				let index = self.open_message();
 				self.open_item = Some(index);
