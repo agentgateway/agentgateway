@@ -1909,6 +1909,231 @@ async fn modern_request(
 }
 
 #[tokio::test]
+async fn modern_events_multiplex_delivery() {
+	use serde_json::{Value, json};
+	use wiremock::{Mock, ResponseTemplate, matchers::method};
+
+	let plain = mock_modern_streamable_http_server().await;
+	let backend = wiremock::MockServer::start().await;
+	let respond = |req: &wiremock::Request| {
+		let body: Value = req.body_json().unwrap();
+		let id = &body["id"];
+		let params = &body["params"];
+		let event = |name: &str, delivery: Value| {
+			json!({
+					"name": name, "description": "test", "delivery": delivery,
+					"inputSchema": {"type": "object"}, "payloadSchema": {"type": "object"}
+			})
+		};
+		let occurrence = json!({
+				"name": "push", "eventId": "e1", "timestamp": "2026-12-15T12:00:00Z",
+				"data": {"name": "unchanged"}
+		});
+		let result = match body["method"].as_str().unwrap() {
+			"server/discover" => json!({
+					"resultType": "complete", "supportedVersions": ["2026-07-28"],
+					"capabilities": {"extensions": {"io.modelcontextprotocol/events": {"listChanged": true}}},
+					"serverInfo": {"name": "events", "version": "1"}, "ttlMs": 0, "cacheScope": "private"
+			}),
+			"events/list" if params["cursor"] == "page2" => json!({
+					"resultType": "complete", "events": [event("push", json!(["poll", "webhook", "push"]))]
+			}),
+			"events/list" => json!({
+					"resultType": "complete", "nextCursor": "page2",
+					"events": [event("hidden", json!(["poll"])), event("hook", json!(["webhook"]))]
+			}),
+			"events/poll" => json!({
+					"resultType": "complete", "events": [occurrence], "cursor": "next",
+					"truncated": true, "hasMore": false, "nextPollMs": 5000
+			}),
+			"events/stream" => {
+				let meta = json!({"io.modelcontextprotocol/subscriptionId": id});
+				let active = json!({
+						"jsonrpc": "2.0", "method": "notifications/events/active",
+						"params": {"cursor": "start", "truncated": false, "heartbeatMs": 10000, "_meta": meta}
+				});
+				let mut payload = occurrence;
+				payload["_meta"] = meta;
+				payload["cursor"] = json!("next");
+				let notification = json!({
+						"jsonrpc": "2.0", "method": "notifications/events/event", "params": payload
+				});
+				let end = json!({
+						"jsonrpc": "2.0", "id": id,
+						"result": {"resultType": "complete", "_meta": payload["_meta"]}
+				});
+				return ResponseTemplate::new(200).set_body_raw(
+					format!("data: {active}\n\ndata: {notification}\n\ndata: {end}\n\n"),
+					"text/event-stream",
+				);
+			},
+			_ => return ResponseTemplate::new(400),
+		};
+		ResponseTemplate::new(200).set_body_json(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+	};
+	Mock::given(method("POST"))
+		.respond_with(respond)
+		.mount(&backend)
+		.await;
+
+	let deny = McpAuthorization::new(RuleSet::new(PolicySet::new(
+		vec![],
+		vec![Arc::new(
+			cel::Expression::new_strict(r#"mcp.event.target == "git" && mcp.event.name == "hidden""#)
+				.unwrap(),
+		)],
+		vec![],
+	)));
+	let targets = vec![
+		("git", *backend.address(), false),
+		("plain", plain.addr, false),
+	];
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_policies(
+			"mcp",
+			targets.clone(),
+			false,
+			vec![BackendTrafficPolicy::McpAuthorization(deny)],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let client = reqwest::Client::new();
+	let send = |addr: SocketAddr, method: &str, mut params: Value| {
+		params["_meta"] = modern_meta();
+		params["_meta"]["io.modelcontextprotocol/clientCapabilities"]["extensions"] =
+			json!({"io.modelcontextprotocol/events":{}});
+		let body = json!({"jsonrpc":"2.0","id":7,"method":method,"params":params});
+		let mut req = mcp_json_post(&client, &format!("http://{addr}/mcp"), &body)
+			.header("mcp-protocol-version", "2026-07-28")
+			.header("mcp-method", method);
+		if let Some(name) = params["name"].as_str() {
+			req = req.header("mcp-name", name);
+		}
+		req
+	};
+	let request = |method: &str, params: Value| {
+		let req = send(io, method, params);
+		async move { read_response_message(req.send().await.unwrap()).await }
+	};
+	let discover = request("server/discover", json!({})).await;
+	assert_eq!(
+		discover["result"]["capabilities"]["extensions"]["io.modelcontextprotocol/events"],
+		json!({})
+	);
+	let first = request("events/list", json!({})).await;
+	assert_eq!(first["result"]["events"], json!([]));
+	let second = request(
+		"events/list",
+		json!({"cursor":first["result"]["nextCursor"]}),
+	)
+	.await;
+	let event = &second["result"]["events"][0];
+	assert_eq!(event["name"], "git_push");
+	assert_eq!(event["delivery"], json!(["poll", "push"]));
+	let params = json!({"name":"git_push","cursor":"prev","arguments":{"repo":"test"}});
+	let mut poll_params = params.clone();
+	poll_params["maxEvents"] = json!(10);
+	poll_params["maxAgeMs"] = json!(0);
+	let poll = request("events/poll", poll_params).await;
+	assert_eq!(poll["result"]["cursor"], "next");
+	assert_eq!(poll["result"]["truncated"], true);
+	assert_eq!(poll["result"]["events"][0]["name"], "git_push");
+	let mut stream_params = params.clone();
+	stream_params["heartbeatMs"] = json!(10000);
+	let stream = send(io, "events/stream", stream_params)
+		.send()
+		.await
+		.unwrap()
+		.text()
+		.await
+		.unwrap();
+	let frames = stream
+		.lines()
+		.filter_map(|l| l.strip_prefix("data: "))
+		.map(|s| serde_json::from_str::<Value>(s).unwrap())
+		.collect_vec();
+	assert_eq!(frames[0]["method"], "notifications/events/active");
+	assert_eq!(frames[1]["params"]["name"], "git_push");
+	assert_eq!(frames[1]["params"]["cursor"], "next");
+	assert_eq!(frames[1]["params"]["data"]["name"], "unchanged");
+	assert_eq!(
+		frames[1]["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+		7
+	);
+	assert_eq!(frames[2]["result"]["resultType"], "complete");
+	let mismatched = send(io, "events/poll", params.clone())
+		.header("mcp-name", "other")
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(mismatched.status(), reqwest::StatusCode::BAD_REQUEST);
+	assert_eq!(
+		read_response_message(mismatched).await["error"]["code"],
+		-32020
+	);
+	for (method, limit) in [
+		("events/poll", "maxEvents"),
+		("events/stream", "heartbeatMs"),
+	] {
+		let mut invalid = params.clone();
+		invalid[limit] = json!(0);
+		assert_eq!(request(method, invalid).await["error"]["code"], -32602);
+		assert_eq!(
+			request(method, json!({"name":"git_hidden"})).await["error"]["code"],
+			-32024
+		);
+	}
+	for method in ["events/subscribe", "events/unsubscribe"] {
+		let err = request(method, params.clone()).await;
+		assert_eq!(err["error"]["code"], -32026);
+		assert_eq!(
+			err["error"]["data"],
+			json!({"feature":"deliveryMode","value":"webhook"})
+		);
+	}
+	let unprefixed = never_prefix_proxy(targets, false);
+	let addr = unprefixed.serve_real_listener(BIND_KEY).await;
+	let poll = read_response_message(
+		send(
+			addr,
+			"events/poll",
+			json!({"name":"push","cursor":"prev","arguments":{"repo":"test"}}),
+		)
+		.send()
+		.await
+		.unwrap(),
+	)
+	.await;
+	assert_eq!(poll["result"]["events"][0]["name"], "push");
+	let requests = backend.received_requests().await.unwrap();
+	let deliveries = requests
+		.iter()
+		.filter(|r| {
+			!matches!(
+				r.headers["mcp-method"].to_str().unwrap(),
+				"server/discover" | "events/list"
+			)
+		})
+		.collect_vec();
+	assert_eq!(deliveries.len(), 3);
+	let poll: Value = deliveries[0].body_json().unwrap();
+	assert_eq!(poll["params"]["maxEvents"], 10);
+	assert_eq!(poll["params"]["maxAgeMs"], 0);
+	let stream: Value = deliveries[1].body_json().unwrap();
+	assert_eq!(stream["params"]["heartbeatMs"], 10000);
+	assert!(stream["params"].get("maxEvents").is_none());
+	for req in deliveries {
+		let body: Value = req.body_json().unwrap();
+		assert_eq!(req.headers["mcp-name"], "push");
+		assert_eq!(body["params"]["name"], "push");
+		assert_eq!(body["params"]["cursor"], "prev");
+		assert_eq!(body["params"]["arguments"]["repo"], "test");
+	}
+}
+
+#[tokio::test]
 async fn modern_task_round_trip_single_target() {
 	let mock = mock_task_streamable_http_server().await;
 	let (_bind, io) = setup_proxy(&mock, false, false).await;

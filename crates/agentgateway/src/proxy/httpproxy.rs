@@ -2816,6 +2816,7 @@ async fn make_backend_call(
 
 	let (backend_call, maybe_inference) = match backend {
 		Backend::AI(n, ai) => {
+			inputs.cfg
 			let affinity_key = policies
 				.session_affinity
 				.as_ref()
