@@ -1086,6 +1086,12 @@ func translateBackendAuth(ctx PolicyCtx, policy *agentgateway.AgentgatewayPolicy
 		if err != nil {
 			errs = append(errs, err)
 		}
+	} else if auth.WorkloadAuthorizationGrant != nil {
+		wagAuth, err := buildWorkloadAuthorizationGrantPolicy(ctx, auth.WorkloadAuthorizationGrant, policy.Namespace)
+		translatedAuth = wagAuth
+		if err != nil {
+			errs = append(errs, err)
+		}
 	} else if auth.JwtSign != nil {
 		jwtSignAuth, err := buildJwtSignAuthPolicy(ctx, auth.JwtSign, policy.Namespace)
 		if err != nil {
@@ -1232,65 +1238,67 @@ func BuildOAuthClientCredentials(ctx PolicyCtx, auth *agentgateway.OAuthClientCr
 	}, errors.Join(errs...)
 }
 
+// BuildCrossAppAccess lowers a Cross App Access policy into its xDS representation.
 func BuildCrossAppAccess(ctx PolicyCtx, auth *agentgateway.CrossAppAccessAuth, namespace string) (*api.CrossAppAccessAuth, error) {
 	if auth == nil {
 		return nil, errors.New("crossAppAccess must not be nil")
 	}
 
+	const policy = "crossAppAccess"
 	var errs []error
-	if auth.Audience == "" {
-		errs = append(errs, errors.New("crossAppAccess audience must not be empty"))
-	}
+	identityProvider, err := buildGrantChainEndpoint(ctx, auth.IdentityProvider.PolicyBackendEndpoint, auth.IdentityProvider.Path, &auth.IdentityProvider.ClientAuth, auth.IdentityProvider.AdditionalParams, namespace, policy+".identityProvider")
+	errs = append(errs, err)
+	resourceAuthorizationServer, err := buildGrantChainEndpoint(ctx, auth.ResourceAuthorizationServer.PolicyBackendEndpoint, auth.ResourceAuthorizationServer.Path, &auth.ResourceAuthorizationServer.ClientAuth, auth.ResourceAuthorizationServer.AdditionalParams, namespace, policy+".resourceAuthorizationServer")
+	errs = append(errs, err)
 
-	identityProvider, err := buildCrossAppAccessEndpoint(ctx, &auth.IdentityProvider, namespace, "crossAppAccess.identityProvider")
-	if err != nil {
-		errs = append(errs, err)
-	}
-	resourceAuthorizationServer, err := buildCrossAppAccessEndpoint(ctx, &auth.ResourceAuthorizationServer, namespace, "crossAppAccess.resourceAuthorizationServer")
-	if err != nil {
-		errs = append(errs, err)
-	}
-
+	var subjectToken *api.CrossAppAccessAuth_SubjectToken
 	if auth.SubjectToken != nil {
-		if err := validateExtractionAuthorizationLocation(auth.SubjectToken.Source, "crossAppAccess subjectToken source"); err != nil {
-			errs = append(errs, err)
-		}
-		if auth.SubjectToken.TokenType != nil {
-			errs = append(errs, validateOAuthTokenType(*auth.SubjectToken.TokenType, "crossAppAccess subjectToken tokenType"))
-		}
+		source, tokenType, err := buildGrantChainSubjectToken(auth.SubjectToken.Source, auth.SubjectToken.TokenType, policy)
+		errs = append(errs, err)
+		subjectToken = &api.CrossAppAccessAuth_SubjectToken{Source: source, TokenType: tokenType}
 	}
-	cache := translateOAuthTokenCache(auth.Cache)
+	var accessTokenScopes *api.CrossAppAccessAuth_ScopeOverride
+	if auth.AccessTokenScopes != nil {
+		accessTokenScopes = &api.CrossAppAccessAuth_ScopeOverride{Values: *auth.AccessTokenScopes}
+	}
 
 	return &api.CrossAppAccessAuth{
-		IdentityProvider:            identityProvider,
-		ResourceAuthorizationServer: resourceAuthorizationServer,
-		Audience:                    auth.Audience,
-		Resources:                   auth.Resources,
-		Scopes:                      auth.Scopes,
-		AccessTokenScopes:           translateCrossAppAccessScopes(auth.AccessTokenScopes),
-		SubjectToken:                translateCrossAppAccessSubjectToken(auth.SubjectToken),
-		Cache:                       cache,
-	}, errors.Join(errs...)
+		IdentityProvider: &api.CrossAppAccessAuth_Endpoint{
+			TokenEndpoint:     identityProvider.tokenEndpoint,
+			TokenEndpointPath: identityProvider.tokenEndpointPath,
+			ClientAuth:        identityProvider.clientAuth,
+			InlinePolicies:    identityProvider.inlinePolicies,
+			AdditionalParams:  identityProvider.additionalParams,
+		},
+		ResourceAuthorizationServer: &api.CrossAppAccessAuth_Endpoint{
+			TokenEndpoint:     resourceAuthorizationServer.tokenEndpoint,
+			TokenEndpointPath: resourceAuthorizationServer.tokenEndpointPath,
+			ClientAuth:        resourceAuthorizationServer.clientAuth,
+			InlinePolicies:    resourceAuthorizationServer.inlinePolicies,
+			AdditionalParams:  resourceAuthorizationServer.additionalParams,
+		},
+		Audience:          auth.Audience,
+		Profile:           translateCrossAppAccessProfile(auth.Profile),
+		Resources:         auth.Resources,
+		Scopes:            auth.Scopes,
+		AccessTokenScopes: accessTokenScopes,
+		SubjectToken:      subjectToken,
+		Cache:             translateOAuthTokenCache(auth.Cache),
+	}, errors.Join(append(errs, validateGrantChainAudience(auth.Audience, policy))...)
 }
 
-func translateCrossAppAccessScopes(scopes *[]string) *api.CrossAppAccessAuth_ScopeOverride {
-	if scopes == nil {
-		return nil
+func translateCrossAppAccessProfile(profile *agentgateway.CrossAppAccessProfile) api.CrossAppAccessAuth_Profile {
+	if profile == nil {
+		return api.CrossAppAccessAuth_PROFILE_UNSPECIFIED
 	}
-	return &api.CrossAppAccessAuth_ScopeOverride{Values: *scopes}
-}
-
-func translateCrossAppAccessSubjectToken(spec *agentgateway.CrossAppAccessSubjectToken) *api.CrossAppAccessAuth_SubjectToken {
-	if spec == nil {
-		return nil
+	switch *profile {
+	case agentgateway.CrossAppAccessProfileIdJag:
+		return api.CrossAppAccessAuth_ID_JAG
+	case agentgateway.CrossAppAccessProfileIdentityChaining:
+		return api.CrossAppAccessAuth_IDENTITY_CHAINING
+	default:
+		return api.CrossAppAccessAuth_PROFILE_UNSPECIFIED
 	}
-	res := &api.CrossAppAccessAuth_SubjectToken{
-		Source: translateAuthorizationExtractionLocation(spec.Source),
-	}
-	if spec.TokenType != nil {
-		res.TokenType = translateOAuthTokenType(*spec.TokenType)
-	}
-	return res
 }
 
 func buildCrossAppAccessPolicy(ctx PolicyCtx, auth *agentgateway.CrossAppAccessAuth, namespace string) (*api.BackendAuthPolicy, error) {
@@ -1305,33 +1313,144 @@ func buildCrossAppAccessPolicy(ctx PolicyCtx, auth *agentgateway.CrossAppAccessA
 	}, err
 }
 
-func buildCrossAppAccessEndpoint(ctx PolicyCtx, endpoint *agentgateway.CrossAppAccessEndpoint, namespace, field string) (*api.CrossAppAccessAuth_Endpoint, error) {
+// BuildWorkloadAuthorizationGrant lowers a Workload Authorization Grant policy into its xDS representation.
+func BuildWorkloadAuthorizationGrant(ctx PolicyCtx, auth *agentgateway.WorkloadAuthorizationGrantAuth, namespace string) (*api.WorkloadAuthorizationGrantAuth, error) {
+	if auth == nil {
+		return nil, errors.New("workloadAuthorizationGrant must not be nil")
+	}
+
+	const policy = "workloadAuthorizationGrant"
 	var errs []error
+	// clientAuth is optional on both endpoints; when unset, no client authentication is sent.
+	workloadIdentityProvider, err := buildGrantChainEndpoint(ctx, auth.WorkloadIdentityProvider.PolicyBackendEndpoint, auth.WorkloadIdentityProvider.Path, auth.WorkloadIdentityProvider.ClientAuth, auth.WorkloadIdentityProvider.AdditionalParams, namespace, policy+".workloadIdentityProvider")
+	errs = append(errs, err)
+	authorizationServer, err := buildGrantChainEndpoint(ctx, auth.AuthorizationServer.PolicyBackendEndpoint, auth.AuthorizationServer.Path, auth.AuthorizationServer.ClientAuth, auth.AuthorizationServer.AdditionalParams, namespace, policy+".authorizationServer")
+	errs = append(errs, err)
 
-	tokenEndpoint, inlinePolicies, parsedURL, err := buildPolicyBackendEndpoint(ctx, endpoint.PolicyBackendEndpoint, namespace)
-	if err != nil {
+	var subjectToken *api.WorkloadAuthorizationGrantAuth_SubjectToken
+	if auth.SubjectToken != nil {
+		source, tokenType, err := buildGrantChainSubjectToken(auth.SubjectToken.Source, auth.SubjectToken.TokenType, policy)
 		errs = append(errs, err)
+		subjectToken = &api.WorkloadAuthorizationGrantAuth_SubjectToken{Source: source, TokenType: tokenType}
 	}
-	tokenEndpointPath := endpoint.Path
+	var accessTokenScopes *api.WorkloadAuthorizationGrantAuth_ScopeOverride
+	if auth.AccessTokenScopes != nil {
+		accessTokenScopes = &api.WorkloadAuthorizationGrantAuth_ScopeOverride{Values: *auth.AccessTokenScopes}
+	}
+
+	return &api.WorkloadAuthorizationGrantAuth{
+		WorkloadIdentityProvider: &api.WorkloadAuthorizationGrantAuth_Endpoint{
+			TokenEndpoint:     workloadIdentityProvider.tokenEndpoint,
+			TokenEndpointPath: workloadIdentityProvider.tokenEndpointPath,
+			ClientAuth:        workloadIdentityProvider.clientAuth,
+			InlinePolicies:    workloadIdentityProvider.inlinePolicies,
+			AdditionalParams:  workloadIdentityProvider.additionalParams,
+		},
+		AuthorizationServer: &api.WorkloadAuthorizationGrantAuth_Endpoint{
+			TokenEndpoint:     authorizationServer.tokenEndpoint,
+			TokenEndpointPath: authorizationServer.tokenEndpointPath,
+			ClientAuth:        authorizationServer.clientAuth,
+			InlinePolicies:    authorizationServer.inlinePolicies,
+			AdditionalParams:  authorizationServer.additionalParams,
+		},
+		Audience:          auth.Audience,
+		Resources:         auth.Resources,
+		Scopes:            auth.Scopes,
+		AccessTokenScopes: accessTokenScopes,
+		SubjectToken:      subjectToken,
+		Cache:             translateOAuthTokenCache(auth.Cache),
+	}, errors.Join(append(errs, validateGrantChainAudience(auth.Audience, policy))...)
+}
+
+func buildWorkloadAuthorizationGrantPolicy(ctx PolicyCtx, auth *agentgateway.WorkloadAuthorizationGrantAuth, namespace string) (*api.BackendAuthPolicy, error) {
+	wag, err := BuildWorkloadAuthorizationGrant(ctx, auth, namespace)
+	if err != nil {
+		wag = &api.WorkloadAuthorizationGrantAuth{TranslationError: new(err.Error())}
+	}
+	return &api.BackendAuthPolicy{
+		Kind: &api.BackendAuthPolicy_WorkloadAuthorizationGrant{
+			WorkloadAuthorizationGrant: wag,
+		},
+	}, err
+}
+
+// grantChainEndpoint is a translated token endpoint of a grant chain policy (crossAppAccess,
+// workloadAuthorizationGrant). Each policy keeps its own xDS endpoint message.
+type grantChainEndpoint struct {
+	tokenEndpoint     *api.BackendReference
+	tokenEndpointPath *string
+	clientAuth        *api.OAuthClientAuth
+	inlinePolicies    []*api.BackendPolicySpec
+	additionalParams  map[string]string
+}
+
+func buildGrantChainEndpoint(
+	ctx PolicyCtx,
+	endpoint agentgateway.PolicyBackendEndpoint,
+	path *string,
+	clientAuth *agentgateway.OAuthClientAuth,
+	additionalParams map[string]agentgateway.CELExpression,
+	namespace, field string,
+) (grantChainEndpoint, error) {
+	var errs []error
+	tokenEndpoint, inlinePolicies, parsedURL, err := buildPolicyBackendEndpoint(ctx, endpoint, namespace)
+	errs = append(errs, err)
+	tokenEndpointPath := path
 	if tokenEndpointPath == nil && parsedURL != nil && parsedURL.EscapedPath() != "" {
-		path := parsedURL.EscapedPath()
-		tokenEndpointPath = &path
+		urlPath := parsedURL.EscapedPath()
+		tokenEndpointPath = &urlPath
 	}
-	clientAuth, err := buildOAuthClientAuth(ctx, &endpoint.ClientAuth, namespace)
-	if err != nil {
-		errs = append(errs, err)
-	}
-
+	translatedClientAuth, err := buildOAuthClientAuth(ctx, clientAuth, namespace)
+	errs = append(errs, err)
 	if tokenEndpointPath != nil && !strings.HasPrefix(*tokenEndpointPath, "/") {
 		errs = append(errs, fmt.Errorf("%s.path %q must start with /", field, *tokenEndpointPath))
 	}
-
-	return &api.CrossAppAccessAuth_Endpoint{
-		TokenEndpoint:     tokenEndpoint,
-		TokenEndpointPath: tokenEndpointPath,
-		ClientAuth:        clientAuth,
-		InlinePolicies:    inlinePolicies,
+	translatedAdditionalParams, err := buildEndpointAdditionalParams(additionalParams, field)
+	errs = append(errs, err)
+	return grantChainEndpoint{
+		tokenEndpoint:     tokenEndpoint,
+		tokenEndpointPath: tokenEndpointPath,
+		clientAuth:        translatedClientAuth,
+		inlinePolicies:    inlinePolicies,
+		additionalParams:  translatedAdditionalParams,
 	}, errors.Join(errs...)
+}
+
+// buildEndpointAdditionalParams validates a token endpoint's additionalParams. field names the
+// endpoint in errors, such as crossAppAccess.identityProvider.
+func buildEndpointAdditionalParams(params map[string]agentgateway.CELExpression, field string) (map[string]string, error) {
+	var errs []error
+	res := castCELMap(params, func(key string, expr agentgateway.CELExpression) {
+		errs = append(errs, fmt.Errorf("%s.additionalParams %q is not a valid CEL expression: %s", field, key, expr))
+	})
+	for key := range maps.SeqStable(params) {
+		if isOAuthReservedAdditionalParam(key) {
+			errs = append(errs, fmt.Errorf("%s.additionalParams %q overrides a reserved OAuth parameter", field, key))
+		}
+	}
+	return res, errors.Join(errs...)
+}
+
+func buildGrantChainSubjectToken(
+	source *agentgateway.AuthorizationExtractionLocation,
+	tokenType *agentgateway.OAuthTokenType,
+	policy string,
+) (*api.AuthorizationLocation, string, error) {
+	var errs []error
+	errs = append(errs, validateExtractionAuthorizationLocation(source, policy+" subjectToken source"))
+	translatedTokenType := ""
+	if tokenType != nil {
+		errs = append(errs, validateOAuthTokenType(*tokenType, policy+" subjectToken tokenType"))
+		translatedTokenType = translateOAuthTokenType(*tokenType)
+	}
+	return translateAuthorizationExtractionLocation(source), translatedTokenType, errors.Join(errs...)
+}
+
+func validateGrantChainAudience(audience agentgateway.ShortString, policy string) error {
+	if audience == "" {
+		return fmt.Errorf("%s audience must not be empty", policy)
+	}
+	return nil
 }
 
 // BuildOAuthTokenExchange lowers an OAuth token exchange policy into its xDS representation.

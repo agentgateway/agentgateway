@@ -389,6 +389,7 @@ message BackendAuthPolicy {
     CrossAppAccessAuth cross_app_access = 7;
     JwtSign jwt_sign = 9;
     OAuthClientCredentials oauth_client_credentials = 10;
+    WorkloadAuthorizationGrantAuth workload_authorization_grant = 11;
   }
 
   // Additional credentials to inject on the backend request, independent of `kind`.
@@ -2525,6 +2526,9 @@ message CrossAppAccessAuth {
     OAuthClientAuth client_auth = 3;
     // Inline backend policies (e.g. TLS, auth) for the token endpoint.
     repeated BackendPolicySpec inline_policies = 4;
+    // Extra form fields appended to this endpoint's token request.
+    // Values are CEL expressions evaluated against the incoming request.
+    map<string, string> additional_params = 5;
   }
 
   message SubjectToken {
@@ -2532,6 +2536,13 @@ message CrossAppAccessAuth {
     AuthorizationLocation source = 1;
     // RFC 8693 subject token type URI. Empty defaults to id_token.
     string token_type = 2;
+  }
+
+  // Grant requested from the identity provider.
+  enum Profile {
+    PROFILE_UNSPECIFIED = 0; // defaults to ID_JAG
+    ID_JAG              = 1; // Identity Assertion JWT Authorization Grant
+    IDENTITY_CHAINING   = 2; // Identity and Authorization Chaining Across Domains
   }
 
   // User identity provider authorization server, used for the RFC 8693 ID-JAG exchange.
@@ -2550,6 +2561,59 @@ message CrossAppAccessAuth {
   SubjectToken subject_token = 7;
   // Scope values requested when exchanging the ID-JAG for an access token.
   // When unset, inherits scopes. When present and empty, omits scope.
+  ScopeOverride access_token_scopes = 8;
+
+  // On translation failure, the data plane rejects requests using this config.
+  optional string translation_error = 9;
+  // Grant profile for the first exchange.
+  Profile profile = 10;
+}
+
+// Workload Authorization Grant (WAG) backend authentication.
+message WorkloadAuthorizationGrantAuth {
+  message ScopeOverride {
+    repeated string values = 1;
+  }
+
+  message Endpoint {
+    // Authorization server token endpoint.
+    BackendReference token_endpoint = 1;
+    // Token endpoint path on the backend that must start with "/" (defaults to "/")
+    optional string token_endpoint_path = 2;
+    // Client authentication used when calling this token endpoint. When unset, no client
+    // authentication fields are sent.
+    OAuthClientAuth client_auth = 3;
+    // Inline backend policies (e.g. TLS, auth) for the token endpoint.
+    repeated BackendPolicySpec inline_policies = 4;
+    // Extra form fields appended to this endpoint's token request.
+    // Values are CEL expressions evaluated against the incoming request.
+    map<string, string> additional_params = 5;
+  }
+
+  message SubjectToken {
+    // Where to read the subject token. Defaults to the Authorization Bearer header.
+    AuthorizationLocation source = 1;
+    // RFC 8693 subject token type URI. Empty defaults to jwt.
+    string token_type = 2;
+  }
+
+  // The platform's Workload Identity Provider, used for the RFC 8693 exchange that turns the
+  // workload's credential into a WAG.
+  Endpoint workload_identity_provider = 1;
+  // The authorization server, used for the RFC 7523 jwt-bearer exchange of the WAG.
+  Endpoint authorization_server = 2;
+  // Issuer identifier of the authorization server. The issued WAG is bound to this audience.
+  string audience = 3;
+  // resource parameters naming the protected resource APIs, sent to the authorization server.
+  repeated string resources = 4;
+  // Scope values requested when obtaining the WAG from the Workload Identity Provider.
+  repeated string scopes = 5;
+  // Response cache configuration. When unset uses InMemory cache with defaults.
+  OAuthTokenExchange.TokenCache cache = 6;
+  // Subject token sent to the Workload Identity Provider. Defaults to a JWT.
+  SubjectToken subject_token = 7;
+  // Scope values requested when exchanging the WAG for an access token.
+  // When unset or empty, omits scope; the authorization server grants from the WAG's scope claim.
   ScopeOverride access_token_scopes = 8;
 
   // On translation failure, the data plane rejects requests using this config.

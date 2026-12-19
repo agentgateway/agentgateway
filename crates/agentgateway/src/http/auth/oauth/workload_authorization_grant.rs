@@ -4,13 +4,17 @@ use std::sync::Arc;
 #[cfg(feature = "schema")]
 use super::TokenCacheConfig;
 use super::cache::InMemoryTokenCache;
-use super::grant::{self, GrantChain, GrantEndpoint, GrantPolicy, GrantProfile};
+use super::grant::{
+	self, GrantChain, GrantEndpoint, GrantEndpointProto, GrantPolicy, GrantProfile,
+};
 use super::{
 	OAuthClientAuth, OAuthTokenExchangeAuth, OAuthTokenType, TokenSpec, default_token_cache,
-	deserialize_token_cache,
+	deserialize_token_cache, proto_token_type, token_cache_from_proto,
 };
 use crate::http::auth::AuthorizationLocation;
 use crate::types::agent::SimpleBackendReferenceWithPoliciesAndPath;
+use crate::types::agent_xds::{Diagnostics, authorization_location};
+use crate::types::proto::{ProtoError, agent};
 use crate::{apply, cel, schema};
 
 const POLICY: GrantPolicy = GrantPolicy {
@@ -188,6 +192,52 @@ impl WorkloadAuthorizationGrantAuth {
 			cache,
 		})
 	}
+
+	pub(crate) fn from_proto(
+		t: agent::WorkloadAuthorizationGrantAuth,
+		diagnostics: &mut Diagnostics,
+	) -> Result<Self, ProtoError> {
+		let subject_token = match t.subject_token.as_ref() {
+			Some(subject_token) => Some(WorkloadAuthorizationGrantSubjectToken {
+				source: authorization_location(
+					diagnostics,
+					"workloadAuthorizationGrant.subjectToken.source",
+					subject_token.source.as_ref(),
+					AuthorizationLocation::default(),
+				)?,
+				token_type: if subject_token.token_type.is_empty() {
+					default_subject_token_type()
+				} else {
+					proto_token_type(
+						"workloadAuthorizationGrant.subjectToken.tokenType",
+						&subject_token.token_type,
+					)?
+				},
+			}),
+			None => None,
+		};
+		let config = WorkloadAuthorizationGrantAuthConfig {
+			workload_identity_provider: WorkloadAuthorizationGrantEndpoint::from_proto(
+				t.workload_identity_provider,
+				"workloadAuthorizationGrant.workloadIdentityProvider",
+				diagnostics,
+			)?,
+			authorization_server: WorkloadAuthorizationGrantEndpoint::from_proto(
+				t.authorization_server,
+				"workloadAuthorizationGrant.authorizationServer",
+				diagnostics,
+			)?,
+			audience: t.audience,
+			resources: t.resources,
+			scopes: t.scopes,
+			access_token_scopes: t.access_token_scopes.map(|scopes| scopes.values),
+			subject_token,
+			cache: token_cache_from_proto(t.cache)?,
+		};
+		let auth = Self::from(config);
+		auth.validate_load().map_err(ProtoError::Generic)?;
+		Ok(auth)
+	}
 }
 
 #[serde_with::serde_as]
@@ -211,6 +261,30 @@ pub(super) struct WorkloadAuthorizationGrantEndpoint {
 	/// Values are CEL expressions evaluated against the incoming request.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	pub(super) additional_params: BTreeMap<String, Arc<cel::Expression>>,
+}
+
+impl WorkloadAuthorizationGrantEndpoint {
+	fn from_proto(
+		t: Option<agent::workload_authorization_grant_auth::Endpoint>,
+		field: &str,
+		diagnostics: &mut Diagnostics,
+	) -> Result<Self, ProtoError> {
+		let t = t.ok_or(ProtoError::MissingRequiredField)?;
+		Ok(
+			GrantEndpoint::from_proto(
+				GrantEndpointProto {
+					token_endpoint: t.token_endpoint.as_ref(),
+					token_endpoint_path: t.token_endpoint_path,
+					client_auth: t.client_auth,
+					inline_policies: &t.inline_policies,
+					additional_params: t.additional_params,
+				},
+				field,
+				diagnostics,
+			)?
+			.into(),
+		)
+	}
 }
 
 impl From<WorkloadAuthorizationGrantEndpoint> for GrantEndpoint {

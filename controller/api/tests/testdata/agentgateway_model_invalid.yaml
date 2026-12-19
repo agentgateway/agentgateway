@@ -167,6 +167,20 @@ spec:
     auth:
       crossAppAccess: {}
 ---
+_err: unknown fields [spec.policies.auth.workloadAuthorizationGrant]
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: model-workload-authorization-grant
+spec:
+  parentRefs:
+  - name: ai-gateway
+    sectionName: llm
+  provider: OpenAI
+  policies:
+    auth:
+      workloadAuthorizationGrant: {}
+---
 _err: Bedrock guardrails cannot be used with MantlePreferred or MantleOnly
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayModel

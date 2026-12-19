@@ -72,6 +72,17 @@ func crossAppAccessEndpoint(name string) agentgateway.CrossAppAccessEndpoint {
 	}
 }
 
+func workloadAuthorizationGrantEndpoint(name string) agentgateway.WorkloadAuthorizationGrantEndpoint {
+	ref := gwv1.BackendObjectReference{
+		Group: new(gwv1.Group("agentgateway.dev")),
+		Kind:  new(gwv1.Kind("AgentgatewayBackend")),
+		Name:  gwv1.ObjectName(name),
+	}
+	return agentgateway.WorkloadAuthorizationGrantEndpoint{
+		BackendRef: &ref,
+	}
+}
+
 func TestOAuthTokenExchangeTokenEndpointIsReferencedBackend(t *testing.T) {
 	policy := &agentgateway.AgentgatewayPolicy{
 		Spec: agentgateway.AgentgatewayPolicySpec{
@@ -118,6 +129,30 @@ func TestCrossAppAccessTokenEndpointsAreReferencedBackends(t *testing.T) {
 	}
 	if refs[0].Name != "idp" || refs[1].Name != "resource-as" {
 		t.Fatalf("referenced backend refs = %+v, want idp and resource-as", refs)
+	}
+}
+
+func TestWorkloadAuthorizationGrantTokenEndpointsAreReferencedBackends(t *testing.T) {
+	policy := &agentgateway.AgentgatewayPolicy{
+		Spec: agentgateway.AgentgatewayPolicySpec{
+			Backend: &agentgateway.BackendFull{
+				Auth: &agentgateway.BackendAuth{
+					WorkloadAuthorizationGrant: &agentgateway.WorkloadAuthorizationGrantAuth{
+						WorkloadIdentityProvider: workloadAuthorizationGrantEndpoint("wip"),
+						AuthorizationServer:      workloadAuthorizationGrantEndpoint("as"),
+						Audience:                 "https://as.example.com",
+					},
+				},
+			},
+		},
+	}
+
+	refs := referencedBackendRefsFromPolicy(policy)
+	if len(refs) != 2 {
+		t.Fatalf("referenced backend refs length = %d, want 2", len(refs))
+	}
+	if refs[0].Name != "wip" || refs[1].Name != "as" {
+		t.Fatalf("referenced backend refs = %+v, want wip and as", refs)
 	}
 }
 
@@ -260,6 +295,91 @@ func TestBuildCrossAppAccessSubjectTokenTypes(t *testing.T) {
 	}
 }
 
+func TestBuildCrossAppAccessProfile(t *testing.T) {
+	ctx := oauthTestPolicyCtx(t)
+	tests := []struct {
+		name    string
+		profile *agentgateway.CrossAppAccessProfile
+		want    api.CrossAppAccessAuth_Profile
+	}{
+		{name: "unset", want: api.CrossAppAccessAuth_PROFILE_UNSPECIFIED},
+		{name: "IdJag", profile: new(agentgateway.CrossAppAccessProfileIdJag), want: api.CrossAppAccessAuth_ID_JAG},
+		{
+			name:    "IdentityChaining",
+			profile: new(agentgateway.CrossAppAccessProfileIdentityChaining),
+			want:    api.CrossAppAccessAuth_IDENTITY_CHAINING,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := BuildCrossAppAccess(ctx, &agentgateway.CrossAppAccessAuth{
+				IdentityProvider:            crossAppAccessEndpoint("idp"),
+				ResourceAuthorizationServer: crossAppAccessEndpoint("resource-as"),
+				Audience:                    "https://resource.example.com",
+				Profile:                     tt.profile,
+			}, "default")
+			if err != nil {
+				t.Fatalf("BuildCrossAppAccess() error = %v, want nil", err)
+			}
+			if got.GetProfile() != tt.want {
+				t.Fatalf("profile = %v, want %v", got.GetProfile(), tt.want)
+			}
+		})
+	}
+}
+
+func TestBuildCrossAppAccessAdditionalParams(t *testing.T) {
+	ctx := oauthTestPolicyCtx(t)
+	idp := crossAppAccessEndpoint("idp")
+	idp.AdditionalParams = map[string]agentgateway.CELExpression{"tenant": "jwt.tenant_id"}
+	resourceAS := crossAppAccessEndpoint("resource-as")
+	resourceAS.AdditionalParams = map[string]agentgateway.CELExpression{"workload": "jwt.sub"}
+
+	got, err := BuildCrossAppAccess(ctx, &agentgateway.CrossAppAccessAuth{
+		IdentityProvider:            idp,
+		ResourceAuthorizationServer: resourceAS,
+		Audience:                    "https://resource.example.com",
+	}, "default")
+	if err != nil {
+		t.Fatalf("BuildCrossAppAccess() error = %v, want nil", err)
+	}
+	if params := got.GetIdentityProvider().GetAdditionalParams(); len(params) != 1 || params["tenant"] != "jwt.tenant_id" {
+		t.Fatalf("identity provider additionalParams = %v, want tenant only", params)
+	}
+	if params := got.GetResourceAuthorizationServer().GetAdditionalParams(); len(params) != 1 || params["workload"] != "jwt.sub" {
+		t.Fatalf("resource authorization server additionalParams = %v, want workload only", params)
+	}
+}
+
+func TestBuildCrossAppAccessRejectsInvalidAdditionalParams(t *testing.T) {
+	ctx := oauthTestPolicyCtx(t)
+	idp := crossAppAccessEndpoint("idp")
+	idp.AdditionalParams = map[string]agentgateway.CELExpression{"tenant": "(("}
+	resourceAS := crossAppAccessEndpoint("resource-as")
+	resourceAS.AdditionalParams = map[string]agentgateway.CELExpression{"Assertion": "'x'"}
+
+	got, err := BuildCrossAppAccess(ctx, &agentgateway.CrossAppAccessAuth{
+		IdentityProvider:            idp,
+		ResourceAuthorizationServer: resourceAS,
+		Audience:                    "https://resource.example.com",
+	}, "default")
+	if err == nil {
+		t.Fatal("BuildCrossAppAccess() error = nil, want validation errors")
+	}
+	for _, want := range []string{
+		`crossAppAccess.identityProvider.additionalParams "tenant" is not a valid CEL expression`,
+		`crossAppAccess.resourceAuthorizationServer.additionalParams "Assertion" overrides a reserved OAuth parameter`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("BuildCrossAppAccess() error = %v, want containing %q", err, want)
+		}
+	}
+	if got.GetIdentityProvider().GetAdditionalParams()["tenant"] != "((" {
+		t.Fatal("identity provider additionalParams not preserved in partial config")
+	}
+}
+
 func TestBuildCrossAppAccessPreservesAccessTokenScopePresence(t *testing.T) {
 	ctx := oauthTestPolicyCtx(t)
 	empty := []string{}
@@ -332,6 +452,174 @@ func TestBuildCrossAppAccessRejectsInvalidConfig(t *testing.T) {
 	}
 	if crossAppAccess.GetIdentityProvider().GetTokenEndpoint() == nil {
 		t.Fatal("identity provider token endpoint is nil, want partial config preserved")
+	}
+}
+
+func TestBuildWorkloadAuthorizationGrant(t *testing.T) {
+	ctx := oauthTestPolicyCtxWithBackend(t, func(_ krt.HandlerContext, _ string, _ schema.GroupKind, name gwv1.ObjectName, _ *gwv1.Namespace, _ *gwv1.PortNumber) (*api.BackendReference, error) {
+		return &api.BackendReference{
+			Kind: &api.BackendReference_Backend{
+				Backend: "default/" + string(name),
+			},
+		}, nil
+	})
+	asPath := "/as/token"
+
+	wag, err := BuildWorkloadAuthorizationGrant(ctx, &agentgateway.WorkloadAuthorizationGrantAuth{
+		WorkloadIdentityProvider: agentgateway.WorkloadAuthorizationGrantEndpoint{
+			PolicyBackendEndpoint: agentgateway.PolicyBackendEndpoint{
+				URL: new(agentgateway.LongString("https://wip.example.com/wip/token")),
+			},
+			ClientAuth: &agentgateway.OAuthClientAuth{
+				ClientID: "gateway",
+				Method:   new(agentgateway.OAuthClientAuthMethodClientSecretPost),
+			},
+		},
+		AuthorizationServer: agentgateway.WorkloadAuthorizationGrantEndpoint{
+			PolicyBackendEndpoint: workloadAuthorizationGrantEndpoint("as").PolicyBackendEndpoint,
+			Path:                  &asPath,
+		},
+		Audience:  "https://as.example.com",
+		Resources: []string{"https://api.example.com"},
+		Scopes:    []string{"read", "write"},
+		SubjectToken: &agentgateway.WorkloadAuthorizationGrantSubjectToken{
+			Source: &agentgateway.AuthorizationExtractionLocation{
+				Expression: new(agentgateway.CELExpression("request.headers['x-workload-token']")),
+			},
+			TokenType: new(agentgateway.OAuthTokenTypeJWT),
+		},
+	}, "default")
+	if err != nil {
+		t.Fatalf("BuildWorkloadAuthorizationGrant() error = %v, want nil", err)
+	}
+
+	if got := wag.GetWorkloadIdentityProvider().GetTokenEndpoint().GetInline().GetHostname(); got != "wip.example.com" {
+		t.Fatalf("workload identity provider inline backend = %q, want wip.example.com", got)
+	}
+	if got := wag.GetWorkloadIdentityProvider().GetTokenEndpointPath(); got != "/wip/token" {
+		t.Fatalf("workload identity provider path = %q, want /wip/token", got)
+	}
+	if got := wag.GetWorkloadIdentityProvider().GetInlinePolicies(); len(got) != 1 || got[0].GetBackendTls().GetHostname() != "wip.example.com" {
+		t.Fatalf("workload identity provider inline policies = %+v, want TLS for wip.example.com", got)
+	}
+	if got := wag.GetWorkloadIdentityProvider().GetClientAuth().GetMethod(); got != api.OAuthClientAuth_CLIENT_SECRET_POST {
+		t.Fatalf("workload identity provider client auth method = %v, want CLIENT_SECRET_POST", got)
+	}
+	if got := wag.GetAuthorizationServer().GetTokenEndpoint().GetBackend(); got != "default/as" {
+		t.Fatalf("authorization server backend = %q, want default/as", got)
+	}
+	if got := wag.GetAuthorizationServer().GetTokenEndpointPath(); got != asPath {
+		t.Fatalf("authorization server path = %q, want %q", got, asPath)
+	}
+	if got := wag.GetAuthorizationServer().GetClientAuth(); got != nil {
+		t.Fatalf("authorization server client auth = %v, want nil", got)
+	}
+	if wag.GetAudience() != "https://as.example.com" {
+		t.Fatalf("audience = %q, want authorization server issuer", wag.GetAudience())
+	}
+	if got := wag.GetResources(); !slices.Equal(got, []string{"https://api.example.com"}) {
+		t.Fatalf("resources = %v, want https://api.example.com", got)
+	}
+	if got := wag.GetScopes(); !slices.Equal(got, []string{"read", "write"}) {
+		t.Fatalf("scopes = %v, want read/write", got)
+	}
+	if got := wag.GetSubjectToken().GetSource().GetExpression(); got != "request.headers['x-workload-token']" {
+		t.Fatalf("subject token expression = %q, want request.headers['x-workload-token']", got)
+	}
+	if got := wag.GetSubjectToken().GetTokenType(); got != "urn:ietf:params:oauth:token-type:jwt" {
+		t.Fatalf("subject token type = %q, want jwt URN", got)
+	}
+}
+
+func TestBuildWorkloadAuthorizationGrantAdditionalParams(t *testing.T) {
+	ctx := oauthTestPolicyCtx(t)
+	wip := workloadAuthorizationGrantEndpoint("wip")
+	wip.AdditionalParams = map[string]agentgateway.CELExpression{"tenant": "jwt.tenant_id"}
+	as := workloadAuthorizationGrantEndpoint("as")
+	as.AdditionalParams = map[string]agentgateway.CELExpression{"client_id": "'x'"}
+
+	got, err := BuildWorkloadAuthorizationGrant(ctx, &agentgateway.WorkloadAuthorizationGrantAuth{
+		WorkloadIdentityProvider: wip,
+		AuthorizationServer:      as,
+		Audience:                 "https://as.example.com",
+	}, "default")
+	want := `workloadAuthorizationGrant.authorizationServer.additionalParams "client_id" overrides a reserved OAuth parameter`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("BuildWorkloadAuthorizationGrant() error = %v, want containing %q", err, want)
+	}
+	if params := got.GetWorkloadIdentityProvider().GetAdditionalParams(); len(params) != 1 || params["tenant"] != "jwt.tenant_id" {
+		t.Fatalf("workload identity provider additionalParams = %v, want tenant only", params)
+	}
+}
+
+func TestBuildWorkloadAuthorizationGrantPreservesAccessTokenScopePresence(t *testing.T) {
+	ctx := oauthTestPolicyCtx(t)
+	empty := []string{}
+	override := []string{"backend.read"}
+
+	tests := []struct {
+		name   string
+		scopes *[]string
+		want   []string
+		set    bool
+	}{
+		{name: "absent"},
+		{name: "empty", scopes: &empty, want: []string{}, set: true},
+		{name: "override", scopes: &override, want: override, set: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := BuildWorkloadAuthorizationGrant(ctx, &agentgateway.WorkloadAuthorizationGrantAuth{
+				WorkloadIdentityProvider: workloadAuthorizationGrantEndpoint("wip"),
+				AuthorizationServer:      workloadAuthorizationGrantEndpoint("as"),
+				Audience:                 "https://as.example.com",
+				Scopes:                   []string{"read"},
+				AccessTokenScopes:        tt.scopes,
+			}, "default")
+			if err != nil {
+				t.Fatalf("BuildWorkloadAuthorizationGrant() error = %v, want nil", err)
+			}
+			if (got.AccessTokenScopes != nil) != tt.set {
+				t.Fatalf("access token scopes presence = %t, want %t", got.AccessTokenScopes != nil, tt.set)
+			}
+			if tt.set && !slices.Equal(got.AccessTokenScopes.Values, tt.want) {
+				t.Fatalf("access token scopes = %v, want %v", got.AccessTokenScopes.Values, tt.want)
+			}
+		})
+	}
+}
+
+func TestBuildWorkloadAuthorizationGrantRejectsInvalidConfig(t *testing.T) {
+	ctx := oauthTestPolicyCtx(t)
+	path := "token"
+
+	wag, err := BuildWorkloadAuthorizationGrant(ctx, &agentgateway.WorkloadAuthorizationGrantAuth{
+		WorkloadIdentityProvider: agentgateway.WorkloadAuthorizationGrantEndpoint{
+			PolicyBackendEndpoint: oauthTokenEndpoint(),
+			Path:                  &path,
+		},
+		AuthorizationServer: workloadAuthorizationGrantEndpoint("as"),
+		SubjectToken: &agentgateway.WorkloadAuthorizationGrantSubjectToken{
+			Source: &agentgateway.AuthorizationExtractionLocation{
+				Expression: new(agentgateway.CELExpression("((")),
+			},
+		},
+	}, "default")
+	if err == nil {
+		t.Fatal("BuildWorkloadAuthorizationGrant() error = nil, want validation errors")
+	}
+	for _, want := range []string{
+		"workloadAuthorizationGrant audience must not be empty",
+		"workloadAuthorizationGrant.workloadIdentityProvider.path",
+		"workloadAuthorizationGrant subjectToken source expression is not a valid CEL expression",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("BuildWorkloadAuthorizationGrant() error = %v, want containing %q", err, want)
+		}
+	}
+	if wag.GetWorkloadIdentityProvider().GetTokenEndpoint() == nil {
+		t.Fatal("workload identity provider token endpoint is nil, want partial config preserved")
 	}
 }
 
@@ -726,6 +1014,24 @@ func TestTranslateBackendAuthSetsTranslationError(t *testing.T) {
 			got:     func(p *api.BackendAuthPolicy) proto.Message { return p.GetCrossAppAccess() },
 			want: func(err error) proto.Message {
 				return &api.CrossAppAccessAuth{TranslationError: new(err.Error())}
+			},
+		},
+		{
+			name: "workloadAuthorizationGrant",
+			auth: agentgateway.BackendAuth{
+				WorkloadAuthorizationGrant: &agentgateway.WorkloadAuthorizationGrantAuth{
+					WorkloadIdentityProvider: agentgateway.WorkloadAuthorizationGrantEndpoint{
+						PolicyBackendEndpoint: missingSigningKey.PolicyBackendEndpoint,
+						ClientAuth:            &missingSigningKey.ClientAuth,
+					},
+					AuthorizationServer: workloadAuthorizationGrantEndpoint("as"),
+					Audience:            "https://as.example.com",
+				},
+			},
+			wantErr: "idp-signing-key",
+			got:     func(p *api.BackendAuthPolicy) proto.Message { return p.GetWorkloadAuthorizationGrant() },
+			want: func(err error) proto.Message {
+				return &api.WorkloadAuthorizationGrantAuth{TranslationError: new(err.Error())}
 			},
 		},
 	}

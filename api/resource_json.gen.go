@@ -2272,6 +2272,50 @@ func (this *CrossAppAccessAuth_SubjectToken) UnmarshalJSON(b []byte) error {
 	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
 }
 
+// MarshalJSON is a custom marshaler for WorkloadAuthorizationGrantAuth
+func (this *WorkloadAuthorizationGrantAuth) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for WorkloadAuthorizationGrantAuth
+func (this *WorkloadAuthorizationGrantAuth) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
+// MarshalJSON is a custom marshaler for WorkloadAuthorizationGrantAuth_ScopeOverride
+func (this *WorkloadAuthorizationGrantAuth_ScopeOverride) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for WorkloadAuthorizationGrantAuth_ScopeOverride
+func (this *WorkloadAuthorizationGrantAuth_ScopeOverride) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
+// MarshalJSON is a custom marshaler for WorkloadAuthorizationGrantAuth_Endpoint
+func (this *WorkloadAuthorizationGrantAuth_Endpoint) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for WorkloadAuthorizationGrantAuth_Endpoint
+func (this *WorkloadAuthorizationGrantAuth_Endpoint) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
+// MarshalJSON is a custom marshaler for WorkloadAuthorizationGrantAuth_SubjectToken
+func (this *WorkloadAuthorizationGrantAuth_SubjectToken) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for WorkloadAuthorizationGrantAuth_SubjectToken
+func (this *WorkloadAuthorizationGrantAuth_SubjectToken) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
 // MarshalJSON is a custom marshaler for ModelRoute
 func (this *ModelRoute) MarshalJSON() ([]byte, error) {
 	str, err := ResourceMarshaler.MarshalToString(this)

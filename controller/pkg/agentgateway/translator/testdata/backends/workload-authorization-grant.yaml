@@ -1,0 +1,155 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  namespace: default
+  name: wip-token-endpoint
+spec:
+  static:
+    host: wip.example.com
+    port: 443
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  namespace: default
+  name: as-token-endpoint
+spec:
+  static:
+    host: as.example.com
+    port: 443
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  namespace: default
+  name: static-backend
+spec:
+  static:
+    host: example.com
+    port: 8888
+  policies:
+    auth:
+      workloadAuthorizationGrant:
+        workloadIdentityProvider:
+          backendRef:
+            group: agentgateway.dev
+            kind: AgentgatewayBackend
+            name: wip-token-endpoint
+          path: /token
+          clientAuth:
+            clientId: gateway-at-wip
+            method: ClientSecretPost
+        authorizationServer:
+          backendRef:
+            group: agentgateway.dev
+            kind: AgentgatewayBackend
+            name: as-token-endpoint
+          path: /token
+        audience: https://as.example.com
+        resources:
+        - https://api.example.com
+        scopes:
+        - tickets:read
+        subjectToken:
+          tokenType: Jwt
+
+---
+# Output
+output:
+- gateway:
+    Name: basic
+    Namespace: default
+  resource:
+    backend:
+      key: default/as-token-endpoint
+      name:
+        name: as-token-endpoint
+        namespace: default
+      static:
+        host: as.example.com
+        port: 443
+- gateway:
+    Name: basic
+    Namespace: default
+  resource:
+    backend:
+      inlinePolicies:
+      - auth:
+          workloadAuthorizationGrant:
+            audience: https://as.example.com
+            authorizationServer:
+              tokenEndpoint:
+                backend: default/as-token-endpoint
+              tokenEndpointPath: /token
+            resources:
+            - https://api.example.com
+            scopes:
+            - tickets:read
+            subjectToken:
+              tokenType: urn:ietf:params:oauth:token-type:jwt
+            workloadIdentityProvider:
+              clientAuth:
+                clientId: gateway-at-wip
+                method: CLIENT_SECRET_POST
+              tokenEndpoint:
+                backend: default/wip-token-endpoint
+              tokenEndpointPath: /token
+      key: default/static-backend
+      name:
+        name: static-backend
+        namespace: default
+      static:
+        host: example.com
+        port: 8888
+- gateway:
+    Name: basic
+    Namespace: default
+  resource:
+    backend:
+      key: default/wip-token-endpoint
+      name:
+        name: wip-token-endpoint
+        namespace: default
+      static:
+        host: wip.example.com
+        port: 443
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayBackend
+  metadata:
+    name: as-token-endpoint
+    namespace: default
+  spec: null
+  status:
+    conditions:
+    - lastTransitionTime: fake
+      message: Backend successfully accepted
+      reason: Accepted
+      status: "True"
+      type: Accepted
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayBackend
+  metadata:
+    name: static-backend
+    namespace: default
+  spec: null
+  status:
+    conditions:
+    - lastTransitionTime: fake
+      message: Backend successfully accepted
+      reason: Accepted
+      status: "True"
+      type: Accepted
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayBackend
+  metadata:
+    name: wip-token-endpoint
+    namespace: default
+  spec: null
+  status:
+    conditions:
+    - lastTransitionTime: fake
+      message: Backend successfully accepted
+      reason: Accepted
+      status: "True"
+      type: Accepted
