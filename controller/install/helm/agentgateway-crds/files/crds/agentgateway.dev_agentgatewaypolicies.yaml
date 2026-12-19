@@ -2893,6 +2893,13 @@ spec:
                                     Custom response message to return to the client. If not specified, defaults to
                                     `The request was rejected due to inappropriate content`.
                                   properties:
+                                    bodyExpression:
+                                      description: |-
+                                        CEL expression that produces the response body. `guardrails[0]` describes
+                                        the guard that rejected.
+                                      maxLength: 16384
+                                      minLength: 1
+                                      type: string
                                     headers:
                                       description: Headers to include in the rejection
                                         response.
@@ -2929,6 +2936,10 @@ spec:
                                       minimum: 200
                                       type: integer
                                   type: object
+                                  x-kubernetes-validations:
+                                  - message: message and bodyExpression may not both
+                                      be set
+                                    rule: '!(has(self.message) && has(self.bodyExpression))'
                                 scope:
                                   description: |-
                                     Which parts of the request this guard inspects. When unset, defaults to
@@ -5257,6 +5268,13 @@ spec:
                                     Custom response message to return to the client. If not specified, defaults to
                                     `The response was rejected due to inappropriate content`.
                                   properties:
+                                    bodyExpression:
+                                      description: |-
+                                        CEL expression that produces the response body. `guardrails[0]` describes
+                                        the guard that rejected.
+                                      maxLength: 16384
+                                      minLength: 1
+                                      type: string
                                     headers:
                                       description: Headers to include in the rejection
                                         response.
@@ -5293,6 +5311,10 @@ spec:
                                       minimum: 200
                                       type: integer
                                   type: object
+                                  x-kubernetes-validations:
+                                  - message: message and bodyExpression may not both
+                                      be set
+                                    rule: '!(has(self.message) && has(self.bodyExpression))'
                                 scope:
                                   description: |-
                                     Which parts of the response this guard inspects. When unset, defaults to

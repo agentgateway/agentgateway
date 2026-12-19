@@ -199,11 +199,18 @@ type Webhook struct {
 
 // Response to return to the client if request content
 // is matched against a regex pattern and the action is `Reject`.
+//
+// +kubebuilder:validation:XValidation:rule="!(has(self.message) && has(self.bodyExpression))",message="message and bodyExpression may not both be set"
 type CustomResponse struct {
 	// Custom response message to return to the client. If not specified, defaults to
 	// `The request was rejected due to inappropriate content`.
 	// +optional
 	Message *string `json:"message,omitempty"`
+
+	// CEL expression that produces the response body. `guardrails[0]` describes
+	// the guard that rejected.
+	// +optional
+	BodyExpression *CELExpression `json:"bodyExpression,omitempty"`
 
 	// Status code to return to the client. Defaults to 403.
 	// +kubebuilder:validation:Minimum=200

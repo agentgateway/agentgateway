@@ -2707,6 +2707,11 @@ func (in *CustomResponse) DeepCopyInto(out *CustomResponse) {
 		*out = new(string)
 		**out = **in
 	}
+	if in.BodyExpression != nil {
+		in, out := &in.BodyExpression, &out.BodyExpression
+		*out = new(CELExpression)
+		**out = **in
+	}
 	if in.Headers != nil {
 		in, out := &in.Headers, &out.Headers
 		*out = make([]apisv1.HTTPHeader, len(*in))

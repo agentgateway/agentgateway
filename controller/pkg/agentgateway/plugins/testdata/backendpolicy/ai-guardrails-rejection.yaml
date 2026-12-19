@@ -1,0 +1,100 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: agw-rejection
+  namespace: default
+spec:
+  targetRefs:
+    - kind: HTTPRoute
+      name: test
+      group: gateway.networking.k8s.io
+  backend:
+    ai:
+      promptGuard:
+        request:
+          - response:
+              statusCode: 422
+              headers:
+                - name: content-type
+                  value: application/json
+              bodyExpression: 'toJson({"error": {"message": guardrails[0].actionReason}})'
+            regex:
+              action: Reject
+              builtins:
+                - CreditCard
+        response:
+          - response:
+              bodyExpression: 'guardrails[0].actionReason +'
+            regex:
+              action: Reject
+              builtins:
+                - CreditCard
+
+---
+# Output
+output:
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      backend:
+        ai:
+          promptGuard:
+            request:
+            - regex:
+                action: REJECT
+                rules:
+                - builtin: CREDIT_CARD
+              rejection:
+                bodyExpression: 'toJson({"error": {"message": guardrails[0].actionReason}})'
+                headers:
+                  add:
+                  - name: content-type
+                    value: application/json
+                status: 422
+            response:
+            - regex:
+                action: REJECT
+                rules:
+                - builtin: CREDIT_CARD
+              rejection:
+                bodyExpression: guardrails[0].actionReason +
+                status: 403
+      key: backend/default/agw-rejection:ai:default/test
+      name:
+        kind: AgentgatewayPolicy
+        name: agw-rejection
+        namespace: default
+      target:
+        route:
+          kind: HTTPRoute
+          name: test
+          namespace: default
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: agw-rejection
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: 'guardrail response bodyExpression is not a valid CEL expression:
+          guardrails[0].actionReason +'
+        reason: PartiallyValid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway

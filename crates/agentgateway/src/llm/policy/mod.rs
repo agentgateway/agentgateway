@@ -252,6 +252,13 @@ impl crate::store::HasExpressions for Policy {
 					.iter()
 					.flat_map(webhook_header_expressions),
 			)
+			.chain(self.prompt_guard.iter().flat_map(|g| {
+				g.request
+					.iter()
+					.map(|g| &g.rejection)
+					.chain(g.response.iter().map(|g| &g.rejection))
+					.filter_map(|r| r.body_expression.as_deref())
+			}))
 	}
 }
 
@@ -323,10 +330,12 @@ impl PromptGuard {
 		for guard in &self.request {
 			guard.validate_scope()?;
 			guard.kind.validate()?;
+			guard.rejection.validate()?;
 		}
 		for guard in &self.response {
 			guard.validate_scope()?;
 			guard.kind.validate()?;
+			guard.rejection.validate()?;
 			if self.streaming.is_enabled()
 				&& guard
 					.scope
@@ -485,6 +494,30 @@ pub trait StreamingEvaluator: Send {
 pub enum StreamingGuardrailOutcome {
 	/// Content was blocked; include the rejection body to encode for the stream.
 	Blocked(Bytes),
+	BlockedCustom(Bytes),
+}
+
+impl StreamingGuardrailOutcome {
+	fn into_body(self) -> Bytes {
+		match self {
+			Self::Blocked(body) | Self::BlockedCustom(body) => body,
+		}
+	}
+
+	pub(crate) fn into_event(self) -> serde_json::Map<String, serde_json::Value> {
+		if let Self::BlockedCustom(body) = &self
+			&& let Ok(event) = serde_json::from_slice(body)
+		{
+			return event;
+		}
+		let body = self.into_body();
+		let error = serde_json::json!({
+			"type": "guardrail_blocked",
+			"code": "guardrail_intervention",
+			"message": String::from_utf8_lossy(&body),
+		});
+		serde_json::Map::from_iter([("error".to_string(), error)])
+	}
 }
 
 struct TextResponse {
@@ -597,7 +630,7 @@ impl crate::llm::RequestType for TextRequest {
 impl PromptGuard {
 	/// Apply request guards to a plain-text string extracted from a realtime WebSocket frame.
 	///
-	/// Returns the rejection body if the content should be blocked. Masking outcomes are
+	/// Returns the rejection if the content should be blocked. Masking outcomes are
 	/// treated as pass because the realtime path cannot rewrite WebSocket frames in place.
 	pub async fn apply_realtime_request_guards(
 		&self,
@@ -605,7 +638,7 @@ impl PromptGuard {
 		client: &crate::proxy::httpproxy::PolicyClient,
 		original: Option<&cel::RequestSnapshot>,
 		guardrail_log: Option<&GuardrailLog>,
-	) -> Option<Bytes> {
+	) -> Option<StreamingGuardrailOutcome> {
 		let headers = ::http::HeaderMap::new();
 		let claims = original.and_then(|s| s.jwt.clone());
 		let mut req = TextRequest {
@@ -635,7 +668,7 @@ impl PromptGuard {
 							.await
 							.map(|b| b.to_bytes())
 							.unwrap_or_else(|_| g.rejection.body.clone());
-						blocked = Some(body);
+						blocked = Some(g.rejection.streaming_outcome(body));
 						break;
 					}
 					// The realtime path cannot rewrite the original WebSocket frame.
@@ -644,7 +677,7 @@ impl PromptGuard {
 					FailureMode::FailClosed => {
 						tracing::warn!("request guard error in realtime path, failing closed: {e}");
 						Policy::record_guardrail_trip(client, GuardrailPhase::Request, GuardrailAction::Reject);
-						blocked = Some(g.rejection.body.clone());
+						blocked = Some(StreamingGuardrailOutcome::Blocked(g.rejection.body.clone()));
 						break;
 					},
 					FailureMode::FailOpen => {
@@ -725,7 +758,7 @@ impl PromptGuard {
 		let streaming = match rejection {
 			Some(rejected) => {
 				let body = rejected.into_body().collect().await?.to_bytes();
-				Some(StreamingGuardrailOutcome::Blocked(body))
+				Some(guard.rejection.streaming_outcome(body))
 			},
 			None => None,
 		};
@@ -1053,7 +1086,22 @@ impl Policy {
 				},
 				result => result?,
 			};
-		let (action, rejection) = Self::apply_request_guard_outcome(outcome, req)?;
+		let (action, rejected) = Self::apply_request_guard_outcome(outcome, req)?;
+		let rejection = rejected.map(|rejected| {
+			let llm_request = guard
+				.rejection
+				.body_expression
+				.as_ref()
+				.filter(|expr| expr.needs_llm_request())
+				.and_then(|_| req.to_value().ok());
+			guard.rejection.render(
+				rejected,
+				GuardrailPhase::Request,
+				guard.kind.name(),
+				detail.as_ref(),
+				webhook::EvaluationContext::new(original, llm_request.as_ref()),
+			)
+		});
 		record_guardrail(
 			guardrail_log,
 			GuardrailPhase::Request,
@@ -2073,7 +2121,16 @@ impl Policy {
 			return Ok((GuardrailAction::Allow, None));
 		}
 
-		let (action, rejection) = Self::apply_response_guard_outcome(outcome, &guard.rejection, resp)?;
+		let (action, rejected) = Self::apply_response_guard_outcome(outcome, &guard.rejection, resp)?;
+		let rejection = rejected.map(|rejected| {
+			guard.rejection.render(
+				rejected,
+				GuardrailPhase::Response,
+				guard.kind.name(),
+				detail.as_ref(),
+				context,
+			)
+		});
 		record_guardrail(
 			guardrail_log,
 			GuardrailPhase::Response,
@@ -2282,6 +2339,58 @@ pub enum RegexRule {
 }
 
 impl RequestRejection {
+	fn validate(&self) -> Result<(), String> {
+		if self.body_expression.is_some() && self.body != default_body() {
+			return Err("rejection body and bodyExpression may not both be set".into());
+		}
+		Ok(())
+	}
+
+	fn render(
+		&self,
+		rejected: Response,
+		phase: GuardrailPhase,
+		guard: &'static str,
+		detail: Option<&GuardDetail>,
+		context: webhook::EvaluationContext<'_>,
+	) -> Response {
+		let Some(expr) = &self.body_expression else {
+			return rejected;
+		};
+		let guardrails = vec![cel::GuardrailInfo {
+			phase: guardrail_phase(phase),
+			guard: strng::new(guard),
+			action: GuardrailAction::Reject,
+			detail: detail.cloned().unwrap_or_default(),
+		}];
+		let mut exec = context.executor();
+		exec.guardrails = Some(&guardrails);
+		let body = exec
+			.eval(expr)
+			.map_err(anyhow::Error::from)
+			.and_then(cel::value_as_byte_or_json);
+		match body {
+			Ok(body) => {
+				let mut response = self.as_response();
+				*response.status_mut() = rejected.status();
+				*response.body_mut() = http::Body::from(body);
+				response
+			},
+			Err(e) => {
+				warn!("guardrail rejection bodyExpression failed, using the original rejection: {e}");
+				rejected
+			},
+		}
+	}
+
+	fn streaming_outcome(&self, body: Bytes) -> StreamingGuardrailOutcome {
+		if self.body_expression.is_some() {
+			StreamingGuardrailOutcome::BlockedCustom(body)
+		} else {
+			StreamingGuardrailOutcome::Blocked(body)
+		}
+	}
+
 	pub fn as_response(&self) -> Response {
 		let mut response = ::http::response::Builder::new()
 			.status(self.status)
@@ -2626,6 +2735,14 @@ pub struct RequestRejection {
 		deserialize_with = "de_string_or_bytes"
 	)]
 	pub body: Bytes,
+	/// CEL expression that computes the response body. Mutually exclusive with `body`.
+	/// `guardrails[0]` describes the guard that rejected.
+	#[serde(
+		default,
+		skip_serializing_if = "Option::is_none",
+		deserialize_with = "de_rejection_expression"
+	)]
+	pub body_expression: Option<Arc<cel::Expression>>,
 	/// HTTP status code returned when content is rejected.
 	#[serde(default = "default_code", with = "http_serde::status_code")]
 	#[cfg_attr(feature = "schema", schemars(with = "std::num::NonZeroU16"))]
@@ -2635,10 +2752,18 @@ pub struct RequestRejection {
 	pub headers: Option<HeaderModifier>,
 }
 
+fn de_rejection_expression<'de, D: serde::Deserializer<'de>>(
+	deserializer: D,
+) -> Result<Option<Arc<cel::Expression>>, D::Error> {
+	let expr = Option::<cel::Expression>::deserialize(deserializer)?;
+	Ok(expr.map(|e| Arc::new(e.without_response_attributes())))
+}
+
 impl Default for RequestRejection {
 	fn default() -> Self {
 		Self {
 			body: default_body(),
+			body_expression: None,
 			status: default_code(),
 			headers: None,
 		}
