@@ -1,0 +1,14 @@
+model_list:
+- model_name: fast
+  litellm_params:
+    model: openai/gpt-4o
+    api_base: os.environ/UPSTREAM_PRIMARY
+    api_key: primary-key
+- model_name: backup
+  litellm_params:
+    model: openai/gpt-4o-mini
+    api_base: os.environ/UPSTREAM_BACKUP
+    api_key: backup-key
+router_settings:
+  fallbacks:
+  - fast: [backup]
