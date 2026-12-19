@@ -33,9 +33,16 @@ pub fn generate_tracing() -> Result<()> {
 				markdown,
 				"| `{}` | {} | {} |",
 				attribute.name,
-				attribute
-					.legacy_name
-					.map_or_else(|| "—".to_string(), |name| format!("`{name}`")),
+				if attribute.legacy_names.is_empty() {
+					"—".to_string()
+				} else {
+					attribute
+						.legacy_names
+						.iter()
+						.map(|name| format!("`{name}`"))
+						.collect::<Vec<_>>()
+						.join(", ")
+				},
 				attribute.condition.unwrap_or("—")
 			)?;
 		}

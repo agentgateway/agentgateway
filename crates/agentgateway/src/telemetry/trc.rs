@@ -10,12 +10,13 @@ use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::{SdkTracerProvider, SpanData, SpanEvents, SpanLinks, SpanProcessor};
 pub use traceparent::TraceParent;
 
-use crate::cel;
+use crate::mcp::MCPInfo;
 use crate::telemetry::log::{CelLoggingExecutor, LoggingFields, RequestLog};
 use crate::telemetry::otlp::{OtlpProcessor, Traces};
 use crate::telemetry::semconv;
 use crate::telemetry::semconv::attribute::{AGW_DURATION, AGW_ERROR, AGW_SPAN_ID, AGW_TRACE_ID};
 use crate::types::agent::TracingConfig;
+use crate::{a2a, cel};
 
 const SPAN_EXCLUDED_ATTRIBUTES: [&str; 5] =
 	["error", AGW_ERROR, AGW_TRACE_ID, AGW_SPAN_ID, AGW_DURATION];
@@ -241,6 +242,7 @@ impl Tracer {
 		end: &agent_core::Timestamp,
 		cel_exec: &CelLoggingExecutor,
 		protocol_span_name: Option<&str>,
+		mcp: Option<&MCPInfo>,
 		attrs: &[(&str, Option<ValueBag<'v>>)],
 	) {
 		let Some(out_span) = request.outgoing_span.as_ref() else {
@@ -256,12 +258,16 @@ impl Tracer {
 		let end = end.as_system_time();
 
 		let names = request.cel.otel_attribute_names;
+		let mcp_status_code = mcp
+			.and_then(|mcp| mcp.error.as_ref())
+			.map(|error| error.code.to_string());
 		let mut base = attrs
 			.iter()
 			.filter(|(k, _)| !self.fields.has_otel(k))
 			.cloned()
 			.collect_vec();
 		semconv::apply_otel_attributes(names, &mut base);
+		semconv::apply_mcp_status_code(&mut base, mcp_status_code.as_deref());
 		let mut attributes = base
 			.iter()
 			.filter(|(k, _)| !SPAN_EXCLUDED_ATTRIBUTES.contains(k))
@@ -297,7 +303,8 @@ impl Tracer {
 				}
 			})
 		});
-		let status = request_span_status(request, &mut attributes);
+		let mcp_message = !self.fields.has_otel("mcp.error.message");
+		let status = request_span_status(request, mcp, mcp_message, &mut attributes);
 
 		self.processor.emit(trace_span_data(
 			span_name,
@@ -312,21 +319,15 @@ impl Tracer {
 	}
 }
 
-fn request_span_status(request: &RequestLog, attributes: &mut Vec<KeyValue>) -> Status {
-	let (error_type, description) = if let Some(error) = &request.error {
-		(
-			request
-				.reason
-				.map(|reason| reason.to_string())
-				.unwrap_or_else(|| "_OTHER".to_string()),
-			error.clone(),
-		)
-	} else if let Some(status) = request.status.filter(http::StatusCode::is_server_error) {
-		(status.as_u16().to_string(), String::new())
-	} else {
+fn request_span_status(
+	request: &RequestLog,
+	mcp: Option<&MCPInfo>,
+	mcp_message: bool,
+	attributes: &mut Vec<KeyValue>,
+) -> Status {
+	let Some((error_type, description)) = request_error(request, mcp, mcp_message) else {
 		return Status::default();
 	};
-
 	if !attributes
 		.iter()
 		.any(|attribute| attribute.key.as_str() == "error.type")
@@ -334,6 +335,65 @@ fn request_span_status(request: &RequestLog, attributes: &mut Vec<KeyValue>) -> 
 		attributes.push(KeyValue::new("error.type", error_type));
 	}
 	Status::error(description)
+}
+
+fn request_error(
+	request: &RequestLog,
+	mcp: Option<&MCPInfo>,
+	mcp_message: bool,
+) -> Option<(String, String)> {
+	if let Some(error) = mcp
+		.and_then(|mcp| mcp.error.as_ref())
+		.filter(|error| semconv::mcp_server_error(error.code))
+	{
+		let description = if mcp_message {
+			error.message.clone()
+		} else {
+			String::new()
+		};
+		return Some((error.code.to_string(), description));
+	}
+	if let Some(code) = request
+		.grpc_status
+		.load()
+		.map(|code| tonic::Code::from_i32(i32::from(code)))
+		.filter(|code| semconv::grpc_server_error(*code))
+	{
+		return Some((
+			semconv::grpc_status_code(code).to_string(),
+			request.error.clone().unwrap_or_default(),
+		));
+	}
+	if let Some(error) = &request.error {
+		return Some((
+			request
+				.reason
+				.map(|reason| reason.to_string())
+				.unwrap_or_else(|| "_OTHER".to_string()),
+			error.clone(),
+		));
+	}
+	if let Some(status) = request.status.filter(http::StatusCode::is_server_error) {
+		return Some((status.as_u16().to_string(), String::new()));
+	}
+	if let Some(a2a) = request
+		.a2a_response
+		.as_ref()
+		.filter(|a2a| a2a.outcome == a2a::ResponseOutcome::Error)
+	{
+		let error_type = a2a
+			.error_reason
+			.as_ref()
+			.map(ToString::to_string)
+			.or_else(|| a2a.error_code.map(|code| code.to_string()))
+			.unwrap_or_else(|| "_OTHER".to_string());
+		return Some((error_type, a2a.error_message.clone().unwrap_or_default()));
+	}
+	if mcp.is_some_and(MCPInfo::is_tool_error) {
+		// _OTHER, not v0.1.0's tool_error: https://github.com/open-telemetry/semantic-conventions-genai/pull/759
+		return Some(("_OTHER".to_string(), String::new()));
+	}
+	None
 }
 
 pub(crate) fn to_otel(v: &ValueBag) -> opentelemetry::Value {
@@ -729,7 +789,7 @@ mod tests {
 			database_fields: &database_fields,
 		};
 
-		tracer.send(&request, &Timestamp::now(), &cel_exec, None, &[]);
+		tracer.send(&request, &Timestamp::now(), &cel_exec, None, None, &[]);
 		let _ = tracer.provider.force_flush();
 
 		let spans = exporter.finished_spans();
@@ -777,7 +837,7 @@ mod tests {
 			database_fields: &database_fields,
 		};
 
-		tracer.send(&request, &Timestamp::now(), &cel_exec, None, &[]);
+		tracer.send(&request, &Timestamp::now(), &cel_exec, None, None, &[]);
 		let _ = tracer.provider.force_flush();
 
 		let spans = exporter.finished_spans();
@@ -816,7 +876,7 @@ mod tests {
 			database_fields: &database_fields,
 		};
 
-		tracer.send(&request, &Timestamp::now(), &cel_exec, None, &[]);
+		tracer.send(&request, &Timestamp::now(), &cel_exec, None, None, &[]);
 		let _ = tracer.provider.force_flush();
 
 		assert!(exporter.finished_spans().is_empty());
@@ -859,7 +919,7 @@ mod tests {
 			database_fields: &database_fields,
 		};
 
-		tracer.send(&request, &Timestamp::now(), &cel_exec, None, &[]);
+		tracer.send(&request, &Timestamp::now(), &cel_exec, None, None, &[]);
 		let _ = tracer.provider.force_flush();
 
 		let spans = exporter.finished_spans();
@@ -903,7 +963,7 @@ mod tests {
 			let mut attributes = Vec::new();
 
 			assert_eq!(
-				request_span_status(&request, &mut attributes),
+				request_span_status(&request, None, true, &mut attributes),
 				expected,
 				"status {status}, gen_ai {gen_ai}",
 			);
@@ -925,7 +985,7 @@ mod tests {
 		let mut attributes = vec![KeyValue::new("error.type", "custom")];
 
 		assert_eq!(
-			request_span_status(&request, &mut attributes),
+			request_span_status(&request, None, true, &mut attributes),
 			Status::error("connection failed"),
 		);
 		assert_eq!(
@@ -936,6 +996,217 @@ mod tests {
 			1,
 		);
 		assert!(attributes.contains(&KeyValue::new("error.type", "custom")));
+	}
+
+	fn span_error(
+		request: &RequestLog,
+		mcp: Option<&MCPInfo>,
+		mcp_message: bool,
+	) -> (Status, Option<String>) {
+		let mut attributes = Vec::new();
+		let status = request_span_status(request, mcp, mcp_message, &mut attributes);
+		let error_type = attributes
+			.iter()
+			.find(|attribute| attribute.key.as_str() == "error.type")
+			.map(|attribute| attribute.value.as_str().into_owned());
+		(status, error_type)
+	}
+
+	#[test]
+	fn request_span_classifies_grpc_server_errors() {
+		use tonic::Code;
+		for (code, expected) in [
+			(Code::Ok, None),
+			(Code::Cancelled, None),
+			(Code::InvalidArgument, None),
+			(Code::NotFound, None),
+			(Code::PermissionDenied, None),
+			(Code::ResourceExhausted, None),
+			(Code::Unauthenticated, None),
+			(Code::Unknown, Some("UNKNOWN")),
+			(Code::DeadlineExceeded, Some("DEADLINE_EXCEEDED")),
+			(Code::Unimplemented, Some("UNIMPLEMENTED")),
+			(Code::Internal, Some("INTERNAL")),
+			(Code::Unavailable, Some("UNAVAILABLE")),
+			(Code::DataLoss, Some("DATA_LOSS")),
+		] {
+			let mut request = test_request_log();
+			request.status = Some(http::StatusCode::OK);
+			request.grpc_status.store(Some(code as u8));
+			let expected_status = match expected {
+				Some(_) => Status::error(""),
+				None => Status::default(),
+			};
+			assert_eq!(
+				span_error(&request, None, true),
+				(expected_status, expected.map(str::to_string)),
+				"{code:?}"
+			);
+		}
+
+		let mut request = test_request_log();
+		request.error = Some("upstream connect failed".to_string());
+		request.reason = Some(crate::proxy::ProxyResponseReason::UpstreamFailure);
+		request.grpc_status.store(Some(Code::Unavailable as u8));
+		assert_eq!(
+			span_error(&request, None, true),
+			(
+				Status::error("upstream connect failed"),
+				Some("UNAVAILABLE".to_string())
+			),
+		);
+	}
+
+	fn mcp_with_error(code: i32) -> MCPInfo {
+		MCPInfo {
+			method_name: Some(strng::literal!("tools/call")),
+			error: Some(crate::mcp::MCPError {
+				code,
+				message: "tool failed".to_string(),
+			}),
+			..Default::default()
+		}
+	}
+
+	#[test]
+	fn request_span_classifies_mcp_errors() {
+		let mut request = test_request_log();
+		request.status = Some(http::StatusCode::OK);
+		for (code, error) in [
+			(-32603, true),
+			(-32000, true),
+			(-32001, true),
+			(-32042, true),
+			(-32700, false),
+			(-32600, false),
+			(-32601, false),
+			(-32602, false),
+			(-32002, false),
+		] {
+			let expected = if error {
+				(Status::error("tool failed"), Some(code.to_string()))
+			} else {
+				(Status::default(), None)
+			};
+			assert_eq!(
+				span_error(&request, Some(&mcp_with_error(code)), true),
+				expected,
+				"{code}"
+			);
+		}
+
+		assert_eq!(
+			span_error(&request, Some(&mcp_with_error(-32603)), false),
+			(Status::error(""), Some("-32603".to_string())),
+		);
+
+		let mut tool = MCPInfo {
+			method_name: Some(strng::literal!("tools/call")),
+			..Default::default()
+		};
+		tool.set_tool("server".into(), "echo".into());
+		tool.tool.as_mut().unwrap().result = Some(serde_json::json!({"isError": true}));
+		assert_eq!(
+			span_error(&request, Some(&tool), true),
+			(Status::error(""), Some("_OTHER".to_string())),
+		);
+		tool.tool.as_mut().unwrap().result = Some(serde_json::json!({"isError": false}));
+		assert_eq!(
+			span_error(&request, Some(&tool), true),
+			(Status::default(), None)
+		);
+
+		request.status = Some(http::StatusCode::BAD_GATEWAY);
+		assert_eq!(
+			span_error(&request, Some(&mcp_with_error(-32603)), true),
+			(Status::error("tool failed"), Some("-32603".to_string())),
+		);
+		assert_eq!(
+			span_error(&request, Some(&mcp_with_error(-32602)), true),
+			(Status::error(""), Some("502".to_string())),
+		);
+	}
+
+	#[test]
+	fn request_span_classifies_a2a_errors() {
+		let response = |outcome, reason: Option<&str>, code: Option<i64>| a2a::ResponseInfo {
+			outcome,
+			error_code: code,
+			error_reason: reason.map(Into::into),
+			error_message: Some("Task not found".to_string()),
+			result_kind: None,
+			task_state: None,
+			context_id: None,
+		};
+		use a2a::ResponseOutcome::{Error, Success};
+		for (status, outcome, reason, code, expected) in [
+			(
+				http::StatusCode::OK,
+				Error,
+				Some("TASK_NOT_FOUND"),
+				Some(-32001),
+				Some((Status::error("Task not found"), "TASK_NOT_FOUND")),
+			),
+			(
+				http::StatusCode::OK,
+				Error,
+				None,
+				Some(-32001),
+				Some((Status::error("Task not found"), "-32001")),
+			),
+			(
+				http::StatusCode::OK,
+				Error,
+				None,
+				None,
+				Some((Status::error("Task not found"), "_OTHER")),
+			),
+			(
+				http::StatusCode::NOT_FOUND,
+				Error,
+				Some("TASK_NOT_FOUND"),
+				Some(-32001),
+				Some((Status::error("Task not found"), "TASK_NOT_FOUND")),
+			),
+			(
+				http::StatusCode::INTERNAL_SERVER_ERROR,
+				Error,
+				Some("TASK_NOT_FOUND"),
+				Some(-32001),
+				Some((Status::error(""), "500")),
+			),
+			(http::StatusCode::OK, Success, None, None, None),
+		] {
+			let mut request = test_request_log();
+			request.status = Some(status);
+			request.a2a_response = Some(response(outcome, reason, code));
+			let expected = match expected {
+				Some((status, error_type)) => (status, Some(error_type.to_string())),
+				None => (Status::default(), None),
+			};
+			assert_eq!(
+				span_error(&request, None, true),
+				expected,
+				"{status} {reason:?} {code:?}"
+			);
+		}
+	}
+
+	#[test]
+	fn request_span_keeps_custom_error_type_for_protocol_errors() {
+		let request = test_request_log();
+		request.grpc_status.store(Some(tonic::Code::Internal as u8));
+		let mut attributes = vec![KeyValue::new("error.type", "custom")];
+		assert_eq!(
+			request_span_status(
+				&request,
+				Some(&mcp_with_error(-32603)),
+				true,
+				&mut attributes
+			),
+			Status::error("tool failed"),
+		);
+		assert_eq!(attributes, [KeyValue::new("error.type", "custom")]);
 	}
 
 	#[test]
