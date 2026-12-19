@@ -2758,14 +2758,14 @@ data: [DONE]
 	}
 
 	#[rstest::rstest]
-	#[case::fits(1024, "response.completed")]
-	#[case::overflow(600, "response.failed")]
+	#[case::fits(1168, "response.completed")]
+	#[case::overflow(1167, "response.failed")]
 	#[tokio::test]
 	async fn bedrock_to_responses_stream_limits_held_text(
 		#[case] limit: usize,
 		#[case] terminal: &str,
 	) {
-		// The fixture's largest event is 508 bytes and its text 656 bytes in all.
+		// The fixture's text is 656 bytes in all, and its content part counts as `HELD_ITEM_BYTES` more.
 		let input = fs::read(fixture_path("response/bedrock/basic.bin")).unwrap();
 		let (events, logged) = bedrock_to_responses(input, limit, None).await;
 		assert_eq!(events.last().unwrap()["type"], terminal);

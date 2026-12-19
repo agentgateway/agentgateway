@@ -29,6 +29,8 @@ use crate::types::responses::typed::{
 /// Queue closing events by index to avoid buffering several copies of the same content.
 pub struct StreamWriter {
 	response: Option<ResponseBuilder>,
+	/// The model to name if the provider fails before it starts the reply.
+	requested_model: String,
 	namespaces: Option<Arc<NamespaceToolMap>>,
 	sequence_number: u64,
 	next_output_index: u32,
@@ -105,6 +107,7 @@ impl StreamWriter {
 	pub fn new(namespaces: Option<Arc<NamespaceToolMap>>) -> Self {
 		Self {
 			response: None,
+			requested_model: String::new(),
 			namespaces,
 			sequence_number: 0,
 			next_output_index: 0,
@@ -120,6 +123,12 @@ impl StreamWriter {
 			ended_as: None,
 			output: BytesMut::new(),
 		}
+	}
+
+	#[must_use]
+	pub fn with_requested_model(mut self, model: &str) -> Self {
+		self.requested_model = model.to_string();
+		self
 	}
 }
 
@@ -452,7 +461,10 @@ impl StreamWriter {
 	// A missing or out-of-order message_start must still produce a response.created event.
 	fn ensure_response_open(&mut self) {
 		if self.response.is_none() {
-			self.open_response(ResponseBuilder::new(item_id("resp"), String::new()));
+			self.open_response(ResponseBuilder::new(
+				item_id("resp"),
+				self.requested_model.clone(),
+			));
 		}
 	}
 

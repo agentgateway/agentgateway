@@ -28,6 +28,7 @@ mod agreement;
 mod bedrock_events;
 mod bedrock_to_completions;
 mod bedrock_to_messages;
+mod bedrock_to_responses;
 mod completions_to_messages;
 mod completions_to_responses;
 mod gemini_to_completions;
