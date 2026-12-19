@@ -809,7 +809,15 @@ impl Client {
 			)?;
 		}
 		let dest = resolution.socket_addr();
-		self.connect_unpooled(target, dest, connection).await
+		self
+			.connect_unpooled(target, dest, connection)
+			.await
+			.map_err(|error| match error {
+				ProxyError::UpstreamTCPCallFailed(error) if connect_tunnel::is_stale_assignment(&error) => {
+					ProxyError::StaleAssignment
+				},
+				error => error,
+			})
 	}
 
 	/// Establishes a connection outside the pool, bounded by the connect timeout that the pool

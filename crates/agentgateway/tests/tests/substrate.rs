@@ -1657,6 +1657,305 @@ async fn actor_ingress_uses_backend_tunnel_for_connect() {
 	atunnel.abort();
 }
 
+#[rstest::rstest]
+#[case::http1(false)]
+#[case::http2(true)]
+#[tokio::test]
+async fn actor_ingress_routes_connect_as_a_raw_tcp_tunnel(#[case] http2: bool) {
+	// Given a routed CONNECT that atunnel relays to a non-HTTP actor port
+	let payload: &[u8] = b"\x00\x01raw tcp\xff\r\n";
+	let (atunnel_address, atunnel) = spawn_atunnel(vec![AtunnelReply::Echo(payload.len())]).await;
+	let (calls, api) = ingress_api(atunnel_address);
+	let api = api.spawn().await;
+	let gateway = routed_connect_gateway(api.address, atunnel_address).await;
+
+	// When a client opens the CONNECT and sends bytes that are not HTTP
+	let (status, io) = open_connect(
+		SocketType::Memory(gateway.serve(BIND_KEY)),
+		http2,
+		ACTOR_CONNECT_AUTHORITY,
+	)
+	.await;
+	let echoed = echo_through(io, payload).await;
+
+	// Assert that the actor is resumed once and the bytes reach atunnel unparsed
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(echoed, payload);
+	let tunnel_requests = atunnel.await.unwrap();
+	assert!(
+		tunnel_requests[0].starts_with("CONNECT application.example:9090 HTTP/1.1\r\n"),
+		"unexpected tunnel request: {:?}",
+		tunnel_requests[0]
+	);
+	assert!(
+		tunnel_requests[0].contains("ate-target-actor: demo/my-actor\r\n"),
+		"tunnel request is missing the actor header: {:?}",
+		tunnel_requests[0]
+	);
+	assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+#[rstest::rstest]
+#[case::http1(false)]
+#[case::http2(true)]
+#[tokio::test]
+async fn actor_ingress_evicts_a_stale_assignment_rejected_by_a_routed_connect(#[case] http2: bool) {
+	// Given atunnel rejects the cached worker assignment once
+	let (atunnel_address, atunnel) =
+		spawn_atunnel(vec![AtunnelReply::Stale, AtunnelReply::Echo(1)]).await;
+	let (calls, api) = ingress_api(atunnel_address);
+	let api = api.spawn().await;
+	let gateway = routed_connect_gateway(api.address, atunnel_address).await;
+
+	// When a client opens a routed CONNECT and then retries it
+	let (rejected, _) = open_connect(
+		SocketType::Memory(gateway.serve(BIND_KEY)),
+		http2,
+		ACTOR_CONNECT_AUTHORITY,
+	)
+	.await;
+	let (accepted, tunnel) = open_connect(
+		SocketType::Memory(gateway.serve(BIND_KEY)),
+		http2,
+		ACTOR_CONNECT_AUTHORITY,
+	)
+	.await;
+
+	// Assert that the stale CONNECT is unavailable and the retry resumes the actor again
+	assert_eq!(rejected, StatusCode::SERVICE_UNAVAILABLE);
+	assert_eq!(accepted, StatusCode::OK);
+	assert_eq!(calls.load(Ordering::Relaxed), 2);
+	drop(tunnel);
+	atunnel.abort();
+}
+
+#[rstest::rstest]
+#[tokio::test]
+async fn actor_ingress_routes_a_nested_connect_to_the_outer_tunnel_target(
+	#[values(false, true)] outer_http2: bool,
+	#[values(false, true)] inner_http2: bool,
+) {
+	// Given a CONNECT tunnel whose inner listener routes CONNECT requests to an actor
+	let payload: &[u8] = b"\x00\x01raw tcp\xff\r\n";
+	let (atunnel_address, atunnel) = spawn_atunnel(vec![AtunnelReply::Echo(payload.len())]).await;
+	let (calls, api) = ingress_api(atunnel_address);
+	let api = api.spawn().await;
+	let mut outer = simple_bind();
+	outer.key = strng::literal!("outer");
+	outer.tunnel_protocol = TunnelProtocol::Connect;
+	let mut inner = simple_bind();
+	inner.key = strng::literal!("bind/wildcard");
+	inner.mode = BindMode::Internal;
+	let mut gateway = setup_proxy_test("{}")
+		.unwrap()
+		.with_raw_backend(dynamic_tunnel_backend())
+		.with_bind(outer)
+		.with_bind(inner)
+		.with_route(basic_named_route(strng::literal!("/dynamic")))
+		.with_connect_mode(agentgateway::types::frontend::ConnectMode::Route);
+	gateway
+		.attach_route_policy(json!({
+			"substrateIngress": {
+				"host": api.address.to_string(),
+				"connectTargetPort": atunnel_address.port(),
+			}
+		}))
+		.await;
+
+	// When a client sends a CONNECT for another target inside the tunnel, followed by raw bytes
+	let (outer_status, outer_tunnel) = open_connect(
+		SocketType::Memory(gateway.serve_tunnel(strng::literal!("outer"))),
+		outer_http2,
+		ACTOR_CONNECT_AUTHORITY,
+	)
+	.await;
+	let outer_tunnel = outer_tunnel.expect("the outer CONNECT was rejected");
+	let (inner_status, inner_tunnel) =
+		open_connect(outer_tunnel, inner_http2, "other.example:7070").await;
+	let echoed = echo_through(inner_tunnel, payload).await;
+
+	// Assert that the outer tunnel target selects the actor port and the bytes reach atunnel unparsed
+	assert_eq!(outer_status, StatusCode::OK);
+	assert_eq!(inner_status, StatusCode::OK);
+	assert_eq!(echoed, payload);
+	let tunnel_requests = atunnel.await.unwrap();
+	assert!(
+		tunnel_requests[0].starts_with("CONNECT application.example:9090 HTTP/1.1\r\n"),
+		"unexpected tunnel request: {:?}",
+		tunnel_requests[0]
+	);
+	assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+enum AtunnelReply {
+	Stale,
+	Echo(usize),
+}
+
+/// Accepts one CONNECT per reply and returns each CONNECT request head.
+async fn spawn_atunnel(
+	replies: Vec<AtunnelReply>,
+) -> (SocketAddr, tokio::task::JoinHandle<Vec<String>>) {
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	let task = tokio::spawn(async move {
+		let mut requests = Vec::new();
+		for reply in replies {
+			let (mut downstream, _) = listener.accept().await.unwrap();
+			requests.push(read_head(&mut downstream).await);
+			match reply {
+				AtunnelReply::Stale => downstream
+					.write_all(b"HTTP/1.1 421 Misdirected Request\r\nx-ate-assignment-stale: true\r\ncontent-length: 0\r\n\r\n")
+					.await
+					.unwrap(),
+				AtunnelReply::Echo(len) => {
+					downstream
+						.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+						.await
+						.unwrap();
+					let mut echoed = vec![0; len];
+					downstream.read_exact(&mut echoed).await.unwrap();
+					downstream.write_all(&echoed).await.unwrap();
+				},
+			}
+		}
+		requests
+	});
+	(address, task)
+}
+
+fn ingress_api(worker: SocketAddr) -> (Arc<AtomicUsize>, ateapimock::AteApiMock) {
+	let calls = Arc::new(AtomicUsize::new(0));
+	let api = ateapimock::AteApiMock::new({
+		let calls = calls.clone();
+		let pod_ip = worker.ip().to_string();
+		move || IngressHandler {
+			pod_ip: pod_ip.clone(),
+			calls: calls.clone(),
+			resumed: true,
+			uid: ACTOR_UID,
+		}
+	});
+	(calls, api)
+}
+
+fn dynamic_tunnel_backend() -> BackendWithPolicies {
+	let dynamic_backend = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
+	let dynamic_name = dynamic_backend.name();
+	BackendWithPolicies {
+		backend: dynamic_backend,
+		inline_policies: vec![BackendTrafficPolicy::Tunnel(backend::Tunnel {
+			proxy: Arc::new(SimpleBackendReference::Backend(dynamic_name)),
+			mode: backend::TunnelMode::Connect,
+			policies: vec![],
+		})],
+	}
+}
+
+async fn routed_connect_gateway(api: SocketAddr, atunnel: SocketAddr) -> TestBind {
+	let mut gateway = setup_proxy_test("{}")
+		.unwrap()
+		.with_raw_backend(dynamic_tunnel_backend())
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::literal!("/dynamic")))
+		.with_connect_mode(agentgateway::types::frontend::ConnectMode::Route);
+	gateway
+		.attach_route_policy(json!({
+			"substrateIngress": {
+				"host": api.to_string(),
+				"connectTargetPort": atunnel.port(),
+			}
+		}))
+		.await;
+	gateway
+}
+
+const ACTOR_CONNECT_AUTHORITY: &str = "application.example:9090";
+
+/// Sends a CONNECT for the test actor at `authority` over HTTP/1.1 or HTTP/2.
+/// Returns the response status and, when the CONNECT is accepted, the tunnel.
+async fn open_connect(
+	io: SocketType,
+	http2: bool,
+	authority: &str,
+) -> (StatusCode, Option<SocketType>) {
+	tokio::time::timeout(Duration::from_secs(5), async move {
+		if http2 {
+			let (mut sender, connection) =
+				hyper::client::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new())
+					.handshake(hyper_util::rt::TokioIo::new(io))
+					.await
+					.unwrap();
+			tokio::spawn(connection);
+			let mut response = sender
+				.send_request(
+					::http::Request::builder()
+						.method(Method::CONNECT)
+						.uri(authority)
+						.header("ate-target-actor", "demo/my-actor")
+						.body(Body::empty())
+						.unwrap(),
+				)
+				.await
+				.unwrap();
+			let status = response.status();
+			if status != StatusCode::OK {
+				return (status, None);
+			}
+			let tunnel = hyper::upgrade::on(&mut response).await.unwrap();
+			(
+				status,
+				Some(SocketType::Upgraded(hyper_util::rt::TokioIo::new(tunnel))),
+			)
+		} else {
+			let mut io = io;
+			io.write_all(
+				format!(
+					"CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\nate-target-actor: demo/my-actor\r\n\r\n"
+				)
+				.as_bytes(),
+			)
+			.await
+			.unwrap();
+			let head = read_head(&mut io).await;
+			let status = head
+				.strip_prefix("HTTP/1.1 ")
+				.and_then(|rest| rest.get(..3))
+				.and_then(|code| code.parse::<StatusCode>().ok())
+				.unwrap_or_else(|| panic!("unexpected CONNECT response: {head:?}"));
+			(status, (status == StatusCode::OK).then_some(io))
+		}
+	})
+	.await
+	.expect("timed out waiting for the CONNECT response")
+}
+
+/// Writes `payload` into an accepted tunnel and reads back as many bytes.
+async fn echo_through(tunnel: Option<SocketType>, payload: &[u8]) -> Vec<u8> {
+	let mut tunnel = tunnel.expect("the CONNECT was rejected");
+	tunnel.write_all(payload).await.unwrap();
+	let mut echoed = vec![0; payload.len()];
+	tokio::time::timeout(Duration::from_secs(5), tunnel.read_exact(&mut echoed))
+		.await
+		.expect("timed out waiting for the tunneled echo")
+		.unwrap();
+	echoed
+}
+
+async fn read_head(io: &mut (impl AsyncRead + Unpin)) -> String {
+	let mut head = Vec::new();
+	while !head.ends_with(b"\r\n\r\n") {
+		let mut byte = [0; 1];
+		let n = io.read(&mut byte).await.unwrap();
+		assert!(
+			n > 0,
+			"connection closed before the end of the message head"
+		);
+		head.push(byte[0]);
+	}
+	String::from_utf8(head).unwrap()
+}
+
 fn actor_certificate(uri: &str) -> String {
 	let mut params = rcgen::CertificateParams::default();
 	params
