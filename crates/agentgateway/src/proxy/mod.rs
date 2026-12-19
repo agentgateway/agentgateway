@@ -1,5 +1,6 @@
 pub mod admission;
 pub mod dtrace;
+pub(crate) mod error_format;
 mod gateway;
 pub mod httpproxy;
 pub mod policy_host;
@@ -18,6 +19,7 @@ use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use tonic::Code;
 
 use crate::http::{HeaderValue, Response, StatusCode, ext_proc};
+use crate::proxy::error_format::{ErrorFormat, openai_error_body};
 use crate::types::agent::{
 	Backend, BackendReference, BackendTargetRef, BackendWithPolicies, ResourceName, SimpleBackend,
 	SimpleBackendReference, SimpleBackendWithPolicies,
@@ -673,6 +675,33 @@ impl ProxyError {
 	}
 
 	pub fn into_response_with_grpc(self, is_grpc_request: bool) -> Response {
+		self.into_response_with_format(is_grpc_request, ErrorFormat::PlainText)
+	}
+
+	/// Whether `OpenAI` formatting applies to this error. Only gateway-originated authn/authz, rate
+	/// limit, timeout and request-parsing failures are eligible; everything else (MCP, guardrails,
+	/// direct responses, upstream passthrough, budget errors that already carry JSON) is left as-is.
+	fn openai_formattable(&self, code: StatusCode) -> bool {
+		match self {
+			ProxyError::JwtAuthenticationFailure(_)
+			| ProxyError::APIKeyAuthenticationFailure(_)
+			| ProxyError::BasicAuthenticationFailure(_)
+			| ProxyError::AuthorizationFailed
+			| ProxyError::ExternalAuthorizationFailed(_)
+			| ProxyError::RateLimitExceeded { .. }
+			| ProxyError::ConcurrencyLimitExceeded { .. }
+			| ProxyError::UpstreamCallTimeout
+			| ProxyError::RequestTimeout => true,
+			ProxyError::AIRequest(_) => code == StatusCode::BAD_REQUEST,
+			_ => false,
+		}
+	}
+
+	pub(crate) fn into_response_with_format(
+		self,
+		is_grpc_request: bool,
+		format: ErrorFormat,
+	) -> Response {
 		let msg = self.external_message();
 		let code = self.http_status();
 		let this = match self {
@@ -687,6 +716,21 @@ impl ProxyError {
 				if let Some(hm) = rb.headers_mut() {
 					*hm = *response_headers;
 				}
+				// A body supplied by the rate limit service is authoritative; only an empty one is replaced.
+				let raw_body = match (format, raw_body.is_empty()) {
+					(ErrorFormat::OpenAI, true) => {
+						if let Some(hm) = rb.headers_mut() {
+							hm.insert(
+								hyper::header::CONTENT_TYPE,
+								HeaderValue::from_static("application/json"),
+							);
+						}
+						openai_error_body(code, &msg)
+							.expect("429 has an OpenAI mapping")
+							.into_bytes()
+					},
+					_ => raw_body,
+				};
 				return rb
 					.body(http::Body::from(raw_body))
 					.expect("static response must build");
@@ -769,6 +813,18 @@ impl ProxyError {
 				)
 				.body(http::Body::empty())
 				.unwrap();
+		}
+
+		// Headers set above (Retry-After, x-ratelimit-*, WWW-Authenticate) and the RateLimitDenied
+		// extension are already on `rb`, so only the body and content type change here.
+		if format == ErrorFormat::OpenAI
+			&& this.openai_formattable(code)
+			&& let Some(body) = openai_error_body(code, &msg)
+		{
+			return rb
+				.header(hyper::header::CONTENT_TYPE, "application/json")
+				.body(http::Body::from(body))
+				.expect("OpenAI error response is valid");
 		}
 
 		if let ProxyError::BudgetExceeded(exceeded) = &this {
@@ -1391,5 +1447,240 @@ mod tests {
 
 		assert_eq!(err.external_message(), "connection refused");
 		assert!(err.to_string().contains("connection refused"));
+	}
+}
+
+#[cfg(test)]
+mod openai_error_tests {
+	use super::*;
+	use http_body_util::BodyExt;
+
+	async fn json_body(response: Response) -> serde_json::Value {
+		let bytes = response.into_body().collect().await.unwrap().to_bytes();
+		serde_json::from_slice(&bytes).expect("body must be JSON")
+	}
+
+	fn assert_error(
+		body: &serde_json::Value,
+		expected_type: &str,
+		expected_code: &str,
+		expected_message: &str,
+	) {
+		assert_eq!(body["error"]["type"], expected_type, "{body}");
+		assert_eq!(body["error"]["code"], expected_code, "{body}");
+		assert_eq!(body["error"]["message"], expected_message, "{body}");
+	}
+
+	fn content_type(response: &Response) -> &str {
+		response
+			.headers()
+			.get(hyper::header::CONTENT_TYPE)
+			.unwrap()
+			.to_str()
+			.unwrap()
+	}
+
+	fn malformed_json_error() -> ProxyError {
+		let err = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+		ProxyError::AIRequest(llm::AIError::RequestParsing(
+			llm::InputFormat::Detect(None),
+			err,
+		))
+	}
+
+	#[tokio::test]
+	async fn jwt_401_is_json_and_keeps_challenge() {
+		let response = ProxyError::JwtAuthenticationFailure(http::jwt::TokenError::Missing)
+			.into_response_with_format(false, ErrorFormat::OpenAI);
+		assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+		assert_eq!(content_type(&response), "application/json");
+		assert_eq!(
+			response
+				.headers()
+				.get(hyper::header::WWW_AUTHENTICATE)
+				.unwrap(),
+			"Bearer"
+		);
+		assert_error(
+			&json_body(response).await,
+			"invalid_request_error",
+			"invalid_api_key",
+			"authentication failed",
+		);
+	}
+
+	#[tokio::test]
+	async fn authorization_403_is_json() {
+		let response =
+			ProxyError::AuthorizationFailed.into_response_with_format(false, ErrorFormat::OpenAI);
+		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+		assert_eq!(content_type(&response), "application/json");
+		assert_error(
+			&json_body(response).await,
+			"permission_error",
+			"authorization_failed",
+			"authorization failed",
+		);
+	}
+
+	#[tokio::test]
+	async fn ext_authz_error_variant_follows_its_status() {
+		let denied = ProxyError::ExternalAuthorizationFailed(None)
+			.into_response_with_format(false, ErrorFormat::OpenAI);
+		assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+		assert_eq!(content_type(&denied), "application/json");
+		// A status with no OpenAI mapping falls back to the plaintext body.
+		let other = ProxyError::ExternalAuthorizationFailed(Some(StatusCode::IM_A_TEAPOT))
+			.into_response_with_format(false, ErrorFormat::OpenAI);
+		assert_eq!(other.status(), StatusCode::IM_A_TEAPOT);
+		assert_eq!(content_type(&other), "text/plain");
+	}
+
+	#[tokio::test]
+	async fn local_rate_limit_429_is_json_and_keeps_headers() {
+		let response = ProxyError::RateLimitExceeded {
+			limit: 10,
+			remaining: 0,
+			reset_seconds: 7,
+		}
+		.into_response_with_format(false, ErrorFormat::OpenAI);
+		assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+		assert_eq!(content_type(&response), "application/json");
+		assert_eq!(
+			response.headers().get(hyper::header::RETRY_AFTER).unwrap(),
+			"7"
+		);
+		assert!(response.headers().contains_key("x-ratelimit-limit"));
+		assert!(response.extensions().get::<RateLimitDenied>().is_some());
+		assert_error(
+			&json_body(response).await,
+			"rate_limit_error",
+			"rate_limit_exceeded",
+			"rate limit exceeded",
+		);
+	}
+
+	#[tokio::test]
+	async fn concurrency_limit_429_is_json() {
+		let response = ProxyError::ConcurrencyLimitExceeded {
+			limit: 1,
+			in_flight: 1,
+		}
+		.into_response_with_format(false, ErrorFormat::OpenAI);
+		assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+		assert_eq!(content_type(&response), "application/json");
+	}
+
+	fn remote_rate_limit(raw_body: &[u8]) -> ProxyError {
+		let mut headers = http::HeaderMap::new();
+		headers.insert("retry-after", HeaderValue::from_static("3"));
+		headers.insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
+		ProxyError::RemoteRateLimitExceeded {
+			status: None,
+			raw_body: raw_body.to_vec(),
+			response_headers: Box::new(headers),
+		}
+	}
+
+	#[tokio::test]
+	async fn remote_rate_limit_without_body_is_json_and_keeps_headers() {
+		let response = remote_rate_limit(b"").into_response_with_format(false, ErrorFormat::OpenAI);
+		assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+		assert_eq!(content_type(&response), "application/json");
+		assert_eq!(response.headers().get("retry-after").unwrap(), "3");
+		assert_eq!(
+			response.headers().get("x-ratelimit-remaining").unwrap(),
+			"0"
+		);
+		assert!(response.extensions().get::<RateLimitDenied>().is_some());
+		assert_error(
+			&json_body(response).await,
+			"rate_limit_error",
+			"rate_limit_exceeded",
+			"rate limit exceeded",
+		);
+	}
+
+	#[tokio::test]
+	async fn remote_rate_limit_custom_body_is_preserved() {
+		let response =
+			remote_rate_limit(b"custom").into_response_with_format(false, ErrorFormat::OpenAI);
+		assert!(response.extensions().get::<RateLimitDenied>().is_some());
+		let bytes = response.into_body().collect().await.unwrap().to_bytes();
+		assert_eq!(&bytes[..], b"custom");
+	}
+
+	#[tokio::test]
+	async fn timeouts_504_are_json() {
+		for error in [ProxyError::UpstreamCallTimeout, ProxyError::RequestTimeout] {
+			let response = error.into_response_with_format(false, ErrorFormat::OpenAI);
+			assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+			assert_eq!(content_type(&response), "application/json");
+			assert_error(
+				&json_body(response).await,
+				"timeout_error",
+				"request_timeout",
+				"request timeout",
+			);
+		}
+	}
+
+	#[tokio::test]
+	async fn malformed_request_400_is_json() {
+		let response = malformed_json_error().into_response_with_format(false, ErrorFormat::OpenAI);
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+		assert_eq!(content_type(&response), "application/json");
+		let body = json_body(response).await;
+		assert_eq!(body["error"]["type"], "invalid_request_error", "{body}");
+		assert_eq!(body["error"]["code"], "invalid_request", "{body}");
+		assert!(
+			body["error"]["message"]
+				.as_str()
+				.unwrap()
+				.contains("failed to parse"),
+			"{body}"
+		);
+	}
+
+	#[test]
+	fn plaintext_is_the_default_for_every_case() {
+		assert_eq!(ErrorFormat::default(), ErrorFormat::PlainText);
+		let errors = || {
+			vec![
+				ProxyError::JwtAuthenticationFailure(http::jwt::TokenError::Missing),
+				ProxyError::AuthorizationFailed,
+				ProxyError::RateLimitExceeded {
+					limit: 1,
+					remaining: 0,
+					reset_seconds: 1,
+				},
+				ProxyError::UpstreamCallTimeout,
+				ProxyError::RequestTimeout,
+				malformed_json_error(),
+			]
+		};
+		for (plain, wrapper) in errors().into_iter().zip(errors()) {
+			let a = plain.into_response_with_format(false, ErrorFormat::PlainText);
+			let b = wrapper.into_response_with_grpc(false);
+			assert_eq!(content_type(&a), "text/plain");
+			assert_eq!(content_type(&b), "text/plain");
+			assert_eq!(a.status(), b.status());
+		}
+	}
+
+	#[test]
+	fn unrelated_errors_stay_plaintext_under_openai() {
+		let response =
+			ProxyError::NoHealthyEndpoints.into_response_with_format(false, ErrorFormat::OpenAI);
+		assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+		assert_eq!(content_type(&response), "text/plain");
+	}
+
+	#[test]
+	fn grpc_requests_are_never_json() {
+		let response =
+			ProxyError::AuthorizationFailed.into_response_with_format(true, ErrorFormat::OpenAI);
+		assert_eq!(response.headers()["grpc-status"], "7");
+		assert_eq!(content_type(&response), "application/grpc");
 	}
 }

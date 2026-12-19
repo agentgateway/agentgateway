@@ -38,6 +38,7 @@ use crate::http::{
 use crate::llm::{
 	InputFormat, LLMInfo, LLMRequest, LLMResponse, RequestResult, RouteType, model_router,
 };
+use crate::proxy::error_format::ErrorFormat;
 use crate::proxy::tcpproxy::TCPProxy;
 use crate::proxy::{
 	ProxyError, ProxyResponseReason, WaypointService, dtrace, resolve_simple_backend,
@@ -154,6 +155,32 @@ async fn set_mcp_cel_context(req: &mut Request, backend: &McpBackend) {
 	};
 	let info = mcp::MCPInfo::from_request(req.headers(), &message, backend);
 	req.extensions_mut().insert(info);
+}
+
+/// True when the route a request would select has at least one backend and every one of them
+/// is an AI (LLM) backend. Used only on the gateway-policy error path, where the normal
+/// classification has not run yet; routes with mixed or unresolvable backends are not AI.
+fn route_targets_only_ai_backends(
+	inputs: &ProxyInputs,
+	target_address: SocketAddr,
+	listener: &Listener,
+	req: &Request,
+) -> bool {
+	let Ok(chain) = select_route_chain(inputs, target_address, listener, req) else {
+		return false;
+	};
+	let Some(route) = chain.routes.last() else {
+		return false;
+	};
+	!route.backends.is_empty()
+		&& route.backends.iter().all(|b| {
+			resolve_backend(b.clone(), inputs).is_ok_and(|rb| {
+				matches!(
+					rb.backend.backend,
+					Backend::AI(_, _) | Backend::LLMRouter(_, _)
+				)
+			})
+		})
 }
 
 fn select_route_chain(
@@ -807,7 +834,9 @@ impl HTTPProxy {
 			.proxy_internal(req, log.as_mut().unwrap(), &mut response_policies)
 			.await
 			.map_err(|e| e.0);
-		let (mut resp, mut reason) = resolve_response(ret, log.as_mut().unwrap(), is_grpc_request);
+		let error_format = response_policies.error_format;
+		let (mut resp, mut reason) =
+			resolve_response_with_format(ret, log.as_mut().unwrap(), is_grpc_request, error_format);
 		let is_upstream_response = reason == ProxyResponseReason::Upstream;
 		if let Some(l) = log.as_mut() {
 			l.cel.ctx().maybe_buffer_response_body(&mut resp).await;
@@ -817,7 +846,12 @@ impl HTTPProxy {
 			.apply(&mut resp, log.as_mut().unwrap(), is_upstream_response)
 			.await
 		{
-			(resp, reason) = resolve_response(Err(failure), log.as_mut().unwrap(), is_grpc_request);
+			(resp, reason) = resolve_response_with_format(
+				Err(failure),
+				log.as_mut().unwrap(),
+				is_grpc_request,
+				error_format,
+			);
 		}
 		// LLM buffering deliberately leaves decoded bodies plain so response policies can safely read
 		// and replace them. Restore the upstream-selected encoding only after every such policy ran.
@@ -1028,6 +1062,13 @@ impl HTTPProxy {
 			response_policies,
 		)
 		.await
+		.inspect_err(|_| {
+			// Gateway policies (JWT, API key, ext_authz, rate limits...) run before the route and backend
+			// are resolved, so the AI marker is not set yet. Classify the route without side effects.
+			if route_targets_only_ai_backends(&inputs, self.target_address, &selected_listener, &req) {
+				response_policies.error_format = ErrorFormat::OpenAI;
+			}
+		})
 		.snapshot_on_err(log, &mut req)?;
 		dtrace::snapshot!(Request, "gateway policies", &req);
 
@@ -1105,6 +1146,7 @@ impl HTTPProxy {
 			.map(|backend| classify_request_protocol(&mut req, &backend.backend.backend))
 			.unwrap_or(RequestProtocol::Http);
 		if request_protocol == RequestProtocol::AI {
+			response_policies.error_format = ErrorFormat::OpenAI;
 			req
 				.extensions_mut()
 				.get_or_insert_with(|| crate::transport::BufferLimit::new(llm::DEFAULT_BUFFER_LIMIT));
@@ -4056,10 +4098,20 @@ fn resolved_workload_target_hostname<'a>(
 
 // Resolve both the initial request and any response-policy replacement without consuming
 // response extensions. Final response fields must be captured once, after all policies run.
+#[cfg(test)]
 pub(crate) fn resolve_response(
 	result: Result<Response, ProxyError>,
 	log: &mut RequestLog,
 	is_grpc_request: bool,
+) -> (Response, ProxyResponseReason) {
+	resolve_response_with_format(result, log, is_grpc_request, ErrorFormat::PlainText)
+}
+
+pub(crate) fn resolve_response_with_format(
+	result: Result<Response, ProxyError>,
+	log: &mut RequestLog,
+	is_grpc_request: bool,
+	error_format: ErrorFormat,
 ) -> (Response, ProxyResponseReason) {
 	let reason = match &result {
 		Ok(_) => ProxyResponseReason::Upstream,
@@ -4082,7 +4134,8 @@ pub(crate) fn resolve_response(
 	};
 	log.reason = Some(reason);
 	log.error = error.as_ref().map(|error| error.message.clone());
-	let mut response = result.unwrap_or_else(|error| error.into_response_with_grpc(is_grpc_request));
+	let mut response =
+		result.unwrap_or_else(|error| error.into_response_with_format(is_grpc_request, error_format));
 	if let Some(error) = error {
 		if let Some(context) = response.extensions_mut().get_mut::<cel::ProxyContext>() {
 			context.error = Some(error);
@@ -5327,6 +5380,9 @@ struct ResponsePolicies {
 	// evaluated. The later LLM path uses these selected policies and does not re-evaluate conditions.
 	llm_request_policies: LLMRequestPolicies,
 	a2a_type: a2a::RequestType,
+	// Body format for gateway-generated errors. Set to OpenAI once the request is known to target an
+	// LLM backend; lives here (not in proxy_internal) so it survives an early error return.
+	error_format: ErrorFormat,
 }
 
 impl ResponsePolicies {

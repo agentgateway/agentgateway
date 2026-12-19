@@ -2346,6 +2346,17 @@ async fn llm_remote_ratelimit_response(#[case] check_requests: bool) {
 			"retry-after": "2712",
 		})
 	);
+	// The mock sends no body of its own, so the gateway supplies the OpenAI-style JSON error.
+	assert_eq!(res.hdr("content-type"), "application/json");
+	assert_eq!(
+		serde_json::from_slice::<Value>(&read_body_raw(res.into_body()).await).unwrap(),
+		json!({"error": {
+			"message": "rate limit exceeded",
+			"type": "rate_limit_error",
+			"param": null,
+			"code": "rate_limit_exceeded",
+		}})
+	);
 }
 
 async fn assert_llm_remote_rate_limit_cost(
@@ -2712,4 +2723,147 @@ impl ratelimitmock::Handler for RecordingRateLimit {
 			.expect("rate limit request receiver should be open");
 		ratelimitmock::ok_response()
 	}
+}
+
+fn openai_llm_setup() -> (MockServer, TestBind, MemoryClient) {
+	// `setup_llm_mock` needs a mock server only to build the backend; none of these cases reach it.
+	let mock = futures::executor::block_on(body_mock(llm_body!("response/completions/basic.json")));
+	setup_llm_mock(
+		mock,
+		AIProvider::OpenAI(openai::Provider {
+			model_override: None,
+			moderation: None,
+		}),
+		false,
+		"{}",
+	)
+}
+
+async fn assert_openai_error(
+	res: Response,
+	status: StatusCode,
+	kind: &str,
+	code: &str,
+) -> Response {
+	assert_eq!(res.status(), status);
+	assert_eq!(res.hdr("content-type"), "application/json");
+	let (parts, body) = res.into_parts();
+	let body: Value = serde_json::from_slice(&read_body_raw(body).await).expect("JSON error body");
+	assert_eq!(body["error"]["type"], kind, "{body}");
+	assert_eq!(body["error"]["code"], code, "{body}");
+	assert!(body["error"]["message"].is_string(), "{body}");
+	Response::from_parts(parts, Body::empty())
+}
+
+#[tokio::test]
+async fn llm_route_api_key_401_is_openai_json() {
+	let (mock, mut bind, io) = openai_llm_setup();
+	bind
+		.attach_route_policy(json!({
+			"apiKey": {"keys": [{"key": "sk-ok", "metadata": {}}], "mode": "strict"}
+		}))
+		.await;
+	let res = send_request_body(
+		io,
+		Method::POST,
+		"http://lo",
+		&completions_request_body(false),
+	)
+	.await;
+	assert_openai_error(
+		res,
+		StatusCode::UNAUTHORIZED,
+		"invalid_request_error",
+		"invalid_api_key",
+	)
+	.await;
+	assert!(mock.received_requests().await.unwrap().is_empty());
+}
+
+/// Gateway-level policies run before the route and backend are resolved; the route is classified
+/// separately on that error path.
+#[tokio::test]
+async fn llm_gateway_level_api_key_401_is_openai_json() {
+	let (mock, mut bind, io) = openai_llm_setup();
+	bind
+		.attach_gateway_policy(json!({
+			"apiKey": {"keys": [{"key": "sk-ok", "metadata": {}}], "mode": "strict"}
+		}))
+		.await;
+	let res = send_request_body(
+		io,
+		Method::POST,
+		"http://lo",
+		&completions_request_body(false),
+	)
+	.await;
+	assert_openai_error(
+		res,
+		StatusCode::UNAUTHORIZED,
+		"invalid_request_error",
+		"invalid_api_key",
+	)
+	.await;
+	assert!(mock.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn llm_route_authorization_403_is_openai_json() {
+	let (mock, mut bind, io) = openai_llm_setup();
+	bind
+		.attach_route_policy(json!({"authorization": {"rules": [{"deny": "true"}]}}))
+		.await;
+	let res = send_request_body(
+		io,
+		Method::POST,
+		"http://lo",
+		&completions_request_body(false),
+	)
+	.await;
+	assert_openai_error(
+		res,
+		StatusCode::FORBIDDEN,
+		"permission_error",
+		"authorization_failed",
+	)
+	.await;
+	assert!(mock.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn llm_local_rate_limit_429_is_openai_json_and_keeps_headers() {
+	let (_mock, mut bind, io) = openai_llm_setup();
+	bind
+		.attach_route_policy(json!({
+			"localRateLimit": [{"maxTokens": 1, "tokensPerFill": 1, "fillInterval": "1s"}],
+		}))
+		.await;
+	let body = completions_request_body(false);
+	let first = send_request_body(io.clone(), Method::POST, "http://lo", &body).await;
+	assert_eq!(first.status(), StatusCode::OK);
+	let res = send_request_body(io, Method::POST, "http://lo", &body).await;
+	let res = assert_openai_error(
+		res,
+		StatusCode::TOO_MANY_REQUESTS,
+		"rate_limit_error",
+		"rate_limit_exceeded",
+	)
+	.await;
+	assert_eq!(res.hdr("x-ratelimit-limit"), "1");
+	assert_eq!(res.hdr("x-ratelimit-remaining"), "0");
+	assert_eq!(res.hdr("retry-after"), "1");
+}
+
+#[tokio::test]
+async fn llm_malformed_json_400_is_openai_json() {
+	let (mock, _bind, io) = openai_llm_setup();
+	let res = send_request_body(io, Method::POST, "http://lo", b"{not json").await;
+	assert_openai_error(
+		res,
+		StatusCode::BAD_REQUEST,
+		"invalid_request_error",
+		"invalid_request",
+	)
+	.await;
+	assert!(mock.received_requests().await.unwrap().is_empty());
 }
