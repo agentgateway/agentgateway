@@ -413,6 +413,30 @@ pub mod from_completions {
 			assert_eq!(request.pointer(field), Some(&value), "{field}");
 		}
 	}
+
+	#[test]
+	fn sends_custom_tool_history_as_custom_items() {
+		let request = serde_json::from_value(serde_json::json!({
+			"model": "gpt-5",
+			"messages": [
+				{"role": "user", "content": "run it"},
+				{"role": "assistant", "tool_calls": [{"type": "custom", "id": "call_1",
+					"custom": {"name": "python", "input": "print(1)"}}]},
+				{"role": "tool", "tool_call_id": "call_1", "content": "1"},
+			],
+		}))
+		.unwrap();
+		let request = serde_json::to_value(translate_request(request).unwrap()).unwrap();
+		assert_eq!(
+			request["input"][1],
+			serde_json::json!({"type": "custom_tool_call", "call_id": "call_1", "name": "python",
+				"input": "print(1)"})
+		);
+		assert_eq!(
+			request["input"][2],
+			serde_json::json!({"type": "custom_tool_call_output", "call_id": "call_1", "output": "1"})
+		);
+	}
 }
 
 fn translate_reply<T>(
