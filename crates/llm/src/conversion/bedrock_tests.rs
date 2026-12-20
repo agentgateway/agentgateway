@@ -1923,6 +1923,38 @@ fn test_embeddings_response_translation_nova() {
 	assert_eq!(openai_resp["usage"]["total_tokens"], 7);
 }
 
+#[rstest::rstest]
+#[case::text(json!({"text": "a"}), "incomplete")]
+#[case::call(json!({"toolUse": {"toolUseId": "t2", "name": "f", "input": {}}}), "incomplete")]
+#[case::unsigned_reasoning(json!({"reasoningContent": {"reasoningText": {"text": "r"}}}), "incomplete")]
+#[case::signed_reasoning(
+	json!({"reasoningContent": {"reasoningText": {"text": "r", "signature": "s"}}}),
+	"completed"
+)]
+fn test_responses_preserves_finished_items_when_cut(
+	#[case] last: serde_json::Value,
+	#[case] expected: &str,
+) {
+	let body = json!({
+		"output": {"message": {"role": "assistant", "content": [
+			{"text": "a"},
+			{"toolUse": {"toolUseId": "t1", "name": "f", "input": {"q": 1}}},
+			last,
+		]}},
+		"stopReason": "max_tokens",
+		"usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+	});
+	let reply =
+		from_responses::translate_response(&Bytes::from(body.to_string()), "m", None, None).unwrap();
+	let reply: serde_json::Value = serde_json::from_slice(&reply.serialize().unwrap()).unwrap();
+	assert_eq!(reply["status"], "incomplete");
+	let output = reply["output"].as_array().unwrap();
+	let statuses: Vec<_> = output.iter().map(|item| &item["status"]).collect();
+	assert_eq!(statuses, ["completed", "completed", expected]);
+	assert_eq!(output[1]["id"], "t1");
+	assert_eq!(output[1]["call_id"], "t1");
+}
+
 #[test]
 fn test_messages_cache_creation_has_both_ttl_counts() {
 	for (details, expected) in [

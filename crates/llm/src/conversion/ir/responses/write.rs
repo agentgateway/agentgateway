@@ -259,7 +259,7 @@ pub(super) fn is_interrupted_call(item: &responses::OutputItem) -> bool {
 			|| serde_json::from_str::<serde::de::IgnoredAny>(&call.arguments).is_err())
 }
 
-pub fn mark_incomplete(item: &mut responses::OutputItem) {
+pub(super) fn mark_incomplete(item: &mut responses::OutputItem) {
 	let incomplete = responses::OutputStatus::Incomplete;
 	match item {
 		responses::OutputItem::Message(message) => message.status = incomplete,

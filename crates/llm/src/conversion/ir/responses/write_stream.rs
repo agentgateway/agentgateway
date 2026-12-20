@@ -5,8 +5,8 @@ use agent_core::strng::Strng;
 use bytes::{BufMut, BytesMut};
 
 use super::write::{
-	incomplete_details, is_interrupted_call, response_usage, schema_enforcement_error,
-	write_service_tier,
+	incomplete_details, is_interrupted_call, mark_incomplete, response_usage,
+	schema_enforcement_error, write_service_tier,
 };
 use super::{ReasoningCarrier, item_id};
 use crate::conversion::ir::stream::{Ending, Event, Start, WriteEvents};
@@ -764,7 +764,7 @@ impl StreamWriter {
 	fn mark_interrupted_items(&mut self) {
 		for (index, item) in &mut self.finished_items {
 			if self.open_item == Some(*index) || is_interrupted_call(item) {
-				super::mark_incomplete(item);
+				mark_incomplete(item);
 			}
 		}
 	}

@@ -873,9 +873,8 @@ pub mod from_responses {
 			plan: tool_name_map.map(|map| &map.reply),
 			dropped: &mut dropped,
 		})?;
-		let stop_reason = reply.stop_reason.clone();
 		let Ok(mut typed) = responses::Response::from_ir(reply, &mut dropped);
-		keep_bedrock_reply_shape(&mut typed, &stop_reason);
+		reuse_call_ids_as_item_ids(&mut typed);
 		if let Some(namespaces) = namespaces {
 			namespaces.restore_response(&mut typed);
 		}
@@ -916,23 +915,8 @@ pub mod from_responses {
 		Ok(())
 	}
 
-	/// The reply shape Responses clients of Bedrock expect: a cut-off reply is incomplete with
-	/// `max_tokens`, every item is incomplete when the reply stopped early, and call ids double as
-	/// item ids.
-	fn keep_bedrock_reply_shape(response: &mut responses::Response, stop_reason: &ir::StopReason) {
-		if matches!(
-			stop_reason,
-			ir::StopReason::Length | ir::StopReason::ContextWindow
-		) {
-			response.incomplete_details = Some(responses::IncompleteDetails {
-				reason: "max_tokens".to_string(),
-			});
-		}
-		let stopped_early = !matches!(response.status, responses::Status::Completed);
+	fn reuse_call_ids_as_item_ids(response: &mut responses::Response) {
 		for item in &mut response.output {
-			if stopped_early {
-				ir::responses::mark_incomplete(item);
-			}
 			if let responses::OutputItem::FunctionCall(call) = item {
 				call.id = Some(call.call_id.clone());
 			}
