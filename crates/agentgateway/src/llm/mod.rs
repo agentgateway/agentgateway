@@ -1198,16 +1198,19 @@ impl AIProvider {
 				formats
 			},
 			AIProvider::Vertex(p) => {
-				let mut formats = if p.is_anthropic_model(request_model) {
-					vec![Messages, AnthropicTokenCount]
+				if p.is_anthropic_model(request_model) {
+					vec![Messages, AnthropicTokenCount, Embeddings, Rerank]
+				} else if p.is_gemini_model(request_model) {
+					vec![
+						Completions,
+						GeminiCountTokens,
+						Decisions,
+						Embeddings,
+						Rerank,
+					]
 				} else {
-					vec![Completions]
-				};
-				if p.is_gemini_model(request_model) {
-					formats.push(GeminiCountTokens);
+					vec![Completions, Embeddings, Rerank]
 				}
-				formats.extend([Embeddings, Rerank]);
-				formats
 			},
 			AIProvider::Custom(p) => p.formats.iter().map(|f| f.format).collect(),
 		}
@@ -2207,7 +2210,9 @@ impl AIProvider {
 				|provider, req, _, llm| match provider
 					.non_chat_provider_format_for(InputFormat::Decisions, &llm.request_model)
 				{
-					Some(custom::ProviderFormat::Decisions) if matches!(provider, AIProvider::Gemini(_)) => {
+					Some(custom::ProviderFormat::Decisions)
+						if matches!(provider, AIProvider::Gemini(_) | AIProvider::Vertex(_)) =>
+					{
 						let (body, state) = conversion::gemini::from_decisions::translate(req)?;
 						llm.provider_state = Some(ProviderState::GeminiDecisions(Arc::new(state)));
 						Ok(body)
@@ -2249,7 +2254,9 @@ impl AIProvider {
 				|provider, req, _, llm| match provider
 					.non_chat_provider_format_for(InputFormat::SystemOne, &llm.request_model)
 				{
-					Some(custom::ProviderFormat::Decisions) if matches!(provider, AIProvider::Gemini(_)) => {
+					Some(custom::ProviderFormat::Decisions)
+						if matches!(provider, AIProvider::Gemini(_) | AIProvider::Vertex(_)) =>
+					{
 						let (body, state) = conversion::gemini::from_systemone::translate(req)?;
 						llm.provider_state = Some(ProviderState::GeminiSystemOne(Arc::new(state)));
 						Ok(body)
@@ -3808,10 +3815,10 @@ impl AIProvider {
 				// Passthrough; Vertex embeddings endpoint already returns OpenAI-compatible errors.
 				Ok(bytes.clone())
 			},
-			(AIProvider::Gemini(_), InputFormat::Decisions) => {
+			(AIProvider::Gemini(_) | AIProvider::Vertex(_), InputFormat::Decisions) => {
 				conversion::gemini::translate_error_to_decisions(bytes, status)
 			},
-			(AIProvider::Gemini(_), InputFormat::SystemOne) => {
+			(AIProvider::Gemini(_) | AIProvider::Vertex(_), InputFormat::SystemOne) => {
 				conversion::gemini::translate_error_to_systemone(bytes)
 			},
 			(_, InputFormat::Detect(_) | InputFormat::Decisions | InputFormat::SystemOne) => {
