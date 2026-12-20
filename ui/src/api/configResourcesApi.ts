@@ -1,5 +1,6 @@
 import { requestJson } from '@/api/base';
-import type { LocalAttachedRoute, LocalAttachedTCPRoute } from '@/gateway-config';
+import { requestConfigWrite } from '@/api/configApi';
+import type { LocalAttachedRoute, LocalAttachedTCPRoute, LocalUIConfig } from '@/gateway-config';
 import type {
 	LlmConfig,
 	LlmModel,
@@ -27,11 +28,13 @@ export type ConfigResourceKind =
 	| 'traffic.route'
 	| 'traffic.tcpRoute'
 	| 'ui.policy'
+	| 'ui.settings'
 	| 'frontend.policy';
 
 export type PolicyResourceKind = Extract<ConfigResourceKind, `${string}.policy`>;
 
 export type LlmSettingsResource = Pick<LlmConfig, 'gateways' | 'port' | 'tls'>;
+export type UiSettingsResource = Pick<LocalUIConfig, 'clientSetup'>;
 /** An MCP target; `endpoint` is the path of the endpoint it is served in. */
 export type McpTargetResource = McpTarget & { endpoint?: string };
 export type McpSettingsResource = Partial<Omit<McpConfig, 'targets' | 'policies' | 'endpoints'>> & {
@@ -46,27 +49,29 @@ export type ConfigResourceValue<K extends ConfigResourceKind> = K extends 'model
 	? { base?: unknown; custom?: unknown }
 	: K extends 'llm.settings'
 		? LlmSettingsResource
-		: K extends 'llm.provider'
-			? LlmProvider
-			: K extends 'llm.model'
-				? LlmModel
-				: K extends 'llm.virtualModel'
-					? LlmVirtualModel
-					: K extends 'llm.apiKey' | 'identity.apiKey'
-						? VirtualApiKey
-						: K extends 'mcp.target'
-							? McpTargetResource
-							: K extends 'mcp.settings'
-								? McpSettingsResource
-								: K extends 'traffic.gateway'
-									? TrafficGatewayResource
-									: K extends 'traffic.route'
-										? TrafficRouteResource
-										: K extends 'traffic.tcpRoute'
-											? TrafficTcpRouteResource
-											: K extends PolicyResourceKind
-												? unknown
-												: never;
+		: K extends 'ui.settings'
+			? UiSettingsResource
+			: K extends 'llm.provider'
+				? LlmProvider
+				: K extends 'llm.model'
+					? LlmModel
+					: K extends 'llm.virtualModel'
+						? LlmVirtualModel
+						: K extends 'llm.apiKey' | 'identity.apiKey'
+							? VirtualApiKey
+							: K extends 'mcp.target'
+								? McpTargetResource
+								: K extends 'mcp.settings'
+									? McpSettingsResource
+									: K extends 'traffic.gateway'
+										? TrafficGatewayResource
+										: K extends 'traffic.route'
+											? TrafficRouteResource
+											: K extends 'traffic.tcpRoute'
+												? TrafficTcpRouteResource
+												: K extends PolicyResourceKind
+													? unknown
+													: never;
 
 export interface ConfigResource<K extends ConfigResourceKind = ConfigResourceKind> {
 	kind: K;
@@ -84,7 +89,7 @@ export interface ConfigResourcesResponse<K extends ConfigResourceKind = ConfigRe
 }
 
 /** The shared (`default`) settings from the file and the database; file fields win. */
-export function settingsBySource<K extends 'llm.settings' | 'mcp.settings'>(
+export function settingsBySource<K extends 'llm.settings' | 'mcp.settings' | 'ui.settings'>(
 	resources: ConfigResource<K>[] | undefined
 ) {
 	const shared = (resources ?? []).filter(resource => resource.id === 'default');
@@ -109,7 +114,7 @@ export function putConfigResources<K extends ConfigResourceKind>(
 	resources: ConfigResourceValue<K>[],
 	createOnly = false
 ) {
-	return requestJson<ConfigResourcesResponse<K>>(
+	return requestConfigWrite<ConfigResourcesResponse<K>>(
 		`/api/config/resources/${encodeURIComponent(kind)}`,
 		{
 			method: 'PUT',
@@ -134,7 +139,7 @@ export function updateConfigResource<K extends ConfigResourceKind>(
 	value: ConfigResourceValue<K>,
 	revision?: number
 ) {
-	return requestJson<ConfigResourcesResponse<K>>(
+	return requestConfigWrite<ConfigResourcesResponse<K>>(
 		`/api/config/resources/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
 		{
 			method: 'PUT',
@@ -145,7 +150,7 @@ export function updateConfigResource<K extends ConfigResourceKind>(
 }
 
 export function deleteConfigResource(kind: ConfigResourceKind, id: string, revision?: number) {
-	return requestJson<{ status: string; message: string }>(
+	return requestConfigWrite<{ status: string; message: string }>(
 		`/api/config/resources/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
 		{ method: 'DELETE', headers: itemWriteHeaders(revision) }
 	);

@@ -111,8 +111,7 @@ type ConfirmState =
 	| { kind: 'uiNoSso' }
 	| { kind: 'sso'; gateway: string; next: TrafficGateway }
 	| { kind: 'blocked'; method: string; features: string[] }
-	| { kind: 'switch'; gateway: string; key: SignInKey }
-	| { kind: 'mcpOnly'; only: boolean };
+	| { kind: 'switch'; gateway: string; key: SignInKey };
 
 export function AuthenticationSettingsPage() {
 	const {
@@ -283,7 +282,6 @@ export function AuthenticationSettingsPage() {
 	}
 
 	const mcpFeature = features.find(feature => feature.key === 'mcp');
-	const mcpOnlyReason = readOnlyReason(mcpRow) ?? readOnlyReason(mcpFeature?.requirement);
 	const warnings = [];
 	for (const { id, value } of mcpPolicies)
 		if (id.endsWith(':requireAuthentication') && Array.isArray(value) && !value.length)
@@ -344,32 +342,6 @@ export function AuthenticationSettingsPage() {
 		const setupName = credentials.find(item => item.value === credential)?.setupName;
 		if (!available) return `Set up ${setupName} on every gateway serving ${label}.`;
 		return undefined;
-	}
-
-	async function applyMcpOnly(only: boolean) {
-		const mcp = mcpFeature as Feature;
-		const value = {
-			...(mcp.policies.mcpAuthentication as Policies),
-			mode: only ? 'strict' : 'permissive'
-		};
-		setConfirm(null);
-		setApplying(true);
-		try {
-			const method = { kind: 'mcp.policy' as const, id: 'mcpAuthentication', value, row: mcpRow };
-			// Establish the new requirement before relaxing the previous one.
-			if (only) await upsertPolicy.mutateAsync(method);
-			await upsertPolicy.mutateAsync({
-				kind: 'mcp.policy',
-				id: 'requireAuthentication',
-				value: only ? ['jwtAuth'] : ordered([...mcp.saved, 'jwtAuth']),
-				row: mcp.requirement
-			});
-			if (!only) await upsertPolicy.mutateAsync(method);
-		} catch {
-			// The error is shown from the mutation state.
-		} finally {
-			setApplying(false);
-		}
 	}
 
 	function switchPlan(gatewayName: string, key: SignInKey) {
@@ -472,7 +444,6 @@ export function AuthenticationSettingsPage() {
 								const on = Boolean(value);
 								const enforcing = !mcpOnly && enforces(method, value);
 								const blocking = blocksAnonymous(method.key, value);
-								const mcpLocked = mcpOnly && blocking;
 								const row = mcpOnly
 									? mcpRow
 									: gatewayRows?.find(row => row.id === targets[name].name);
@@ -593,19 +564,6 @@ export function AuthenticationSettingsPage() {
 														<span key={feature.key}>{box}</span>
 													);
 												})}
-												{mcpOnly && on ? (
-													<Tooltip content={mcpOnlyReason}>
-														<Checkbox
-															checked={mcpLocked}
-															disabled={Boolean(mcpOnlyReason)}
-															onChange={event =>
-																setConfirm({ kind: 'mcpOnly', only: event.target.checked })
-															}
-														>
-															Only allow this for MCP
-														</Checkbox>
-													</Tooltip>
-												) : null}
 											</div>
 										) : on ? (
 											<p className="auth-method-note muted-copy">
@@ -913,30 +871,6 @@ export function AuthenticationSettingsPage() {
 						);
 					})()
 				: null}
-			{confirm?.kind === 'mcpOnly' ? (
-				<ConfirmDialog
-					title={
-						confirm.only
-							? 'Only allow MCP client sign-in for MCP?'
-							: 'Let MCP accept other methods too?'
-					}
-					confirmLabel={confirm.only ? 'Only allow MCP client sign-in' : 'Allow other methods'}
-					onCancel={() => setConfirm(null)}
-					onConfirm={() => void applyMcpOnly(confirm.only)}
-				>
-					{confirm.only ? (
-						<p>
-							MCP will require a client token by default. Endpoints with their own authentication
-							policies keep those settings.
-						</p>
-					) : (
-						<p>
-							MCP will require client sign-in by default. You can then allow other sign-in methods
-							for MCP.{warnings}
-						</p>
-					)}
-				</ConfirmDialog>
-			) : null}
 			{confirm?.kind === 'blocked' ? (
 				<ConfirmDialog
 					title={`${confirm.method} is in use`}

@@ -6,20 +6,10 @@ import { PolicySteps } from '@/policies/PolicyLayout';
 import { ExpressionFields, type TransformationRow } from '@/policies/TransformationFields';
 
 export function AuthSteps(props: {
-	guided?: boolean;
 	steps: { title: string; summary?: string; content: ReactNode }[];
 }) {
 	const [active, setActive] = useState<number | null>(0);
-	// Keep required fields registered with the drawer while their step is closed.
-	return (
-		<PolicySteps
-			guided={props.guided}
-			keepMounted
-			active={active}
-			onChange={setActive}
-			steps={props.steps}
-		/>
-	);
+	return <PolicySteps active={active} onChange={setActive} steps={props.steps} />;
 }
 
 export function authPairs(rows: TransformationRow[]) {

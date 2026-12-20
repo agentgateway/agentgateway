@@ -11,6 +11,7 @@ import {
 	runtimeConfigError,
 	useConfigDumpMode,
 	useConfigResourcesByKind,
+	useCreateModels,
 	useEnableSurface,
 	useRawGatewayConfig,
 	useRuntimeInfo,
@@ -20,6 +21,7 @@ import {
 import { mcpTargetEndpoints } from '@/mcp';
 import { McpSettingsDrawer } from '@/pages/McpServers';
 import { applyLlmSettings, LlmSettingsDrawer } from '@/pages/models/LlmSettingsDrawer';
+import { useStartupModels } from '@/pages/StartupModels';
 import { ReadonlyModeBanner, TrafficDumpOverview } from '@/pages/traffic/TrafficConfigDumpPanel';
 import { useSchemaHelp } from '@/schemaHelp';
 import { trafficGatewayMap, trafficStats } from '@/traffic';
@@ -87,7 +89,6 @@ export function HomePage() {
 	const enable = useEnableSurface();
 	const upsertResource = useUpsertConfigResource();
 	const help = useSchemaHelp();
-	const [locallyEnabled, setLocallyEnabled] = useState<Set<StartupSurface>>(() => new Set());
 	const hasLlm = Boolean(runtimeConfig?.llm);
 	const hasMcp = Boolean(runtimeConfig?.mcp);
 	const hasTraffic = Boolean(runtimeConfig?.traffic);
@@ -104,7 +105,6 @@ export function HomePage() {
 	const mcpServersHidden = mcpTargetQuery.forbidden;
 	const gatewaysHidden = gatewayQuery.forbidden;
 	const endpoints = runtimeConfig?.endpoints;
-	const defaultGatewayPort = gateways.default?.port;
 	const traffic = trafficStats({
 		binds: rawConfig.data?.binds,
 		gateways,
@@ -116,7 +116,9 @@ export function HomePage() {
 	const [llmSettingsOpen, setLlmSettingsOpen] = useState(false);
 	const [mcpSettingsOpen, setMcpSettingsOpen] = useState(false);
 	const showStartup = Boolean(runtimeConfig && startupFlow);
-	const anySurfaceEnabled = hasLlm || hasMcp || hasTraffic || locallyEnabled.size > 0;
+	const startup = useStartupModels(showStartup && hasLlm ? runtime.data?.modelHints : undefined);
+	const createModels = useCreateModels();
+	const anySurfaceEnabled = hasLlm || hasMcp || hasTraffic;
 
 	// Traffic that is only the `default` gateway the UI is served on is the startup scaffold.
 	const defaultUiGatewayScaffold =
@@ -142,15 +144,8 @@ export function HomePage() {
 		startupEvaluated
 	]);
 
-	async function enableSurface(surface: StartupSurface) {
-		try {
-			await enable.mutateAsync({
-				surface: surface === 'apis' ? 'traffic' : surface
-			});
-			setLocallyEnabled(current => new Set(current).add(surface));
-		} catch {
-			// The enable mutation exposes the save error.
-		}
+	function enableSurface(surface: StartupSurface) {
+		enable.mutate({ surface: surface === 'apis' ? 'traffic' : surface });
 	}
 
 	if (mode.isLoading || (!dumpMode && pageDataLoading)) {
@@ -179,10 +174,21 @@ export function HomePage() {
 				width={560}
 				closable={false}
 				title={<h2>Welcome to Agentgateway</h2>}
-				onCancel={() => setStartupFlow(false)}
+				onCancel={() => {
+					if (!createModels.isPending) setStartupFlow(false);
+				}}
 				footer={
 					anySurfaceEnabled ? (
-						<Button type="primary" onClick={() => setStartupFlow(false)}>
+						<Button
+							type="primary"
+							disabled={startup.incomplete || enable.isPending}
+							loading={createModels.isPending}
+							onClick={() => {
+								if (!startup.models.length) setStartupFlow(false);
+								else
+									createModels.mutate(startup.models, { onSuccess: () => setStartupFlow(false) });
+							}}
+						>
 							Continue
 						</Button>
 					) : (
@@ -199,6 +205,11 @@ export function HomePage() {
 						{pageDataError.message}
 					</StatusBanner>
 				) : null}
+				{createModels.isError ? (
+					<StatusBanner state="bad" title="Could not add models">
+						{createModels.error.message}
+					</StatusBanner>
+				) : null}
 				{enable.isError || update.isError ? (
 					<StatusBanner state="bad" title="Save failed">
 						{enable.error?.message ?? update.error?.message}
@@ -209,26 +220,27 @@ export function HomePage() {
 					<StartupChip
 						label="LLM"
 						description="Models, providers, and routing."
-						enabled={hasLlm || locallyEnabled.has('llm')}
-						disabled={enable.isPending || update.isPending}
+						enabled={hasLlm}
+						disabled={enable.isPending || update.isPending || createModels.isPending}
 						icon={<Bot size={24} />}
-						onClick={() => void enableSurface('llm')}
+						onClick={() => enableSurface('llm')}
 					/>
+					{startup.picker}
 					<StartupChip
 						label="MCP"
 						description="MCP servers and tools."
-						enabled={hasMcp || locallyEnabled.has('mcp')}
-						disabled={enable.isPending || update.isPending}
+						enabled={hasMcp}
+						disabled={enable.isPending || update.isPending || createModels.isPending}
 						icon={<Server size={24} />}
-						onClick={() => void enableSurface('mcp')}
+						onClick={() => enableSurface('mcp')}
 					/>
 					<StartupChip
 						label="Traffic"
 						description="HTTP and TCP routes and backends."
-						enabled={hasTraffic || locallyEnabled.has('apis')}
-						disabled={enable.isPending || update.isPending}
+						enabled={hasTraffic}
+						disabled={enable.isPending || update.isPending || createModels.isPending}
 						icon={<Network size={24} />}
-						onClick={() => void enableSurface('apis')}
+						onClick={() => enableSurface('apis')}
 					/>
 				</div>
 			</Modal>
@@ -285,7 +297,7 @@ export function HomePage() {
 						icon={<Bot size={18} />}
 						enabled={hasLlm}
 						disabled={enable.isPending || update.isPending}
-						onEnable={() => void enableSurface('llm')}
+						onEnable={() => enableSurface('llm')}
 						setupNeeded={!modelsUnknown && callableModels === 0}
 						setupText="Add a model before LLM traffic can be served."
 						setupTo="/llm/models"
@@ -306,7 +318,7 @@ export function HomePage() {
 								'shared providers',
 								providerQuery.forbidden
 							),
-							surfaceEndpointLabel(llmSettings.merged.gateways, endpoints?.llm, defaultGatewayPort)
+							surfaceEndpointLabel(llmSettings.merged.gateways, endpoints?.llm)
 						]}
 						actions={
 							<Button
@@ -323,7 +335,7 @@ export function HomePage() {
 						icon={<Server size={18} />}
 						enabled={hasMcp}
 						disabled={enable.isPending || update.isPending}
-						onEnable={() => void enableSurface('mcp')}
+						onEnable={() => enableSurface('mcp')}
 						setupNeeded={!mcpServersHidden && mcpServers.length === 0}
 						setupText="Add an MCP target before tools are available."
 						setupTo="/mcp/servers"
@@ -336,7 +348,7 @@ export function HomePage() {
 								'configured servers',
 								mcpServersHidden
 							),
-							surfaceEndpointLabel(mcpSettings.merged.gateways, endpoints?.mcp, defaultGatewayPort)
+							surfaceEndpointLabel(mcpSettings.merged.gateways, endpoints?.mcp)
 						]}
 						actions={
 							<Button
@@ -353,7 +365,7 @@ export function HomePage() {
 						icon={<Network size={18} />}
 						enabled={hasTraffic}
 						disabled={enable.isPending || update.isPending}
-						onEnable={() => void enableSurface('apis')}
+						onEnable={() => enableSurface('apis')}
 						setupNeeded={
 							hasBinds ? traffic.listeners === 0 : !gatewaysHidden && traffic.gateways === 0
 						}
@@ -434,16 +446,12 @@ export function HomePage() {
 	);
 }
 
-// Without explicit gateways, the runtime knows where the surface landed. It can only share the
-// UI's listener through the implicit default gateway.
 function surfaceEndpointLabel(
 	gateways: string | string[] | undefined,
-	endpoint: RuntimeEndpoint | undefined,
-	defaultGatewayPort: number | null | undefined
+	endpoint: RuntimeEndpoint | undefined
 ) {
 	if (gateways?.length) return `Gateway ${[gateways].flat().join(', ')}`;
-	const port = endpoint?.kind === 'listener' ? endpoint.port : defaultGatewayPort;
-	return endpoint && port != null ? `Port ${port}` : undefined;
+	return endpoint?.port != null ? `Port ${endpoint.port}` : undefined;
 }
 
 function firstGatewayRef(gateways: string | string[] | undefined) {

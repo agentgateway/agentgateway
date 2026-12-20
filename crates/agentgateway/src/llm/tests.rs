@@ -76,6 +76,34 @@ fn llm_request_with_tokens(input_tokens: Option<u64>) -> LLMRequest {
 	}
 }
 
+#[rstest::rstest]
+#[case::responses_only(
+	custom_provider(custom::ProviderFormat::Responses),
+	"gpt-5",
+	ChatFormat::OpenAIResponses
+)]
+#[case::copilot_responses_only(
+	AIProvider::Copilot(copilot::Provider { model_override: None }),
+	"gpt-5",
+	ChatFormat::OpenAIResponses,
+)]
+#[case::copilot_supports_both(
+	AIProvider::Copilot(copilot::Provider { model_override: None }),
+	"gpt-5-mini",
+	ChatFormat::OpenAICompletions,
+)]
+fn prefers_native_completions_over_responses(
+	#[case] provider: AIProvider,
+	#[case] model: &str,
+	#[case] expected: ChatFormat,
+	#[values(false, true)] streaming: bool,
+) {
+	let route = provider
+		.chat_translation(InputFormat::Completions, model, streaming, None)
+		.unwrap();
+	assert_eq!(route.output, expected);
+}
+
 #[test]
 fn vertex_gemini_uses_native_chat_and_compat_streams() {
 	let provider = AIProvider::Vertex(vertex::Provider {
@@ -406,17 +434,206 @@ fn responses_inbound_to_anthropic_renders_messages() {
 	);
 }
 
-#[test]
-fn streamed_responses_inbound_to_anthropic_is_refused() {
+/// The in-process stream tests read a failed body's last output and its error together. Over a
+/// connection the last output must still reach the client before the error ends the connection.
+#[rstest::rstest]
+#[case::responses(InputFormat::Responses, "response.failed")]
+#[case::completions(InputFormat::Completions, "\"error\"")]
+#[tokio::test]
+async fn upstream_failure_still_sends_the_last_output_over_http1(
+	#[case] input_format: InputFormat,
+	#[case] failure: &str,
+) {
+	use std::sync::Mutex;
+
+	use hyper_util::rt::TokioIo;
+	use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+	use crate::proxy::httpproxy::PolicyClient;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+
 	let provider = AIProvider::Anthropic(anthropic::Provider {
 		model_override: None,
 	});
-	let Err(AIError::UnsupportedConversion(reason)) =
-		provider.chat_translation(InputFormat::Responses, "claude-opus-4", true, None)
-	else {
-		panic!("a streamed request must find no translation");
+	let upstream: Vec<Result<Bytes, std::io::Error>> = vec![
+		Ok(Bytes::from(
+			[
+				json!({"type": "message_start", "message": {
+					"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-4",
+					"content": [], "stop_reason": null, "stop_sequence": null,
+					"usage": {"input_tokens": 10, "output_tokens": 1}}}),
+				json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+				json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hello"}}),
+			]
+			.iter()
+			.map(|event| format!("data: {event}\n\n"))
+			.collect::<String>(),
+		)),
+		Err(std::io::Error::other("upstream connection dropped")),
+	];
+	let mut resp = Response::new(Body::from_stream(futures_util::stream::iter(upstream)));
+	resp.headers_mut().insert(
+		::http::header::CONTENT_TYPE,
+		"text/event-stream".parse().unwrap(),
+	);
+	let translated = provider
+		.process_streaming(
+			PolicyClient::new(setup_proxy_test("{}").unwrap().pi),
+			LLMRequest {
+				input_format,
+				cache_convention: CacheTokenConvention::pending(),
+				request_model: "claude-opus-4".into(),
+				streaming: true,
+				..Default::default()
+			},
+			LLMResponsePolicies::default(),
+			None,
+			LLMLogging::default(),
+			None,
+			resp,
+		)
+		.expect("the reply streams");
+
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	let response = Mutex::new(Some(translated));
+	let server = tokio::spawn(async move {
+		let (stream, _) = listener.accept().await.unwrap();
+		let service = hyper::service::service_fn(move |_| {
+			let response = response.lock().unwrap().take().expect("one request");
+			async move { Ok::<_, std::convert::Infallible>(response) }
+		});
+		// The connection ends with the body's error.
+		let _ = hyper::server::conn::http1::Builder::new()
+			.serve_connection(TokioIo::new(stream), service)
+			.await;
+	});
+	let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+	client
+		.write_all(b"POST / HTTP/1.1\r\nhost: localhost\r\ncontent-length: 0\r\n\r\n")
+		.await
+		.unwrap();
+	let mut received = Vec::new();
+	let read_until_closed = async {
+		let mut buffer = [0; 8192];
+		while let Ok(read @ 1..) = client.read(&mut buffer).await {
+			received.extend_from_slice(&buffer[..read]);
+		}
+		server.await.unwrap();
 	};
-	assert_eq!(reason.as_str(), "streaming Responses to provider anthropic");
+	tokio::time::timeout(std::time::Duration::from_secs(10), read_until_closed)
+		.await
+		.expect("the server closes the connection");
+	let received = String::from_utf8_lossy(&received);
+	assert!(received.contains("Hello"), "{received}");
+	assert!(received.contains(failure), "{received}");
+	assert!(received.contains("Upstream stream failed"), "{received}");
+}
+
+#[tokio::test]
+async fn streamed_responses_inbound_to_anthropic_restores_namespaced_calls() {
+	use crate::proxy::httpproxy::PolicyClient;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+
+	let provider = AIProvider::Anthropic(anthropic::Provider {
+		model_override: None,
+	});
+	let translation = provider
+		.chat_translation(InputFormat::Responses, "claude-opus-4", true, None)
+		.expect("a streaming translation");
+	assert_eq!(translation.output, ChatFormat::AnthropicMessages);
+	let request: types::responses::Request = serde_json::from_value(json!({
+		"model": "claude-opus-4",
+		"input": "hello",
+		"stream": true,
+		"tools": [{
+			"type": "namespace",
+			"name": "kernel",
+			"description": "",
+			"tools": [{"type": "function", "name": "js"}]
+		}],
+	}))
+	.expect("valid request");
+	let rendered = translation
+		.render_request(
+			types::ChatRequest::Responses(request),
+			&ChatRequestContext {
+				catalog: None,
+				provider: &provider,
+				headers: &HeaderMap::new(),
+				prompt_caching: None,
+			},
+		)
+		.expect("rendered");
+	let body: Value = serde_json::from_slice(&rendered.body).expect("rendered JSON");
+	assert_eq!(body["stream"], true);
+	assert_eq!(body["tools"][0]["name"], "kernel__js");
+
+	let upstream: String = [
+		json!({"type": "message_start", "message": {
+			"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-4",
+			"content": [], "stop_reason": null, "stop_sequence": null,
+			"usage": {"input_tokens": 10, "output_tokens": 1}}}),
+		json!({"type": "content_block_start", "index": 0, "content_block":
+			{"type": "tool_use", "id": "toolu_1", "name": "kernel__js", "input": {}}}),
+		json!({"type": "content_block_delta", "index": 0, "delta":
+			{"type": "input_json_delta", "partial_json": "{\"code\":\"1\"}"}}),
+		json!({"type": "content_block_stop", "index": 0}),
+		json!({"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": null},
+			"usage": {"output_tokens": 5}}),
+		json!({"type": "message_stop"}),
+	]
+	.iter()
+	.map(|event| {
+		format!(
+			"event: {}\ndata: {event}\n\n",
+			event["type"].as_str().unwrap()
+		)
+	})
+	.collect();
+	let mut resp = Response::new(Body::from(upstream));
+	resp.headers_mut().insert(
+		::http::header::CONTENT_TYPE,
+		"text/event-stream".parse().unwrap(),
+	);
+	let log = AsyncLog::default();
+	let translated = provider
+		.process_streaming(
+			PolicyClient::new(setup_proxy_test("{}").unwrap().pi),
+			LLMRequest {
+				input_format: InputFormat::Responses,
+				cache_convention: CacheTokenConvention::pending(),
+				request_model: "claude-opus-4".into(),
+				streaming: true,
+				provider_state: rendered.provider_state,
+				..Default::default()
+			},
+			LLMResponsePolicies::default(),
+			None,
+			LLMLogging {
+				response: log.clone(),
+				..Default::default()
+			},
+			None,
+			resp,
+		)
+		.expect("Messages to Responses streams");
+	let sent = translated.into_body().collect().await.unwrap().to_bytes();
+	let events: Vec<Value> = std::str::from_utf8(&sent)
+		.unwrap()
+		.lines()
+		.filter_map(|line| line.strip_prefix("data: "))
+		.map(|data| serde_json::from_str(data).unwrap())
+		.collect();
+	let completed = events.last().unwrap();
+	assert_eq!(completed["type"], "response.completed");
+	let call = &completed["response"]["output"][1];
+	assert_eq!(
+		(&call["namespace"], &call["name"], &call["arguments"]),
+		(&json!("kernel"), &json!("js"), &json!(r#"{"code":"1"}"#))
+	);
+	assert_eq!(completed["response"]["usage"]["total_tokens"], 15);
+	assert_eq!(log.load_clone().unwrap().response.total_tokens, Some(15));
 }
 
 #[rstest::rstest]
@@ -3226,6 +3443,182 @@ async fn process_streaming_bedrock_completions_normalizes_sse_headers_and_done()
 		!text.contains("event: \n"),
 		"translated Bedrock completions stream must not emit empty event fields:\n{text}",
 	);
+}
+
+mod messages_to_completions_stream {
+	use std::convert::Infallible;
+	use std::sync::Arc;
+	use std::sync::atomic::{AtomicUsize, Ordering};
+
+	use bytes::Bytes;
+	use futures_util::StreamExt;
+
+	use super::*;
+	use crate::proxy::httpproxy::PolicyClient;
+	use crate::telemetry::log::AsyncLog;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+
+	const MODEL: &str = "claude-haiku-4-5-20251001";
+
+	#[test]
+	fn route_selects_anthropic_messages() {
+		let translation = provider()
+			.chat_translation(InputFormat::Completions, MODEL, true, None)
+			.expect("a streaming translation");
+		assert_eq!(translation.output, ChatFormat::AnthropicMessages);
+	}
+
+	#[tokio::test]
+	async fn serves_tool_call_finish_and_usage_and_logs_both_calls() {
+		let input = fs::read(fixture_path(
+			"response/anthropic/stream_thinking_parallel_tools.json",
+		))
+		.unwrap();
+		let (resp, log) = start(Body::from(input));
+		let body = resp.into_body().collect().await.unwrap().to_bytes();
+		let text = String::from_utf8(body.to_vec()).unwrap();
+		let mut events: Vec<&str> = text
+			.split_terminator("\n\n")
+			.map(|event| event.strip_prefix("data: ").unwrap())
+			.collect();
+		assert_eq!(events.pop(), Some("[DONE]"));
+		let last: Value = serde_json::from_str(events.last().unwrap()).unwrap();
+		assert_eq!(last["choices"][0]["finish_reason"], "tool_calls");
+		assert_eq!(last["usage"]["total_tokens"], 907);
+
+		let log = log.load_clone().unwrap().response;
+		assert_eq!(log.provider_model.as_deref(), Some(MODEL));
+		assert_eq!(log.total_tokens, Some(907));
+		assert_eq!(
+			log.finish_reasons.as_deref(),
+			Some(&[strng::literal!("tool_use")][..])
+		);
+		assert_eq!(log.output_messages.unwrap()[0].tool_calls().len(), 2);
+		assert!(log.first_token.is_some());
+	}
+
+	#[tokio::test]
+	async fn client_disconnect_logs_what_was_read() {
+		let input = [
+			json!({"type": "message_start", "message": {
+				"id": "msg_test", "type": "message", "role": "assistant", "model": MODEL,
+				"content": [], "stop_reason": null, "stop_sequence": null,
+				"usage": {"input_tokens": 10, "output_tokens": 1}}}),
+			json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+			json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hi"}}),
+		];
+		let (resp, log) = start(Body::from_stream(futures_util::stream::iter(
+			input.map(|event| Ok::<_, Infallible>(sse(event))),
+		)));
+		let mut body = resp.into_body();
+		body.frame().await.unwrap().unwrap();
+		drop(body);
+		let response = log.load_clone().unwrap().response;
+		assert_eq!(response.provider_model.as_deref(), Some(MODEL));
+		assert_eq!(response.input_tokens, Some(10));
+		assert_eq!(response.completion, Some(vec!["Hi".to_string()]));
+	}
+
+	#[tokio::test]
+	async fn upstream_reads_pause_when_client_stops_polling() {
+		const DELTAS: usize = 200;
+		let mut input = vec![
+			json!({"type": "message_start", "message": {
+				"id": "msg_test", "type": "message", "role": "assistant", "model": MODEL,
+				"content": [], "stop_reason": null, "stop_sequence": null,
+				"usage": {"input_tokens": 10, "output_tokens": 1}}}),
+			json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+		];
+		for i in 0..DELTAS {
+			input.push(json!({"type": "content_block_delta", "index": 0,
+				"delta": {"type": "text_delta", "text": format!("{i} ")}}));
+		}
+		input.push(json!({"type": "content_block_stop", "index": 0}));
+		input.push(json!({"type": "message_delta",
+			"delta": {"stop_reason": "end_turn", "stop_sequence": null},
+			"usage": {"output_tokens": 200}}));
+		input.push(json!({"type": "message_stop"}));
+		let total = input.len();
+
+		let pulled = Arc::new(AtomicUsize::new(0));
+		let counter = pulled.clone();
+		let upstream = Body::from_stream(
+			futures_util::stream::iter(
+				input
+					.into_iter()
+					.map(|event| Ok::<_, Infallible>(sse(event))),
+			)
+			.inspect(move |_| {
+				counter.fetch_add(1, Ordering::SeqCst);
+			}),
+		);
+		let (resp, _) = start(upstream);
+		let mut body = resp.into_body();
+		let mut frames = 0;
+		while let Some(frame) = body.frame().await {
+			frame.unwrap();
+			frames += 1;
+			let read = pulled.load(Ordering::SeqCst);
+			assert!(
+				read <= frames + 4,
+				"{read} upstream reads for {frames} frames"
+			);
+			if frames == 5 {
+				for _ in 0..10 {
+					tokio::task::yield_now().await;
+				}
+				assert_eq!(pulled.load(Ordering::SeqCst), read, "nothing reads ahead");
+			}
+		}
+		assert_eq!(pulled.load(Ordering::SeqCst), total);
+	}
+
+	fn provider() -> AIProvider {
+		AIProvider::Anthropic(anthropic::Provider {
+			model_override: None,
+		})
+	}
+
+	fn start(upstream: Body) -> (Response, AsyncLog<LLMInfo>) {
+		let log = AsyncLog::default();
+		let mut resp = Response::new(upstream);
+		resp.headers_mut().insert(
+			::http::header::CONTENT_TYPE,
+			"text/event-stream".parse().unwrap(),
+		);
+		let translated = provider()
+			.process_streaming(
+				PolicyClient::new(setup_proxy_test("{}").unwrap().pi),
+				LLMRequest {
+					input_format: InputFormat::Completions,
+					cache_convention: CacheTokenConvention::pending(),
+					request_model: MODEL.into(),
+					streaming: true,
+					..Default::default()
+				},
+				LLMResponsePolicies::default(),
+				None,
+				LLMLogging {
+					response: log.clone(),
+					content: agent_llm::LogContentFields {
+						completion: true,
+						tool_calls: true,
+					},
+					..Default::default()
+				},
+				None,
+				resp,
+			)
+			.expect("Messages to Completions streams");
+		(translated, log)
+	}
+
+	fn sse(event: Value) -> Bytes {
+		Bytes::from(format!(
+			"event: {}\ndata: {event}\n\n",
+			event["type"].as_str().unwrap()
+		))
+	}
 }
 
 #[tokio::test]

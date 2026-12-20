@@ -41,6 +41,7 @@ var kinds = []string{
 	"traffic.route",
 	"traffic.tcpRoute",
 	"ui.policy",
+	"ui.settings",
 	"frontend.policy",
 }
 

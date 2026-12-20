@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use agent_core::drain::DrainWatcher;
 use bytes::Bytes;
-use prometheus_client::metrics::counter::Counter;
 use rand::prelude::IndexedRandom;
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
@@ -19,7 +18,7 @@ use super::tcpproxy::{TCPProxy, get_backend_policies};
 use crate::proxy::{ProxyError, httpproxy};
 use crate::store::RoutePath;
 use crate::telemetry::log::{self, DropOnLog, RequestLog};
-use crate::telemetry::metrics::{AdmissionLabels, TCPLabels};
+use crate::telemetry::metrics::{AdmissionLabels, DownstreamMetrics, TCPLabels};
 use crate::transport::stream::{TCPConnectionInfo, to_canonical};
 use crate::types::agent::{Backend, BindKey, Listener, ListenerProtocol, TransportProtocol};
 use crate::*;
@@ -129,7 +128,7 @@ async fn run_socket(
 				// Once the session is connected, forward directly rather than through the session task.
 				if let Some(upstream) = session.shared.upstream.get() {
 					session.shared.touch();
-					upstream.rx_bytes.inc_by(n as u64);
+					upstream.metrics.rx_bytes.inc_by(n as u64);
 					if let Err(e) = upstream.socket.try_send(datagram) {
 						debug!(bind=%bind_name, src.addr=%peer, "udp upstream send error: {e}");
 					}
@@ -205,9 +204,8 @@ struct Session {
 }
 
 struct Upstream {
+	metrics: DownstreamMetrics,
 	socket: UdpSocket,
-	rx_bytes: Counter,
-	tx_bytes: Counter,
 }
 
 impl Session {
@@ -299,10 +297,7 @@ impl Session {
 			listener: listener.name.listener_name.clone().into(),
 			protocol: TransportProtocol::udp,
 		};
-		pi.metrics
-			.downstream_connection
-			.get_or_create(&labels)
-			.inc();
+		let metrics = pi.metrics.track_downstream_connection(&labels);
 
 		let route = pi
 			.stores
@@ -354,19 +349,7 @@ impl Session {
 			.connect(target)
 			.await
 			.map_err(ProxyError::UpstreamUDPSocket)?;
-		Ok(Upstream {
-			socket,
-			rx_bytes: pi
-				.metrics
-				.tcp_downstream_rx_bytes
-				.get_or_create(&labels)
-				.clone(),
-			tx_bytes: pi
-				.metrics
-				.tcp_downstream_tx_bytes
-				.get_or_create(&labels)
-				.clone(),
-		})
+		Ok(Upstream { socket, metrics })
 	}
 
 	async fn forward(&self, upstream: Upstream, mut rx: mpsc::Receiver<Bytes>) {
@@ -385,7 +368,7 @@ impl Session {
 					let Some(datagram) = datagram else { break };
 					self.shared.queued_bytes.fetch_sub(datagram.len(), Ordering::Relaxed);
 					self.shared.touch();
-					upstream.rx_bytes.inc_by(datagram.len() as u64);
+					upstream.metrics.rx_bytes.inc_by(datagram.len() as u64);
 					if let Err(e) = upstream.socket.send(&datagram).await {
 						debug!(bind=%self.bind_name, src.addr=%self.peer, "udp upstream send error: {e}");
 					}
@@ -407,7 +390,7 @@ impl Session {
 							self.shared.touch();
 							match self.downstream.send_to(&datagram, self.peer).await {
 								Ok(n) => {
-									upstream.tx_bytes.inc_by(n as u64);
+									upstream.metrics.tx_bytes.inc_by(n as u64);
 								},
 								Err(e) => debug!(bind=%self.bind_name, src.addr=%self.peer, "udp downstream send error: {e}"),
 							}

@@ -940,49 +940,6 @@ func TestAddSessionKeyChecksum(t *testing.T) {
 	assert.Equal(t, checksum, daemonSet.Spec.Template.Annotations[sessionKeyChecksumAnnotation])
 }
 
-func TestSessionKeysApply_UsesRenderedWorkload(t *testing.T) {
-	managedEnv := corev1.EnvVar{
-		Name: sessionKeyEnvVar,
-		ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
-			Name: "gw-session-key",
-			Key:  "key",
-		}},
-	}
-
-	for _, test := range []struct {
-		name        string
-		env         corev1.EnvVar
-		wantManaged bool
-	}{
-		{name: "managed reference", env: managedEnv, wantManaged: true},
-		{name: "explicit key", env: corev1.EnvVar{Name: sessionKeyEnvVar, Value: "explicit"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			kube := k8sfake.NewClientset()
-			sessionKeys := newTestSessionKeys(t, nil, kube)
-			gw := &gwv1.Gateway{Name: "gw", Namespace: "default"}
-			deployment := &appsv1.Deployment{Spec: appsv1.DeploymentSpec{
-				Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
-					Containers: []corev1.Container{{Name: "agentgateway", Env: []corev1.EnvVar{test.env}}},
-				}},
-			}}
-
-			err := sessionKeys.Apply(context.Background(), gw, []common.KubeObject{deployment})
-			require.NoError(t, err)
-			if !test.wantManaged {
-				assert.Empty(t, kube.Actions())
-				assert.Nil(t, deployment.Spec.Template.Annotations)
-				return
-			}
-
-			secret, err := kube.CoreV1().Secrets("default").Get(context.Background(), "gw-session-key", metav1.GetOptions{})
-			require.NoError(t, err)
-			assert.Equal(t, generatedSessionKey, string(secret.Data["key"]))
-			assert.Equal(t, "8588cdfcd6d2b0d521bcf0bf5e7017c06a3f4a10a172d9af1436205e3af205ad", deployment.Spec.Template.Annotations[sessionKeyChecksumAnnotation])
-		})
-	}
-}
-
 func podDisruptionBudgetsFromDeployObjects(objs []common.KubeObject) []*policyv1.PodDisruptionBudget {
 	pdbs := make([]*policyv1.PodDisruptionBudget, 0)
 	for _, obj := range objs {

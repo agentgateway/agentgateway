@@ -3322,6 +3322,25 @@ fn run_apply_regex_response(
 	}),
 	Expect::Unchanged
 )]
+#[case::completions_mask_predicted_output(
+	ChatFmt::Completions,
+	Action::Mask,
+	ssn_only(),
+	serde_json::json!({
+		"model": "gpt-4.1-mini",
+		"messages": [
+			{"role": "user", "content": "Rename ssn to id.\nssn = \"123-45-6789\""}
+		],
+		"prediction": {"type": "content", "content": "ssn = \"123-45-6789\""}
+	}),
+	Expect::Masked(serde_json::json!({
+		"model": "gpt-4.1-mini",
+		"messages": [
+			{"role": "user", "content": "Rename ssn to id.\nssn = \"<SSN>\""}
+		],
+		"prediction": {"type": "content", "content": "ssn = \"<SSN>\""}
+	}))
+)]
 #[case::responses_mask_tool_output_untouched(
 	ChatFmt::Responses,
 	Action::Mask,

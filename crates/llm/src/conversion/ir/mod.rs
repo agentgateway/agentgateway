@@ -17,6 +17,7 @@ pub mod completions;
 pub mod generate_content;
 pub mod messages;
 pub mod responses;
+pub mod stream;
 
 /// Reads a wire value into an IR request or reply using the source format's context.
 pub trait ReadIntoIr<Ir>: Sized {
@@ -168,7 +169,7 @@ fn attach_turn_signatures(turn: &mut [Item], dropped: &mut Drops) {
 	}
 }
 
-fn unsigned_call(item: &mut Item) -> Option<(&str, &mut Option<(Location, String)>)> {
+const fn unsigned_call(item: &mut Item) -> Option<(&str, &mut Option<(Location, String)>)> {
 	match &mut item.kind {
 		ItemKind::ToolCall {
 			id,

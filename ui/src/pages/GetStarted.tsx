@@ -16,10 +16,12 @@ import { startupGatewayRefs } from '@/config';
 import {
 	runtimeConfigError,
 	useConfigResourcesByKind,
+	useCreateModels,
 	useEnableSurface,
 	useRawGatewayConfig,
 	useRuntimeInfo
 } from '@/hooks';
+import { useStartupModels } from '@/pages/StartupModels';
 import { trafficGatewayMap } from '@/traffic';
 
 type SurfaceKind = 'llm' | 'mcp' | 'traffic';
@@ -82,34 +84,35 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 	const configError =
 		runtime.error ?? rawConfig.error ?? gatewayQuery.error ?? runtimeConfigError(runtime.data);
 	const enabled = surface.enabled(runtime.data?.config);
+	const createModels = useCreateModels();
+	const startup = useStartupModels(props.surface === 'llm' ? runtime.data?.modelHints : undefined);
+	const redirect =
+		enabled && !createModels.isPending && !createModels.isError && !enableSurface.isPending;
 	const [gateway, setGateway] = useState('');
 	const gateways = { gateways: trafficGatewayMap(gatewayQuery.data?.resources) };
 	const options = gatewayOptions(gateways);
 	const defaultGateways = startupGatewayRefs({ ...gateways, ui: rawConfig.data?.ui });
 
 	useEffect(() => {
-		if (!loading && !configError && enabled) {
+		if (!loading && !configError && redirect) {
 			void navigate({ to: surface.destination, replace: true });
 		}
-	}, [configError, enabled, loading, navigate, surface.destination]);
+	}, [configError, redirect, loading, navigate, surface.destination]);
 
 	async function enable() {
-		if (enabled) {
-			void navigate({ to: surface.destination });
-			return;
-		}
 		try {
-			await enableSurface.mutateAsync({
-				surface: props.surface,
-				gateway: gateway || undefined
-			});
-			void navigate({ to: surface.destination });
+			if (!enabled)
+				await enableSurface.mutateAsync({
+					surface: props.surface,
+					gateway: gateway || undefined
+				});
+			if (startup.models.length) await createModels.mutateAsync(startup.models);
 		} catch {
-			// The enable mutation exposes the save error.
+			// The mutations expose save errors.
 		}
 	}
 
-	if (!loading && !configError && enabled) {
+	if (!loading && !configError && redirect) {
 		return (
 			<div className="page-stack">
 				<StatusBanner state="loading" title={`Opening ${surface.destinationLabel.toLowerCase()}`} />
@@ -134,6 +137,12 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 			) : null}
 
 			<Panel className="surface-enable-panel">
+				{createModels.isError && (
+					<StatusBanner state="bad" title="Could not add models">
+						{createModels.error.message}
+					</StatusBanner>
+				)}
+				{startup.picker}
 				{!enabled && chooseGateway ? (
 					<details className="schema-details">
 						<summary>Advanced</summary>
@@ -158,17 +167,23 @@ function GetStartedPage(props: { surface: SurfaceKind }) {
 				) : null}
 
 				<div className="button-row">
-					{enabled ? (
+					{redirect ? (
 						<ButtonLink color="primary" variant="solid" to={surface.destination}>
 							{surface.destinationLabel}
 						</ButtonLink>
 					) : (
 						<Button
 							type="primary"
-							disabled={loading || Boolean(configError) || enableSurface.isPending}
+							disabled={
+								loading ||
+								Boolean(configError) ||
+								enableSurface.isPending ||
+								startup.incomplete ||
+								createModels.isPending
+							}
 							onClick={() => void enable()}
 						>
-							Enable
+							{enabled ? 'Continue' : 'Enable'}
 						</Button>
 					)}
 					<ButtonLink to="/">Back to home</ButtonLink>

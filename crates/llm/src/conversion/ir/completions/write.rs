@@ -1,6 +1,8 @@
 use serde_json::Value;
 
-use crate::conversion::ir::{self, Drops, ReplyPart, Speed, StopReason, WriteFromIr, append_text};
+use crate::conversion::ir::{
+	self, Drops, ProviderErrorKind, ReplyPart, Speed, StopReason, WriteFromIr, append_text,
+};
 use crate::types::completions::typed as completions;
 
 impl WriteFromIr<ir::Reply> for completions::Response {
@@ -18,7 +20,10 @@ impl WriteFromIr<ir::Reply> for completions::Response {
 			speed,
 			service_tier,
 		} = reply;
-		let finish_reason = writer.finish_reason(&stop_reason, &parts);
+		let calls_tool = parts
+			.iter()
+			.any(|part| matches!(part, ReplyPart::ToolCall { .. }));
+		let finish_reason = finish_reason(&stop_reason, calls_tool, writer.dropped);
 		let message = writer.message(parts);
 
 		Ok(Self {
@@ -38,6 +43,25 @@ impl WriteFromIr<ir::Reply> for completions::Response {
 			object: "chat.completion".to_string(),
 			usage: usage.map(completions::Usage::from),
 		})
+	}
+}
+
+impl From<ir::ProviderError> for async_openai::error::ApiError {
+	fn from(error: ir::ProviderError) -> Self {
+		let (r#type, code) = match error.kind {
+			ProviderErrorKind::RateLimited => ("rate_limit_error".into(), Some("rate_limit_exceeded")),
+			ProviderErrorKind::Overloaded => ("server_error".into(), Some("server_is_overloaded")),
+			ProviderErrorKind::Billing => ("insufficient_quota".into(), Some("insufficient_quota")),
+			ProviderErrorKind::Server => ("server_error".into(), None),
+			ProviderErrorKind::Other(r#type) => (r#type, None),
+		};
+		Self {
+			message: error.message,
+			r#type: Some(r#type),
+			param: None,
+			code: code.map(str::to_string),
+			misalignment: None,
+		}
 	}
 }
 
@@ -118,32 +142,26 @@ impl Writer<'_> {
 			..completions::ResponseMessage::assistant()
 		}
 	}
+}
 
-	/// A completed turn with a tool call has its own finish reason. Chat Completions has no place
-	/// for the stop sequence that matched or for running out of context.
-	fn finish_reason(
-		&mut self,
-		reason: &StopReason,
-		parts: &[ReplyPart],
-	) -> completions::FinishReason {
-		match reason {
-			StopReason::Completed
-				if parts
-					.iter()
-					.any(|part| matches!(part, ReplyPart::ToolCall { .. })) =>
-			{
-				completions::FinishReason::ToolCalls
-			},
-			StopReason::Completed => completions::FinishReason::Stop,
-			StopReason::StopSequence(sequence) => {
-				if sequence.is_some() {
-					self.dropped.unsupported("stop_sequence");
-				}
-				completions::FinishReason::Stop
-			},
-			StopReason::ToolUse => completions::FinishReason::ToolCalls,
-			StopReason::Length | StopReason::ContextWindow => completions::FinishReason::Length,
-			StopReason::ContentFilter => completions::FinishReason::ContentFilter,
-		}
+/// A completed turn with a tool call has its own finish reason. Chat Completions has no place
+/// for the stop sequence that matched or for running out of context.
+pub fn finish_reason(
+	reason: &StopReason,
+	calls_tool: bool,
+	dropped: &mut Drops,
+) -> completions::FinishReason {
+	match reason {
+		StopReason::Completed if calls_tool => completions::FinishReason::ToolCalls,
+		StopReason::Completed => completions::FinishReason::Stop,
+		StopReason::StopSequence(sequence) => {
+			if sequence.is_some() {
+				dropped.unsupported("stop_sequence");
+			}
+			completions::FinishReason::Stop
+		},
+		StopReason::ToolUse => completions::FinishReason::ToolCalls,
+		StopReason::Length | StopReason::ContextWindow => completions::FinishReason::Length,
+		StopReason::ContentFilter => completions::FinishReason::ContentFilter,
 	}
 }

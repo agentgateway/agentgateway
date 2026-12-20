@@ -1,0 +1,80 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/anthropic/stream_thinking.json
+---
+event: event
+data: {"type":"response.created","sequence_number":1,"response":{"created_at":123,"id":"","model":"claude-opus-4-6","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.in_progress","sequence_number":2,"response":{"created_at":123,"id":"","model":"claude-opus-4-6","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.output_item.added","sequence_number":3,"output_index":0,"item":{"type":"reasoning","id":"rs_xxx","summary":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.reasoning_text.delta","sequence_number":4,"item_id":"rs_xxx","output_index":0,"content_index":0,"delta":"The user is"}
+
+event: event
+data: {"type":"response.reasoning_text.delta","sequence_number":5,"item_id":"rs_xxx","output_index":0,"content_index":0,"delta":" asking me about the weather in"}
+
+event: event
+data: {"type":"response.reasoning_text.delta","sequence_number":6,"item_id":"rs_xxx","output_index":0,"content_index":0,"delta":" San Francisco. However, I don"}
+
+event: event
+data: {"type":"response.reasoning_text.delta","sequence_number":7,"item_id":"rs_xxx","output_index":0,"content_index":0,"delta":"d suggest how they can get current weather information."}
+
+event: event
+data: {"type":"response.reasoning_text.done","sequence_number":8,"item_id":"rs_xxx","output_index":0,"content_index":0,"text":"The user is asking me about the weather in San Francisco. However, I dond suggest how they can get current weather information."}
+
+event: event
+data: {"type":"response.output_item.done","sequence_number":9,"output_index":0,"item":{"type":"reasoning","id":"rs_xxx","summary":[],"content":[{"type":"reasoning_text","text":"The user is asking me about the weather in San Francisco. However, I dond suggest how they can get current weather information."}],"encrypted_content":"[{\"type\":\"thinking\",\"thinking\":\"The user is asking me about the weather in San Francisco. However, I dond suggest how they can get current weather information.\",\"signature\":\"EsgDCkYIBxgCKkDIY0kwFva57N6iFPjhIgYy221Ub+EFYZWV+OTmoLv3y/bbXg5rjd6MgPsrwJKf75dB+6WUHs2F/epN1HbNrR68EgznKMtCqednHsUIeZcaDDK1y0Z+c/3JokR/uCIw16faEoFv4stNb8SgXMiRRJECbRtkS86bv2cn9Fv75SOv8/DFTFt1+QRtPLsTRwTIKq8CFUnvffH/J0Ei3Pc2oaWuLuPA9eSAm4I89gEge/Et3d9f9wdXDy5Y/OztcD9S04lC7H/3iOgUJOMGQGqEV+k87Sv2fa+cEaNjjCouz4odDIB/e/+pR5vYPltOj/bdlf1RNHT7KMnCEc/rGDJ9aY2JZXrbMmA2i+SJN4WoAQ+86D2KDO3NWwFT3V7d2YOkqN/nX6ehZnts6pl6/ABi2EH0qH6B8tWBccP2FcaUZXFoYpQbhDpN++eYQp8m9+ehqEf/G66s30Y5bjwW2qwW56GzGx7nt04n8cxNLL/5SpeTJoUu4jgYSx4ae7AA9xpbnRDNO6xjKou4TnUnLcOBvszoi+RmjJMQ/fWquBOTFjdsrg6CGTz8ewgZSwcnnrU73G2XCXOgnOl7OF4t50bL87hOGAE=\"}]","status":"completed"}}
+
+event: event
+data: {"type":"response.output_item.added","sequence_number":10,"output_index":1,"item":{"type":"message","content":[],"id":"","role":"assistant","status":"in_progress"}}
+
+event: event
+data: {"type":"response.content_part.added","sequence_number":11,"item_id":"","output_index":1,"content_index":0,"part":{"type":"output_text","annotations":[],"logprobs":null,"text":""}}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":12,"item_id":"","output_index":1,"content_index":0,"delta":"I don't have access to real"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":13,"item_id":"","output_index":1,"content_index":0,"delta":"\" in your browser\n\nIs there something"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":14,"item_id":"","output_index":1,"content_index":0,"delta":" specific about San Francisco's climate patterns"}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":15,"item_id":"","output_index":1,"content_index":0,"delta":" you'd like to know more about?"}
+
+event: event
+data: {"type":"response.output_text.done","sequence_number":16,"item_id":"","output_index":1,"content_index":0,"text":"I don't have access to real\" in your browser\n\nIs there something specific about San Francisco's climate patterns you'd like to know more about?","logprobs":null}
+
+event: event
+data: {"type":"response.content_part.done","sequence_number":17,"item_id":"","output_index":1,"content_index":0,"part":{"type":"output_text","annotations":[],"logprobs":null,"text":"I don't have access to real\" in your browser\n\nIs there something specific about San Francisco's climate patterns you'd like to know more about?"}}
+
+event: event
+data: {"type":"response.output_item.done","sequence_number":18,"output_index":1,"item":{"type":"message","content":[{"type":"output_text","annotations":[],"logprobs":null,"text":"I don't have access to real\" in your browser\n\nIs there something specific about San Francisco's climate patterns you'd like to know more about?"}],"id":"","role":"assistant","status":"completed"}}
+
+event: event
+data: {"type":"response.completed","sequence_number":19,"response":{"created_at":123,"id":"","model":"claude-opus-4-6","object":"response","output":[{"type":"reasoning","id":"rs_xxx","summary":[],"content":[{"type":"reasoning_text","text":"The user is asking me about the weather in San Francisco. However, I dond suggest how they can get current weather information."}],"encrypted_content":"[{\"type\":\"thinking\",\"thinking\":\"The user is asking me about the weather in San Francisco. However, I dond suggest how they can get current weather information.\",\"signature\":\"EsgDCkYIBxgCKkDIY0kwFva57N6iFPjhIgYy221Ub+EFYZWV+OTmoLv3y/bbXg5rjd6MgPsrwJKf75dB+6WUHs2F/epN1HbNrR68EgznKMtCqednHsUIeZcaDDK1y0Z+c/3JokR/uCIw16faEoFv4stNb8SgXMiRRJECbRtkS86bv2cn9Fv75SOv8/DFTFt1+QRtPLsTRwTIKq8CFUnvffH/J0Ei3Pc2oaWuLuPA9eSAm4I89gEge/Et3d9f9wdXDy5Y/OztcD9S04lC7H/3iOgUJOMGQGqEV+k87Sv2fa+cEaNjjCouz4odDIB/e/+pR5vYPltOj/bdlf1RNHT7KMnCEc/rGDJ9aY2JZXrbMmA2i+SJN4WoAQ+86D2KDO3NWwFT3V7d2YOkqN/nX6ehZnts6pl6/ABi2EH0qH6B8tWBccP2FcaUZXFoYpQbhDpN++eYQp8m9+ehqEf/G66s30Y5bjwW2qwW56GzGx7nt04n8cxNLL/5SpeTJoUu4jgYSx4ae7AA9xpbnRDNO6xjKou4TnUnLcOBvszoi+RmjJMQ/fWquBOTFjdsrg6CGTz8ewgZSwcnnrU73G2XCXOgnOl7OF4t50bL87hOGAE=\"}]","status":"completed"},{"type":"message","content":[{"type":"output_text","annotations":[],"logprobs":null,"text":"I don't have access to real\" in your browser\n\nIs there something specific about San Francisco's climate patterns you'd like to know more about?"}],"id":"","role":"assistant","status":"completed"}],"status":"completed","usage":{"input_tokens":47,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":264,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":311}}}
+
+
+
+{
+  "input_tokens": 47,
+  "output_tokens": 264,
+  "total_tokens": 311,
+  "cache_creation_input_tokens": 0,
+  "cache_creation_1h_input_tokens": 0,
+  "cached_input_tokens": 0,
+  "service_tier": "standard",
+  "provider_model": "claude-opus-4-6",
+  "response_id": "msg_018XasA6jgabsibaUtstx4bg",
+  "finish_reasons": [
+    "end_turn"
+  ],
+  "completion": [
+    "I don't have access to real\" in your browser\n\nIs there something specific about San Francisco's climate patterns you'd like to know more about?"
+  ]
+}

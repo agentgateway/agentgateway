@@ -588,7 +588,7 @@ async fn llm_detect_mode_respects_model_rewrite() {
 	assert!(is_json_subset(&want, &log), "want={want:#?} got={log:#?}");
 }
 
-async fn setup_local_llm_config(yaml: &str) -> TestBind {
+pub(in crate::tests) async fn setup_local_llm_config(yaml: &str) -> TestBind {
 	let t = setup_proxy_test("{}").unwrap();
 	let resources = agentgateway::resource_manager::ResourceFetcher::direct(t.pi.upstream.clone());
 	let normalized = agentgateway::types::local::NormalizedLocalConfig::from(
@@ -801,6 +801,10 @@ llm:
     provider: openAI
   - name: fast
     provider: openAI
+    metadata:
+      tier: premium
+      features:
+        approved: true
     params:
       model: gpt-5-mini
   - name: openai/*
@@ -811,6 +815,8 @@ llm:
     provider: openAI
   virtualModels:
   - name: blend
+    metadata:
+      team: platform
     routing:
       weighted:
         targets:
@@ -831,8 +837,10 @@ llm:
 	Arc::get_mut(&mut t.pi).unwrap().model_catalog = agentgateway::llm::catalog::ModelCatalog::new(vec![
 		agentgateway::ModelCatalogSource::Inline {
 			inline: r#"{"metadata":{"generatedAt":"2099-01-01T00:00:00Z"},"providers":{"openai":{"models":{
-				"gpt-5.5":{"name":"GPT-5.5","released":"2026-04-23","limits":{"context":1050000,"input":922000,"output":128000},"modalities":{"input":["text","image","pdf"],"output":["text"]},"capabilities":{"reasoning":true,"structuredOutput":true,"toolCall":true,"temperature":false},"reasoning":{"effort":["low","high"]}},
-				"gpt-5-mini":{"name":"GPT-5 mini","released":"2025-08","limits":{"context":400000,"output":64000},"modalities":{"input":["text","image"],"output":["text"]},"capabilities":{"reasoning":true,"toolCall":true,"temperature":true},"reasoning":{"effort":["low","medium"]}}
+				"gpt-5.5":{"name":"GPT-5.5","released":"2026-04-23",
+					"rates":{"input":"8","output":"40","cacheRead":"0.4","cacheWrite":"10","cacheWriteDetails":{"1h":"20"},"inputAudio":"8"},
+					"limits":{"context":1050000,"input":922000,"output":128000},"modalities":{"input":["text","image","pdf"],"output":["text"]},"capabilities":{"reasoning":true,"structuredOutput":true,"toolCall":true,"temperature":false},"reasoning":{"effort":["low","high"]}},
+				"gpt-5-mini":{"name":"GPT-5 mini","released":"2025-08","rates":{"input":"0.02"},"limits":{"context":400000,"output":64000},"modalities":{"input":["text","image"],"output":["text"]},"capabilities":{"reasoning":true,"toolCall":true,"temperature":true},"reasoning":{"effort":["low","medium"]}}
 			}}}}"#.to_string(),
 		},
 	]).await.unwrap();
@@ -868,6 +876,7 @@ llm:
 	let described = |id: &str| {
 		let mut model = listed.iter().find(|m| m["id"] == id).unwrap().clone();
 		model.as_object_mut().unwrap().remove("id");
+		model.as_object_mut().unwrap().remove("metadata");
 		model
 	};
 	assert_eq!(described("resilient")["max_tokens"], 64000);

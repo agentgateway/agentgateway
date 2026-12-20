@@ -1,7 +1,11 @@
+use std::borrow::Cow;
+
 use rstest::rstest;
 use serde_json::{Value, json};
 
+use super::StreamReader;
 use super::render::cap_thinking_budget_to_max_tokens;
+use crate::conversion::ir::stream::{Event, ReadEvents, StreamState};
 use crate::conversion::ir::{
 	DropReason, Drops, Effort, ReadIntoIr, Reasoning, ReasoningMode, RequestField, WriteFromIr,
 };
@@ -138,4 +142,34 @@ fn cap_thinking_budget_enforces_anthropic_bounds() {
 	assert_eq!(cap_thinking_budget_to_max_tokens(1024, 1024), None);
 	assert_eq!(cap_thinking_budget_to_max_tokens(1024, 1025), Some(1024));
 	assert_eq!(cap_thinking_budget_to_max_tokens(8192, 4096), Some(4095));
+}
+
+#[rstest]
+#[case::text(
+	r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi there"}}"#,
+	true
+)]
+#[case::reasoning(r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Let me see"}}"#, true)]
+#[case::escaped_text(
+	r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi\nthere"}}"#,
+	false
+)]
+fn streamed_deltas_borrow_from_the_frame_unless_escaped(
+	#[case] frame: &str,
+	#[case] borrowed: bool,
+) {
+	let frame_bytes = frame.as_bytes().as_ptr_range();
+	let mut deltas = 0;
+	StreamReader::new(false)
+		.read(frame.as_bytes(), &mut StreamState::default(), |event, _| {
+			let (Event::Text(delta) | Event::Reasoning(delta)) = event else {
+				panic!("expected a text or reasoning delta");
+			};
+			let from_frame =
+				matches!(&delta, Cow::Borrowed(text) if frame_bytes.contains(&text.as_ptr()));
+			assert_eq!(from_frame, borrowed, "{delta:?}");
+			deltas += 1;
+		})
+		.unwrap();
+	assert_eq!(deltas, 1);
 }

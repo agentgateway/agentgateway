@@ -2,6 +2,7 @@ import { Dropdown as AntDropdown, Button, Input } from 'antd';
 import { ChevronDown } from 'lucide-react';
 import type { ReactNode } from 'react';
 
+import { FreeformCombobox } from '@/components/FreeformCombobox';
 import { SecretInput } from '@/components/SecretInput';
 
 // One place a value can come from, such as the value itself, an environment variable, or a file.
@@ -61,6 +62,7 @@ export function SourceMenu<S extends string>(props: {
 export function SourcedInput<S extends string>(props: {
 	ariaLabel: string;
 	source: S;
+	suggestions?: string[];
 	options: SourceOption<S>[];
 	value: string;
 	onSourceChange: (next: S) => void;
@@ -75,6 +77,18 @@ export function SourcedInput<S extends string>(props: {
 			onChange={props.onSourceChange}
 		/>
 	);
+	if (props.suggestions?.length) {
+		return (
+			<FreeformCombobox
+				ariaLabel={props.ariaLabel}
+				prefix={prefix}
+				value={props.value}
+				options={props.suggestions}
+				placeholder={option.placeholder}
+				onChange={props.onChange}
+			/>
+		);
+	}
 	const inputProps = {
 		'aria-label': props.ariaLabel,
 		prefix,

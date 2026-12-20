@@ -40,7 +40,7 @@ export function UiSettingsPage() {
 	return (
 		<PolicyCatalogPage
 			title="UI"
-			description="Choose which gateway serves the UI and configure access to the UI and its configuration API."
+			description="Choose where to serve the UI and manage access to the UI and its API."
 			schemaRoot="LocalUIPolicy"
 			resourceKind="ui.policy"
 			sections={uiPolicySections}
@@ -164,6 +164,9 @@ function UiGatewayPanel(props: {
 						The UI will no longer be served on <strong>{selectedGateway}</strong>. If you are
 						accessing the UI through that gateway, you will lose access to this page.
 					</p>
+					{draftGateway === noneGateway && props.config?.ui?.clientSetup && (
+						<p>This also removes your saved client defaults.</p>
+					)}
 					{draftGateway === noneGateway ? (
 						<p>
 							The UI will only be reachable on the admin interface, which listens on localhost by

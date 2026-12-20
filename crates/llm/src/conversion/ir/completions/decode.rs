@@ -35,7 +35,10 @@ impl ReadIntoIr<ir::Reply> for completions::Response {
 			id,
 			model,
 			parts,
-			stop_reason: read_stop_reason(choice.finish_reason, &choice.rest),
+			stop_reason: read_stop_reason(
+				choice.finish_reason,
+				super::choice_stop_sequence(&choice.rest),
+			),
 			speed,
 			service_tier,
 			usage: usage.as_ref().map(Usage::from),
@@ -43,7 +46,10 @@ impl ReadIntoIr<ir::Reply> for completions::Response {
 	}
 }
 
-fn read_stop_reason(reason: Option<completions::FinishReason>, rest: &Value) -> ir::StopReason {
+pub(super) fn read_stop_reason(
+	reason: Option<completions::FinishReason>,
+	stop_sequence: Option<String>,
+) -> ir::StopReason {
 	match reason {
 		Some(completions::FinishReason::Length) => ir::StopReason::Length,
 		Some(completions::FinishReason::ContentFilter) => ir::StopReason::ContentFilter,
@@ -51,15 +57,40 @@ fn read_stop_reason(reason: Option<completions::FinishReason>, rest: &Value) -> 
 		Some(completions::FinishReason::ToolCalls | completions::FinishReason::FunctionCall) | None => {
 			ir::StopReason::Completed
 		},
-		Some(completions::FinishReason::Stop) => super::choice_stop_sequence(rest)
+		Some(completions::FinishReason::Stop) => stop_sequence
 			.map_or(ir::StopReason::Completed, |sequence| {
 				ir::StopReason::StopSequence(Some(sequence))
 			}),
 	}
 }
 
+impl From<completions::ChatCompletionError> for ir::ProviderError {
+	fn from(error: completions::ChatCompletionError) -> Self {
+		use ir::ProviderErrorKind;
+		let code = error.code.as_ref().and_then(Value::as_str);
+		let kind = match (error.r#type, code) {
+			(_, Some("rate_limit_exceeded")) => ProviderErrorKind::RateLimited,
+			(_, Some("server_is_overloaded")) => ProviderErrorKind::Overloaded,
+			(_, Some("insufficient_quota")) => ProviderErrorKind::Billing,
+			(None, _) => ProviderErrorKind::Server,
+			(Some(r#type), _) => match r#type.as_str() {
+				"rate_limit_error" => ProviderErrorKind::RateLimited,
+				"insufficient_quota" => ProviderErrorKind::Billing,
+				"server_error" => ProviderErrorKind::Server,
+				_ => ProviderErrorKind::Other(r#type),
+			},
+		};
+		Self {
+			kind,
+			message: error.message,
+		}
+	}
+}
+
 /// A faster tier is the speed the reply was served with; any other is its capacity tier.
-fn read_service_tier(tier: Option<completions::ServiceTier>) -> (Option<Speed>, Option<String>) {
+pub(super) fn read_service_tier(
+	tier: Option<completions::ServiceTier>,
+) -> (Option<Speed>, Option<String>) {
 	let Some(tier) = tier else {
 		return (None, None);
 	};

@@ -137,6 +137,7 @@ impl From<&bedrock::TokenUsage> for ir::Usage {
 			reasoning_tokens: None,
 			input_audio_tokens: None,
 			output_audio_tokens: None,
+			total_tokens: None,
 		}
 	}
 }

@@ -37,6 +37,7 @@ export interface CatalogModel {
 	tags?: string[];
 	modalities?: { input?: string[]; output?: string[] };
 	capabilities?: { toolCall?: boolean };
+	reasoning?: { effort?: string[] };
 }
 
 export interface ModelCatalog {

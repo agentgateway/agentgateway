@@ -82,6 +82,27 @@ pub struct Usage {
 	pub cache_write_tokens: Option<u64>,
 	pub input_audio_tokens: Option<u64>,
 	pub output_audio_tokens: Option<u64>,
+	/// The provider's total, which can count more than input plus output. `None` means their sum.
+	pub total_tokens: Option<u64>,
+}
+
+/// An error the provider sent in place of a reply, or partway through a streamed one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderError {
+	pub kind: ProviderErrorKind,
+	pub message: String,
+}
+
+/// The kinds of provider error that client formats tell apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProviderErrorKind {
+	RateLimited,
+	Overloaded,
+	/// The account has no credit or quota left.
+	Billing,
+	Server,
+	/// Any other error, under the type name the provider used.
+	Other(String),
 }
 
 /// Information from request rendering needed to interpret the provider's reply.
@@ -98,6 +119,11 @@ impl ReplyPlan {
 
 	pub fn record_tool_name(&mut self, provider: String, client: String) {
 		self.tool_names.insert(provider, client);
+	}
+
+	/// Whether `provider` was recorded as a renamed tool name.
+	pub fn has_tool_name(&self, provider: &str) -> bool {
+		self.tool_names.contains_key(provider)
 	}
 
 	pub fn restore_tool_name<'a>(&'a self, name: &'a str) -> &'a str {

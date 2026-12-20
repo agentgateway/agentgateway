@@ -179,36 +179,35 @@ impl RequestPolicyTrait for SubstrateEgress {
 					.as_ref()
 					.and_then(|rule| rule.effects.as_ref())
 			});
-		let source = matched_rule
-			.https
-			.as_ref()
-			.and_then(|rule| rule.tls_effects.as_ref())
-			.and_then(|tls| tls.client_certificate.as_ref());
-		// A port in the HTTP authority must not change the dial target.
-		let destination = req
-			.extensions()
-			.get::<cel::DestinationContext>()
-			.expect("validated destination");
-		let hostname = destination.hostname.as_deref().expect("validated hostname");
-		let hostname = hostname
-			.strip_prefix('[')
-			.and_then(|host| host.strip_suffix(']'))
-			.unwrap_or(hostname);
-		let target = Target::from((hostname, destination.port));
-		req.extensions_mut().insert(DynamicBackendOverride(target));
-		let binding = if let Some(source) = source {
-			let certificate = self.client_certificate(client, &identity, source).await?;
-			let thumbprint = certificate.leaf_sha256();
-			req.extensions_mut().insert(certificate);
-			Some(thumbprint)
-		} else {
+		let binding = if served_by_gateway(req) {
+			// The gateway answers this request itself. It opens no connection to the authorized
+			// authority, so there is no dial target to record and no certificate to present.
 			None
+		} else {
+			self
+				.authorize_dial(client, &identity, matched_rule, req)
+				.await?
 		};
 		self
 			.apply_effects(client, &identity, binding, effects, req)
 			.await?;
 		Ok(PolicyResponse::default())
 	}
+}
+
+/// Whether the route's backend is one the gateway serves in-process: its LLM models or an MCP
+/// server. Such a backend stands in for the authority the actor called, and the gateway reaches
+/// the upstreams of that backend under its own configuration.
+fn served_by_gateway(req: &Request) -> bool {
+	req
+		.extensions()
+		.get::<cel::BackendContext>()
+		.is_some_and(|backend| {
+			matches!(
+				backend.backend_type,
+				cel::BackendType::AI | cel::BackendType::MCP
+			)
+		})
 }
 
 pub(crate) fn reject_upgrade(req: &Request) -> Result<(), ProxyError> {
@@ -252,6 +251,41 @@ pub(crate) fn reject_upgrade(req: &Request) -> Result<(), ProxyError> {
 }
 
 impl SubstrateEgress {
+	/// Records the authorized authority as the dial target, and the client certificate the rule
+	/// selects for it. Returns the certificate's thumbprint.
+	async fn authorize_dial(
+		&self,
+		client: &PolicyClient,
+		identity: &ActorIdentity,
+		rule: &protos::ateapi::EgressRule,
+		req: &mut Request,
+	) -> Result<Option<[u8; 32]>, ProxyError> {
+		// A port in the HTTP authority must not change the dial target.
+		let destination = req
+			.extensions()
+			.get::<cel::DestinationContext>()
+			.expect("validated destination");
+		let hostname = destination.hostname.as_deref().expect("validated hostname");
+		let hostname = hostname
+			.strip_prefix('[')
+			.and_then(|host| host.strip_suffix(']'))
+			.unwrap_or(hostname);
+		let target = Target::from((hostname, destination.port));
+		req.extensions_mut().insert(DynamicBackendOverride(target));
+		let source = rule
+			.https
+			.as_ref()
+			.and_then(|rule| rule.tls_effects.as_ref())
+			.and_then(|tls| tls.client_certificate.as_ref());
+		let Some(source) = source else {
+			return Ok(None);
+		};
+		let certificate = self.client_certificate(client, identity, source).await?;
+		let thumbprint = certificate.leaf_sha256();
+		req.extensions_mut().insert(certificate);
+		Ok(Some(thumbprint))
+	}
+
 	async fn apply_effects(
 		&self,
 		client: &PolicyClient,

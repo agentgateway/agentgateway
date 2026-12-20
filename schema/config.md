@@ -99,7 +99,11 @@
 |`config.histograms`|enum|Histogram representation to collect. Native histograms are exposed only through the<br>Prometheus protobuf format. Defaults to classic.<br>Possible values: `classic`, `native`, `both`.|
 |`config.readinessAddr`|string|Readiness probe server address in the format "ip:port", "localhost:port", "unix:/path/to/socket", or "off"|
 |`config.session`|object|Configuration for stateful session management|
-|`config.session.key`|string|The AES-256-GCM session protection key to be used for session tokens.<br>If not set, a key is generated when the config file or database is writable.<br>Set to `disabled` to leave sessions unencrypted.<br>For example, generated via `openssl rand -hex 32`.|
+|`config.session.key`|object|The AES-256-GCM key used to protect session tokens, for example generated via<br>`openssl rand -hex 32`. Set to `disabled` to leave sessions unencrypted.<br>Defaults to the contents of `/var/run/secrets/agentgateway/session-key/key` if that file<br>exists; otherwise a key is generated when the config file or database is writable.|
+|`config.session.key.file`|string|Path to a file on disk to load the value from.|
+|`config.oidc`|object|Gateway-wide settings for browser OIDC authentication.|
+|`config.oidc.cookieSecret`|object|The AES-256-GCM key used to protect browser OIDC session cookies, for example generated via<br>`openssl rand -hex 32`. Required when an `oidc` policy is configured.<br>Defaults to the contents of `/var/run/secrets/agentgateway/oidc-cookie-key/key` if that<br>file exists.|
+|`config.oidc.cookieSecret.file`|string|Path to a file on disk to load the value from.|
 |`config.mcp`|object|MCP gateway settings.|
 |`config.mcp.sessionTtl`|string|Time to live for MCP sessions before they are closed automatically. Defaults to 30 minutes.|
 |`config.sensitiveHeaders`|[]string|Additional request headers whose values should be redacted from trace and debug output.|
@@ -441,7 +445,7 @@
 |`binds[].listeners[].routes[].policies.oidc.authorizationEndpoint`|string|Authorization endpoint used to start the browser login flow.|
 |`binds[].listeners[].routes[].policies.oidc.tokenEndpoint`|string|Token endpoint used to exchange the authorization code.|
 |`binds[].listeners[].routes[].policies.oidc.tokenEndpointAuth`|enum|Token endpoint client authentication method for explicit provider configuration.<br><br>Discovery mode derives this from provider metadata. Explicit mode defaults to<br>`clientSecretBasic` when omitted.<br>Possible values: `clientSecretBasic`, `clientSecretPost`.|
-|`binds[].listeners[].routes[].policies.oidc.jwks`|object|JWKS source used to validate returned ID tokens.|
+|`binds[].listeners[].routes[].policies.oidc.jwks`|object|JWKS source used to validate ID tokens and bearer JWTs.|
 |`binds[].listeners[].routes[].policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`binds[].listeners[].routes[].policies.oidc.jwks.url`|string||
 |`binds[].listeners[].routes[].policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
@@ -466,6 +470,8 @@
 |`binds[].listeners[].routes[].policies.oidc.logout.path`|string|Local endpoint that clears this policy's session and login transaction cookies,<br>for example `/auth/logout`. Submit a POST from the callback URI's origin;<br>requests without a matching Origin header are rejected. The policy handles<br>this endpoint even when there is no valid session. This does not log out of<br>the identity provider or revoke tokens.|
 |`binds[].listeners[].routes[].policies.oidc.logout.redirect`|string|Local destination for the 303 redirect AFTER logout, for example `/signed-out`.<br>Defaults to `login.redirect` if configured, otherwise `/`. Make the destination<br>public through routing or a conditional policy; a protected destination can<br>immediately start another OAuth login using the existing identity-provider session.|
 |`binds[].listeners[].routes[].policies.oidc.credentials`|enum|Credentials accepted for authentication. Defaults to `session`, or `sessionOrBearer`<br>for `ui.policies.oidc`.<br>Possible values: `session`, `sessionOrBearer`, `permissive`, `passive`.|
+|`binds[].listeners[].routes[].policies.oidc.bearer`|object|Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.<br>When omitted, bearer tokens must include `clientId` in their audience.|
+|`binds[].listeners[].routes[].policies.oidc.bearer.audiences`|[]string|Accepted bearer token audiences.|
 |`binds[].listeners[].routes[].policies.basicAuth`|object|Authenticate incoming requests with Basic Auth credentials from an htpasswd user database.|
 |`binds[].listeners[].routes[].policies.basicAuth.htpasswd`|object|User database in htpasswd format. Can be inline or loaded from a file.|
 |`binds[].listeners[].routes[].policies.basicAuth.htpasswd.file`|string|Path to a file on disk to load the value from.|
@@ -1414,7 +1420,7 @@
 |`binds[].listeners[].policies.oidc.authorizationEndpoint`|string|Authorization endpoint used to start the browser login flow.|
 |`binds[].listeners[].policies.oidc.tokenEndpoint`|string|Token endpoint used to exchange the authorization code.|
 |`binds[].listeners[].policies.oidc.tokenEndpointAuth`|enum|Token endpoint client authentication method for explicit provider configuration.<br><br>Discovery mode derives this from provider metadata. Explicit mode defaults to<br>`clientSecretBasic` when omitted.<br>Possible values: `clientSecretBasic`, `clientSecretPost`.|
-|`binds[].listeners[].policies.oidc.jwks`|object|JWKS source used to validate returned ID tokens.|
+|`binds[].listeners[].policies.oidc.jwks`|object|JWKS source used to validate ID tokens and bearer JWTs.|
 |`binds[].listeners[].policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`binds[].listeners[].policies.oidc.jwks.url`|string||
 |`binds[].listeners[].policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
@@ -1439,6 +1445,8 @@
 |`binds[].listeners[].policies.oidc.logout.path`|string|Local endpoint that clears this policy's session and login transaction cookies,<br>for example `/auth/logout`. Submit a POST from the callback URI's origin;<br>requests without a matching Origin header are rejected. The policy handles<br>this endpoint even when there is no valid session. This does not log out of<br>the identity provider or revoke tokens.|
 |`binds[].listeners[].policies.oidc.logout.redirect`|string|Local destination for the 303 redirect AFTER logout, for example `/signed-out`.<br>Defaults to `login.redirect` if configured, otherwise `/`. Make the destination<br>public through routing or a conditional policy; a protected destination can<br>immediately start another OAuth login using the existing identity-provider session.|
 |`binds[].listeners[].policies.oidc.credentials`|enum|Credentials accepted for authentication. Defaults to `session`, or `sessionOrBearer`<br>for `ui.policies.oidc`.<br>Possible values: `session`, `sessionOrBearer`, `permissive`, `passive`.|
+|`binds[].listeners[].policies.oidc.bearer`|object|Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.<br>When omitted, bearer tokens must include `clientId` in their audience.|
+|`binds[].listeners[].policies.oidc.bearer.audiences`|[]string|Accepted bearer token audiences.|
 |`binds[].listeners[].policies.jwtAuth`|object|Authenticate incoming requests with JWT bearer tokens.|
 |`binds[].listeners[].policies.jwtAuth.mode`|enum|Controls whether requests must include a JWT and how validation failures are handled.<br>Possible values: `strict`, `optional`, `permissive`.|
 |`binds[].listeners[].policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
@@ -2085,7 +2093,7 @@
 |`policies[].policy.oidc.authorizationEndpoint`|string|Authorization endpoint used to start the browser login flow.|
 |`policies[].policy.oidc.tokenEndpoint`|string|Token endpoint used to exchange the authorization code.|
 |`policies[].policy.oidc.tokenEndpointAuth`|enum|Token endpoint client authentication method for explicit provider configuration.<br><br>Discovery mode derives this from provider metadata. Explicit mode defaults to<br>`clientSecretBasic` when omitted.<br>Possible values: `clientSecretBasic`, `clientSecretPost`.|
-|`policies[].policy.oidc.jwks`|object|JWKS source used to validate returned ID tokens.|
+|`policies[].policy.oidc.jwks`|object|JWKS source used to validate ID tokens and bearer JWTs.|
 |`policies[].policy.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`policies[].policy.oidc.jwks.url`|string||
 |`policies[].policy.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
@@ -2110,6 +2118,8 @@
 |`policies[].policy.oidc.logout.path`|string|Local endpoint that clears this policy's session and login transaction cookies,<br>for example `/auth/logout`. Submit a POST from the callback URI's origin;<br>requests without a matching Origin header are rejected. The policy handles<br>this endpoint even when there is no valid session. This does not log out of<br>the identity provider or revoke tokens.|
 |`policies[].policy.oidc.logout.redirect`|string|Local destination for the 303 redirect AFTER logout, for example `/signed-out`.<br>Defaults to `login.redirect` if configured, otherwise `/`. Make the destination<br>public through routing or a conditional policy; a protected destination can<br>immediately start another OAuth login using the existing identity-provider session.|
 |`policies[].policy.oidc.credentials`|enum|Credentials accepted for authentication. Defaults to `session`, or `sessionOrBearer`<br>for `ui.policies.oidc`.<br>Possible values: `session`, `sessionOrBearer`, `permissive`, `passive`.|
+|`policies[].policy.oidc.bearer`|object|Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.<br>When omitted, bearer tokens must include `clientId` in their audience.|
+|`policies[].policy.oidc.bearer.audiences`|[]string|Accepted bearer token audiences.|
 |`policies[].policy.basicAuth`|object|Authenticate incoming requests with Basic Auth credentials from an htpasswd user database.|
 |`policies[].policy.basicAuth.htpasswd`|object|User database in htpasswd format. Can be inline or loaded from a file.|
 |`policies[].policy.basicAuth.htpasswd.file`|string|Path to a file on disk to load the value from.|
@@ -3255,7 +3265,7 @@
 |`routeGroups[].routes[].policies.oidc.authorizationEndpoint`|string|Authorization endpoint used to start the browser login flow.|
 |`routeGroups[].routes[].policies.oidc.tokenEndpoint`|string|Token endpoint used to exchange the authorization code.|
 |`routeGroups[].routes[].policies.oidc.tokenEndpointAuth`|enum|Token endpoint client authentication method for explicit provider configuration.<br><br>Discovery mode derives this from provider metadata. Explicit mode defaults to<br>`clientSecretBasic` when omitted.<br>Possible values: `clientSecretBasic`, `clientSecretPost`.|
-|`routeGroups[].routes[].policies.oidc.jwks`|object|JWKS source used to validate returned ID tokens.|
+|`routeGroups[].routes[].policies.oidc.jwks`|object|JWKS source used to validate ID tokens and bearer JWTs.|
 |`routeGroups[].routes[].policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`routeGroups[].routes[].policies.oidc.jwks.url`|string||
 |`routeGroups[].routes[].policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
@@ -3280,6 +3290,8 @@
 |`routeGroups[].routes[].policies.oidc.logout.path`|string|Local endpoint that clears this policy's session and login transaction cookies,<br>for example `/auth/logout`. Submit a POST from the callback URI's origin;<br>requests without a matching Origin header are rejected. The policy handles<br>this endpoint even when there is no valid session. This does not log out of<br>the identity provider or revoke tokens.|
 |`routeGroups[].routes[].policies.oidc.logout.redirect`|string|Local destination for the 303 redirect AFTER logout, for example `/signed-out`.<br>Defaults to `login.redirect` if configured, otherwise `/`. Make the destination<br>public through routing or a conditional policy; a protected destination can<br>immediately start another OAuth login using the existing identity-provider session.|
 |`routeGroups[].routes[].policies.oidc.credentials`|enum|Credentials accepted for authentication. Defaults to `session`, or `sessionOrBearer`<br>for `ui.policies.oidc`.<br>Possible values: `session`, `sessionOrBearer`, `permissive`, `passive`.|
+|`routeGroups[].routes[].policies.oidc.bearer`|object|Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.<br>When omitted, bearer tokens must include `clientId` in their audience.|
+|`routeGroups[].routes[].policies.oidc.bearer.audiences`|[]string|Accepted bearer token audiences.|
 |`routeGroups[].routes[].policies.basicAuth`|object|Authenticate incoming requests with Basic Auth credentials from an htpasswd user database.|
 |`routeGroups[].routes[].policies.basicAuth.htpasswd`|object|User database in htpasswd format. Can be inline or loaded from a file.|
 |`routeGroups[].routes[].policies.basicAuth.htpasswd.file`|string|Path to a file on disk to load the value from.|
@@ -4188,7 +4200,7 @@
 |`gateways.*.listeners[].oidc.authorizationEndpoint`|string|Authorization endpoint used to start the browser login flow.|
 |`gateways.*.listeners[].oidc.tokenEndpoint`|string|Token endpoint used to exchange the authorization code.|
 |`gateways.*.listeners[].oidc.tokenEndpointAuth`|enum|Token endpoint client authentication method for explicit provider configuration.<br><br>Discovery mode derives this from provider metadata. Explicit mode defaults to<br>`clientSecretBasic` when omitted.<br>Possible values: `clientSecretBasic`, `clientSecretPost`.|
-|`gateways.*.listeners[].oidc.jwks`|object|JWKS source used to validate returned ID tokens.|
+|`gateways.*.listeners[].oidc.jwks`|object|JWKS source used to validate ID tokens and bearer JWTs.|
 |`gateways.*.listeners[].oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`gateways.*.listeners[].oidc.jwks.url`|string||
 |`gateways.*.listeners[].oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
@@ -4213,6 +4225,8 @@
 |`gateways.*.listeners[].oidc.logout.path`|string|Local endpoint that clears this policy's session and login transaction cookies,<br>for example `/auth/logout`. Submit a POST from the callback URI's origin;<br>requests without a matching Origin header are rejected. The policy handles<br>this endpoint even when there is no valid session. This does not log out of<br>the identity provider or revoke tokens.|
 |`gateways.*.listeners[].oidc.logout.redirect`|string|Local destination for the 303 redirect AFTER logout, for example `/signed-out`.<br>Defaults to `login.redirect` if configured, otherwise `/`. Make the destination<br>public through routing or a conditional policy; a protected destination can<br>immediately start another OAuth login using the existing identity-provider session.|
 |`gateways.*.listeners[].oidc.credentials`|enum|Credentials accepted for authentication. Defaults to `session`, or `sessionOrBearer`<br>for `ui.policies.oidc`.<br>Possible values: `session`, `sessionOrBearer`, `permissive`, `passive`.|
+|`gateways.*.listeners[].oidc.bearer`|object|Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.<br>When omitted, bearer tokens must include `clientId` in their audience.|
+|`gateways.*.listeners[].oidc.bearer.audiences`|[]string|Accepted bearer token audiences.|
 |`gateways.*.listeners[].jwtAuth`|object|Authenticate incoming requests with JWT bearer tokens.|
 |`gateways.*.listeners[].jwtAuth.mode`|enum|Controls whether requests must include a JWT and how validation failures are handled.<br>Possible values: `strict`, `optional`, `permissive`.|
 |`gateways.*.listeners[].jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
@@ -4432,6 +4446,169 @@
 |`gateways.*.tls.maxTLSVersion`|enum|Maximum supported TLS version (only TLS 1.2 and 1.3 are supported).<br>Possible values: `TLS_V1_0`, `TLS_V1_1`, `TLS_V1_2`, `TLS_V1_3`.|
 |`gateways.*.tls.maxTlsVersion`|enum|Maximum supported TLS version (only TLS 1.2 and 1.3 are supported).<br>Possible values: `TLS_V1_0`, `TLS_V1_1`, `TLS_V1_2`, `TLS_V1_3`.|
 |`gateways.*.tls.keyExchangeGroups`|[]string|Key exchange groups allowed for negotiating TLS.|
+|`gateways.*.frontendPolicies`|object|frontendPolicies overrides the top-level `frontendPolicies` for connections to the port of<br>this gateway. A policy that is not set here is taken from the top level.|
+|`gateways.*.frontendPolicies.http`|object|Settings for handling incoming HTTP requests.|
+|`gateways.*.frontendPolicies.http.maxBufferSize`|integer|Maximum request or response body size buffered by the frontend.<br>Defaults to 2 MiB, or 32 MiB once the request enters LLM processing.|
+|`gateways.*.frontendPolicies.http.http1MaxHeaders`|integer|Maximum number of headers allowed in an HTTP/1 request. Changing this value causes a<br>performance degradation, even when set lower than the default of 100.|
+|`gateways.*.frontendPolicies.http.http1IdleTimeout`|string|How long an idle HTTP/1 connection may stay open.|
+|`gateways.*.frontendPolicies.http.http1HeaderCase`|enum|Header casing behavior for HTTP/1 responses.<br>Possible values: `lowercase`, `preserve`.|
+|`gateways.*.frontendPolicies.http.http2WindowSize`|integer|HTTP/2 stream flow-control window size.|
+|`gateways.*.frontendPolicies.http.http2ConnectionWindowSize`|integer|HTTP/2 connection flow-control window size.|
+|`gateways.*.frontendPolicies.http.http2FrameSize`|integer|Maximum HTTP/2 frame size.|
+|`gateways.*.frontendPolicies.http.http2MaxHeaderSize`|integer|Maximum size of HTTP/2 request headers.|
+|`gateways.*.frontendPolicies.http.http2KeepaliveInterval`|string|Interval between HTTP/2 keepalive pings.|
+|`gateways.*.frontendPolicies.http.http2KeepaliveTimeout`|string|Time to wait for an HTTP/2 keepalive ping response.|
+|`gateways.*.frontendPolicies.http.maxConnectionDuration`|string|Maximum time a connection may stay open. After this duration, the connection is gracefully<br>closed after the current in-flight request completes. Useful for even traffic distribution<br>behind load balancers during scaling events.|
+|`gateways.*.frontendPolicies.http.maxConcurrentRequests`|integer|Maximum number of in-flight HTTP requests across this bind. This includes HTTP/1 requests<br>and HTTP/2 streams. Requests over the limit are rejected immediately.|
+|`gateways.*.frontendPolicies.http.normalize`|[]enum|Path normalization rules applied before route matching. The normalized path is used for<br>routing, policies and the upstream request. Access logs keep the original path.<br>Possible values: `mergeSlash`, `dotSegment`, `decodeUnreserved`, `rejectEscapedSlash`, `unescapeSlash`.|
+|`gateways.*.frontendPolicies.tls`|object|Settings for handling incoming TLS connections.|
+|`gateways.*.frontendPolicies.tls.handshakeTimeout`|string|Maximum time allowed to complete the downstream TLS handshake.|
+|`gateways.*.frontendPolicies.tls.alpn`|array|ALPN protocols advertised to downstream clients.|
+|`gateways.*.frontendPolicies.tls.minVersion`|enum|Minimum TLS version accepted from downstream clients.<br>Possible values: `TLS_V1_0`, `TLS_V1_1`, `TLS_V1_2`, `TLS_V1_3`.|
+|`gateways.*.frontendPolicies.tls.maxVersion`|enum|Maximum TLS version accepted from downstream clients.<br>Possible values: `TLS_V1_0`, `TLS_V1_1`, `TLS_V1_2`, `TLS_V1_3`.|
+|`gateways.*.frontendPolicies.tls.cipherSuites`|[]string|Cipher suites allowed for downstream TLS.|
+|`gateways.*.frontendPolicies.tls.keyExchangeGroups`|[]string|Key exchange groups allowed for negotiating TLS.|
+|`gateways.*.frontendPolicies.tcp`|object|Settings for handling incoming TCP connections.|
+|`gateways.*.frontendPolicies.tcp.keepalives`|object|TCP keepalive settings for downstream connections.|
+|`gateways.*.frontendPolicies.tcp.keepalives.enabled`|boolean|Enable TCP keepalive probes on backend connections. Defaults to true.|
+|`gateways.*.frontendPolicies.tcp.keepalives.time`|string|Idle time before the first keepalive probe is sent.|
+|`gateways.*.frontendPolicies.tcp.keepalives.interval`|string|Time between successive keepalive probes.|
+|`gateways.*.frontendPolicies.tcp.keepalives.retries`|integer|Number of unacknowledged probes before the connection is considered dead.|
+|`gateways.*.frontendPolicies.tcp.maxConnections`|integer|Maximum number of active downstream connections on this bind. Connections over the limit<br>are closed immediately.|
+|`gateways.*.frontendPolicies.networkAuthorization`|object|CEL authorization for downstream network connections.|
+|`gateways.*.frontendPolicies.networkAuthorization.rules`|[]object|CEL authorization rules to evaluate for a request.|
+|`gateways.*.frontendPolicies.networkAuthorization.rules[].allow`|string|Allow the request when this CEL expression is true.|
+|`gateways.*.frontendPolicies.networkAuthorization.rules[].deny`|string|Deny the request when this CEL expression is true. This mode is not<br>recommended because expression failures fail to deny; prefer `Allow` or<br>`Require`. If used, design expressions defensively against evaluation errors.|
+|`gateways.*.frontendPolicies.networkAuthorization.rules[].require`|string|Require this CEL expression to be true.|
+|`gateways.*.frontendPolicies.networkExtAuthz`|object|HTTP external authorization performed once for each downstream network connection.|
+|`gateways.*.frontendPolicies.networkExtAuthz.service`|object|Service reference. Service must be defined in the top level services list.|
+|`gateways.*.frontendPolicies.networkExtAuthz.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`gateways.*.frontendPolicies.networkExtAuthz.service.port`|integer|Port on the target Service to route to.|
+|`gateways.*.frontendPolicies.networkExtAuthz.host`|string|Hostname or IP address|
+|`gateways.*.frontendPolicies.networkExtAuthz.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`gateways.*.frontendPolicies.networkExtAuthz.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol`|object|Protocol used to call the authorization service. Use gRPC unless the service only supports HTTP.<br>Exactly one of grpc or http may be set.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.grpc`|object|Call the authorization service using the gRPC authorization protocol.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.grpc.context`|object|Static context values to send to the authorization service.<br>Maps to the `context_extensions` field in the request.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.grpc.metadata`|object|Metadata values to send to the authorization service, computed from CEL expressions.<br>Maps to the `metadata_context.filter_metadata` field in the request.<br>If unset, `envoy.filters.http.jwt_authn` is set when JWT auth is also used, for compatibility.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http`|object|Call the authorization service using HTTP.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http.path`|string|CEL expression that computes the authorization request path.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http.redirect`|string|CEL expression that computes a redirect URL when authorization fails.<br>When the authorization service returns unauthorized, this redirects instead of returning the error directly.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http.body`|string|CEL expression that computes the authorization request body.<br>Strings and bytes are used directly; other values are JSON-encoded.<br>If set, this replaces forwarding the incoming request body.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http.includeResponseHeaders`|[]string|Authorization response headers to copy into the backend request.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http.addRequestHeaders`|object|Headers to add to the authorization request using CEL expressions. Empty means all headers.|
+|`gateways.*.frontendPolicies.networkExtAuthz.protocol.http.metadata`|object|Metadata values to expose under the `extauthz` variable after authorization.|
+|`gateways.*.frontendPolicies.networkExtAuthz.failureMode`|object|Behavior when the authorization service is unavailable or returns an error.|
+|`gateways.*.frontendPolicies.networkExtAuthz.failureMode.denyWithStatus`|integer|Deny the request with the configured HTTP status code.|
+|`gateways.*.frontendPolicies.networkExtAuthz.includeRequestHeaders`|[]string|Request headers to send to the authorization service.<br>If unset, gRPC sends all request headers and HTTP sends only `Authorization`.|
+|`gateways.*.frontendPolicies.networkExtAuthz.includeRequestBody`|object|Options for sending the request body to the authorization service.|
+|`gateways.*.frontendPolicies.networkExtAuthz.includeRequestBody.maxRequestBytes`|integer|Maximum request body size to send to the authorization service. Defaults to 8192 bytes.|
+|`gateways.*.frontendPolicies.networkExtAuthz.includeRequestBody.allowPartialMessage`|boolean|Whether to send a partial body when the request exceeds `maxRequestBytes`.|
+|`gateways.*.frontendPolicies.networkExtAuthz.includeRequestBody.packAsBytes`|boolean|Whether to send the body as raw bytes for gRPC authorization checks.|
+|`gateways.*.frontendPolicies.networkExtAuthz.cache`|object|Cache authorization results using CEL expressions as the cache key.<br>Warning: the safety of this feature depends on the cache key accurately capturing the fields<br>the server operates on. For example, if you return a different result based on header A but only<br>cache header B, users may get incorrect cache hits.<br>The TTL is evaluated after the authorization response has been applied to the request.|
+|`gateways.*.frontendPolicies.networkExtAuthz.cache.key`|[]string|CEL expressions that make up the cache key. Empty keys are accepted, but do not produce cache hits.|
+|`gateways.*.frontendPolicies.networkExtAuthz.cache.ttl`|string|CEL expression that returns how long cached results are reused.<br>Must return either a duration or timestamp.|
+|`gateways.*.frontendPolicies.networkExtAuthz.cache.maxEntries`|integer|Maximum number of results to keep in the cache.|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution`|object|Validate the originating actor before accepting a CONNECT tunnel.|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution.service`|object|Service reference. Service must be defined in the top level services list.|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution.service.port`|integer|Port on the target Service to route to.|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution.host`|string|Hostname or IP address|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`gateways.*.frontendPolicies.substrateEgressActorResolution.policies`|[`<BackendPolicies>`](#backendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.frontendPolicies.proxy`|object|Enable downstream PROXY protocol handling on this gateway or port, including<br>version matching and whether PROXY headers are required or optional.|
+|`gateways.*.frontendPolicies.proxy.version`|enum|PROXY protocol versions accepted from downstream clients.<br>Possible values: `v1`, `v2`, `all`.|
+|`gateways.*.frontendPolicies.proxy.mode`|enum|Whether downstream connections must include a PROXY protocol header.<br>Possible values: `strict`, `optional`.|
+|`gateways.*.frontendPolicies.proxyProtocol`|object|Enable downstream PROXY protocol handling on this gateway or port, including<br>version matching and whether PROXY headers are required or optional.|
+|`gateways.*.frontendPolicies.proxyProtocol.version`|enum|PROXY protocol versions accepted from downstream clients.<br>Possible values: `v1`, `v2`, `all`.|
+|`gateways.*.frontendPolicies.proxyProtocol.mode`|enum|Whether downstream connections must include a PROXY protocol header.<br>Possible values: `strict`, `optional`.|
+|`gateways.*.frontendPolicies.connect`|object|Enable or disable downstream HTTP CONNECT handling.|
+|`gateways.*.frontendPolicies.connect.mode`|enum|How downstream HTTP CONNECT requests are handled.<br>Possible values: `deny`, `route`, `tunnel`.|
+|`gateways.*.frontendPolicies.accessLog`|object|Settings for request access logs.|
+|`gateways.*.frontendPolicies.accessLog.preset`|enum|Selects the built-in fields for stdout access logs.<br>If unset, human-oriented legacy fields are used.<br>Possible values: `otel`.|
+|`gateways.*.frontendPolicies.accessLog.filter`|string|CEL expression that decides whether a request is logged.|
+|`gateways.*.frontendPolicies.accessLog.add`|object|Access log fields to add, computed from CEL expressions.|
+|`gateways.*.frontendPolicies.accessLog.remove`|[]string|Access log field names to remove.|
+|`gateways.*.frontendPolicies.accessLog.otlp`|object|OTLP log export settings.|
+|`gateways.*.frontendPolicies.accessLog.otlp.service`|object|Service reference. Service must be defined in the top level services list.|
+|`gateways.*.frontendPolicies.accessLog.otlp.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`gateways.*.frontendPolicies.accessLog.otlp.service.port`|integer|Port on the target Service to route to.|
+|`gateways.*.frontendPolicies.accessLog.otlp.host`|string|Hostname or IP address|
+|`gateways.*.frontendPolicies.accessLog.otlp.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`gateways.*.frontendPolicies.accessLog.otlp.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.frontendPolicies.accessLog.otlp.filter`|string|CEL expression that decides whether a request is exported over OTLP.|
+|`gateways.*.frontendPolicies.accessLog.otlp.fields`|object|OTLP-specific access log fields. If unset, the parent access log fields are used.|
+|`gateways.*.frontendPolicies.accessLog.otlp.fields.remove`|[]string|Access log field names to remove.|
+|`gateways.*.frontendPolicies.accessLog.otlp.fields.add`|object|Access log fields to add, computed from CEL expressions.|
+|`gateways.*.frontendPolicies.accessLog.otlp.protocol`|enum|OTLP protocol used to export logs.<br>Possible values: `grpc`, `http`.|
+|`gateways.*.frontendPolicies.accessLog.otlp.path`|string|OTLP HTTP path used to export logs.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export`|object|Batching and queueing of exported logs.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.batch`|object|Limits on a single export request.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.batch.maxRecords`|integer|Maximum number of records in one export request. Defaults to 512.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.batch.maxBytes`|integer|Maximum encoded size of one export request, in bytes. A single larger record is sent alone.<br>Defaults to 4MiB.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.batch.interval`|string|Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s<br>for traces.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.queue`|object|Limits on records waiting or being exported. Records over these limits are dropped.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.queue.maxRecords`|integer|Maximum number of records waiting or being exported. Defaults to 65536.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.queue.maxBytes`|integer|Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.|
+|`gateways.*.frontendPolicies.accessLog.otlp.export.concurrency`|integer|Maximum number of export requests in flight. Defaults to 1.|
+|`gateways.*.frontendPolicies.accessLog.database`|object|Database-specific access log settings.|
+|`gateways.*.frontendPolicies.accessLog.database.llm`|enum|LLM detail stored in the database. `metadata` stores request metadata, usage, timing, and<br>cost without prompt or completion content in the dedicated payload table. `full`<br>additionally captures and stores prompt and completion content there. When omitted, legacy<br>behavior is preserved: content captured by CEL expressions is also stored in the payload.<br>Possible values: `metadata`, `full`.|
+|`gateways.*.frontendPolicies.accessLog.database.add`|object|Database-only fields to add, computed from CEL expressions.|
+|`gateways.*.frontendPolicies.logging`|object|Settings for request access logs.|
+|`gateways.*.frontendPolicies.logging.preset`|enum|Selects the built-in fields for stdout access logs.<br>If unset, human-oriented legacy fields are used.<br>Possible values: `otel`.|
+|`gateways.*.frontendPolicies.logging.filter`|string|CEL expression that decides whether a request is logged.|
+|`gateways.*.frontendPolicies.logging.add`|object|Access log fields to add, computed from CEL expressions.|
+|`gateways.*.frontendPolicies.logging.remove`|[]string|Access log field names to remove.|
+|`gateways.*.frontendPolicies.logging.otlp`|object|OTLP log export settings.|
+|`gateways.*.frontendPolicies.logging.otlp.service`|object|Service reference. Service must be defined in the top level services list.|
+|`gateways.*.frontendPolicies.logging.otlp.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`gateways.*.frontendPolicies.logging.otlp.service.port`|integer|Port on the target Service to route to.|
+|`gateways.*.frontendPolicies.logging.otlp.host`|string|Hostname or IP address|
+|`gateways.*.frontendPolicies.logging.otlp.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`gateways.*.frontendPolicies.logging.otlp.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.frontendPolicies.logging.otlp.filter`|string|CEL expression that decides whether a request is exported over OTLP.|
+|`gateways.*.frontendPolicies.logging.otlp.fields`|object|OTLP-specific access log fields. If unset, the parent access log fields are used.|
+|`gateways.*.frontendPolicies.logging.otlp.fields.remove`|[]string|Access log field names to remove.|
+|`gateways.*.frontendPolicies.logging.otlp.fields.add`|object|Access log fields to add, computed from CEL expressions.|
+|`gateways.*.frontendPolicies.logging.otlp.protocol`|enum|OTLP protocol used to export logs.<br>Possible values: `grpc`, `http`.|
+|`gateways.*.frontendPolicies.logging.otlp.path`|string|OTLP HTTP path used to export logs.|
+|`gateways.*.frontendPolicies.logging.otlp.export`|object|Batching and queueing of exported logs.|
+|`gateways.*.frontendPolicies.logging.otlp.export.batch`|object|Limits on a single export request.|
+|`gateways.*.frontendPolicies.logging.otlp.export.batch.maxRecords`|integer|Maximum number of records in one export request. Defaults to 512.|
+|`gateways.*.frontendPolicies.logging.otlp.export.batch.maxBytes`|integer|Maximum encoded size of one export request, in bytes. A single larger record is sent alone.<br>Defaults to 4MiB.|
+|`gateways.*.frontendPolicies.logging.otlp.export.batch.interval`|string|Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s<br>for traces.|
+|`gateways.*.frontendPolicies.logging.otlp.export.queue`|object|Limits on records waiting or being exported. Records over these limits are dropped.|
+|`gateways.*.frontendPolicies.logging.otlp.export.queue.maxRecords`|integer|Maximum number of records waiting or being exported. Defaults to 65536.|
+|`gateways.*.frontendPolicies.logging.otlp.export.queue.maxBytes`|integer|Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.|
+|`gateways.*.frontendPolicies.logging.otlp.export.concurrency`|integer|Maximum number of export requests in flight. Defaults to 1.|
+|`gateways.*.frontendPolicies.logging.database`|object|Database-specific access log settings.|
+|`gateways.*.frontendPolicies.logging.database.llm`|enum|LLM detail stored in the database. `metadata` stores request metadata, usage, timing, and<br>cost without prompt or completion content in the dedicated payload table. `full`<br>additionally captures and stores prompt and completion content there. When omitted, legacy<br>behavior is preserved: content captured by CEL expressions is also stored in the payload.<br>Possible values: `metadata`, `full`.|
+|`gateways.*.frontendPolicies.logging.database.add`|object|Database-only fields to add, computed from CEL expressions.|
+|`gateways.*.frontendPolicies.tracing`|object|Settings for exporting request traces.|
+|`gateways.*.frontendPolicies.tracing.service`|object|Service reference. Service must be defined in the top level services list.|
+|`gateways.*.frontendPolicies.tracing.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
+|`gateways.*.frontendPolicies.tracing.service.port`|integer|Port on the target Service to route to.|
+|`gateways.*.frontendPolicies.tracing.host`|string|Hostname or IP address|
+|`gateways.*.frontendPolicies.tracing.backend`|string|Explicit backend reference. Backend must be defined in the top level backends list|
+|`gateways.*.frontendPolicies.tracing.policies`|[`<CalloutBackendPolicies>`](#calloutbackendpolicies)|Backend policies used when connecting to the service.|
+|`gateways.*.frontendPolicies.tracing.attributes`|object|Span attributes to add, keyed by attribute name.|
+|`gateways.*.frontendPolicies.tracing.resources`|object|Resource attributes to add to the tracer provider (OTel `Resource`).<br>This can be used to set things like `service.name` dynamically.|
+|`gateways.*.frontendPolicies.tracing.remove`|[]string|Attribute keys to remove from the emitted span attributes.<br><br>This is applied before `attributes` are evaluated/added, so it can be used to drop<br>default attributes or avoid duplication.|
+|`gateways.*.frontendPolicies.tracing.randomSampling`|string|Optional per-policy override for random sampling. If set, overrides global config for<br>requests that use this frontend policy.|
+|`gateways.*.frontendPolicies.tracing.clientSampling`|string|Optional per-policy override for client sampling. If set, overrides global config for<br>requests that use this frontend policy. Only applies to requests arriving with a sampled<br>`traceparent` (`-01`); use `parentNotSampled` for requests whose trace is not sampled.|
+|`gateways.*.frontendPolicies.tracing.parentNotSampled`|string|Whether to trace a request that arrives with a `traceparent` whose sampled flag is unset<br>(`-00`), meaning the client asked for it not to be traced. When this is `true` the request<br>is traced anyway, and `-01` is sent upstream so downstream services trace it too. If<br>unspecified, the client's choice is honored and the request is not traced.<br><br>Only one of `randomSampling`, `clientSampling` and `parentNotSampled` applies to any given<br>request; the incoming `traceparent` decides which.|
+|`gateways.*.frontendPolicies.tracing.filter`|string|Optional CEL filter with KEEP semantics. When set, only requests for which the expression<br>evaluates to `true` have their trace span(s) exported; all other spans are dropped. When<br>unset, no filtering is applied (all sampled spans are exported). Composes after sampling<br>(only sampled spans are evaluated). This matches `accessLog.filter` (keep-semantics):<br>`true` keeps. Missing/errored fields evaluate to `false`, so on eval error the span is<br>dropped (fail closed).|
+|`gateways.*.frontendPolicies.tracing.path`|string|OTLP HTTP path used to export traces.|
+|`gateways.*.frontendPolicies.tracing.protocol`|enum|OTLP protocol used to export traces. Defaults to HTTP.<br>Possible values: `grpc`, `http`.|
+|`gateways.*.frontendPolicies.tracing.export`|object|Batching and queueing of exported spans.|
+|`gateways.*.frontendPolicies.tracing.export.batch`|object|Limits on a single export request.|
+|`gateways.*.frontendPolicies.tracing.export.batch.maxRecords`|integer|Maximum number of records in one export request. Defaults to 512.|
+|`gateways.*.frontendPolicies.tracing.export.batch.maxBytes`|integer|Maximum encoded size of one export request, in bytes. A single larger record is sent alone.<br>Defaults to 4MiB.|
+|`gateways.*.frontendPolicies.tracing.export.batch.interval`|string|Maximum time a record waits before a partial batch is sent. Defaults to 1s for logs and 5s<br>for traces.|
+|`gateways.*.frontendPolicies.tracing.export.queue`|object|Limits on records waiting or being exported. Records over these limits are dropped.|
+|`gateways.*.frontendPolicies.tracing.export.queue.maxRecords`|integer|Maximum number of records waiting or being exported. Defaults to 65536.|
+|`gateways.*.frontendPolicies.tracing.export.queue.maxBytes`|integer|Maximum encoded size of records waiting or being exported, in bytes. Defaults to 64MiB.|
+|`gateways.*.frontendPolicies.tracing.export.concurrency`|integer|Maximum number of export requests in flight. Defaults to 1.|
 |`gateways.*.oidc`|object|Authenticate browser requests with OIDC authorization code flow.|
 |`gateways.*.oidc.issuer`|string|Issuer used for discovery and ID token validation.|
 |`gateways.*.oidc.discovery`|object|Optional discovery document override. If omitted, discovery uses<br>`${issuer}/.well-known/openid-configuration`.|
@@ -4440,7 +4617,7 @@
 |`gateways.*.oidc.authorizationEndpoint`|string|Authorization endpoint used to start the browser login flow.|
 |`gateways.*.oidc.tokenEndpoint`|string|Token endpoint used to exchange the authorization code.|
 |`gateways.*.oidc.tokenEndpointAuth`|enum|Token endpoint client authentication method for explicit provider configuration.<br><br>Discovery mode derives this from provider metadata. Explicit mode defaults to<br>`clientSecretBasic` when omitted.<br>Possible values: `clientSecretBasic`, `clientSecretPost`.|
-|`gateways.*.oidc.jwks`|object|JWKS source used to validate returned ID tokens.|
+|`gateways.*.oidc.jwks`|object|JWKS source used to validate ID tokens and bearer JWTs.|
 |`gateways.*.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`gateways.*.oidc.jwks.url`|string||
 |`gateways.*.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
@@ -4465,6 +4642,8 @@
 |`gateways.*.oidc.logout.path`|string|Local endpoint that clears this policy's session and login transaction cookies,<br>for example `/auth/logout`. Submit a POST from the callback URI's origin;<br>requests without a matching Origin header are rejected. The policy handles<br>this endpoint even when there is no valid session. This does not log out of<br>the identity provider or revoke tokens.|
 |`gateways.*.oidc.logout.redirect`|string|Local destination for the 303 redirect AFTER logout, for example `/signed-out`.<br>Defaults to `login.redirect` if configured, otherwise `/`. Make the destination<br>public through routing or a conditional policy; a protected destination can<br>immediately start another OAuth login using the existing identity-provider session.|
 |`gateways.*.oidc.credentials`|enum|Credentials accepted for authentication. Defaults to `session`, or `sessionOrBearer`<br>for `ui.policies.oidc`.<br>Possible values: `session`, `sessionOrBearer`, `permissive`, `passive`.|
+|`gateways.*.oidc.bearer`|object|Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.<br>When omitted, bearer tokens must include `clientId` in their audience.|
+|`gateways.*.oidc.bearer.audiences`|[]string|Accepted bearer token audiences.|
 |`gateways.*.jwtAuth`|object|Authenticate incoming requests with JWT bearer tokens.|
 |`gateways.*.jwtAuth.mode`|enum|Controls whether requests must include a JWT and how validation failures are handled.<br>Possible values: `strict`, `optional`, `permissive`.|
 |`gateways.*.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
@@ -4938,7 +5117,7 @@
 |`routes[].policies.oidc.authorizationEndpoint`|string|Authorization endpoint used to start the browser login flow.|
 |`routes[].policies.oidc.tokenEndpoint`|string|Token endpoint used to exchange the authorization code.|
 |`routes[].policies.oidc.tokenEndpointAuth`|enum|Token endpoint client authentication method for explicit provider configuration.<br><br>Discovery mode derives this from provider metadata. Explicit mode defaults to<br>`clientSecretBasic` when omitted.<br>Possible values: `clientSecretBasic`, `clientSecretPost`.|
-|`routes[].policies.oidc.jwks`|object|JWKS source used to validate returned ID tokens.|
+|`routes[].policies.oidc.jwks`|object|JWKS source used to validate ID tokens and bearer JWTs.|
 |`routes[].policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`routes[].policies.oidc.jwks.url`|string||
 |`routes[].policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
@@ -4963,6 +5142,8 @@
 |`routes[].policies.oidc.logout.path`|string|Local endpoint that clears this policy's session and login transaction cookies,<br>for example `/auth/logout`. Submit a POST from the callback URI's origin;<br>requests without a matching Origin header are rejected. The policy handles<br>this endpoint even when there is no valid session. This does not log out of<br>the identity provider or revoke tokens.|
 |`routes[].policies.oidc.logout.redirect`|string|Local destination for the 303 redirect AFTER logout, for example `/signed-out`.<br>Defaults to `login.redirect` if configured, otherwise `/`. Make the destination<br>public through routing or a conditional policy; a protected destination can<br>immediately start another OAuth login using the existing identity-provider session.|
 |`routes[].policies.oidc.credentials`|enum|Credentials accepted for authentication. Defaults to `session`, or `sessionOrBearer`<br>for `ui.policies.oidc`.<br>Possible values: `session`, `sessionOrBearer`, `permissive`, `passive`.|
+|`routes[].policies.oidc.bearer`|object|Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.<br>When omitted, bearer tokens must include `clientId` in their audience.|
+|`routes[].policies.oidc.bearer.audiences`|[]string|Accepted bearer token audiences.|
 |`routes[].policies.basicAuth`|object|Authenticate incoming requests with Basic Auth credentials from an htpasswd user database.|
 |`routes[].policies.basicAuth.htpasswd`|object|User database in htpasswd format. Can be inline or loaded from a file.|
 |`routes[].policies.basicAuth.htpasswd.file`|string|Path to a file on disk to load the value from.|
@@ -6005,6 +6186,8 @@
 |`llm.models`|[]object|models defines the set of models that can be served by this gateway. The model name refers to the<br>model in the users request that is matched; the model sent to the actual LLM can be overridden<br>on a per-model basis.|
 |`llm.models[].id`|string|id is a stable identity for this model config entry. The name field remains the model match pattern.|
 |`llm.models[].name`|string|name is the name of the model we are matching from a users request. If params.model is set, that<br>will be used in the request to the LLM provider. If not, the incoming model is used.|
+|`llm.models[].metadata`|object|metadata holds arbitrary JSON fields returned by /v1/models.|
+|`llm.models[].metadata.*`|any||
 |`llm.models[].displayName`|string|displayName is an optional label shown in the UI in place of name. It does not affect matching.|
 |`llm.models[].visibility`|enum|visibility controls whether clients can request this model directly (rather than only via a `virtualModel`).<br>Possible values: `public`, `internal`.|
 |`llm.models[].params`|object|params customizes parameters for the outgoing request|
@@ -6114,6 +6297,8 @@
 |`llm.models[].matches[].headers[].value.regex`|string||
 |`llm.virtualModels`|[]object|virtualModels defines a set of models that can be served from the gateway. The model name refers to the<br>model in the users request that is matched. However, unlike the `models` field, virtual models will<br>dynamically route to a specific model (configured in `models`) based on the configured logic.|
 |`llm.virtualModels[].name`|string|name is the public model name clients request.|
+|`llm.virtualModels[].metadata`|object|metadata holds arbitrary JSON fields returned by /v1/models.|
+|`llm.virtualModels[].metadata.*`|any||
 |`llm.virtualModels[].routing`|object|routing selects an existing LLM model backend for each request.|
 |`llm.virtualModels[].routing.weighted`|object|weighted enables weight-based selection of the target model.|
 |`llm.virtualModels[].routing.weighted.targets`|[]object|targets are existing model names or names matched by wildcard model entries.|
@@ -6152,7 +6337,7 @@
 |`llm.policies.oidc.authorizationEndpoint`|string|Authorization endpoint used to start the browser login flow.|
 |`llm.policies.oidc.tokenEndpoint`|string|Token endpoint used to exchange the authorization code.|
 |`llm.policies.oidc.tokenEndpointAuth`|enum|Token endpoint client authentication method for explicit provider configuration.<br><br>Discovery mode derives this from provider metadata. Explicit mode defaults to<br>`clientSecretBasic` when omitted.<br>Possible values: `clientSecretBasic`, `clientSecretPost`.|
-|`llm.policies.oidc.jwks`|object|JWKS source used to validate returned ID tokens.|
+|`llm.policies.oidc.jwks`|object|JWKS source used to validate ID tokens and bearer JWTs.|
 |`llm.policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`llm.policies.oidc.jwks.url`|string||
 |`llm.policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
@@ -6177,6 +6362,8 @@
 |`llm.policies.oidc.logout.path`|string|Local endpoint that clears this policy's session and login transaction cookies,<br>for example `/auth/logout`. Submit a POST from the callback URI's origin;<br>requests without a matching Origin header are rejected. The policy handles<br>this endpoint even when there is no valid session. This does not log out of<br>the identity provider or revoke tokens.|
 |`llm.policies.oidc.logout.redirect`|string|Local destination for the 303 redirect AFTER logout, for example `/signed-out`.<br>Defaults to `login.redirect` if configured, otherwise `/`. Make the destination<br>public through routing or a conditional policy; a protected destination can<br>immediately start another OAuth login using the existing identity-provider session.|
 |`llm.policies.oidc.credentials`|enum|Credentials accepted for authentication. Defaults to `session`, or `sessionOrBearer`<br>for `ui.policies.oidc`.<br>Possible values: `session`, `sessionOrBearer`, `permissive`, `passive`.|
+|`llm.policies.oidc.bearer`|object|Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.<br>When omitted, bearer tokens must include `clientId` in their audience.|
+|`llm.policies.oidc.bearer.audiences`|[]string|Accepted bearer token audiences.|
 |`llm.policies.jwtAuth`|object|Authenticate incoming requests with JWT bearer tokens.|
 |`llm.policies.jwtAuth.mode`|enum|Controls whether requests must include a JWT and how validation failures are handled.<br>Possible values: `strict`, `optional`, `permissive`.|
 |`llm.policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
@@ -6714,7 +6901,7 @@
 |`mcp.policies.oidc.authorizationEndpoint`|string|Authorization endpoint used to start the browser login flow.|
 |`mcp.policies.oidc.tokenEndpoint`|string|Token endpoint used to exchange the authorization code.|
 |`mcp.policies.oidc.tokenEndpointAuth`|enum|Token endpoint client authentication method for explicit provider configuration.<br><br>Discovery mode derives this from provider metadata. Explicit mode defaults to<br>`clientSecretBasic` when omitted.<br>Possible values: `clientSecretBasic`, `clientSecretPost`.|
-|`mcp.policies.oidc.jwks`|object|JWKS source used to validate returned ID tokens.|
+|`mcp.policies.oidc.jwks`|object|JWKS source used to validate ID tokens and bearer JWTs.|
 |`mcp.policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`mcp.policies.oidc.jwks.url`|string||
 |`mcp.policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
@@ -6739,6 +6926,8 @@
 |`mcp.policies.oidc.logout.path`|string|Local endpoint that clears this policy's session and login transaction cookies,<br>for example `/auth/logout`. Submit a POST from the callback URI's origin;<br>requests without a matching Origin header are rejected. The policy handles<br>this endpoint even when there is no valid session. This does not log out of<br>the identity provider or revoke tokens.|
 |`mcp.policies.oidc.logout.redirect`|string|Local destination for the 303 redirect AFTER logout, for example `/signed-out`.<br>Defaults to `login.redirect` if configured, otherwise `/`. Make the destination<br>public through routing or a conditional policy; a protected destination can<br>immediately start another OAuth login using the existing identity-provider session.|
 |`mcp.policies.oidc.credentials`|enum|Credentials accepted for authentication. Defaults to `session`, or `sessionOrBearer`<br>for `ui.policies.oidc`.<br>Possible values: `session`, `sessionOrBearer`, `permissive`, `passive`.|
+|`mcp.policies.oidc.bearer`|object|Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.<br>When omitted, bearer tokens must include `clientId` in their audience.|
+|`mcp.policies.oidc.bearer.audiences`|[]string|Accepted bearer token audiences.|
 |`mcp.policies.basicAuth`|object|Authenticate incoming requests with Basic Auth credentials from an htpasswd user database.|
 |`mcp.policies.basicAuth.htpasswd`|object|User database in htpasswd format. Can be inline or loaded from a file.|
 |`mcp.policies.basicAuth.htpasswd.file`|string|Path to a file on disk to load the value from.|
@@ -7258,7 +7447,7 @@
 |`mcp.endpoints[].policies.oidc.authorizationEndpoint`|string|Authorization endpoint used to start the browser login flow.|
 |`mcp.endpoints[].policies.oidc.tokenEndpoint`|string|Token endpoint used to exchange the authorization code.|
 |`mcp.endpoints[].policies.oidc.tokenEndpointAuth`|enum|Token endpoint client authentication method for explicit provider configuration.<br><br>Discovery mode derives this from provider metadata. Explicit mode defaults to<br>`clientSecretBasic` when omitted.<br>Possible values: `clientSecretBasic`, `clientSecretPost`.|
-|`mcp.endpoints[].policies.oidc.jwks`|object|JWKS source used to validate returned ID tokens.|
+|`mcp.endpoints[].policies.oidc.jwks`|object|JWKS source used to validate ID tokens and bearer JWTs.|
 |`mcp.endpoints[].policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`mcp.endpoints[].policies.oidc.jwks.url`|string||
 |`mcp.endpoints[].policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
@@ -7283,6 +7472,8 @@
 |`mcp.endpoints[].policies.oidc.logout.path`|string|Local endpoint that clears this policy's session and login transaction cookies,<br>for example `/auth/logout`. Submit a POST from the callback URI's origin;<br>requests without a matching Origin header are rejected. The policy handles<br>this endpoint even when there is no valid session. This does not log out of<br>the identity provider or revoke tokens.|
 |`mcp.endpoints[].policies.oidc.logout.redirect`|string|Local destination for the 303 redirect AFTER logout, for example `/signed-out`.<br>Defaults to `login.redirect` if configured, otherwise `/`. Make the destination<br>public through routing or a conditional policy; a protected destination can<br>immediately start another OAuth login using the existing identity-provider session.|
 |`mcp.endpoints[].policies.oidc.credentials`|enum|Credentials accepted for authentication. Defaults to `session`, or `sessionOrBearer`<br>for `ui.policies.oidc`.<br>Possible values: `session`, `sessionOrBearer`, `permissive`, `passive`.|
+|`mcp.endpoints[].policies.oidc.bearer`|object|Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.<br>When omitted, bearer tokens must include `clientId` in their audience.|
+|`mcp.endpoints[].policies.oidc.bearer.audiences`|[]string|Accepted bearer token audiences.|
 |`mcp.endpoints[].policies.basicAuth`|object|Authenticate incoming requests with Basic Auth credentials from an htpasswd user database.|
 |`mcp.endpoints[].policies.basicAuth.htpasswd`|object|User database in htpasswd format. Can be inline or loaded from a file.|
 |`mcp.endpoints[].policies.basicAuth.htpasswd.file`|string|Path to a file on disk to load the value from.|
@@ -7523,6 +7714,17 @@
 |`apiKeys[].budgets[].onBudgetExceeded`|enum|Action taken when the budget is exceeded.<br>Possible values: `Audit`, `Block`.|
 |`apiKeys[].keyHash`|string|SHA-256 hash of an API key value to accept, in `sha256:<hex>` format.|
 |`ui`|object|ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`<br>and optionally applying policies to UI traffic.<br>It is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.|
+|`ui.clientSetup`|object|Public defaults for Client Setup and the playgrounds, exposed through /api/runtime.|
+|`ui.clientSetup.llm`|object|LLM client and playground defaults.|
+|`ui.clientSetup.llm.baseUrl`|string|External LLM gateway URL, including any proxy prefix but excluding the API path (/v1).|
+|`ui.clientSetup.llm.oauth`|object|Public OAuth client settings for generated snippets.|
+|`ui.clientSetup.llm.oauth.clientId`|string|Public client ID registered for native clients.|
+|`ui.clientSetup.llm.oauth.issuer`|string|OAuth issuer.|
+|`ui.clientSetup.llm.oauth.scopes`|[]string|Scopes requested by the client.|
+|`ui.clientSetup.llm.oauth.authorizationUrl`|string|Explicit authorization endpoint for clients that require it.|
+|`ui.clientSetup.llm.oauth.tokenUrl`|string|Explicit token endpoint for clients that require it.|
+|`ui.clientSetup.mcp`|object|MCP client and playground defaults.|
+|`ui.clientSetup.mcp.baseUrl`|string|External MCP gateway URL, excluding the configured MCP endpoint path.|
 |`ui.gateways`|string|gateways attaches the UI and UI backend routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.<br>When omitted and a gateway named `default` exists, the UI routes attach to it.|
 |`ui.policies`|object|policies defines route-level policies for the UI and required UI API routes.|
 |`ui.policies.cors`|object|Handle CORS preflight requests and append configured CORS headers to applicable requests.|
@@ -7540,7 +7742,7 @@
 |`ui.policies.oidc.authorizationEndpoint`|string|Authorization endpoint used to start the browser login flow.|
 |`ui.policies.oidc.tokenEndpoint`|string|Token endpoint used to exchange the authorization code.|
 |`ui.policies.oidc.tokenEndpointAuth`|enum|Token endpoint client authentication method for explicit provider configuration.<br><br>Discovery mode derives this from provider metadata. Explicit mode defaults to<br>`clientSecretBasic` when omitted.<br>Possible values: `clientSecretBasic`, `clientSecretPost`.|
-|`ui.policies.oidc.jwks`|object|JWKS source used to validate returned ID tokens.|
+|`ui.policies.oidc.jwks`|object|JWKS source used to validate ID tokens and bearer JWTs.|
 |`ui.policies.oidc.jwks.file`|string|Path to a file on disk to load the value from.|
 |`ui.policies.oidc.jwks.url`|string||
 |`ui.policies.oidc.clientId`|string|OAuth2 client identifier used for authorization and token exchange.|
@@ -7565,6 +7767,8 @@
 |`ui.policies.oidc.logout.path`|string|Local endpoint that clears this policy's session and login transaction cookies,<br>for example `/auth/logout`. Submit a POST from the callback URI's origin;<br>requests without a matching Origin header are rejected. The policy handles<br>this endpoint even when there is no valid session. This does not log out of<br>the identity provider or revoke tokens.|
 |`ui.policies.oidc.logout.redirect`|string|Local destination for the 303 redirect AFTER logout, for example `/signed-out`.<br>Defaults to `login.redirect` if configured, otherwise `/`. Make the destination<br>public through routing or a conditional policy; a protected destination can<br>immediately start another OAuth login using the existing identity-provider session.|
 |`ui.policies.oidc.credentials`|enum|Credentials accepted for authentication. Defaults to `session`, or `sessionOrBearer`<br>for `ui.policies.oidc`.<br>Possible values: `session`, `sessionOrBearer`, `permissive`, `passive`.|
+|`ui.policies.oidc.bearer`|object|Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.<br>When omitted, bearer tokens must include `clientId` in their audience.|
+|`ui.policies.oidc.bearer.audiences`|[]string|Accepted bearer token audiences.|
 |`ui.policies.jwtAuth`|object|Authenticate incoming requests with JWT bearer tokens.|
 |`ui.policies.jwtAuth.mode`|enum|Controls whether requests must include a JWT and how validation failures are handled.<br>Possible values: `strict`, `optional`, `permissive`.|
 |`ui.policies.jwtAuth.location`|object|Where to read the JWT from in incoming requests.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
@@ -8324,4 +8528,5 @@ Values accepted by the `/api/config/resources/{kind}` API. The JSON schema for e
 |`traffic.route`|An item of `routes[]` with a required `name` field|`name`|Yes|
 |`traffic.tcpRoute`|An item of `tcpRoutes[]` with a required `name` field|`name`|Yes|
 |`ui.policy`|`ui.policies.<id>`|Field name|Use item `PUT`|
+|`ui.settings`|`ui.clientSetup`|`default`|Yes|
 |`frontend.policy`|`frontendPolicies.<id>`|Field name|Use item `PUT`|

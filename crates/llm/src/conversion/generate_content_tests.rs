@@ -388,6 +388,27 @@ fn custom_call_input_is_not_sent_as_args() {
 }
 
 #[test]
+fn function_response_name_copies_are_bounded() {
+	let name = "f".repeat(1024 * 1024);
+	let results = |count: usize| {
+		let mut messages = vec![
+			json!({ "role": "user", "content": "x" }),
+			json!({ "role": "assistant", "tool_calls": [{ "id": "call_1", "type": "function",
+				"function": { "name": name, "arguments": "{}" } }] }),
+		];
+		messages.extend(
+			(0..count).map(|_| json!({ "role": "tool", "tool_call_id": "call_1", "content": "ok" })),
+		);
+		req(json!({ "model": "gemini-2.5-flash", "messages": messages }))
+	};
+	assert!(from_completions::translate(&results(8)).is_ok());
+	assert!(matches!(
+		from_completions::translate(&results(9)),
+		Err(AIError::RequestTooLarge)
+	));
+}
+
+#[test]
 fn vertex_omits_tool_call_id_on_function_parts() {
 	// Vertex generateContent rejects `id` on functionCall/functionResponse (unlike AI Studio):
 	// "Invalid JSON payload received. Unknown name \"id\" ... Cannot find field". Encodes the
@@ -889,6 +910,212 @@ fn tool_parameters_allof_refs_are_not_dropped() {
 	);
 }
 
+/// Compared as text because `Value` equality ignores key order, which Gemini can observe.
+#[rstest::rstest]
+#[case::merge_keeps_parent_keys_first(
+	json!({
+		"allOf": [
+			{ "properties": { "a": { "type": "integer" }, "z": { "type": "number" } }, "required": ["a", "b"] },
+			{
+				"properties": { "b": { "type": "boolean" }, "a": { "type": "null" } },
+				"required": ["b", "c"],
+				"description": "second",
+				"title": "T"
+			}
+		],
+		"type": "object",
+		"properties": { "z": { "type": "string" } },
+		"required": ["z", "a"],
+		"description": "parent"
+	}),
+	json!({
+		"description": "parent",
+		"type": "object",
+		"properties": { "z": { "type": "string" }, "a": { "type": "integer" }, "b": { "type": "boolean" } },
+		"required": ["z", "a", "b", "c"],
+		"title": "T"
+	})
+)]
+#[case::required_keeps_parent_duplicates_and_drops_new_ones(
+	json!({ "required": ["z", "z"], "allOf": [{ "required": ["b", "b", "z"] }, { "required": ["c", "b"] }] }),
+	json!({ "required": ["z", "z", "b", "c"] })
+)]
+#[case::self_reference_stays_a_ref(
+	json!({
+		"$defs": {
+			"Node": {
+				"type": "object",
+				"properties": { "next": { "allOf": [{ "$ref": "#/$defs/Node" }, { "description": "next" }] } }
+			}
+		},
+		"allOf": [{ "$ref": "#/$defs/Node" }, { "description": "root" }]
+	}),
+	json!({
+		"$defs": {
+			"Node": {
+				"type": "object",
+				"properties": { "next": { "$ref": "#/$defs/Node", "description": "next" } }
+			}
+		},
+		"type": "object",
+		"properties": { "next": { "$ref": "#/$defs/Node", "description": "next" } },
+		"description": "root"
+	})
+)]
+#[case::mutual_reference_expands_until_it_repeats(
+	json!({
+		"$defs": {
+			"A": { "properties": { "b": { "allOf": [{ "$ref": "#/$defs/B" }, { "title": "b" }] } } },
+			"B": { "properties": { "a": { "allOf": [{ "$ref": "#/$defs/A" }, { "title": "a" }] } } }
+		},
+		"allOf": [{ "$ref": "#/$defs/A" }, { "title": "root" }]
+	}),
+	json!({
+		"$defs": {
+			"A": {
+				"properties": {
+					"b": { "properties": { "a": { "$ref": "#/$defs/A", "title": "a" } }, "title": "b" }
+				}
+			},
+			"B": {
+				"properties": {
+					"a": { "properties": { "b": { "$ref": "#/$defs/B", "title": "b" } }, "title": "a" }
+				}
+			}
+		},
+		"properties": {
+			"b": { "properties": { "a": { "$ref": "#/$defs/A", "title": "a" } }, "title": "b" }
+		},
+		"title": "root"
+	})
+)]
+#[case::missing_target_keeps_its_ref(
+	json!({ "allOf": [{ "$ref": "#/$defs/Missing" }, { "title": "t" }] }),
+	json!({ "$ref": "#/$defs/Missing", "title": "t" })
+)]
+#[case::colliding_external_ref_stays_in_allof(
+	json!({
+		"$ref": "#/$defs/A",
+		"allOf": [{ "$ref": "https://example.com/b.json" }],
+		"$defs": { "A": { "type": "string" } }
+	}),
+	json!({
+		"$ref": "#/$defs/A",
+		"$defs": { "A": { "type": "string" } },
+		"allOf": [{ "$ref": "https://example.com/b.json" }]
+	})
+)]
+#[case::const_is_rewritten_only_under_known_keywords(
+	json!({
+		"type": "array",
+		"items": { "const": 1, "title": "one" },
+		"prefixItems": [{ "const": 2 }],
+		"additionalProperties": { "const": 3 },
+		"anyOf": [{ "const": 4 }],
+		"oneOf": [{ "const": 5 }],
+		"not": { "const": 6 },
+		"patternProperties": { "^x": { "const": 7 } }
+	}),
+	json!({
+		"type": "array",
+		"items": { "title": "one", "enum": [1] },
+		"prefixItems": [{ "enum": [2] }],
+		"additionalProperties": { "enum": [3] },
+		"anyOf": [{ "enum": [4] }],
+		"oneOf": [{ "enum": [5] }],
+		"not": { "const": 6 },
+		"patternProperties": { "^x": { "const": 7 } }
+	})
+)]
+fn tool_parameters_normalize_in_order(#[case] parameters: Value, #[case] expected: Value) {
+	let g = to_gemini(json!({
+		"model": "gemini-2.5-flash",
+		"messages": [{ "role": "user", "content": "x" }],
+		"tools": [{ "type": "function", "function": { "name": "T", "parameters": parameters } }]
+	}));
+	let actual = &g["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"];
+	assert_eq!(
+		serde_json::to_string_pretty(actual).unwrap(),
+		serde_json::to_string_pretty(&expected).unwrap()
+	);
+}
+
+#[rstest::rstest]
+#[case::expands_too_far(chained_tool(15, 2))]
+#[case::nests_too_deep(chained_tool(200, 1))]
+fn tool_parameters_past_the_limits_are_refused(#[case] tool: Value) {
+	let err = translate_tools(vec![tool]).expect_err("schema past the limits");
+	assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err}");
+}
+
+#[test]
+fn tool_parameters_share_one_budget_per_request() {
+	let tool = |name| sized_tool(name, 400_000);
+	for _ in 0..2 {
+		translate_tools(vec![tool("a"), tool("b")]).expect("two tools fit");
+	}
+	let err = translate_tools(vec![tool("a"), tool("b"), tool("c")]).expect_err("three tools do not");
+	assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err}");
+}
+
+#[test]
+fn tool_parameters_past_the_limits_are_refused_for_every_client_format() {
+	let tool = chained_tool(15, 2);
+	let messages: types::messages::Request = serde_json::from_value(json!({
+		"model": "gemini-2.5-flash",
+		"max_tokens": 16,
+		"messages": [{ "role": "user", "content": "x" }],
+		"tools": [{ "name": "T", "input_schema": tool["function"]["parameters"] }]
+	}))
+	.unwrap();
+	let err = from_messages::translate(&messages).expect_err("messages");
+	assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err}");
+
+	let responses: types::responses::Request = serde_json::from_value(json!({
+		"model": "gemini-2.5-flash",
+		"input": "x",
+		"tools": [{ "type": "function", "name": "T", "parameters": tool["function"]["parameters"] }]
+	}))
+	.unwrap();
+	let err = from_responses::translate(&responses).expect_err("responses");
+	assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err}");
+}
+
+/// A tool whose parameters chain `levels` definitions, each holding `fanout` properties that
+/// compose the next definition.
+fn chained_tool(levels: usize, fanout: usize) -> Value {
+	let mut defs = serde_json::Map::new();
+	for level in 0..levels {
+		let properties: serde_json::Map<String, Value> = (0..fanout)
+			.map(|i| {
+				let member = json!({ "allOf": [{ "$ref": format!("#/$defs/D{}", level + 1) }, {}] });
+				(format!("p{i}"), member)
+			})
+			.collect();
+		defs.insert(format!("D{level}"), json!({ "properties": properties }));
+	}
+	defs.insert(format!("D{levels}"), json!({ "type": "string" }));
+	json!({ "type": "function", "function": { "name": "T", "parameters": {
+		"$defs": defs,
+		"allOf": [{ "$ref": "#/$defs/D0" }, { "type": "object" }]
+	} } })
+}
+
+fn sized_tool(name: &str, size: usize) -> Value {
+	json!({ "type": "function", "function": { "name": name, "parameters": {
+		"$defs": { "Big": { "description": "x".repeat(size) } },
+		"allOf": [{ "$ref": "#/$defs/Big" }, { "type": "object" }]
+	} } })
+}
+
+fn translate_tools(tools: Vec<Value>) -> Result<Vec<u8>, AIError> {
+	from_completions::translate(&req(json!({
+		"model": "gemini-2.5-flash",
+		"messages": [{ "role": "user", "content": "x" }],
+		"tools": tools
+	})))
+}
+
 // Case 1: additionalProperties: false must be preserved at every level (responseJsonSchema
 // supports it natively).
 #[test]
@@ -1200,6 +1427,33 @@ fn response_synthesizes_tool_call_id_when_absent() {
 	assert_eq!(calls[1]["id"], "call_resp-abc_1");
 }
 
+#[test]
+fn synthesized_tool_call_ids_stay_short_for_long_reply_ids() {
+	let reply_id = "r".repeat(65);
+	let parts = json!([
+		{ "functionCall": { "name": "a", "args": {} } },
+		{ "functionCall": { "name": "a", "args": {} } }
+	]);
+	let r = resp(json!({
+		"responseId": reply_id,
+		"candidates": [{ "content": { "role": "model", "parts": parts }, "finishReason": "STOP" }]
+	}));
+	let calls = r["choices"][0]["message"]["tool_calls"].as_array().unwrap();
+	let buffered: Vec<&str> = calls.iter().map(|c| c["id"].as_str().unwrap()).collect();
+	assert_ne!(buffered[0], buffered[1]);
+
+	let candidate = json!({"content": {"role":"model","parts":parts},"finishReason":"STOP"});
+	let multi = resp(json!({"responseId":reply_id,"candidates":[candidate,candidate]}));
+	let first = &multi["choices"][0]["message"]["tool_calls"][0]["id"];
+	let second = &multi["choices"][1]["message"]["tool_calls"][0]["id"];
+	assert_eq!(first, buffered[0]);
+	assert_ne!(first, second);
+	assert!(second.as_str().unwrap().len() < reply_id.len());
+	for id in buffered {
+		assert!(id.len() < reply_id.len(), "{id}");
+	}
+}
+
 // ---------- Response: finishReason table / usage ----------
 
 #[test]
@@ -1278,163 +1532,6 @@ fn reply_keeps_reported_total_tokens() {
 	});
 	assert_eq!(resp(reply.clone())["usage"]["total_tokens"], 22);
 	assert_eq!(llm_resp(reply).total_tokens, Some(22));
-}
-
-// ---------- Streaming ----------
-
-/// Feed one Gemini stream chunk through the per-stream translator and return the
-/// emitted OpenAI chunk as JSON (`None` when the chunk produces nothing).
-fn stream_chunk(state: &mut to_completions::StreamState, v: Value) -> Option<Value> {
-	let chunk: generate_content::GenerateContentResponse =
-		serde_json::from_value(v).expect("valid gemini stream chunk");
-	state
-		.translate(&chunk)
-		.map(|sr| serde_json::to_value(sr).expect("serialize stream response"))
-}
-
-#[test]
-fn streaming_thought_and_answer_split() {
-	let mut s = to_completions::StreamState::new();
-	let c = stream_chunk(
-		&mut s,
-		json!({ "candidates": [{ "content": { "role": "model", "parts": [
-			{ "text": "thinking", "thought": true },
-			{ "text": "answer" }
-		]}}]}),
-	)
-	.unwrap();
-	assert_eq!(c["choices"][0]["delta"]["reasoning_content"], "thinking");
-	assert_eq!(c["choices"][0]["delta"]["content"], "answer");
-}
-
-#[test]
-fn streaming_tool_call_has_id_index_and_overrides_finish() {
-	let mut s = to_completions::StreamState::new();
-	let c = stream_chunk(
-		&mut s,
-		json!({
-			"responseId": "r1",
-			"candidates": [{ "content": { "role": "model", "parts": [
-				{ "functionCall": { "name": "get_weather", "args": { "city": "Berlin" } } }
-			]}, "finishReason": "STOP" }]
-		}),
-	)
-	.unwrap();
-	let tc = &c["choices"][0]["delta"]["tool_calls"][0];
-	assert_eq!(tc["index"], 0);
-	assert_eq!(tc["id"], "call_r1_0");
-	assert_eq!(tc["function"]["name"], "get_weather");
-	assert_eq!(tc["function"]["arguments"], "{\"city\":\"Berlin\"}");
-	// STOP is overridden to tool_calls when the candidate carries a function call.
-	assert_eq!(c["choices"][0]["finish_reason"], "tool_calls");
-}
-
-#[test]
-fn streaming_preserves_native_tool_call_id() {
-	let mut s = to_completions::StreamState::new();
-	let c = stream_chunk(
-		&mut s,
-		json!({ "candidates": [{ "content": { "role": "model", "parts": [
-			{ "functionCall": { "id": "fc_native", "name": "a", "args": {} } }
-		]}}]}),
-	)
-	.unwrap();
-	assert_eq!(c["choices"][0]["delta"]["tool_calls"][0]["id"], "fc_native");
-}
-
-#[test]
-fn streaming_tool_call_id_embeds_thought_signature() {
-	// Streaming must embed each functionCall's thoughtSignature into its tool_call id exactly like
-	// the non-streaming path, or the next turn 400s ("Function call is missing a thought_signature
-	// ... position N"). Parallel calls in one chunk mirror the production failure. Cf. litellm #16895.
-	let sig0 = "STREAM_SIG_ZERO_abc123==";
-	let sig1 = "STREAM_SIG_ONE_def456==";
-	let mut s = to_completions::StreamState::new();
-	let c = stream_chunk(
-		&mut s,
-		json!({ "candidates": [{ "content": { "role": "model", "parts": [
-			{ "functionCall": { "name": "get_weather", "args": { "city": "Columbus" } },
-				"thoughtSignature": sig0 },
-			{ "functionCall": { "name": "get_weather", "args": { "city": "Berlin" } },
-				"thoughtSignature": sig1 }
-		]}}]}),
-	)
-	.unwrap();
-	let tcs = c["choices"][0]["delta"]["tool_calls"]
-		.as_array()
-		.expect("tool_calls");
-	assert_eq!(tcs.len(), 2);
-	let id0 = tcs[0]["id"].as_str().expect("id0");
-	let id1 = tcs[1]["id"].as_str().expect("id1");
-	assert!(
-		id0.contains(sig0),
-		"first streamed tool_call id must embed its signature, got {id0:?}"
-	);
-	assert!(
-		id1.contains(sig1),
-		"second streamed tool_call id must embed its signature, got {id1:?}"
-	);
-}
-
-#[test]
-fn streaming_trailing_usage_chunk_has_empty_choices() {
-	let mut s = to_completions::StreamState::new();
-	// Consume the role on a content chunk, then a usage-only trailing chunk.
-	stream_chunk(
-		&mut s,
-		json!({ "candidates": [{ "content": { "role": "model", "parts": [{ "text": "hi" }] } }] }),
-	);
-	let c = stream_chunk(
-		&mut s,
-		json!({ "usageMetadata": {
-			"promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7,
-			"thoughtsTokenCount": 1, "cachedContentTokenCount": 3
-		}}),
-	)
-	.unwrap();
-	assert!(c["choices"].as_array().unwrap().is_empty());
-	assert_eq!(c["usage"]["prompt_tokens"], 5);
-	// completion_tokens includes thoughts (OpenAI semantics); the breakdown stays in details.
-	assert_eq!(c["usage"]["completion_tokens"], 3);
-	assert_eq!(c["usage"]["total_tokens"], 7);
-	assert_eq!(
-		c["usage"]["completion_tokens_details"]["reasoning_tokens"],
-		1
-	);
-	assert_eq!(c["usage"]["prompt_tokens_details"]["cached_tokens"], 3);
-}
-
-#[test]
-fn streaming_usage_suppressed_on_interim_content_chunks() {
-	let mut s = to_completions::StreamState::new();
-	// Real Gemini shape: cumulative usageMetadata rides on an interim content chunk. The client must
-	// not see usage there, or clients that sum per-chunk usage over-count.
-	let c1 = stream_chunk(
-		&mut s,
-		json!({
-			"candidates": [{ "content": { "role": "model", "parts": [{ "text": "hi" }] } }],
-			"usageMetadata": { "promptTokenCount": 5, "candidatesTokenCount": 1, "totalTokenCount": 6 }
-		}),
-	)
-	.unwrap();
-	assert!(
-		c1["usage"].is_null(),
-		"interim content chunk must not carry usage"
-	);
-	assert_eq!(c1["choices"][0]["delta"]["content"], "hi");
-
-	// The final chunk (carrying finish_reason) surfaces the single, final cumulative usage.
-	let c2 = stream_chunk(
-		&mut s,
-		json!({
-			"candidates": [{ "content": { "role": "model", "parts": [{ "text": "!" }] },
-				"finishReason": "STOP" }],
-			"usageMetadata": { "promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7 }
-		}),
-	)
-	.unwrap();
-	assert_eq!(c2["usage"]["total_tokens"], 7);
-	assert_eq!(c2["choices"][0]["finish_reason"], "stop");
 }
 
 #[test]

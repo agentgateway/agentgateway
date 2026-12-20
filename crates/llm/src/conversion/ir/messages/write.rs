@@ -54,6 +54,22 @@ impl WriteFromIr<ir::Reply> for messages::MessagesResponse {
 	}
 }
 
+impl From<ir::ProviderError> for messages::MessagesError {
+	fn from(error: ir::ProviderError) -> Self {
+		let r#type = match error.kind {
+			ir::ProviderErrorKind::RateLimited => "rate_limit_error".to_string(),
+			ir::ProviderErrorKind::Overloaded => "overloaded_error".to_string(),
+			ir::ProviderErrorKind::Billing => "billing_error".to_string(),
+			ir::ProviderErrorKind::Server => "api_error".to_string(),
+			ir::ProviderErrorKind::Other(r#type) => r#type,
+		};
+		Self {
+			r#type,
+			message: error.message,
+		}
+	}
+}
+
 /// A completed turn with a tool call or refusal has its own stop reason.
 pub const fn write_stop_reason(
 	reason: &StopReason,
@@ -193,6 +209,7 @@ impl From<ir::Usage> for messages::Usage {
 			reasoning_tokens: _,
 			input_audio_tokens: _,
 			output_audio_tokens: _,
+			total_tokens: _,
 		} = usage;
 		Self {
 			input_tokens: token_count(

@@ -634,13 +634,12 @@ func validateSessionKey(key string) error {
 	return nil
 }
 
-// SessionKeys manages a per-Gateway Secret holding a generated key that the proxy reads from an
-// environment variable.
+// SessionKeys manages a per-Gateway Secret holding a generated key. The proxy reads it from a
+// mounted file unless the Gateway sets the key's environment variable itself.
 type SessionKeys struct {
 	secrets            kclient.Client[*corev1.Secret]
 	kube               kubernetes.Interface
 	generate           func() (string, error)
-	envVar             string
 	secretName         func(gatewayName string) string
 	checksumAnnotation string
 }
@@ -651,7 +650,6 @@ func NewSessionKeys(secrets kclient.Client[*corev1.Secret], kube kubernetes.Inte
 		secrets:            secrets,
 		kube:               kube,
 		generate:           generateSessionKey,
-		envVar:             sessionKeyEnvVar,
 		secretName:         SessionKeySecretName,
 		checksumAnnotation: sessionKeyChecksumAnnotation,
 	}
@@ -663,7 +661,6 @@ func NewOIDCCookieKeys(secrets kclient.Client[*corev1.Secret], kube kubernetes.I
 		secrets:            secrets,
 		kube:               kube,
 		generate:           generateSessionKey,
-		envVar:             oidcCookieKeyEnvVar,
 		secretName:         OIDCCookieKeySecretName,
 		checksumAnnotation: oidcCookieKeyChecksumAnnotation,
 	}

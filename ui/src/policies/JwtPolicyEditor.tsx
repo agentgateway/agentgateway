@@ -110,6 +110,7 @@ export function JwtPolicyEditor(props: {
 								<IssuerField
 									value={issuer}
 									onChange={setIssuer}
+									onJwksUrl={keys.setUrl}
 									tooltip={props.help.field<LocalJwtConfig>('LocalJwtConfig', 'issuer')}
 								/>
 								<AuthList
@@ -125,6 +126,7 @@ export function JwtPolicyEditor(props: {
 					},
 					{
 						title: 'Signing keys',
+						validate: keys.validate,
 						summary: keys.value ? keys.summary : 'Required',
 						content: keys.fields(props.help.field<LocalJwtConfig>('LocalJwtConfig', 'jwks'))
 					},

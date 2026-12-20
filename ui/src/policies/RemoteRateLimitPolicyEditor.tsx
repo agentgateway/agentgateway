@@ -104,15 +104,15 @@ export function RemoteRateLimitPolicyEditor(props: {
 		} as RemoteRateLimitDraft;
 	}
 
-	function save() {
+	function validateDescriptors() {
 		setAttemptedSave(true);
 		const invalid = descriptors.findIndex(invalidEntries);
 		if (invalid !== -1) {
 			setActive(invalid);
 			setStep(1);
-			return;
+			return false;
 		}
-		props.onSave(merged.value as RemoteRateLimitDraft);
+		return true;
 	}
 
 	return (
@@ -121,12 +121,11 @@ export function RemoteRateLimitPolicyEditor(props: {
 			className="policy-editor-stack"
 			onSubmit={event => {
 				event.preventDefault();
-				save();
+				if (validateDescriptors()) props.onSave(merged.value as RemoteRateLimitDraft);
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
 			<PolicySteps
-				keepMounted
 				active={step}
 				onChange={setStep}
 				steps={[
@@ -160,6 +159,7 @@ export function RemoteRateLimitPolicyEditor(props: {
 					},
 					{
 						title: 'Descriptors',
+						validate: validateDescriptors,
 						summary: labels.filter(Boolean).join(', ') || 'Add a key and CEL expression',
 						content: (
 							<>

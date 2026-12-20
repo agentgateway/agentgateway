@@ -14,14 +14,21 @@ pin_project! {
 		body: AxumBody,
 		decoder: D,
 		decode_buffer: BytesMut,
+		encoded: BytesMut,
 		buffered_trailers: Option<HeaderMap>,
 		encoder: E,
 		handler: F,
+		upstream_done: bool,
 		finished: bool,
 		pending_error: Option<axum_core::Error>,
 		_phantom: std::marker::PhantomData<T>,
 	}
 }
+
+/// Translation stops for a poll once this much output is ready, so one large read is not translated
+/// in one go. Each frame holds whole events, as guardrails and clients read them, so a frame can pass
+/// this by the output of the event that reached it.
+pub(crate) const MAX_BATCH_BYTES: usize = 64 * 1024;
 
 pub enum TransformEvent<T> {
 	Item(T),
@@ -49,34 +56,25 @@ where
 	Ok(())
 }
 
-fn terminal_error_frame<Input, E, F, I, T>(
+/// Adds the handler's error output, or failing that keeps `error` to return once the output is sent.
+fn encode_error<Input, E, F, I, T>(
 	error: axum_core::Error,
 	handler: &mut F,
 	encoder: &mut E,
-	mut preceding_output: BytesMut,
+	encoded: &mut BytesMut,
 	pending_error: &mut Option<axum_core::Error>,
-) -> Result<http_body::Frame<Bytes>, axum_core::Error>
-where
+) where
 	F: FnMut(TransformEvent<Input>) -> I,
 	I: IntoIterator<Item = T>,
 	E: Encoder<T>,
 	E::Error: Into<axum_core::BoxError>,
 {
-	let preceding_output_len = preceding_output.len();
-	encode_event(
-		TransformEvent::Error,
-		handler,
-		encoder,
-		&mut preceding_output,
-	)?;
-	if preceding_output.len() == preceding_output_len {
-		if !preceding_output.is_empty() {
-			*pending_error = Some(error);
-			return Ok(http_body::Frame::data(preceding_output.freeze()));
-		}
-		return Err(error);
+	let preceding_len = encoded.len();
+	match encode_event(TransformEvent::Error, handler, encoder, encoded) {
+		Err(e) => *pending_error = Some(e),
+		Ok(()) if encoded.len() == preceding_len => *pending_error = Some(error),
+		Ok(()) => {},
 	}
-	Ok(http_body::Frame::data(preceding_output.freeze()))
 }
 
 pub fn parser<D, E, F, I, T>(body: Body, decoder: D, encoder: E, handler: F) -> Body
@@ -95,8 +93,10 @@ where
 			decoder,
 			handler,
 			decode_buffer: BytesMut::new(),
+			encoded: BytesMut::new(),
 			buffered_trailers: None,
 			encoder,
+			upstream_done: false,
 			finished: false,
 			pending_error: None,
 			_phantom: std::marker::PhantomData,
@@ -121,136 +121,109 @@ where
 		cx: &mut Context<'_>,
 	) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
 		let mut this = self.project();
-		if let Some(error) = this.pending_error.take() {
-			return Poll::Ready(Some(Err(error)));
-		}
-		// If we're finished and have no more data, we're done
-		if *this.finished {
-			if let Some(trailer) = std::mem::take(this.buffered_trailers) {
-				// If there is no more data, send any trailers
-				return Poll::Ready(Some(Ok(http_body::Frame::trailers(trailer))));
+		loop {
+			if !this.encoded.is_empty() {
+				return Poll::Ready(Some(Ok(http_body::Frame::data(
+					std::mem::take(this.encoded).freeze(),
+				))));
 			}
-			return Poll::Ready(None);
-		}
-
-		let mut encode_buffer = BytesMut::new();
-
-		let try_decode = |finished: bool,
-		                  buf: &mut BytesMut,
-		                  decoder: &mut D,
-		                  handler: &mut F,
-		                  encoder: &mut E,
-		                  encode_buf: &mut BytesMut| {
-			loop {
-				let decode = if finished {
-					decoder.decode_eof(buf)
-				} else {
-					decoder.decode(buf)
-				};
-				match decode {
-					Ok(Some(decoded_item)) => {
-						encode_event(
-							TransformEvent::Item(decoded_item),
-							handler,
-							encoder,
-							encode_buf,
-						)?;
-					},
-					Ok(None) => {
-						if finished {
-							encode_event(TransformEvent::Eof, handler, encoder, encode_buf)?;
-						}
-						return Ok(());
-					},
-					Err(e) => {
-						return Err(axum_core::Error::new(e));
-					},
-				}
+			if let Some(error) = this.pending_error.take() {
+				return Poll::Ready(Some(Err(error)));
 			}
-		};
+			if *this.finished {
+				return Poll::Ready(
+					std::mem::take(this.buffered_trailers)
+						.map(|trailer| Ok(http_body::Frame::trailers(trailer))),
+				);
+			}
 
-		// Try to decode and encode items from our buffer
-		if let Err(e) = (try_decode)(
-			*this.finished,
-			this.decode_buffer,
-			&mut *this.decoder,
-			this.handler,
-			&mut *this.encoder,
-			&mut encode_buffer,
-		) {
-			*this.finished = true;
-			return Poll::Ready(Some(terminal_error_frame(
-				e,
+			match translate_buffered(
+				*this.upstream_done,
+				this.decode_buffer,
+				&mut *this.decoder,
 				this.handler,
 				&mut *this.encoder,
-				encode_buffer,
-				this.pending_error,
-			)));
-		}
-
-		// If we have encoded data to send, send it
-		if !encode_buffer.is_empty() {
-			let data = encode_buffer.split_to(encode_buffer.len());
-			return Poll::Ready(Some(Ok(http_body::Frame::data(data.freeze()))));
-		}
-
-		// We need more input data - poll the underlying body
-		let res = ready!(this.body.as_mut().poll_frame(cx));
-		match res {
-			Some(Ok(frame)) => {
-				if let Some(data) = frame.data_ref() {
-					this.decode_buffer.extend_from_slice(data);
-				}
-				if let Ok(trailer) = frame.into_trailers() {
-					*this.buffered_trailers = Some(trailer);
-				}
-				// Continue processing - don't pass through the original frame
-				cx.waker().wake_by_ref();
-				Poll::Pending
-			},
-			Some(Err(e)) => {
-				*this.finished = true;
-				Poll::Ready(Some(terminal_error_frame(
-					e,
-					this.handler,
-					&mut *this.encoder,
-					encode_buffer,
-					this.pending_error,
-				)))
-			},
-			None => {
-				*this.finished = true;
-				// Try one more decode/encode cycle
-				match (try_decode)(
-					*this.finished,
-					this.decode_buffer,
-					&mut *this.decoder,
-					this.handler,
-					&mut *this.encoder,
-					&mut encode_buffer,
-				) {
-					Ok(_) => {
-						if !encode_buffer.is_empty() {
-							// If there is more data to encode, send it
-							let data = encode_buffer.split_to(encode_buffer.len());
-							Poll::Ready(Some(Ok(http_body::Frame::data(data.freeze()))))
-						} else if let Some(trailer) = std::mem::take(this.buffered_trailers) {
-							// If there is no more data, send any trailers
-							Poll::Ready(Some(Ok(http_body::Frame::trailers(trailer))))
-						} else {
-							// Else return we are done.
-							Poll::Ready(None)
-						}
-					},
-					Err(e) => Poll::Ready(Some(terminal_error_frame(
+				this.encoded,
+			) {
+				Err(e) => {
+					*this.finished = true;
+					encode_error(
 						e,
 						this.handler,
 						&mut *this.encoder,
-						encode_buffer,
+						this.encoded,
 						this.pending_error,
-					))),
+					);
+					continue;
+				},
+				Ok(drained) => *this.finished = drained && *this.upstream_done,
+			}
+			if !this.encoded.is_empty() || *this.finished {
+				continue;
+			}
+
+			// Everything buffered is translated; read more.
+			match ready!(this.body.as_mut().poll_frame(cx)) {
+				Some(Ok(frame)) => {
+					if let Some(data) = frame.data_ref() {
+						this.decode_buffer.extend_from_slice(data);
+					}
+					if let Ok(trailer) = frame.into_trailers() {
+						*this.buffered_trailers = Some(trailer);
+					}
+				},
+				Some(Err(e)) => {
+					*this.finished = true;
+					encode_error(
+						e,
+						this.handler,
+						&mut *this.encoder,
+						this.encoded,
+						this.pending_error,
+					);
+					continue;
+				},
+				None => *this.upstream_done = true,
+			}
+			cx.waker().wake_by_ref();
+			return Poll::Pending;
+		}
+	}
+}
+
+/// Translate buffered input until it runs out or the output reaches `MAX_BATCH_BYTES`. Returns
+/// whether the input ran out; once `upstream_done`, that is the end of the stream.
+fn translate_buffered<D, E, F, I, T>(
+	upstream_done: bool,
+	buf: &mut BytesMut,
+	decoder: &mut D,
+	handler: &mut F,
+	encoder: &mut E,
+	encode_buf: &mut BytesMut,
+) -> Result<bool, axum_core::Error>
+where
+	D: Decoder,
+	D::Error: Into<axum_core::BoxError>,
+	F: FnMut(TransformEvent<D::Item>) -> I,
+	I: IntoIterator<Item = T>,
+	E: Encoder<T>,
+	E::Error: Into<axum_core::BoxError>,
+{
+	while encode_buf.len() < MAX_BATCH_BYTES {
+		let decoded = if upstream_done {
+			decoder.decode_eof(buf)
+		} else {
+			decoder.decode(buf)
+		};
+		match decoded.map_err(axum_core::Error::new)? {
+			Some(item) => encode_event(TransformEvent::Item(item), handler, encoder, encode_buf)?,
+			None => {
+				if upstream_done {
+					encode_event(TransformEvent::Eof, handler, encoder, encode_buf)?;
 				}
+				return Ok(true);
 			},
 		}
 	}
+	Ok(false)
 }

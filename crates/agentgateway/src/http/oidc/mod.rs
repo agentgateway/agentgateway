@@ -25,7 +25,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 
-pub use local::{LocalOidcConfig, OidcCredentials, OidcLogin, OidcLogout};
+pub use local::{LocalOidcConfig, OidcBearer, OidcCredentials, OidcLogin, OidcLogout};
 pub(crate) use local::{
 	PreparedOidcPolicy, PreparedOidcProvider, client_secret_method, validate_endpoints,
 };
@@ -129,8 +129,7 @@ impl<'de> Deserialize<'de> for ProviderEndpoint {
 	}
 }
 
-/// Marks a request whose `jwt::Claims` came from this policy, via a browser session or bearer ID
-/// token.
+/// Marks a request whose `jwt::Claims` came from this policy, via a browser session or bearer JWT.
 #[derive(Debug, Clone, Copy)]
 pub struct Authenticated;
 
@@ -177,6 +176,8 @@ pub struct Provider {
 	pub authorization_endpoint: ProviderEndpoint,
 	pub token_endpoint: ProviderEndpoint,
 	pub id_token_validator: jwt::Jwt,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub bearer_validator: Option<jwt::Jwt>,
 }
 
 /// The OAuth client and how it authenticates at the token endpoint.
@@ -282,7 +283,12 @@ impl OidcPolicy {
 			&& (self.credentials == OidcCredentials::SessionOrBearer || permissive)
 			&& let Some(token) = bearer.extract(req)
 		{
-			match self.provider.id_token_validator.validate_claims(&token) {
+			let validator = self
+				.provider
+				.bearer_validator
+				.as_ref()
+				.unwrap_or(&self.provider.id_token_validator);
+			match validator.validate_claims(&token) {
 				Ok(claims) => {
 					if let Some(Value::String(sub)) = claims.inner.get("sub") {
 						log.jwt_sub = Some(sub.clone());
@@ -294,10 +300,10 @@ impl OidcPolicy {
 				},
 				Err(e) if permissive => {
 					// The token may be valid for a later authentication policy; leave it in place.
-					debug!(error=%e, "ignoring invalid bearer id token in permissive mode");
+					debug!(error=%e, "ignoring invalid bearer token in permissive mode");
 				},
 				Err(e) => {
-					debug!(error=%e, "rejected invalid bearer id token");
+					debug!(error=%e, "rejected invalid bearer token");
 					return Err(Error::AuthenticationRequired);
 				},
 			}

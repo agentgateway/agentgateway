@@ -269,7 +269,6 @@ function navigationGroups(options: {
 						{ to: '/llm/costs', label: 'Costs', icon: Coins },
 						{ to: '/llm/analytics', label: 'Analytics', icon: BarChart3 },
 						{ to: '/llm/logs', label: 'Logs', icon: ScrollText },
-						{ to: '/llm/client-setup', label: 'Client Setup', icon: Cable },
 						{ to: '/llm/playground', label: 'LLM Playground', icon: Play }
 					]
 				: [
@@ -287,7 +286,6 @@ function navigationGroups(options: {
 				? [
 						{ to: '/mcp/servers', label: 'Servers', icon: Server },
 						{ to: '/mcp/policies', label: 'Policies', icon: ShieldCheck },
-						{ to: '/mcp/client-setup', label: 'Client Setup', icon: Cable },
 						{ to: '/mcp/playground', label: 'MCP Playground', icon: Play }
 					]
 				: [
@@ -303,7 +301,8 @@ function navigationGroups(options: {
 			title: 'Access',
 			items: [
 				{ to: '/access/api-keys', label: 'API Keys', icon: KeyRound },
-				{ to: '/access/authentication', label: 'Authentication', icon: ShieldCheck }
+				{ to: '/access/authentication', label: 'Authentication', icon: ShieldCheck },
+				{ to: '/access/client-setup', label: 'Client Setup', icon: Cable }
 			]
 		});
 	} else {
@@ -311,7 +310,7 @@ function navigationGroups(options: {
 			title: 'LLM',
 			items: [
 				{ to: '/llm/models', label: 'Models', icon: Bot },
-				{ to: '/llm/client-setup', label: 'Client Setup', icon: Cable }
+				{ to: '/access/client-setup', label: 'Client Setup', icon: Cable }
 			]
 		});
 	}

@@ -735,12 +735,13 @@ mod tests {
 			use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
 
 			let now = std::time::SystemTime::now();
-			let not_after = now + Duration::from_secs(3600);
 			let kp = KeyPair::generate().unwrap();
 			let mut params = CertificateParams::default();
 			params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-			params.not_before = now.into();
-			params.not_after = not_after.into();
+			// Backdated so every cert this CA issues is already valid at any `now` a test reads,
+			// whatever the order; X.509 times drop sub-seconds.
+			params.not_before = (now - Duration::from_secs(300)).into();
+			params.not_after = (now + Duration::from_secs(3600)).into();
 			let cert = params.self_signed(&kp).unwrap();
 			Self {
 				cert_der: cert.der().to_vec(),
@@ -761,15 +762,14 @@ mod tests {
 				SanType, SerialNumber,
 			};
 
-			let now = std::time::SystemTime::now();
-			let not_after = now + Duration::from_secs(3600);
 			let leaf_kp = KeyPair::generate().unwrap();
 			let mut params = CertificateParams::default();
 			// SPIFFE SVIDs must carry an explicit basicConstraints (CA:FALSE); the spiffe crate
 			// rejects leaves that omit it (OID 2.5.29.19).
 			params.is_ca = IsCa::ExplicitNoCa;
-			params.not_before = now.into();
-			params.not_after = not_after.into();
+			// Share the CA's backdated validity (see `TestCa::new`).
+			params.not_before = self.params.not_before;
+			params.not_after = self.params.not_after;
 			params.serial_number = Some(SerialNumber::from_slice(&[1]));
 			params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
 			params.extended_key_usages = vec![

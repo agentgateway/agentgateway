@@ -92,6 +92,10 @@ pub mod from_embeddings {
 		output_dimensionality: Option<u64>,
 	}
 
+	/// `title` and `task_type` are copied onto every input; bound the total copied so a small request
+	/// cannot expand into a huge upstream one.
+	const MAX_COPIED_PARAM_BYTES: usize = 8 * 1024 * 1024;
+
 	impl Params {
 		fn extract(
 			req: &types::embeddings::Request,
@@ -109,6 +113,15 @@ pub mod from_embeddings {
 				auto_truncate: req.rest.get("auto_truncate").and_then(|v| v.as_bool()),
 				output_dimensionality: typed.dimensions.map(|d| d as u64),
 			}
+		}
+
+		fn check_copies(&self, inputs: usize) -> Result<(), AIError> {
+			let per_input =
+				self.title.as_ref().map_or(0, String::len) + self.task_type.as_ref().map_or(0, String::len);
+			if per_input.saturating_mul(inputs) > MAX_COPIED_PARAM_BYTES {
+				return Err(AIError::RequestTooLarge);
+			}
+			Ok(())
 		}
 	}
 
@@ -131,6 +144,8 @@ pub mod from_embeddings {
 		typed: &types::embeddings::typed::Request,
 		params: Params,
 	) -> Result<Vec<u8>, AIError> {
+		let inputs = typed.input.as_strings();
+		params.check_copies(inputs.len())?;
 		let Params {
 			task_type,
 			title,
@@ -141,9 +156,7 @@ pub mod from_embeddings {
 
 		// Vertex natively supports batching via the instances array,
 		// so we map each input string to an Instance directly.
-		let instances = typed
-			.input
-			.as_strings()
+		let instances = inputs
 			.into_iter()
 			.map(|content| types::vertex::Instance {
 				content,
@@ -179,6 +192,7 @@ pub mod from_embeddings {
 				serde::de::Error::custom("`input` must contain at least one string"),
 			));
 		}
+		params.check_copies(inputs.len())?;
 
 		let Params {
 			task_type,

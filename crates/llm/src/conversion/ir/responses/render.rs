@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use agent_core::strng;
 use serde_json::{Map, Value, json};
 
@@ -22,6 +24,7 @@ impl WriteFromIr<ir::Request> for PassthroughRequest {
 			supports_cache: ir::supports_prompt_cache_breakpoint(
 				req.model.as_deref().unwrap_or_default(),
 			),
+			custom_calls: HashSet::new(),
 		};
 		let ir::Request {
 			model,
@@ -137,6 +140,8 @@ impl WriteFromIr<ir::Request> for PassthroughRequest {
 struct Writer<'a> {
 	dropped: &'a mut Drops,
 	supports_cache: bool,
+	/// IDs of custom tool calls in the history, whose results need the matching item type.
+	custom_calls: HashSet<String>,
 }
 
 impl Writer<'_> {
@@ -310,7 +315,7 @@ impl Writer<'_> {
 				name,
 				arguments,
 				thought_signature,
-				custom: _,
+				custom,
 				cache,
 			} => {
 				if let Some((location, _)) = thought_signature {
@@ -322,13 +327,23 @@ impl Writer<'_> {
 						.unsupported(|| format!("{location}.cache_control"));
 				}
 				// Messages preserves the call ID, not the optional Responses item ID.
-				out.push(RawInputItem::from_value(object([
-					("type", "function_call".into()),
-					("call_id", id.into()),
-					("name", name.into()),
-					("arguments", arguments.into_text().into()),
-					("status", "completed".into()),
-				])));
+				if custom {
+					self.custom_calls.insert(id.clone());
+					out.push(RawInputItem::from_value(object([
+						("type", "custom_tool_call".into()),
+						("call_id", id.into()),
+						("name", name.into()),
+						("input", arguments.into_text().into()),
+					])));
+				} else {
+					out.push(RawInputItem::from_value(object([
+						("type", "function_call".into()),
+						("call_id", id.into()),
+						("name", name.into()),
+						("arguments", arguments.into_text().into()),
+						("status", "completed".into()),
+					])));
+				}
 			},
 			ItemKind::ToolResult {
 				call_id,
@@ -342,12 +357,24 @@ impl Writer<'_> {
 					"completed"
 				};
 				let output = self.tool_result_output(content, cache, path)?;
-				out.push(RawInputItem::from_value(object([
-					("type", "function_call_output".into()),
-					("call_id", call_id.into()),
-					("output", output),
-					("status", status.into()),
-				])));
+				if self.custom_calls.contains(&call_id) {
+					// Custom tool outputs carry no status.
+					if is_error.is_some() {
+						self.dropped.unsupported(|| format!("{}.is_error", path()));
+					}
+					out.push(RawInputItem::from_value(object([
+						("type", "custom_tool_call_output".into()),
+						("call_id", call_id.into()),
+						("output", output),
+					])));
+				} else {
+					out.push(RawInputItem::from_value(object([
+						("type", "function_call_output".into()),
+						("call_id", call_id.into()),
+						("output", output),
+						("status", status.into()),
+					])));
+				}
 			},
 			// TODO: Round-trip summaries and OpenAI encrypted reasoning via signature/data, telling
 			// them apart from foreign signatures.

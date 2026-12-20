@@ -10,11 +10,14 @@ use crate::types::completions::typed as completions;
 
 mod decode;
 mod parse;
+mod read_stream;
 mod render;
 mod write;
+mod write_stream;
 
+pub use read_stream::StreamReader;
 pub use render::RequestOptions;
-pub use write::write_service_tier;
+pub use write_stream::StreamWriter;
 
 impl From<async_openai::types::chat::ImageDetail> for ir::ImageDetail {
 	fn from(detail: async_openai::types::chat::ImageDetail) -> Self {
@@ -60,6 +63,7 @@ impl From<&completions::Usage> for ir::Usage {
 			cache_write_tokens: prompt_details
 				.and_then(|d| d.cache_write_tokens)
 				.or(usage.cache_creation_input_tokens),
+			total_tokens: Some(u64::from(usage.total_tokens)),
 		}
 	}
 }
@@ -75,6 +79,7 @@ impl From<ir::Usage> for completions::Usage {
 			reasoning_tokens,
 			input_audio_tokens,
 			output_audio_tokens,
+			total_tokens,
 		} = usage;
 		let prompt_tokens_details =
 			(cache_read_tokens.is_some() || cache_write_tokens.is_some() || input_audio_tokens.is_some())
@@ -97,7 +102,9 @@ impl From<ir::Usage> for completions::Usage {
 			completion_tokens_details,
 			prompt_tokens: token_count(input_tokens),
 			prompt_tokens_details,
-			total_tokens: token_count(input_tokens.saturating_add(output_tokens)),
+			total_tokens: token_count(
+				total_tokens.unwrap_or_else(|| input_tokens.saturating_add(output_tokens)),
+			),
 		}
 	}
 }
@@ -128,11 +135,17 @@ pub const fn read_speed(tier: &completions::ServiceTier) -> Option<Speed> {
 	}
 }
 
-/// vLLM reports the matched sequence in `stop_reason` and SGLang uses `matched_stop`.
 pub fn choice_stop_sequence(rest: &Value) -> Option<String> {
-	["stop_reason", "matched_stop"]
+	stop_sequence(rest.get("stop_reason"), rest.get("matched_stop"))
+}
+
+/// vLLM reports the matched sequence in `stop_reason` and SGLang uses `matched_stop`. vLLM sends a
+/// token ID there when a stop token matched.
+fn stop_sequence(stop_reason: Option<&Value>, matched_stop: Option<&Value>) -> Option<String> {
+	[stop_reason, matched_stop]
 		.into_iter()
-		.filter_map(|field| rest.get(field).and_then(Value::as_str))
+		.flatten()
+		.filter_map(Value::as_str)
 		.find(|sequence| !sequence.is_empty())
 		.map(str::to_owned)
 }

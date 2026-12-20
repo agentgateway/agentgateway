@@ -75,14 +75,17 @@ export function providerReferenceName(provider: ModelProvider | null): string | 
 	return null;
 }
 
-export function providerDisplayName(provider: ProviderName | string): string {
+export function providerDisplayName(
+	provider: ProviderName | string,
+	size: 'full' | 'short' = 'full'
+): string {
 	const names: Record<string, string> = {
 		openai: 'OpenAI',
 		openAI: 'OpenAI',
 		anthropic: 'Anthropic',
 		gemini: 'Gemini',
-		vertex: 'Gemini Enterprise (GCP Vertex)',
-		bedrock: 'Amazon Bedrock',
+		vertex: size === 'short' ? 'Vertex AI' : 'Gemini Enterprise (GCP Vertex)',
+		bedrock: size === 'short' ? 'Bedrock' : 'Amazon Bedrock',
 		azure: 'Azure',
 		copilot: 'GitHub Copilot',
 		databricks: 'Databricks',

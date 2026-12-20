@@ -1,9 +1,4 @@
-import type { RuntimeEndpoint } from '@/api/runtimeApi';
-
-type PlaygroundEndpoint = {
-	baseUrl: string;
-	sameOrigin: boolean;
-};
+import type { RuntimeInfo } from '@/api/runtimeApi';
 
 type GatewayScheme = 'http' | 'https';
 
@@ -13,31 +8,22 @@ export function gatewayOrigin(port: number, scheme = currentWindowScheme()) {
 	return `${scheme}://${hostname}${portSuffix}`;
 }
 
-export function gatewayEndpoint(port: number, path = '', scheme = currentWindowScheme()) {
-	return `${gatewayOrigin(port, scheme)}${path}`;
+// Setup URLs are public gateway roots, including any external path prefix.
+export function llmGatewayOrigin(runtime: RuntimeInfo | undefined) {
+	return gatewayBaseUrl(runtime, 'llm');
 }
 
-export function llmPlaygroundEndpoint(endpoint: RuntimeEndpoint | undefined): PlaygroundEndpoint {
-	return playgroundEndpoint(endpoint, '', 4000, currentWindowScheme());
+export function mcpGatewayUrl(runtime: RuntimeInfo | undefined, path = '/mcp') {
+	return gatewayBaseUrl(runtime, 'mcp') + path;
 }
 
-export function mcpPlaygroundEndpoint(
-	endpoint: RuntimeEndpoint | undefined,
-	path = '/mcp'
-): PlaygroundEndpoint {
-	return playgroundEndpoint(endpoint, path, 3000, 'http');
-}
-
-export function llmGatewayOrigin(endpoint: RuntimeEndpoint | undefined) {
-	const { baseUrl, sameOrigin } = llmPlaygroundEndpoint(endpoint);
-	// When the UI is served from the same gateway, the browser's origin is the externally reachable
-	// address, even behind a reverse proxy that changes the scheme or port.
-	return sameOrigin ? `${window.location.origin}${baseUrl}` : baseUrl;
-}
-
-export function mcpGatewayUrl(endpoint: RuntimeEndpoint | undefined, path = '/mcp') {
-	const { baseUrl, sameOrigin } = mcpPlaygroundEndpoint(endpoint, path);
-	return sameOrigin ? `${window.location.origin}${baseUrl}` : baseUrl;
+function gatewayBaseUrl(runtime: RuntimeInfo | undefined, surface: 'llm' | 'mcp') {
+	const configured = runtime?.ui.clientSetup?.[surface]?.baseUrl;
+	if (configured) return configured.replace(/\/+$/, '');
+	const endpoint = runtime?.config?.endpoints[surface];
+	if (endpoint?.kind === 'sameOrigin') return window.location.origin + endpoint.basePath;
+	if (endpoint) return gatewayOrigin(endpoint.port, endpoint.scheme);
+	return surface === 'llm' ? gatewayOrigin(4000) : gatewayOrigin(3000, 'http');
 }
 
 export function isSameOriginUrl(url: string) {
@@ -48,27 +34,6 @@ export function isSameOriginUrl(url: string) {
 	} catch {
 		return false;
 	}
-}
-
-// The runtime resolves endpoints from the effective config. The defaults stand in until it has
-// loaded, and for a surface the config does not set.
-function playgroundEndpoint(
-	endpoint: RuntimeEndpoint | undefined,
-	path: string,
-	defaultPort: number,
-	defaultScheme: GatewayScheme
-): PlaygroundEndpoint {
-	if (endpoint?.kind === 'sameOrigin') {
-		return { baseUrl: `${endpoint.basePath}${path}`, sameOrigin: true };
-	}
-	return {
-		baseUrl: gatewayEndpoint(
-			endpoint?.port ?? defaultPort,
-			path,
-			endpoint?.scheme ?? defaultScheme
-		),
-		sameOrigin: false
-	};
 }
 
 function bracketIpv6(hostname: string) {

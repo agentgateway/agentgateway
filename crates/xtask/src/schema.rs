@@ -183,13 +183,16 @@ fn add_resources(config_json: &str) -> Result<(String, String)> {
 				"`mcp.policies.<id>`".to_string(),
 				"Field name",
 			),
-			ConfigResourceKind::LlmSettings | ConfigResourceKind::McpSettings => {
+			ConfigResourceKind::LlmSettings
+			| ConfigResourceKind::McpSettings
+			| ConfigResourceKind::UiSettings => {
 				let (section, fields) = kind
 					.settings_fields()
 					.context("settings kind has no fields")?;
 				let def = match section {
 					"llm" => "LocalLLMConfig",
 					"mcp" => "LocalSimpleMcpConfig",
+					"ui" => "LocalUIConfig",
 					_ => bail!("unknown settings section {section}"),
 				};
 				let properties = fields

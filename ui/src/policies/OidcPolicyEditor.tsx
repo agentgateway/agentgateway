@@ -62,7 +62,7 @@ const credentialOptions: Array<{
 	{
 		value: 'sessionOrBearer',
 		label: 'Session or bearer',
-		description: 'Also accept an ID token in the Authorization header.'
+		description: 'Also accept a signed JWT in the Authorization header.'
 	},
 	{
 		value: 'permissive',
@@ -151,18 +151,6 @@ export function OidcPolicyEditor(props: {
 	}
 
 	function save() {
-		if (
-			providerMode === 'discovery'
-				? missingDiscovery
-				: missingAuthorization || missingToken || missingKeys
-		) {
-			setStep(0);
-			return;
-		}
-		if (useSecret ? !clientSecret.trim() : !privateKey.signingKey) {
-			setStep(1);
-			return;
-		}
 		props.onSave(merged.value);
 	}
 
@@ -185,7 +173,7 @@ export function OidcPolicyEditor(props: {
 					<SegmentedControl
 						ariaLabel="Credentials"
 						value={credentials}
-						options={credentialOptions}
+						options={credentialOptions.map(({ value, label }) => ({ value, label }))}
 						onChange={setCredentials}
 					/>
 				</FieldGroup>

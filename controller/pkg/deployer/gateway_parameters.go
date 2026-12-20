@@ -178,13 +178,13 @@ func (gp *GatewayParameters) PostProcessObjects(ctx context.Context, obj common.
 // Apply creates the managed key when the rendered workload references it
 // and adds its checksum to the workload pod template.
 func (s *SessionKeys) Apply(ctx context.Context, gw *gwv1.Gateway, rendered []common.KubeObject) error {
-	if !referencesManagedKey(rendered, s.envVar, s.secretName(gw.Name)) {
+	if !referencesManagedKey(rendered, s.secretName(gw.Name)) {
 		return nil
 	}
 
 	key, err := s.Get(ctx, gw)
 	if err != nil {
-		return fmt.Errorf("%w (%s) for Gateway %s/%s: %w", ErrManagedKey, s.envVar, gw.Namespace, gw.Name, err)
+		return fmt.Errorf("%w (%s) for Gateway %s/%s: %w", ErrManagedKey, s.secretName(gw.Name), gw.Namespace, gw.Name, err)
 	}
 	AddKeyChecksum(rendered, s.checksumAnnotation, key)
 	return nil
@@ -212,7 +212,7 @@ func AddKeyChecksum(rendered []common.KubeObject, annotation, key string) {
 	}
 }
 
-func referencesManagedKey(rendered []common.KubeObject, envVar, secretName string) bool {
+func referencesManagedKey(rendered []common.KubeObject, secretName string) bool {
 	for _, obj := range rendered {
 		var template *corev1.PodTemplateSpec
 		switch workload := obj.(type) {
@@ -223,12 +223,9 @@ func referencesManagedKey(rendered []common.KubeObject, envVar, secretName strin
 		default:
 			continue
 		}
-		for _, container := range template.Spec.Containers {
-			for _, env := range container.Env {
-				if env.Name == envVar && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil &&
-					env.ValueFrom.SecretKeyRef.Name == secretName && env.ValueFrom.SecretKeyRef.Key == "key" {
-					return true
-				}
+		for _, volume := range template.Spec.Volumes {
+			if volume.Secret != nil && volume.Secret.SecretName == secretName {
+				return true
 			}
 		}
 	}

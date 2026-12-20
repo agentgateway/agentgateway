@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::conversion::ir::{self, Drops, ReadIntoIr, ReplyPart, StopReason, ToolArguments, Usage};
 use crate::types::generate_content::typed as generate_content;
 
@@ -26,7 +28,7 @@ impl ReadIntoIr<ir::Reply> for generate_content::GenerateContentResponse {
 			Some(candidate) => {
 				let parts = candidate
 					.content
-					.map_or_default(|content| reader.read_parts(content.parts, &id));
+					.map_or_default(|content| reader.read_parts(content.parts, &call_id_seed(&id)));
 				(parts, read_stop_reason(candidate.finish_reason.as_deref()))
 			},
 			// A blocked prompt gets no candidate.
@@ -53,8 +55,12 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-	/// The reply ID and part position identify calls without a native ID.
-	fn read_parts(&mut self, parts: Vec<generate_content::Part>, reply_id: &str) -> Vec<ReplyPart> {
+	/// `call_id_seed` and part position identify calls without a native ID.
+	fn read_parts(
+		&mut self,
+		parts: Vec<generate_content::Part>,
+		call_id_seed: &str,
+	) -> Vec<ReplyPart> {
 		let mut out = Vec::with_capacity(parts.len());
 		let mut calls = 0;
 		for (index, part) in parts.into_iter().enumerate() {
@@ -109,7 +115,7 @@ impl Reader<'_> {
 					thought_signature,
 					rest: _,
 				}) => {
-					let id = id.unwrap_or_else(|| format!("call_{reply_id}_{calls}"));
+					let id = id.unwrap_or_else(|| format!("call_{call_id_seed}_{calls}"));
 					calls += 1;
 					out.push(ReplyPart::ToolCall {
 						id,
@@ -133,7 +139,7 @@ impl Reader<'_> {
 }
 
 /// Gemini does not say which stop sequence matched.
-fn read_stop_reason(reason: Option<&str>) -> StopReason {
+pub(super) fn read_stop_reason(reason: Option<&str>) -> StopReason {
 	match reason {
 		Some("MAX_TOKENS") => StopReason::Length,
 		Some(
@@ -157,7 +163,7 @@ fn read_stop_reason(reason: Option<&str>) -> StopReason {
 }
 
 /// Gemini service tiers and Vertex traffic types, as OpenAI service tiers.
-fn service_tier(metadata: &generate_content::UsageMetadata) -> Option<String> {
+pub(super) fn service_tier(metadata: &generate_content::UsageMetadata) -> Option<String> {
 	let tier = match metadata
 		.service_tier
 		.as_deref()
@@ -175,7 +181,7 @@ fn service_tier(metadata: &generate_content::UsageMetadata) -> Option<String> {
 /// Gemini counts thoughts apart from the candidates; the IR counts them within the output.
 impl From<&generate_content::UsageMetadata> for ir::Usage {
 	fn from(metadata: &generate_content::UsageMetadata) -> Self {
-		let (input_tokens, output_tokens, _) = metadata.counts();
+		let (input_tokens, output_tokens, total_tokens) = metadata.counts();
 		Self {
 			input_tokens,
 			output_tokens,
@@ -184,6 +190,16 @@ impl From<&generate_content::UsageMetadata> for ir::Usage {
 			reasoning_tokens: metadata.thoughts_token_count,
 			input_audio_tokens: None,
 			output_audio_tokens: None,
+			total_tokens: Some(total_tokens),
 		}
 	}
+}
+
+/// Bound the reply ID repeated in synthesized tool call IDs.
+pub fn call_id_seed(reply_id: &str) -> Cow<'_, str> {
+	const MAX_LEN: usize = 64;
+	if reply_id.len() <= MAX_LEN {
+		return Cow::Borrowed(reply_id);
+	}
+	Cow::Owned(crate::conversion::label_hash(reply_id))
 }

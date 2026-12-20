@@ -5,10 +5,11 @@ use serde_json::{Value, json};
 
 use crate::AIError;
 use crate::conversion::ir::{
-	Drops, ItemKind, ReadIntoIr, Reply, ReplyPart, Request, StopReason, ToolArguments, WriteFromIr,
+	Drops, ItemKind, ReadIntoIr, Reply, ReplyPart, Request, StopReason, ToolArguments, Usage,
+	WriteFromIr,
 };
 use crate::types::responses;
-use crate::types::responses::typed::{CreateResponse, Response};
+use crate::types::responses::typed::{CreateResponse, Response, ResponseUsage};
 
 #[test]
 fn refuses_max_tokens_over_u32() {
@@ -23,6 +24,18 @@ fn refuses_max_tokens_over_u32() {
 		),
 		other => panic!("expected a refusal, got {other:?}"),
 	}
+}
+
+/// The provider's total can count more than input plus output.
+#[test]
+fn reads_the_providers_total_tokens() {
+	let usage: ResponseUsage = serde_json::from_value(json!({
+		"input_tokens": 3, "input_tokens_details": {"cached_tokens": 0},
+		"output_tokens": 4, "output_tokens_details": {"reasoning_tokens": 0},
+		"total_tokens": 10,
+	}))
+	.unwrap();
+	assert_eq!(Usage::from(&usage).total_tokens, Some(10));
 }
 
 /// A Messages reply is always finished, so a reply it cannot show as finished is refused.

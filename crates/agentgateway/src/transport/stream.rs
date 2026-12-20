@@ -18,7 +18,7 @@ use tokio::net::UnixStream;
 use tokio_rustls::TlsStream;
 use tracing::event;
 
-use crate::telemetry::metrics::{Metrics as TelemetryMetrics, TCPLabels};
+use crate::telemetry::metrics::DownstreamMetrics;
 use crate::transport::rewind;
 use crate::transport::rewind::RewindSocket;
 use crate::types::frontend::TCP;
@@ -77,7 +77,7 @@ pub struct WaypointTLSInfo {
 pub struct Metrics {
 	counter: Option<BytesCounter>,
 	logging: LoggingMode,
-	ctx: Option<TransportMetricsCtx>,
+	ctx: Option<DownstreamMetrics>,
 }
 
 impl Metrics {
@@ -88,12 +88,6 @@ impl Metrics {
 			ctx: None,
 		}
 	}
-}
-
-#[derive(Debug, Clone)]
-pub struct TransportMetricsCtx {
-	pub metrics: std::sync::Arc<TelemetryMetrics>,
-	pub labels: TCPLabels,
 }
 
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
@@ -180,12 +174,8 @@ impl Socket {
 		}
 	}
 
-	pub fn set_transport_metrics(
-		&mut self,
-		metrics: std::sync::Arc<TelemetryMetrics>,
-		labels: TCPLabels,
-	) {
-		self.metrics.ctx = Some(TransportMetricsCtx { metrics, labels });
+	pub fn set_transport_metrics(&mut self, metrics: DownstreamMetrics) {
+		self.metrics.ctx = Some(metrics);
 	}
 
 	pub fn from_memory(stream: DuplexStream, info: TCPConnectionInfo) -> Self {
@@ -658,16 +648,8 @@ impl Drop for Metrics {
 		if let Some(ctx) = &self.ctx
 			&& let Some((tx, rx)) = counts
 		{
-			ctx
-				.metrics
-				.tcp_downstream_tx_bytes
-				.get_or_create(&ctx.labels)
-				.inc_by(tx);
-			ctx
-				.metrics
-				.tcp_downstream_rx_bytes
-				.get_or_create(&ctx.labels)
-				.inc_by(rx);
+			ctx.tx_bytes.inc_by(tx);
+			ctx.rx_bytes.inc_by(rx);
 		}
 		let (sent, recv) = if let Some((a, b)) = counts {
 			(Some(a), Some(b))

@@ -62,9 +62,16 @@ export async function requestText(path: string, init?: RequestInit): Promise<str
 }
 
 async function requestOk(path: string, init?: RequestInit): Promise<Response> {
+	return ensureOk(await requestJsonApi(path, init));
+}
+
+export function requestJsonApi(path: string, init?: RequestInit): Promise<Response> {
 	const headers = new Headers(init?.headers);
 	if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-	const response = await requestApi(path, { ...init, headers });
+	return requestApi(path, { ...init, headers });
+}
+
+export async function ensureOk(response: Response): Promise<Response> {
 	if (!response.ok) {
 		let message = `${response.status} ${response.statusText}`;
 		try {

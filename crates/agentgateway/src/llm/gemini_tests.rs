@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use agent_core::strng;
 use http_body_util::BodyExt;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::http::Body;
 use crate::llm::policy::Policy;
@@ -578,6 +578,54 @@ async fn completions_inbound_to_the_gemini_provider_renders_native() {
 		json.get("messages").is_none(),
 		"OpenAI messages field must not survive the conversion: {json}"
 	);
+}
+
+#[tokio::test]
+async fn tool_schemas_past_the_gemini_limits_are_refused_before_forwarding() {
+	let tool = json!({ "type": "function", "function": { "name": "T", "parameters": {
+		"$defs": { "Big": { "description": "x".repeat(1 << 20) } },
+		"allOf": [{ "$ref": "#/$defs/Big" }, { "type": "object" }]
+	} } });
+	let refused = json!({
+		"model": "gemini-2.5-flash",
+		"messages": [{ "role": "user", "content": "hello" }],
+		"tools": [tool]
+	});
+	let accepted = r#"{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hello"}]}"#;
+	for (provider, host) in [
+		(vertex_provider(None, None), "aiplatform.googleapis.com"),
+		(gemini_provider(None), gemini::DEFAULT_HOST_STR),
+	] {
+		let err = provider
+			.process_completions_request(
+				&backend_info(host),
+				None,
+				gemini_request(
+					"https://example.com/v1/chat/completions",
+					&refused.to_string(),
+				),
+				false,
+				&mut None,
+				None,
+			)
+			.await
+			.expect_err("an oversized tool schema must not be forwarded");
+		assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err}");
+		assert!(err.to_string().contains("tools[0].parameters"), "{err}");
+
+		let result = provider
+			.process_completions_request(
+				&backend_info(host),
+				None,
+				gemini_request("https://example.com/v1/chat/completions", accepted),
+				false,
+				&mut None,
+				None,
+			)
+			.await
+			.expect("the next request still processes");
+		assert!(matches!(result, RequestResult::Success { .. }));
+	}
 }
 
 #[test]

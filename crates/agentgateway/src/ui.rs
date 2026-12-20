@@ -25,9 +25,11 @@ use crate::config_store::{
 	ConfigResourceUpsertRequest, ConfigResourcesResponse, PreparedResource,
 };
 use crate::llm::catalog::ModelCatalog;
+use crate::types::local::RuntimeConfigInfo;
 use crate::{Config, ConfigSource, ConfigStoreMode, yaml};
 
-mod runtime_endpoints;
+pub(crate) mod client_setup;
+mod model_hints;
 
 const BASE_COSTS_FILE: &str = "base-costs.json";
 const CONFIG_SCHEMA_HEADER: &str =
@@ -96,7 +98,6 @@ pub fn router(
 			"/api/config/raw",
 			get(get_raw_config).post(write_raw_config),
 		)
-		.route("/api/config/effective", get(get_effective_config))
 		.route("/api/config/resources", get(list_config_resources))
 		.route(
 			"/api/config/resources/{kind}",
@@ -312,25 +313,12 @@ struct RuntimeInfo {
 	user: Option<RuntimeUser>,
 	build: RuntimeBuildInfo,
 	ui: RuntimeUiInfo,
-	/// Absent when there is no local config or it cannot be read.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	model_hints: Option<&'static model_hints::ModelHints>,
+	/// Summary of the last successfully loaded local config.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	config: Option<RuntimeConfigInfo>,
 	config_reload: RuntimeConfigReloadInfo,
-}
-
-/// Which sections the effective config sets.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RuntimeConfigInfo {
-	llm: bool,
-	mcp: bool,
-	/// Whether the config has a `ui` section.
-	ui: bool,
-	traffic: bool,
-	binds: bool,
-	/// Whether `config.database` is set.
-	database: bool,
-	endpoints: runtime_endpoints::RuntimeEndpoints,
 }
 
 /// Standalone config reload outcome, mirroring the `config_synchronized` metric.
@@ -366,6 +354,8 @@ struct RuntimeBuildInfo {
 struct RuntimeUiInfo {
 	gateway_mode: GatewayRuntimeMode,
 	config_store_mode: ConfigStoreMode,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	client_setup: Option<client_setup::ClientSetup>,
 }
 
 #[derive(Serialize)]
@@ -514,24 +504,12 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 			can_logout: session.is_some_and(|session| session.can_logout),
 		}
 	});
-	let config = effective_config(&app).await.ok().map(|config| {
-		let set = |key: &str| config.get(key).is_some_and(|value| !value.is_null());
-		let binds = config
-			.get("binds")
-			.and_then(Value::as_array)
-			.is_some_and(|binds| !binds.is_empty());
-		RuntimeConfigInfo {
-			llm: set("llm"),
-			mcp: set("mcp"),
-			ui: config.get("ui").is_some(),
-			traffic: binds || set("gateways") || set("routes") || set("tcpRoutes"),
-			binds,
-			database: config
-				.pointer("/config/database")
-				.is_some_and(|value| !value.is_null()),
-			endpoints: runtime_endpoints::endpoints(&config),
-		}
-	});
+	let model_hints = if app.state.storage.mode == ConfigStoreMode::ReadOnly {
+		None
+	} else {
+		Some(model_hints::get().await)
+	};
+	let reload = app.state.config_reload_status.state.read().unwrap();
 	let build = BuildInfo::new();
 	(
 		[("cache-control", "no-store")],
@@ -551,14 +529,16 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 					GatewayRuntimeMode::Standalone
 				},
 				config_store_mode: app.state.storage.mode,
+				client_setup: reload
+					.config
+					.as_ref()
+					.and_then(|config| config.client_setup.clone()),
 			},
-			config,
-			config_reload: {
-				let last_error = app.state.config_reload_status.last_error();
-				RuntimeConfigReloadInfo {
-					synchronized: last_error.is_none(),
-					last_error,
-				}
+			model_hints,
+			config: reload.config.clone(),
+			config_reload: RuntimeConfigReloadInfo {
+				synchronized: reload.last_error.is_none(),
+				last_error: reload.last_error.clone(),
 			},
 		}),
 	)
@@ -667,25 +647,6 @@ fn parse_api_kind(kind: &str) -> Result<ConfigResourceKind, ErrorResponse> {
 
 async fn get_config(State(app): State<App>) -> Result<Json<Value>, ErrorResponse> {
 	Ok(Json(read_file_config(&app).await?))
-}
-
-async fn get_effective_config(State(app): State<App>) -> Result<Json<Value>, ErrorResponse> {
-	effective_config(&app).await.map(Json)
-}
-
-async fn effective_config(app: &App) -> Result<Value, ErrorResponse> {
-	let base = app.cfg()?.read_to_string().await?;
-	let config = if app.state.storage.mode == ConfigStoreMode::Hybrid {
-		let resources = app
-			.config_resource_store()?
-			.list(None)
-			.await
-			.map_err(resource_api_error)?;
-		crate::config_store::materialize_config(&base, &resources).map_err(resource_api_error)?
-	} else {
-		base
-	};
-	yaml::from_str(&config).map_err(ErrorResponse::Anyhow)
 }
 
 async fn write_config(
@@ -2028,19 +1989,6 @@ mod tests {
 				.unwrap(),
 			db_key
 		);
-	}
-
-	#[tokio::test]
-	async fn effective_config_reports_the_on_disk_file() {
-		let dir = tempfile::tempdir().unwrap();
-		let path = dir.path().join("config.yaml");
-		let on_disk = "binds:\n- port: 7070\n  listeners: []\n";
-		fs_err::write(&path, on_disk).unwrap();
-		let mut app = test_app(false);
-		Arc::get_mut(&mut app.state).unwrap().xds.local_config = Some(ConfigSource::File(path));
-
-		let Json(value) = get_effective_config(State(app)).await.unwrap();
-		assert_eq!(value, yaml::from_str::<Value>(on_disk).unwrap());
 	}
 
 	#[tokio::test]

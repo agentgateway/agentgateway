@@ -516,6 +516,7 @@ function GuardDrawer(props: {
 						steps={[
 							{
 								title: 'Guard type',
+								selected: !!draft,
 								summary: draft ? guardKindLabel(draft.kind) : '',
 								content: picker
 							},
@@ -523,6 +524,7 @@ function GuardDrawer(props: {
 								? [
 										{
 											title: 'Configuration',
+											validate,
 											content: (
 												<GuardFields
 													key={draft.kind}

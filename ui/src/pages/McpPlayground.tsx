@@ -32,8 +32,8 @@ import { apiKeyRef, hasKeyValue, keyLabel } from '@/credentialDisplay';
 import { isSameOriginUrl, mcpGatewayUrl } from '@/gatewayUrls';
 import {
 	useConfigResourcesByKind,
+	useMcpClientAuth,
 	useMcpEndpoints,
-	useMcpPlaygroundAuth,
 	useRuntimeInfo,
 	useStoredStringState,
 	useUpsertPolicyResource
@@ -71,7 +71,7 @@ export function McpPlaygroundPage() {
 	const targets = selectedEndpoint?.targets ?? [];
 	const noServers = !targetsHidden && targetsLoaded && targets.length === 0;
 	const targetsPending = !targetsLoaded && !targetsError && !targetsHidden;
-	const derivedBaseUrl = mcpGatewayUrl(runtime.data?.config?.endpoints.mcp, selectedEndpoint?.path);
+	const derivedBaseUrl = mcpGatewayUrl(runtime.data, selectedEndpoint?.path);
 	const cors = corsFor(selectedEndpoint);
 	const [baseUrlOverride, setBaseUrlOverride] = useState('');
 	const [baseUrlTouched, setBaseUrlTouched] = useState(false);
@@ -85,7 +85,7 @@ export function McpPlaygroundPage() {
 	const [argumentsJson, setArgumentsJson] = useState('{}');
 	const [bearerToken, setBearerToken] = useState('');
 	const [choice, setChoice] = useState<string | null>(null);
-	const { acceptsSession, acceptsKeys } = useMcpPlaygroundAuth(selectedEndpoint);
+	const { acceptsSession, acceptsKeys } = useMcpClientAuth(selectedEndpoint);
 	const configuredUrl = baseUrl === derivedBaseUrl;
 	const canUseSession = Boolean(
 		configuredUrl && runtime.data?.user && isSameOriginUrl(baseUrl) && acceptsSession

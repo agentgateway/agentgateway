@@ -362,7 +362,7 @@ function CustomPolicyEditor(
 					/>
 				) : props.customEditor === 'apiKey' ? (
 					<ApiKeyPolicyEditor
-						allowLocalKeys={schemaRoot !== 'LocalLLMPolicy'}
+						llm={schemaRoot === 'LocalLLMPolicy'}
 						formId={props.formId}
 						policy={props.policyValue as LocalAPIKeys | null}
 						help={props.help}

@@ -217,7 +217,7 @@ function revealFirst(fields: Set<FormField>, errors: ConfigValueError[] = []) {
 const FieldErrorsContext = createContext<{
 	schemaPath: string[];
 	// Errors for the current value once a save was attempted; null before.
-	errors: () => ConfigValueError[] | null;
+	errors: (stepChecked?: boolean) => ConfigValueError[] | null;
 	reset: () => void;
 	fields: Set<FormField>;
 } | null>(null);
@@ -252,7 +252,7 @@ function pathsOverlap(error: string, field: string) {
 
 // Check just the current step without triggering errors elsewhere in the drawer.
 type StepValidation = {
-	missing: Set<FormField>;
+	fields: Set<FormField>;
 	checked: boolean;
 	reset: () => void;
 	parent: StepValidation | null;
@@ -267,34 +267,38 @@ export function StepFields(props: {
 	actionLabel?: string;
 }) {
 	const parent = useContext(StepFieldsContext);
-	const [missing] = useState(() => new Set<FormField>());
+	const drawer = useContext(FieldErrorsContext);
+	const [fields] = useState(() => new Set<FormField>());
 	const [checked, setChecked] = useState(false);
 	return (
 		<StepFieldsContext.Provider
 			value={{
-				missing,
+				fields,
 				checked: checked || !!parent?.checked,
 				reset: () => setChecked(false),
 				parent
 			}}
 		>
 			{props.children}
-			<div className={props.actionClassName}>
-				<Button
-					type="primary"
-					htmlType="button"
-					onClick={() => {
-						if (revealFirst(missing)) {
-							setChecked(true);
-							return;
-						}
-						setChecked(false);
-						props.onComplete();
-					}}
-				>
-					{props.actionLabel ?? (props.last ? 'Done' : 'Continue')}
-				</Button>
-			</div>
+			{/* The enclosing step's action covers a nested last step. */}
+			{!(props.last && parent) && (
+				<div className={props.actionClassName}>
+					<Button
+						type="primary"
+						htmlType="button"
+						onClick={() => {
+							if (revealFirst(fields, drawer?.errors(true) ?? [])) {
+								setChecked(true);
+								return;
+							}
+							setChecked(false);
+							props.onComplete();
+						}}
+					>
+						{props.actionLabel ?? (props.last ? 'Done' : 'Continue')}
+					</Button>
+				</div>
+			)}
 		</StepFieldsContext.Provider>
 	);
 }
@@ -311,14 +315,14 @@ function useFieldError<T extends HTMLElement>(
 		if (!context || !ref.current || (!missing && !path)) return;
 		const field = { element: ref.current, missing, path, reveal };
 		context.fields.add(field);
-		if (missing) for (let scope = step; scope; scope = scope.parent) scope.missing.add(field);
+		for (let scope = step; scope; scope = scope.parent) scope.fields.add(field);
 		return () => {
 			context.fields.delete(field);
-			for (let scope = step; scope; scope = scope.parent) scope.missing.delete(field);
+			for (let scope = step; scope; scope = scope.parent) scope.fields.delete(field);
 		};
 	}, [context, step, missing, path, reveal]);
 	if (!context) return { ref, required: false, error: undefined };
-	const errors = context.errors();
+	const errors = context.errors(step?.checked);
 	return {
 		ref,
 		required: missing !== undefined || (path ? schemaRequires(context.schemaPath, path) : false),
@@ -585,7 +589,9 @@ function checkRaw(text: string, raw: DrawerRaw): { value?: unknown; error: strin
 export function Drawer(props: {
 	title: string;
 	children: ReactNode;
-	footer?: ReactNode | ((requestClose: () => void, dirty: boolean) => ReactNode);
+	footer?:
+		| ReactNode
+		| ((requestClose: () => void, dirty: boolean, markRawSaved: () => void) => ReactNode);
 	headerActions?: ReactNode;
 	onClose: () => void;
 	// Nested drawers with onBack show a back button that returns to the drawer below.
@@ -603,7 +609,8 @@ export function Drawer(props: {
 	// Raw mode was asked for while the form had no value to show.
 	const [rawBlocked, setRawBlocked] = useState(false);
 	// Raw edits can change fields an editor's own `dirty` check does not see.
-	const [rawEdited, setRawEdited] = useState(false);
+	const [rawRevision, setRawRevision] = useState(0);
+	const [savedRawRevision, setSavedRawRevision] = useState(0);
 	const schemaHelp = useSchemaHelp();
 	const rawRef = useRef(props.raw);
 	rawRef.current = props.raw;
@@ -664,7 +671,7 @@ export function Drawer(props: {
 			schemaPathKey !== undefined && rawRef.current
 				? {
 						schemaPath: rawRef.current.schemaPath,
-						errors: () => (checked ? formErrors() : null),
+						errors: (stepChecked = false) => (checked || stepChecked ? formErrors() : null),
 						reset: () => setChecked(false),
 						fields: fields.current
 					}
@@ -691,7 +698,7 @@ export function Drawer(props: {
 
 	function editRaw(text: string) {
 		setRawText(text);
-		setRawEdited(true);
+		setRawRevision(revision => revision + 1);
 		if (!props.raw) return;
 		const checked = checkRaw(text, props.raw);
 		if (checked.error) return;
@@ -702,7 +709,7 @@ export function Drawer(props: {
 	const [formChanged, setFormChanged] = useState(false);
 	const markChanged = useCallback(() => setFormChanged(true), []);
 	const [confirmClose, setConfirmClose] = useState(false);
-	const dirty = (props.dirty ?? formChanged) || rawEdited;
+	const dirty = (props.dirty ?? formChanged) || rawRevision !== savedRawRevision;
 
 	// Closing and going back both ask before discarding edits.
 	const pendingExit = useRef<(() => void) | null>(null);
@@ -820,7 +827,7 @@ export function Drawer(props: {
 						<fieldset className="drawer-footer-actions" disabled={Boolean(rawError)}>
 							<DrawerCheckContext.Provider value={props.raw ? check : null}>
 								{typeof props.footer === 'function'
-									? props.footer(requestClose, dirty)
+									? props.footer(requestClose, dirty, () => setSavedRawRevision(rawRevision))
 									: props.footer}
 							</DrawerCheckContext.Provider>
 						</fieldset>

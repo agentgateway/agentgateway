@@ -62,23 +62,20 @@ export function McpAuthenticationPolicyEditor(props: {
 		}
 	}
 
-	function save() {
+	function validateMetadata() {
 		try {
-			if (!keys.validate()) {
-				setStep(1);
-				return;
-			}
 			if (resourceMetadata.trim() && !isRecord(parseYamlText(resourceMetadata))) {
 				setStep(2);
 				setMetadataError('Resource metadata must be a YAML mapping.');
-				return;
+				return false;
 			}
 			setMetadataError(null);
 			setError(null);
-			props.onSave(merged.value as McpAuthenticationDraft);
+			return true;
 		} catch (err) {
 			setStep(2);
 			setError(err instanceof Error ? err.message : 'Invalid MCP authentication policy');
+			return false;
 		}
 	}
 
@@ -88,7 +85,8 @@ export function McpAuthenticationPolicyEditor(props: {
 			className="policy-editor-stack"
 			onSubmit={event => {
 				event.preventDefault();
-				save();
+				if (!keys.validate()) setStep(1);
+				else if (validateMetadata()) props.onSave(merged.value as McpAuthenticationDraft);
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
@@ -111,6 +109,7 @@ export function McpAuthenticationPolicyEditor(props: {
 								<IssuerField
 									value={issuer}
 									onChange={setIssuer}
+									onJwksUrl={keys.setUrl}
 									tooltip={props.help.field<LocalMcpAuthentication>(
 										'LocalMcpAuthentication',
 										'issuer'
@@ -145,6 +144,7 @@ export function McpAuthenticationPolicyEditor(props: {
 					},
 					{
 						title: 'Signing keys',
+						validate: keys.validate,
 						summary: keys.value ? keys.summary : 'From issuer',
 						content: keys.fields(
 							props.help.field<LocalMcpAuthentication>('LocalMcpAuthentication', 'jwks')
@@ -152,6 +152,7 @@ export function McpAuthenticationPolicyEditor(props: {
 					},
 					{
 						title: 'Protected resource metadata',
+						validate: validateMetadata,
 						summary:
 							resourceMetadata.trim() && resourceMetadata.trim() !== '{}' ? 'Configured' : '',
 						content: (
