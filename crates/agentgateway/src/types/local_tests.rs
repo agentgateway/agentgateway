@@ -1076,6 +1076,7 @@ llm:
 #[rstest::rstest]
 #[case::omitted("/a/b", None, "/a/b/chat/completions")]
 #[case::absolute("/a/b", Some("/v1/chat/completions"), "/v1/chat/completions")]
+#[case::absolute_with_base_prefix("/a/b", Some("/a/b/v1/messages"), "/a/b/v1/messages")]
 #[case::relative("/a/b", Some("v1/chat/completions"), "/a/b/v1/chat/completions")]
 #[case::root("", Some("v1/chat/completions"), "/v1/chat/completions")]
 #[case::trailing_slash("/a/b/", Some("v1/chat/completions"), "/a/b/v1/chat/completions")]
