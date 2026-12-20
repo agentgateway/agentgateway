@@ -4840,7 +4840,6 @@ async fn bedrock_from_messages_stream_captures_completion() {
 		buffer_limit,
 		logger,
 		"us.anthropic.claude-haiku-4-5-20251001-v1:0",
-		"msg_123",
 		llm::LogContentFields {
 			completion: true,
 			tool_calls: true,
@@ -4887,7 +4886,6 @@ async fn bedrock_from_messages_stream_skips_completion_when_disabled() {
 		buffer_limit,
 		logger,
 		"us.anthropic.claude-haiku-4-5-20251001-v1:0",
-		"msg_123",
 		llm::LogContentFields::default(),
 		None,
 	);
@@ -4930,7 +4928,6 @@ async fn bedrock_from_messages_stream_captures_tool_calls() {
 		1024 * 1024,
 		logger,
 		"us.anthropic.claude-haiku-4-5-20251001-v1:0",
-		"msg_123",
 		llm::LogContentFields {
 			completion: false,
 			tool_calls: true,

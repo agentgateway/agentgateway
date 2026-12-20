@@ -1717,7 +1717,6 @@ mod responses {
 						1024 * 1024,
 						reporter,
 						"input-model",
-						"message-id",
 						LogContentFields {
 							completion: true,
 							tool_calls: true,
@@ -2536,7 +2535,6 @@ mod responses {
 					BUFFER_LIMIT,
 					reporter,
 					"input-model",
-					&message_id,
 					LOG_CONTENT,
 					None,
 				)
@@ -2547,7 +2545,6 @@ mod responses {
 					BUFFER_LIMIT,
 					reporter,
 					"input-model",
-					&message_id,
 					LOG_CONTENT,
 					None,
 					None,
@@ -2863,7 +2860,6 @@ data: [DONE]
 					limit,
 					log,
 					"input-model",
-					"message-id",
 					LogContentFields::default(),
 					tool_names,
 					None,

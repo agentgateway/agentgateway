@@ -202,7 +202,6 @@ fn restores_client_tool_names() {
 				LIMIT,
 				log,
 				"input-model",
-				"request-id",
 				LOG_ALL,
 				Some(names),
 			)
@@ -496,7 +495,6 @@ fn run_with(
 				limit,
 				log,
 				"input-model",
-				"request-id",
 				log_content,
 				None,
 			)
