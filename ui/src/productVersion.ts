@@ -1,11 +1,7 @@
 /** What the sidebar and the About tab show for the running build. */
 export interface ProductVersion {
-	/** The chip text: the release version, or the 7-char commit on a local build. */
+	/** The sidebar tag: the release version, or the 7-char commit on a local build. */
 	value: string;
-	/** The chip's accessible name. */
-	label: string;
-	/** No release version is set, or the version marks a local build. */
-	localBuild: boolean;
 	/** The release version without a `v`; empty on a local build. */
 	tag: string;
 	/** The full commit of a local build; empty on a release. */
@@ -45,8 +41,6 @@ export function productVersion(version: string, commit: string): ProductVersion 
 		const tagged = !looksLocal && !unreleased.test(release);
 		return {
 			value: release,
-			label: `Version ${release}`,
-			localBuild: false,
 			tag: release,
 			commit: '',
 			releaseNotesUrl: tagged ? `https://github.com/${REPOSITORY}/releases/tag/v${release}` : '',
@@ -57,8 +51,6 @@ export function productVersion(version: string, commit: string): ProductVersion 
 	const short = hash.slice(0, 7);
 	return {
 		value: short,
-		label: `Version ${hash} (local build)`,
-		localBuild: true,
 		tag: '',
 		commit: hash,
 		releaseNotesUrl: '',

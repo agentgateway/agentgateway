@@ -217,6 +217,38 @@ a {
 	padding: 0 8px 12px;
 }
 
+/* Centred under the logo, with a fixed height so loading doesn't move it. */
+.brand-version {
+	position: relative;
+	left: 75px;
+	max-width: 150px;
+	height: 16px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	margin-top: -6px;
+	transform: translateX(-50%);
+	color: var(--muted);
+	font-size: 11px;
+	line-height: 16px;
+}
+
+a.brand-version:hover {
+	color: var(--text);
+	text-decoration: underline;
+}
+
+a.brand-version:active {
+	color: var(--primary);
+	text-decoration: underline;
+}
+
+a.brand-version:focus-visible {
+	outline: 2px solid var(--primary);
+	outline-offset: 1px;
+	border-radius: 2px;
+}
+
 .brand-logo {
 	display: block;
 	width: 150px;
@@ -270,88 +302,6 @@ a {
 	width: 32px;
 	height: 32px;
 	color: var(--muted);
-}
-
-/* Out to the sidebar edges, so the tooltip anchored on the row sits outside the sidebar. */
-.sidebar-version,
-.mobile-nav-version {
-	display: flex;
-	flex-shrink: 0;
-	align-items: center;
-	gap: 8px;
-	height: 28px;
-	margin: 8px -14px 0;
-	padding: 0 14px 0 22px;
-	color: var(--muted);
-	font-size: 12px;
-	line-height: 20px;
-	white-space: nowrap;
-}
-
-.mobile-nav-version {
-	box-sizing: content-box;
-	margin: 0;
-	padding: 4px 16px;
-	border-top: 1px solid var(--line);
-}
-
-/* The popup holds the border and size caps, so the version row stays inside both. */
-.mobile-nav-popup {
-	display: flex;
-	flex-direction: column;
-	width: min(320px, calc(100vw - 32px));
-	max-height: min(560px, calc(100vh - 82px));
-	overflow: hidden;
-	border: 1px solid var(--line-strong);
-	border-radius: 8px;
-	background: var(--surface);
-	box-shadow: var(--shadow-popover);
-}
-
-.mobile-nav-menu .mobile-nav-popup .ant-dropdown-menu {
-	min-height: 0;
-	border: 0;
-	border-radius: 0;
-	box-shadow: none;
-}
-
-/* Text on surface-2: 5.83:1 light, 6.42:1 dark (plain --muted is only 4.52:1 in light). */
-.version-chip {
-	--version-chip-text: #565f72;
-	display: block;
-	min-width: 0;
-	height: 20px;
-	padding: 0 6px;
-	border-radius: 6px;
-	background: var(--surface-2);
-	box-shadow: inset 0 0 0 1px var(--line-strong);
-	color: var(--version-chip-text);
-	transition: none;
-}
-
-:root[data-theme='dark'] .version-chip {
-	--version-chip-text: var(--muted);
-}
-
-.version-chip span {
-	display: block;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-.version-chip:hover {
-	background: color-mix(in srgb, var(--primary) 9%, var(--surface-2));
-	color: var(--text);
-}
-
-.version-chip:active {
-	background: color-mix(in srgb, var(--primary) 18%, var(--surface-2));
-	color: var(--text);
-}
-
-.version-chip:focus-visible {
-	outline: 2px solid var(--primary);
-	outline-offset: 1px;
 }
 
 .about {
@@ -523,6 +473,8 @@ a {
 }
 
 .mobile-nav-menu .ant-dropdown-menu {
+	width: min(320px, calc(100vw - 32px));
+	max-height: min(520px, calc(100vh - 82px));
 	overflow: auto;
 }
 
@@ -6356,8 +6308,7 @@ textarea {
 
 	.sidebar .brand,
 	.sidebar .nav-list,
-	.sidebar-links .tooltip-wrap:has(a),
-	.sidebar-version {
+	.sidebar-links .tooltip-wrap:has(a) {
 		display: none;
 	}
 
