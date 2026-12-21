@@ -79,7 +79,8 @@ async fn setup_with_prefix(prefix: &str) -> (MockServer, Handler) {
 					"query": {
 						"type": "object",
 						"properties": {
-							"verbose": {"type": "string"}
+							"verbose": {"type": "string"},
+							"filters": {"type": "object"}
 						}
 					},
 					"header": {
@@ -101,6 +102,7 @@ async fn setup_with_prefix(prefix: &str) -> (MockServer, Handler) {
 		path: "/users/{user_id}".to_string(),
 		allowed_headers: HashSet::from(["X-Request-ID".to_string()]),
 		content_type: None,
+		deep_object_query: HashSet::from(["filters".to_string()]),
 	};
 	let test_tool_doc = Tool::new(
 		Cow::Borrowed("get_doc"),
@@ -131,6 +133,7 @@ async fn setup_with_prefix(prefix: &str) -> (MockServer, Handler) {
 		path: "/v1/{tenant}/{kind}/{id}".to_string(),
 		allowed_headers: HashSet::new(),
 		content_type: None,
+		deep_object_query: HashSet::new(),
 	};
 
 	let test_tool_post = Tool::new(
@@ -173,6 +176,7 @@ async fn setup_with_prefix(prefix: &str) -> (MockServer, Handler) {
 		path: "/users".to_string(),
 		allowed_headers: HashSet::from(["X-API-Key".to_string()]),
 		content_type: None,
+		deep_object_query: HashSet::new(),
 	};
 
 	let backend = SimpleBackend::Opaque(
@@ -470,6 +474,62 @@ async fn test_call_tool_omits_null_query_values() {
 			("limit".to_string(), "0".to_string()),
 			("q".to_string(), "".to_string()),
 			("tags".to_string(), "ready".to_string()),
+		])
+	);
+}
+
+#[tokio::test]
+async fn test_call_tool_serializes_deep_object_query() {
+	let (server, handler) = setup().await;
+	Mock::given(method("GET"))
+		.and(path("/users/123"))
+		.respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "123" })))
+		.mount(&server)
+		.await;
+	let args = json!({
+		"path": { "user_id": "123" },
+		"query": {
+			"filters": {
+				"area": "a b",
+				"enabled": true,
+				"size": 0,
+				"ids": ["x", null, "y"],
+				"date": { "from": "2026-01-01T00:00:00Z" },
+				"tag": null
+			},
+			"verbose": "yes",
+			"other": { "a": 1 }
+		}
+	});
+	let result = handler
+		.call_tool(
+			"get_user",
+			Some(args.as_object().unwrap().clone()),
+			&IncomingRequestContext::empty(),
+		)
+		.await
+		.unwrap();
+	assert!(!result.is_error.unwrap_or(false));
+	let requests = server.received_requests().await.unwrap();
+	let raw_query = requests[0].url.query().unwrap();
+	assert!(
+		raw_query.contains("filters%5Bids%5D%5B1%5D=y"),
+		"{raw_query}"
+	);
+	let query: HashMap<_, _> = requests[0].url.query_pairs().into_owned().collect();
+	assert_eq!(
+		query,
+		HashMap::from([
+			("filters[area]".to_string(), "a b".to_string()),
+			("filters[enabled]".to_string(), "true".to_string()),
+			("filters[size]".to_string(), "0".to_string()),
+			("filters[ids][0]".to_string(), "x".to_string()),
+			("filters[ids][1]".to_string(), "y".to_string()),
+			(
+				"filters[date][from]".to_string(),
+				"2026-01-01T00:00:00Z".to_string()
+			),
+			("verbose".to_string(), "yes".to_string()),
 		])
 	);
 }
@@ -1223,6 +1283,54 @@ fn nested_schema<'a>(
 		.and_then(|props| props.get(name))
 		.and_then(serde_json::Value::as_object)
 		.expect("nested schema should exist")
+}
+
+#[test]
+fn test_parse_openapi_schema_records_deep_object_query_params() {
+	let raw = r##"{
+		"openapi": "3.0.0",
+		"info": {"title": "Queries", "version": "1.0.0"},
+		"paths": {
+			"/queries": {
+				"get": {
+					"operationId": "getQueries",
+					"parameters": [
+						{
+							"name": "filters",
+							"in": "query",
+							"style": "deepObject",
+							"explode": true,
+							"schema": {"type": "object", "properties": {"area": {"type": "string"}}}
+						},
+						{"$ref": "#/components/parameters/pagination"},
+						{"name": "q", "in": "query", "schema": {"type": "string"}}
+					],
+					"responses": {"200": {"description": "ok"}}
+				}
+			}
+		},
+		"components": {
+			"parameters": {
+				"pagination": {
+					"name": "pagination",
+					"in": "query",
+					"style": "deepObject",
+					"schema": {"type": "object", "properties": {"size": {"type": "integer"}}}
+				}
+			}
+		}
+	}"##;
+	let open_api: OpenAPI = serde_json::from_str(raw).expect("valid OpenAPI schema");
+	let tools = super::parse_openapi_schema(&open_api).expect("schema should parse");
+
+	let (_, call) = tools
+		.iter()
+		.find(|(tool, _)| tool.name == "getQueries")
+		.expect("tool should exist");
+	assert_eq!(
+		call.deep_object_query,
+		HashSet::from(["filters".to_string(), "pagination".to_string()])
+	);
 }
 
 #[test]
@@ -2503,6 +2611,7 @@ async fn test_call_tool_with_binary_body() {
 		path: "/upload".to_string(),
 		allowed_headers: HashSet::new(),
 		content_type: Some("application/octet-stream".to_string()),
+		deep_object_query: HashSet::new(),
 	};
 
 	let backend = SimpleBackend::Opaque(
