@@ -1717,7 +1717,7 @@ async fn substrate_egress_connect_status_at(
 			..Default::default()
 		}),
 	);
-	io.write_all(b"CONNECT allowed.example:18080 HTTP/1.1\r\nHost: allowed.example:18080\r\n\r\n")
+	io.write_all(b"CONNECT 127.0.0.2:18080 HTTP/1.1\r\nHost: 127.0.0.2:18080\r\n\r\n")
 		.await
 		.unwrap();
 	let mut response = Vec::new();
@@ -1830,7 +1830,7 @@ async fn substrate_egress_actor_resolution_refreshes_on_long_lived_tunnel() {
 	let connect = || {
 		::http::Request::builder()
 			.method(Method::CONNECT)
-			.uri("allowed.example:18080")
+			.uri("127.0.0.2:18080")
 			.body(Body::empty())
 			.unwrap()
 	};
