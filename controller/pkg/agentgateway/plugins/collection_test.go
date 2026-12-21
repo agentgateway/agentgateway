@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,7 +10,9 @@ import (
 	istiokube "istio.io/istio/pkg/kube"
 	"istio.io/istio/pkg/test"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	fakediscovery "k8s.io/client-go/discovery/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient/fake"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
@@ -108,4 +111,15 @@ func TestNewDelayedCollectionIfVersionServed_DisablesWhenOnlyOlderVersionServed(
 	)
 	require.True(t, col.HasSynced())
 	require.Empty(t, col.List())
+}
+
+func TestServesOnlyOtherVersion_DiscoveryErrorKeepsDelayedInformer(t *testing.T) {
+	client := istiokube.NewFakeClient()
+	client.RunAndWait(test.NewStop(t))
+	disc := client.Kube().Discovery().(*fakediscovery.FakeDiscovery)
+	disc.PrependReactor("get", "group", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("temporary apiserver timeout")
+	})
+
+	require.False(t, servesOnlyOtherVersion(client, gvr.ServiceEntry))
 }

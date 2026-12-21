@@ -274,18 +274,18 @@ func newDelayedCollectionIfVersionServed[T controllers.ComparableObject](
 func servesOnlyOtherVersion(client istiokube.Client, target schema.GroupVersionResource) bool {
 	servesTarget, err := apiclient.ServesResource(client, target)
 	if err != nil {
-		logger.Warn("failed to discover API resource, disabling watch",
-			"groupVersion", target.GroupVersion().String(), "resource", target.Resource, "err", err)
-		return true
+		logger.Warn("failed to discover API resource, keeping delayed watch",
+			"group_version", target.GroupVersion().String(), "resource", target.Resource, "err", err)
+		return false
 	}
 	if servesTarget {
 		return false
 	}
 	groups, err := client.Kube().Discovery().ServerGroups()
 	if err != nil {
-		logger.Warn("failed to discover API groups, disabling watch",
+		logger.Warn("failed to discover API groups, keeping delayed watch",
 			"group", target.Group, "resource", target.Resource, "err", err)
-		return true
+		return false
 	}
 	for _, g := range groups.Groups {
 		if g.Name != target.Group {
@@ -298,13 +298,13 @@ func servesOnlyOtherVersion(client istiokube.Client, target schema.GroupVersionR
 			alt := schema.GroupVersionResource{Group: target.Group, Version: v.Version, Resource: target.Resource}
 			servesAlt, err := apiclient.ServesResource(client, alt)
 			if err != nil {
-				logger.Warn("failed to discover API resource, disabling watch",
-					"groupVersion", alt.GroupVersion().String(), "resource", alt.Resource, "err", err)
-				return true
+				logger.Warn("failed to discover API resource, keeping delayed watch",
+					"group_version", alt.GroupVersion().String(), "resource", alt.Resource, "err", err)
+				return false
 			}
 			if servesAlt {
 				logger.Warn("cluster serves resource without required API version, disabling watch",
-					"groupVersion", target.GroupVersion().String(), "foundVersion", v.Version, "resource", target.Resource)
+					"group_version", target.GroupVersion().String(), "found_version", v.Version, "resource", target.Resource)
 				return true
 			}
 		}
