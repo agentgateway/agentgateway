@@ -76,6 +76,7 @@ message EgressRule {
   HTTPRule http = 1;
   HTTPSRule https = 2;
   TLSPassthroughRule tls_passthrough = 3;
+  TcpRule tcp = 4;
 }
 
 message HTTPRule {
@@ -133,6 +134,11 @@ enum ActorCertificateKeyType {
 }
 
 message TLSPassthroughRule {
+  repeated string hostnames = 1;
+  Ports ports = 2;
+}
+
+message TcpRule {
   repeated string hostnames = 1;
   Ports ports = 2;
 }

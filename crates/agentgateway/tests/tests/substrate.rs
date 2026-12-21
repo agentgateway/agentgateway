@@ -1884,6 +1884,15 @@ async fn open_named_actor_egress_tunnel(
 	http2: bool,
 	actor: &str,
 ) -> tokio_util::either::Either<tokio::io::DuplexStream, TokioIo<hyper::upgrade::Upgraded>> {
+	open_actor_egress_tunnel_to(gateway, &format!("127.0.0.2:{port}"), http2, actor).await
+}
+
+async fn open_actor_egress_tunnel_to(
+	gateway: &TestBind,
+	authority: &str,
+	http2: bool,
+	actor: &str,
+) -> tokio_util::either::Either<tokio::io::DuplexStream, TokioIo<hyper::upgrade::Upgraded>> {
 	let mut io = gateway.serve_tunnel_with_tls_info(
 		strng::literal!("outer"),
 		Some(TLSConnectionInfo {
@@ -1910,7 +1919,7 @@ async fn open_named_actor_egress_tunnel(
 			.send_request(
 				::http::Request::builder()
 					.method(Method::CONNECT)
-					.uri(format!("127.0.0.2:{port}"))
+					.uri(authority)
 					.body(Body::empty())
 					.unwrap(),
 			)
@@ -1921,11 +1930,9 @@ async fn open_named_actor_egress_tunnel(
 			hyper::upgrade::on(&mut response).await.unwrap(),
 		));
 	}
-	io.write_all(
-		format!("CONNECT 127.0.0.2:{port} HTTP/1.1\r\nHost: 127.0.0.2:{port}\r\n\r\n").as_bytes(),
-	)
-	.await
-	.unwrap();
+	io.write_all(format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n").as_bytes())
+		.await
+		.unwrap();
 	let mut response = Vec::new();
 	while !response.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
 		let mut buf = [0; 128];
@@ -1935,6 +1942,56 @@ async fn open_named_actor_egress_tunnel(
 	}
 	assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200 OK\r\n"));
 	tokio_util::either::Either::Left(io)
+}
+
+#[tokio::test]
+async fn substrate_egress_relays_dns_correlated_tcp_without_client_bytes() {
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	let port = address.port();
+	let upstream = tokio::spawn(async move {
+		let (mut stream, _) = listener.accept().await.unwrap();
+		stream.write_all(b"ready\n").await.unwrap();
+	});
+	let policy = EgressPolicy {
+		rules: vec![
+			protos::ateapi::EgressRule {
+				tcp: Some(protos::ateapi::TcpRule {
+					hostnames: vec!["localhost".to_owned()],
+					ports: Some(protos::ateapi::Ports {
+						numbers: vec![i32::from(port)],
+						..Default::default()
+					}),
+				}),
+				..Default::default()
+			},
+			protos::ateapi::EgressRule {
+				https: Some(protos::ateapi::HttpsRule {
+					hostnames: vec!["*".to_owned()],
+					ports: Some(protos::ateapi::Ports {
+						all: Some(protos::ateapi::AllPorts {}),
+						numbers: vec![],
+					}),
+					..Default::default()
+				}),
+				..Default::default()
+			},
+		],
+		..Default::default()
+	};
+	let (gateway, _api) = substrate_tls_gateway(Ok(policy), ActorState::Running, address, None).await;
+	let authority = format!("localhost:{port}");
+	let mut io = match open_actor_egress_tunnel_to(&gateway, &authority, false, "my-actor").await {
+		tokio_util::either::Either::Left(io) => io,
+		tokio_util::either::Either::Right(_) => unreachable!(),
+	};
+	let mut banner = [0; 6];
+	tokio::time::timeout(Duration::from_secs(3), io.read_exact(&mut banner))
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(&banner, b"ready\n");
+	upstream.await.unwrap();
 }
 
 #[cfg(feature = "crypto-aws-lc")]
@@ -2316,7 +2373,7 @@ async fn substrate_tls_gateway_for_api(
 		.collect();
 	let mut tls_route = basic_named_tcp_route("/passthrough".into());
 	tls_route.key = "tls-route".into();
-	let mut tcp_route = basic_named_tcp_route(strng::format!("/{upstream}"));
+	let mut tcp_route = basic_named_tcp_route("/dynamic".into());
 	tcp_route.key = "tcp-route".into();
 	let mut gateway = setup_proxy_test("{}")
 		.unwrap()
