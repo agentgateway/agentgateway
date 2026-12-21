@@ -47,6 +47,14 @@ fn normalize_database_config(
 	if database.auth.is_some() && !crate::database::is_postgres_url(&database.url) {
 		anyhow::bail!("{field}.auth requires a postgres url");
 	}
+	if let Some(crate::database::DatabaseAuth::Aws(aws)) = &database.auth {
+		if aws.service_name().is_some() {
+			anyhow::bail!("{field}.auth.aws.serviceName is not supported");
+		}
+		if aws.cel_expressions().next().is_some() {
+			anyhow::bail!("{field}.auth.aws does not support CEL expressions");
+		}
+	}
 	Ok(database)
 }
 
@@ -1887,6 +1895,14 @@ config:
 	#[case::logging_auth_with_sqlite(
 		r#"{logging: {database: {url: "sqlite::memory:", auth: {aws: {}}}}}"#,
 		"config.logging.database.auth requires a postgres url"
+	)]
+	#[case::aws_service_name(
+		r#"{database: {url: "postgres://db.example/app", auth: {aws: {serviceName: rds}}}}"#,
+		"config.database.auth.aws.serviceName is not supported"
+	)]
+	#[case::aws_cel_expression(
+		r#"{database: {url: "postgres://db.example/app", auth: {aws: {assumeRole: {roleArn: "arn:aws:iam::123456789012:role/db", sessionName: {expression: "jwt.sub"}}}}}}"#,
+		"config.database.auth.aws does not support CEL expressions"
 	)]
 	#[case::enabled_without_any_database(
 		r#"{logging: {database: {enabled: true}}}"#,

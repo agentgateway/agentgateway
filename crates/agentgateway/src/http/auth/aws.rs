@@ -13,6 +13,7 @@ use aws_sigv4::sign::v4::SigningParams;
 use aws_types::region::Region;
 use regex::Regex;
 use secrecy::{ExposeSecret, SecretString};
+use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, OnceCell};
 
 use super::BackendAuthError;
@@ -526,8 +527,75 @@ where
 	serializer.collect_seq(static_entries.chain(dynamic_entries))
 }
 
+impl PartialEq for AwsAuth {
+	fn eq(&self, other: &Self) -> bool {
+		match (self, other) {
+			(
+				AwsAuth::ExplicitConfig {
+					access_key_id: a_key,
+					secret_access_key: a_secret,
+					region: a_region,
+					session_token: a_token,
+					service_name: a_service,
+				},
+				AwsAuth::ExplicitConfig {
+					access_key_id: b_key,
+					secret_access_key: b_secret,
+					region: b_region,
+					session_token: b_token,
+					service_name: b_service,
+				},
+			) => {
+				secret_eq(a_key, b_key)
+					&& secret_eq(a_secret, b_secret)
+					&& match (a_token, b_token) {
+						(Some(a), Some(b)) => secret_eq(a, b),
+						(None, None) => true,
+						_ => false,
+					}
+					&& a_region == b_region
+					&& a_service == b_service
+			},
+			(
+				AwsAuth::Implicit {
+					service_name: a_service,
+					region: a_region,
+					assume_role: a_role,
+					source_credentials_cache: _,
+					assume_role_cache: _,
+				},
+				AwsAuth::Implicit {
+					service_name: b_service,
+					region: b_region,
+					assume_role: b_role,
+					source_credentials_cache: _,
+					assume_role_cache: _,
+				},
+			) => a_service == b_service && a_region == b_region && a_role == b_role,
+			_ => false,
+		}
+	}
+}
+
+impl Eq for AwsAuth {}
+
+fn secret_eq(a: &SecretString, b: &SecretString) -> bool {
+	a.expose_secret()
+		.as_bytes()
+		.ct_eq(b.expose_secret().as_bytes())
+		.into()
+}
+
 impl AwsAuth {
-	fn service_name(&self) -> Option<&str> {
+	fn region(&self) -> Option<&str> {
+		match self {
+			AwsAuth::ExplicitConfig { region, .. } | AwsAuth::Implicit { region, .. } => {
+				region.as_deref()
+			},
+		}
+	}
+
+	pub(crate) fn service_name(&self) -> Option<&str> {
 		match self {
 			AwsAuth::ExplicitConfig { service_name, .. } | AwsAuth::Implicit { service_name, .. } => {
 				service_name.as_deref()
@@ -628,16 +696,9 @@ pub(super) async fn sign_request(
 		},
 	};
 	// Get the region based on auth mode
-	let region = match aws_auth {
-		AwsAuth::ExplicitConfig {
-			region: Some(region),
-			..
-		}
-		| AwsAuth::Implicit {
-			region: Some(region),
-			..
-		} => region.as_str(),
-		AwsAuth::ExplicitConfig { region: None, .. } | AwsAuth::Implicit { region: None, .. } => {
+	let region = match aws_auth.region() {
+		Some(region) => region,
+		None => {
 			// Try to get region from request extensions first, then fall back to AWS config
 			if let Some(aws_region) = req.extensions().get::<AwsRegion>() {
 				aws_region.region.as_str()
@@ -734,6 +795,28 @@ fn should_sign_header(name: &str) -> bool {
 		|| name == http::header::DATE.as_str()
 		|| name.starts_with("x-amz-")
 		|| name.starts_with("x-amzn-")
+}
+
+/// The region defaults to the ambient AWS region.
+pub(crate) async fn load_credentials_and_region(
+	client: &client::Client,
+	aws_auth: &AwsAuth,
+) -> anyhow::Result<(Credentials, String)> {
+	let region = match aws_auth.region() {
+		Some(region) => region.to_string(),
+		None => Box::pin(sdk_config(client))
+			.await
+			.region()
+			.ok_or(anyhow::anyhow!("No region found in AWS config"))?
+			.to_string(),
+	};
+	let creds = tokio::time::timeout(
+		super::CLOUD_AUTH_TIMEOUT,
+		Box::pin(load_credentials(client, aws_auth, &region, None, None)),
+	)
+	.await
+	.ctx("AWS credential fetch timed out after 5s")??;
+	Ok((creds, region))
 }
 
 static SDK_CONFIG: OnceCell<SdkConfig> = OnceCell::const_new();
