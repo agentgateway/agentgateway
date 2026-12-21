@@ -66,6 +66,10 @@ pub trait ResponseType: Send + Sync {
 	fn serialize(&self) -> serde_json::Result<Vec<u8>>;
 	fn visit_text_mut(&mut self, f: &mut dyn FnMut(ResponseText, &mut String));
 	fn log_client_tool_calls(&mut self) {}
+	/// The status to send when the body is an error the provider reported in a successful response.
+	fn error_status(&self) -> Option<http::StatusCode> {
+		None
+	}
 }
 
 #[derive(Clone, Copy, Debug)]

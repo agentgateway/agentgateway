@@ -741,6 +741,7 @@ pub mod from_completions {
 	use bytes::Bytes;
 
 	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
+	use crate::conversion::{ProviderResponse, RejectedReply};
 	use crate::types::ResponseType;
 	use crate::types::completions::typed as completions;
 	use crate::types::messages::typed as messages;
@@ -758,15 +759,33 @@ pub mod from_completions {
 	}
 
 	pub fn translate_response(bytes: &Bytes) -> Result<Box<dyn ResponseType>, AIError> {
-		let response = super::translate_reply(
+		let mut schema_failed = false;
+		let reply = super::translate_reply(
 			bytes,
 			"messages reply fields not sent to completions",
 			|reply, dropped| {
+				schema_failed = reply.stop_reason == ir::StopReason::SchemaEnforcementFailed;
 				let Ok(openai) = completions::Response::from_ir(reply, dropped);
 				json::convert::<_, types::completions::Response>(&openai).map_err(AIError::ResponseParsing)
 			},
 		)?;
-		Ok(Box::new(response))
+		if !schema_failed {
+			return Ok(Box::new(reply));
+		}
+		Ok(Box::new(ProviderResponse {
+			response: RejectedReply {
+				response: reply.response,
+				// Bedrock reports the same failure as a 400.
+				status: http::StatusCode::BAD_REQUEST,
+				error: async_openai::error::WrappedError {
+					error: ir::completions::schema_enforcement_error(),
+				},
+			},
+			usage: reply.usage,
+			id: reply.id,
+			finish_reasons: reply.finish_reasons,
+			tool_calls: reply.tool_calls,
+		}))
 	}
 
 	pub fn translate_error(bytes: &Bytes) -> Result<Bytes, AIError> {

@@ -150,6 +150,7 @@ fn completes_with_final_usage() {
 #[rstest]
 #[case::max_tokens("max_tokens", "response.incomplete")]
 #[case::refusal("refusal", "response.failed")]
+#[case::schema_enforcement_failed("schema_enforcement_failed", "response.failed")]
 #[case::stop_sequence("stop_sequence", "response.completed")]
 #[case::unknown_reason("a_new_reason", "response.completed")]
 fn maps_stop_reason_to_terminal_event(#[case] reason: &str, #[case] terminal: &str) {

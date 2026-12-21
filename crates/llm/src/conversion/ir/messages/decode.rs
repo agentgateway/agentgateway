@@ -131,6 +131,7 @@ pub fn read_stop_reason(
 		Some(messages::StopReason::MaxTokens) => StopReason::Length,
 		Some(messages::StopReason::Refusal) => StopReason::ContentFilter,
 		Some(messages::StopReason::ModelContextWindowExceeded) => StopReason::ContextWindow,
+		Some(messages::StopReason::SchemaEnforcementFailed) => StopReason::SchemaEnforcementFailed,
 	}
 }
 

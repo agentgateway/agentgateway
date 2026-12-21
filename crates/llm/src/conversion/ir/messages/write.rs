@@ -85,6 +85,7 @@ pub const fn write_stop_reason(
 		StopReason::Length => messages::StopReason::MaxTokens,
 		StopReason::ContentFilter => messages::StopReason::Refusal,
 		StopReason::ContextWindow => messages::StopReason::ModelContextWindowExceeded,
+		StopReason::SchemaEnforcementFailed => messages::StopReason::SchemaEnforcementFailed,
 	}
 }
 

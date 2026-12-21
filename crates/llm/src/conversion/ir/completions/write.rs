@@ -32,7 +32,7 @@ impl WriteFromIr<ir::Reply> for completions::Response {
 				rest: Value::default(),
 				index: 0,
 				message,
-				finish_reason: Some(finish_reason),
+				finish_reason,
 				logprobs: None,
 			}],
 			// The reply carries no creation time, so it is the time of translation.
@@ -145,13 +145,14 @@ impl Writer<'_> {
 }
 
 /// A completed turn with a tool call has its own finish reason. Chat Completions has no place
-/// for the stop sequence that matched or for running out of context.
+/// for the stop sequence that matched or for running out of context. Output that failed schema
+/// enforcement has no finish reason, as clients receive [`schema_enforcement_error`].
 pub fn finish_reason(
 	reason: &StopReason,
 	calls_tool: bool,
 	dropped: &mut Drops,
-) -> completions::FinishReason {
-	match reason {
+) -> Option<completions::FinishReason> {
+	Some(match reason {
 		StopReason::Completed if calls_tool => completions::FinishReason::ToolCalls,
 		StopReason::Completed => completions::FinishReason::Stop,
 		StopReason::StopSequence(sequence) => {
@@ -163,5 +164,16 @@ pub fn finish_reason(
 		StopReason::ToolUse => completions::FinishReason::ToolCalls,
 		StopReason::Length | StopReason::ContextWindow => completions::FinishReason::Length,
 		StopReason::ContentFilter => completions::FinishReason::ContentFilter,
+		StopReason::SchemaEnforcementFailed => return None,
+	})
+}
+
+pub fn schema_enforcement_error() -> async_openai::error::ApiError {
+	async_openai::error::ApiError {
+		message: "Model output did not match the requested schema".to_string(),
+		r#type: Some("schema_enforcement_failed".to_string()),
+		param: None,
+		code: Some("schema_enforcement_failed".to_string()),
+		misalignment: None,
 	}
 }

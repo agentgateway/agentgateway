@@ -4,7 +4,7 @@ use std::sync::Arc;
 use agent_core::strng::Strng;
 use bytes::{BufMut, BytesMut};
 
-use super::write::response_usage;
+use super::write::{response_usage, schema_enforcement_error};
 use super::{ReasoningCarrier, item_id};
 use crate::conversion::ir::stream::{Ending, Event, Start, WriteEvents};
 use crate::conversion::ir::{
@@ -261,21 +261,25 @@ impl WriteEvents for StreamWriter {
 		}
 		self.ensure_response_open();
 		self.close_output(true);
-		let status = status(reason.as_ref());
-		let terminal = match status {
-			Status::Completed => Terminal::Completed,
-			Status::Incomplete => {
+		let terminal = match reason {
+			None | Some(StopReason::Completed | StopReason::StopSequence(_) | StopReason::ToolUse) => {
+				Terminal::Completed
+			},
+			Some(StopReason::Length | StopReason::ContextWindow) => {
 				self.mark_open_item_incomplete();
 				Terminal::Incomplete
 			},
-			Status::Failed => Terminal::Failed(ResponseError {
+			Some(StopReason::ContentFilter) => Terminal::Failed(ResponseError {
 				code: ResponseErrorCode::Other("content_filter".to_string()),
 				message: "Content filtered".to_string(),
 				misalignment: None,
 				param: None,
 				r#type: None,
 			}),
-			_ => unreachable!("a reply ends completed, incomplete or failed"),
+			Some(StopReason::SchemaEnforcementFailed) => {
+				self.mark_open_item_incomplete();
+				Terminal::Failed(schema_enforcement_error())
+			},
 		};
 		self.queued_events.push_back(Closing::Ended(Box::new(Ended {
 			terminal,
@@ -683,16 +687,6 @@ impl StreamWriter {
 		serde_json::to_writer((&mut self.output).writer(), &event)
 			.expect("Responses events contain only JSON values");
 		self.output.extend_from_slice(b"\n\n");
-	}
-}
-
-const fn status(reason: Option<&StopReason>) -> Status {
-	match reason {
-		None | Some(StopReason::Completed | StopReason::StopSequence(_) | StopReason::ToolUse) => {
-			Status::Completed
-		},
-		Some(StopReason::Length | StopReason::ContextWindow) => Status::Incomplete,
-		Some(StopReason::ContentFilter) => Status::Failed,
 	}
 }
 

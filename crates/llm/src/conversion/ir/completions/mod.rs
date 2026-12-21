@@ -17,6 +17,7 @@ mod write_stream;
 
 pub use read_stream::StreamReader;
 pub use render::RequestOptions;
+pub use write::schema_enforcement_error;
 pub use write_stream::StreamWriter;
 
 impl From<async_openai::types::chat::ImageDetail> for ir::ImageDetail {
