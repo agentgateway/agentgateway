@@ -710,6 +710,9 @@ pub(super) fn entra_authorize(
 /// `refresh_token`). This endpoint is reachable pre-authentication, so injecting the secret
 /// into other grant types — notably `client_credentials` — would let any caller mint
 /// app-level tokens with the gateway's credential.
+///
+/// Entra issues tokens for the scopes granted at sign-in, whatever the request asks for, so
+/// when the secret is attached a token for any other API is rejected.
 pub(super) async fn entra_token(
 	req: &mut Request,
 	auth: &McpAuthentication,
@@ -741,6 +744,7 @@ pub(super) async fn entra_token(
 	// any other client_id.
 	let client_id_matches = auth.client_id.is_some() && parsed.client_id == auth.client_id;
 	let mut form = parsed.form;
+	let mut secret_attached = false;
 	if authorization.is_none()
 		&& !parsed.has_client_secret
 		&& client_id_matches
@@ -750,6 +754,7 @@ pub(super) async fn entra_token(
 		form = url::form_urlencoded::Serializer::new(form)
 			.append_pair("client_secret", secret.expose_secret())
 			.finish();
+		secret_attached = true;
 	}
 
 	let mut builder = ::http::Request::builder()
@@ -767,8 +772,79 @@ pub(super) async fn entra_token(
 		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Oidc)
 		.simple_call(ureq)
 		.await?;
+	if !secret_attached || !upstream.status().is_success() {
+		return Ok(upstream);
+	}
 
-	Ok(upstream)
+	let (parts, body) = Box::pin(crate::http::read_response_body(upstream))
+		.await
+		.map_err(ProxyError::Body)?;
+	if !entra_token_scopes_allowed(&body, auth) {
+		warn!("rejecting entra token response with a scope outside the configured resource");
+		return Ok(
+			::http::Response::builder()
+				.status(StatusCode::BAD_REQUEST)
+				.header(::http::header::CONTENT_TYPE, "application/json")
+				.body(Body::from(
+					r#"{"error":"invalid_scope","error_description":"the granted scope is not allowed for this resource"}"#,
+				))?,
+		);
+	}
+	Ok(::http::Response::from_parts(parts, Body::from(body)))
+}
+
+/// Checks the granted `scope`, or the token's `aud` when Entra leaves `scope` out.
+fn entra_token_scopes_allowed(body: &[u8], auth: &McpAuthentication) -> bool {
+	let Ok(resp) = serde_json::from_slice::<serde_json::Value>(body) else {
+		return false;
+	};
+	let scope = resp["scope"].as_str().filter(|s| !s.trim().is_empty());
+	let Some(scope) = scope else {
+		return resp["access_token"]
+			.as_str()
+			.is_some_and(|t| entra_access_token_audience_allowed(t, &auth.audiences));
+	};
+	let metadata = auth
+		.resource_metadata
+		.to_rfc_json(String::new(), String::new());
+	let supported = metadata["scopes_supported"].as_array();
+	scope.split_whitespace().all(|s| {
+		supported.is_some_and(|a| a.iter().any(|v| v.as_str() == Some(s)))
+			|| entra_scope_allowed(s, &auth.audiences)
+	})
+}
+
+/// The token comes straight from Entra, so its signature isn't checked.
+fn entra_access_token_audience_allowed(token: &str, audiences: &[String]) -> bool {
+	let claims = jsonwebtoken::dangerous::insecure_decode_claims::<serde_json::Value>(token).ok();
+	let matches = |a: &serde_json::Value| {
+		a.as_str()
+			.is_some_and(|a| entra_audience_matches(a, audiences))
+	};
+	match claims.as_ref().map(|c| &c["aud"]) {
+		Some(serde_json::Value::Array(auds)) => !auds.is_empty() && auds.iter().all(matches),
+		Some(aud) => matches(aud),
+		None => false,
+	}
+}
+
+/// OIDC scopes and scopes of a configured audience.
+fn entra_scope_allowed(scope: &str, audiences: &[String]) -> bool {
+	if matches!(scope, "openid" | "profile" | "email" | "offline_access") {
+		return true;
+	}
+	scope
+		.rsplit_once('/')
+		.is_some_and(|(resource, _)| entra_audience_matches(resource, audiences))
+}
+
+/// Matches with or without the `api://` prefix.
+fn entra_audience_matches(resource: &str, audiences: &[String]) -> bool {
+	let resource = resource.strip_prefix("api://").unwrap_or(resource);
+	!resource.is_empty()
+		&& audiences
+			.iter()
+			.any(|aud| aud.strip_prefix("api://").unwrap_or(aud) == resource)
 }
 
 /// An OAuth token request form re-encoded without any `resource` parameters, plus the fields
@@ -1737,6 +1813,67 @@ mod tests {
 		assert!(parsed.has_client_secret);
 		assert_eq!(parsed.grant_type.as_deref(), Some("refresh_token"));
 		assert!(parsed.form.contains("client_secret=s3cret"));
+	}
+
+	#[test]
+	fn entra_token_response_must_be_for_configured_resource() {
+		use base64::Engine;
+		use serde_json::json;
+		let jwt = |claims: &str| {
+			format!(
+				"h.{}.s",
+				base64::prelude::BASE64_URL_SAFE_NO_PAD.encode(claims)
+			)
+		};
+		let mut auth = entra_auth();
+		auth.resource_metadata.extra.insert(
+			"scopesSupported".to_string(),
+			json!(["https://graph.microsoft.com/User.Read"]),
+		);
+		let own_aud = jwt(r#"{"aud":"client-id-guid"}"#);
+		let cases = [
+			(
+				json!({"scope": "api://client-id-guid/mcp_access openid offline_access"}),
+				true,
+			),
+			(json!({"scope": "client-id-guid/.default"}), true),
+			(
+				json!({"scope": "https://graph.microsoft.com/User.Read"}),
+				true,
+			),
+			(
+				json!({"scope": "api://client-id-guid/mcp_access api://other-api/access"}),
+				false,
+			),
+			(json!({"scope": "User.Read"}), false),
+			(
+				json!({"scope": "api://other-api/access", "access_token": own_aud}),
+				false,
+			),
+			(json!({"access_token": own_aud}), true),
+			(
+				json!({"scope": " ", "access_token": jwt(r#"{"aud":["api://client-id-guid"]}"#)}),
+				true,
+			),
+			(
+				json!({"scope": "", "access_token": jwt(r#"{"aud":"other-api"}"#)}),
+				false,
+			),
+			(
+				json!({"access_token": jwt(r#"{"aud":["client-id-guid","other-api"]}"#)}),
+				false,
+			),
+			(json!({"access_token": jwt(r#"{"aud":[]}"#)}), false),
+			(json!({"access_token": jwt(r#"{"aud":""}"#)}), false),
+			(json!({"access_token": jwt(r#"{"sub":"user"}"#)}), false),
+			(json!({"access_token": "not-a-jwt"}), false),
+			(json!({}), false),
+		];
+		for (resp, want) in cases {
+			let body = serde_json::to_vec(&resp).expect("serialize");
+			assert_eq!(entra_token_scopes_allowed(&body, &auth), want, "{resp}");
+		}
+		assert!(!entra_token_scopes_allowed(b"not json", &auth));
 	}
 
 	#[test]
