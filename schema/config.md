@@ -71,7 +71,21 @@
 |`config.database.maxConnections`|integer|Maximum number of connections to open in this database's connection pool. Defaults to 5.<br>When the request log and config stores have matching database settings, they share one pool<br>with this limit.|
 |`config.database.auth`|object|Authentication to use instead of a password in the URL.|
 |`config.database.auth.aws`|object||
-|`config.database.auth.aws.region`|string|AWS region of the database. Defaults to the ambient AWS region.|
+|`config.database.auth.aws.accessKeyId`|string||
+|`config.database.auth.aws.secretAccessKey`|string||
+|`config.database.auth.aws.region`|string||
+|`config.database.auth.aws.sessionToken`|string||
+|`config.database.auth.aws.serviceName`|string|AWS SigV4 signing service name (for example, "bedrock", "bedrock-agentcore", or "execute-api").|
+|`config.database.auth.aws.region`|string|AWS SigV4 signing region (for example, "us-east-1"). If unset, typed AWS<br>backends may provide this automatically; otherwise the ambient AWS region<br>is used.|
+|`config.database.auth.aws.assumeRole`|object|Optional AWS STS role to assume before signing requests.|
+|`config.database.auth.aws.assumeRole.roleArn`|string|AWS IAM role ARN to assume.|
+|`config.database.auth.aws.assumeRole.sessionName`|string|Custom session name (RoleSessionName) for CloudTrail and Cost & Usage Report<br>attribution. Either a static string or `{expression: ...}` with a CEL<br>expression evaluated against each request. Max 64 chars, matching<br>`[\w+=,.@-]`. If unset, the AWS SDK generates a random session name.|
+|`config.database.auth.aws.assumeRole.sessionName.expression`|string|CEL expression evaluated against each request to produce the session<br>name, for example `jwt.sub` or `request.headers["x-team"]`. If the<br>expression does not produce a valid session name at request time, the<br>request is rejected.|
+|`config.database.auth.aws.assumeRole.tags`|[]object|Session tags passed to STS AssumeRole for cost attribution. Once activated as<br>cost allocation tags, each tag surfaces in the AWS Cost & Usage Report under<br>`resourceTags/user:TagKey`. A tag value is either static (`value`) or a CEL<br>expression evaluated against each request (`expression`).|
+|`config.database.auth.aws.assumeRole.tags[].key`|string|Tag key.|
+|`config.database.auth.aws.assumeRole.tags[].value`|string|Static tag value.|
+|`config.database.auth.aws.assumeRole.tags[].expression`|string|CEL expression evaluated against each request to produce the tag value, for<br>example `jwt.sub` or `request.headers["x-app"]`. If the expression does not<br>produce a valid tag value at request time, the request is rejected.|
+|`config.database.auth.aws.assumeRole.externalId`|string|Set when the role's trust policy requires `sts:ExternalId`. 2-1224 chars,<br>matching `[\w+=,.@:/-]`.|
 |`config.storage`|object|Controls whether UI-managed configuration is written to the config file or a DB overlay.|
 |`config.storage.mode`|enum|Possible values: `file`, `hybrid`, `readOnly`.|
 |`config.fileAccess`|object|Restricts which resource files configuration API validation and xDS backend TLS may use.<br>The longest matching prefix wins. A tie goes to `deny`.|
@@ -137,7 +151,21 @@
 |`config.logging.database.maxConnections`|integer|Maximum number of connections to open in this database's connection pool. Defaults to 5.<br>Can only be set together with `url`. Without a `url`, the `config.database` pool and its limit<br>are used. With a `url`, the pool is shared only when `url`, `maxConnections` and `auth` match<br>`config.database`.|
 |`config.logging.database.auth`|object|Authentication for the request log database. Can only be set together with `url`.|
 |`config.logging.database.auth.aws`|object||
-|`config.logging.database.auth.aws.region`|string|AWS region of the database. Defaults to the ambient AWS region.|
+|`config.logging.database.auth.aws.accessKeyId`|string||
+|`config.logging.database.auth.aws.secretAccessKey`|string||
+|`config.logging.database.auth.aws.region`|string||
+|`config.logging.database.auth.aws.sessionToken`|string||
+|`config.logging.database.auth.aws.serviceName`|string|AWS SigV4 signing service name (for example, "bedrock", "bedrock-agentcore", or "execute-api").|
+|`config.logging.database.auth.aws.region`|string|AWS SigV4 signing region (for example, "us-east-1"). If unset, typed AWS<br>backends may provide this automatically; otherwise the ambient AWS region<br>is used.|
+|`config.logging.database.auth.aws.assumeRole`|object|Optional AWS STS role to assume before signing requests.|
+|`config.logging.database.auth.aws.assumeRole.roleArn`|string|AWS IAM role ARN to assume.|
+|`config.logging.database.auth.aws.assumeRole.sessionName`|string|Custom session name (RoleSessionName) for CloudTrail and Cost & Usage Report<br>attribution. Either a static string or `{expression: ...}` with a CEL<br>expression evaluated against each request. Max 64 chars, matching<br>`[\w+=,.@-]`. If unset, the AWS SDK generates a random session name.|
+|`config.logging.database.auth.aws.assumeRole.sessionName.expression`|string|CEL expression evaluated against each request to produce the session<br>name, for example `jwt.sub` or `request.headers["x-team"]`. If the<br>expression does not produce a valid session name at request time, the<br>request is rejected.|
+|`config.logging.database.auth.aws.assumeRole.tags`|[]object|Session tags passed to STS AssumeRole for cost attribution. Once activated as<br>cost allocation tags, each tag surfaces in the AWS Cost & Usage Report under<br>`resourceTags/user:TagKey`. A tag value is either static (`value`) or a CEL<br>expression evaluated against each request (`expression`).|
+|`config.logging.database.auth.aws.assumeRole.tags[].key`|string|Tag key.|
+|`config.logging.database.auth.aws.assumeRole.tags[].value`|string|Static tag value.|
+|`config.logging.database.auth.aws.assumeRole.tags[].expression`|string|CEL expression evaluated against each request to produce the tag value, for<br>example `jwt.sub` or `request.headers["x-app"]`. If the expression does not<br>produce a valid tag value at request time, the request is rejected.|
+|`config.logging.database.auth.aws.assumeRole.externalId`|string|Set when the role's trust policy requires `sts:ExternalId`. 2-1224 chars,<br>matching `[\w+=,.@:/-]`.|
 |`config.metrics`|object|Metrics configuration, including metric removal and custom fields.|
 |`config.metrics.remove`|[]string|Metric names to exclude from collection.|
 |`config.metrics.fields`|object|Custom fields to add to all metrics. Values are not bounded; each distinct value creates a<br>new time series.|

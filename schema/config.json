@@ -1074,11 +1074,11 @@
     "DatabaseAuth": {
       "oneOf": [
         {
-          "description": "Log in to Postgres with an AWS IAM authentication token, for example for Amazon RDS or an\nRDS Proxy. Credentials come from the ambient AWS configuration.",
+          "description": "Log in to Postgres with an AWS IAM authentication token, for example for Amazon RDS or an\nRDS Proxy.",
           "type": "object",
           "properties": {
             "aws": {
-              "$ref": "#/$defs/DatabaseAwsAuth"
+              "$ref": "#/$defs/AwsAuth"
             }
           },
           "required": [
@@ -1088,18 +1088,172 @@
         }
       ]
     },
-    "DatabaseAwsAuth": {
+    "AwsAuth": {
+      "anyOf": [
+        {
+          "description": "Use explicit AWS credentials",
+          "type": "object",
+          "properties": {
+            "accessKeyId": {
+              "type": "string"
+            },
+            "secretAccessKey": {
+              "type": "string"
+            },
+            "region": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sessionToken": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "serviceName": {
+              "description": "AWS SigV4 signing service name (for example, \"bedrock\", \"bedrock-agentcore\", or \"execute-api\").",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "accessKeyId",
+            "secretAccessKey"
+          ]
+        },
+        {
+          "description": "Use implicit AWS authentication (environment variables, IAM roles, etc.)",
+          "type": "object",
+          "properties": {
+            "serviceName": {
+              "description": "AWS SigV4 signing service name (for example, \"bedrock\", \"bedrock-agentcore\", or \"execute-api\").",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "region": {
+              "description": "AWS SigV4 signing region (for example, \"us-east-1\"). If unset, typed AWS\nbackends may provide this automatically; otherwise the ambient AWS region\nis used.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "assumeRole": {
+              "description": "Optional AWS STS role to assume before signing requests.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AwsAssumeRole"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "AwsAssumeRole": {
       "type": "object",
       "properties": {
-        "region": {
-          "description": "AWS region of the database. Defaults to the ambient AWS region.",
+        "roleArn": {
+          "description": "AWS IAM role ARN to assume.",
+          "type": "string"
+        },
+        "sessionName": {
+          "description": "Custom session name (RoleSessionName) for CloudTrail and Cost & Usage Report\nattribution. Either a static string or `{expression: ...}` with a CEL\nexpression evaluated against each request. Max 64 chars, matching\n`[\\w+=,.@-]`. If unset, the AWS SDK generates a random session name.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AwsSessionName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tags": {
+          "description": "Session tags passed to STS AssumeRole for cost attribution. Once activated as\ncost allocation tags, each tag surfaces in the AWS Cost & Usage Report under\n`resourceTags/user:TagKey`. A tag value is either static (`value`) or a CEL\nexpression evaluated against each request (`expression`).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AwsSessionTag"
+          }
+        },
+        "externalId": {
+          "description": "Set when the role's trust policy requires `sts:ExternalId`. 2-1224 chars,\nmatching `[\\w+=,.@:/-]`.",
           "type": [
             "string",
             "null"
           ]
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "roleArn"
+      ]
+    },
+    "AwsSessionName": {
+      "description": "Session name (RoleSessionName) in configuration form: a static string, or a\nCEL expression evaluated against each request. Untagged, so a plain string\nkeeps its existing meaning.",
+      "anyOf": [
+        {
+          "description": "Static session name.",
+          "type": "string"
+        },
+        {
+          "description": "CEL expression evaluated against each request to produce the session\nname, for example `jwt.sub` or `request.headers[\"x-team\"]`. If the\nexpression does not produce a valid session name at request time, the\nrequest is rejected.",
+          "type": "object",
+          "properties": {
+            "expression": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "expression"
+          ]
+        }
+      ]
+    },
+    "Expression": {
+      "type": "string"
+    },
+    "AwsSessionTag": {
+      "description": "An AWS STS session tag passed to AssumeRole for cost attribution.\nExactly one of `value` and `expression` must be set.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "Tag key.",
+          "type": "string"
+        },
+        "value": {
+          "description": "Static tag value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expression": {
+          "description": "CEL expression evaluated against each request to produce the tag value, for\nexample `jwt.sub` or `request.headers[\"x-app\"]`. If the expression does not\nproduce a valid tag value at request time, the request is rejected.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key"
+      ]
     },
     "RawStorageConfig": {
       "type": "object",
@@ -3108,9 +3262,6 @@
         "status"
       ]
     },
-    "Expression": {
-      "type": "string"
-    },
     "Bytes": {
       "type": [
         "array",
@@ -4198,170 +4349,6 @@
       "type": "string",
       "format": "const",
       "const": "accessToken"
-    },
-    "AwsAuth": {
-      "anyOf": [
-        {
-          "description": "Use explicit AWS credentials",
-          "type": "object",
-          "properties": {
-            "accessKeyId": {
-              "type": "string"
-            },
-            "secretAccessKey": {
-              "type": "string"
-            },
-            "region": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "sessionToken": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "serviceName": {
-              "description": "AWS SigV4 signing service name (for example, \"bedrock\", \"bedrock-agentcore\", or \"execute-api\").",
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "accessKeyId",
-            "secretAccessKey"
-          ]
-        },
-        {
-          "description": "Use implicit AWS authentication (environment variables, IAM roles, etc.)",
-          "type": "object",
-          "properties": {
-            "serviceName": {
-              "description": "AWS SigV4 signing service name (for example, \"bedrock\", \"bedrock-agentcore\", or \"execute-api\").",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "region": {
-              "description": "AWS SigV4 signing region (for example, \"us-east-1\"). If unset, typed AWS\nbackends may provide this automatically; otherwise the ambient AWS region\nis used.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "assumeRole": {
-              "description": "Optional AWS STS role to assume before signing requests.",
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/AwsAssumeRole"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "additionalProperties": false
-        }
-      ]
-    },
-    "AwsAssumeRole": {
-      "type": "object",
-      "properties": {
-        "roleArn": {
-          "description": "AWS IAM role ARN to assume.",
-          "type": "string"
-        },
-        "sessionName": {
-          "description": "Custom session name (RoleSessionName) for CloudTrail and Cost & Usage Report\nattribution. Either a static string or `{expression: ...}` with a CEL\nexpression evaluated against each request. Max 64 chars, matching\n`[\\w+=,.@-]`. If unset, the AWS SDK generates a random session name.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AwsSessionName"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "tags": {
-          "description": "Session tags passed to STS AssumeRole for cost attribution. Once activated as\ncost allocation tags, each tag surfaces in the AWS Cost & Usage Report under\n`resourceTags/user:TagKey`. A tag value is either static (`value`) or a CEL\nexpression evaluated against each request (`expression`).",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/AwsSessionTag"
-          }
-        },
-        "externalId": {
-          "description": "Set when the role's trust policy requires `sts:ExternalId`. 2-1224 chars,\nmatching `[\\w+=,.@:/-]`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "roleArn"
-      ]
-    },
-    "AwsSessionName": {
-      "description": "Session name (RoleSessionName) in configuration form: a static string, or a\nCEL expression evaluated against each request. Untagged, so a plain string\nkeeps its existing meaning.",
-      "anyOf": [
-        {
-          "description": "Static session name.",
-          "type": "string"
-        },
-        {
-          "description": "CEL expression evaluated against each request to produce the session\nname, for example `jwt.sub` or `request.headers[\"x-team\"]`. If the\nexpression does not produce a valid session name at request time, the\nrequest is rejected.",
-          "type": "object",
-          "properties": {
-            "expression": {
-              "$ref": "#/$defs/Expression"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "expression"
-          ]
-        }
-      ]
-    },
-    "AwsSessionTag": {
-      "description": "An AWS STS session tag passed to AssumeRole for cost attribution.\nExactly one of `value` and `expression` must be set.",
-      "type": "object",
-      "properties": {
-        "key": {
-          "description": "Tag key.",
-          "type": "string"
-        },
-        "value": {
-          "description": "Static tag value.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "expression": {
-          "description": "CEL expression evaluated against each request to produce the tag value, for\nexample `jwt.sub` or `request.headers[\"x-app\"]`. If the expression does not\nproduce a valid tag value at request time, the request is rejected.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Expression"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "key"
-      ]
     },
     "AzureAuth": {
       "type": "object",
