@@ -992,6 +992,11 @@ pub(crate) async fn authorize_tls(
 	Ok(Some(mode))
 }
 
+/// Returns:
+///
+/// - `Ok(Some(target))` for an authorized raw TCP destination.
+/// - `Ok(None)` when the caller should continue normal protocol detection.
+/// - `Err(error)` when the CONNECT request must be rejected.
 pub(crate) async fn authorize_tcp(
 	client: &PolicyClient,
 	policy: &EgressActorResolution,
