@@ -191,6 +191,7 @@ fn test_network_authorization_allows_source_cidr() {
 		tls_info: None,
 		tls_handshake: None,
 		unverified_workload: None,
+		substrate: None,
 		connect_headers: http::HeaderMap::new(),
 	};
 
@@ -217,6 +218,7 @@ fn test_network_authorization_deny_takes_precedence() {
 		tls_info: None,
 		tls_handshake: None,
 		unverified_workload: None,
+		substrate: None,
 		connect_headers: http::HeaderMap::new(),
 	};
 
