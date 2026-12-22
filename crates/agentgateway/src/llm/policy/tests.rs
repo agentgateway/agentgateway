@@ -1359,9 +1359,12 @@ fn apply_bedrock_request_mask(req: &mut dyn RequestType, sent: &[&str], masked: 
 		&bedrock_test_config(),
 	);
 	assert!(matches!(outcome, GuardrailOutcome::Masked(_)));
-	let (_, rejection) =
-		Policy::apply_request_guard_outcome(outcome.map_mask(RequestGuardMutation::Texts), req)
-			.unwrap();
+	let (_, rejection) = Policy::apply_request_guard_outcome(
+		outcome.map_mask(RequestGuardMutation::Texts),
+		&RequestRejection::default(),
+		req,
+	)
+	.unwrap();
 	assert!(rejection.is_none());
 }
 
@@ -1734,7 +1737,8 @@ fn bedrock_scope_skips_tool_texts_and_keeps_mask_aligned() {
 	)
 	.0
 	.map_mask(|mask| RequestGuardMutation::Texts(mask.scatter(&in_scope)));
-	let (_, rejection) = Policy::apply_request_guard_outcome(outcome, &mut req).unwrap();
+	let (_, rejection) =
+		Policy::apply_request_guard_outcome(outcome, &RequestRejection::default(), &mut req).unwrap();
 	assert!(rejection.is_none());
 
 	let value = serde_json::to_value(req).unwrap();
@@ -2969,6 +2973,8 @@ enum ChatFmt {
 	Completions,
 	Responses,
 	Gemini,
+	Decisions,
+	SystemOne,
 }
 
 #[cfg(test)]
@@ -3070,7 +3076,8 @@ fn regex_evaluation_does_not_mutate_until_enforced() {
 	assert!(matches!(&result, GuardrailOutcome::Masked(_)));
 	assert_eq!(serde_json::to_value(&req).unwrap(), before);
 
-	let (action, rejection) = Policy::apply_request_guard_outcome(result, &mut req).unwrap();
+	let (action, rejection) =
+		Policy::apply_request_guard_outcome(result, &rejection, &mut req).unwrap();
 	assert_eq!(action, GuardrailAction::Mask);
 	assert!(rejection.is_none());
 	assert_ne!(serde_json::to_value(&req).unwrap(), before);
@@ -3122,6 +3129,16 @@ fn run_apply_regex_scoped(
 			let action = Policy::apply_regex(&mut req, &rules, &rejection, &scope).unwrap();
 			(action, req.to_value().unwrap())
 		},
+		ChatFmt::Decisions => {
+			let mut req: crate::llm::types::decisions::Request = serde_json::from_value(input).unwrap();
+			let action = Policy::apply_regex(&mut req, &rules, &rejection, &scope).unwrap();
+			(action, serde_json::to_value(&req).unwrap())
+		},
+		ChatFmt::SystemOne => {
+			let mut req: crate::llm::types::systemone::Request = serde_json::from_value(input).unwrap();
+			let action = Policy::apply_regex(&mut req, &rules, &rejection, &scope).unwrap();
+			(action, serde_json::to_value(&req).unwrap())
+		},
 	}
 }
 
@@ -3162,6 +3179,7 @@ fn run_apply_regex_response(
 			let action = Policy::apply_regex_response(&mut resp, &rules, &rejection, &scope).unwrap();
 			(action, serde_json::to_value(&resp.0).unwrap())
 		},
+		ChatFmt::Decisions | ChatFmt::SystemOne => unreachable!("decision responses have no text"),
 	}
 }
 
@@ -3429,6 +3447,61 @@ fn run_apply_regex_response(
 				{"codeExecutionResult": {"outcome": "OUTCOME_OK", "output": "owner ssn 123-45-6789"}}
 			]}
 		]
+	}))
+)]
+#[case::decisions_mask_input_and_questions(
+	ChatFmt::Decisions,
+	Action::Mask,
+	ssn_only(),
+	serde_json::json!({
+		"model": "gpt-decision",
+		"input": [{"content": [
+			{"type": "input_text", "text": "ssn 123-45-6789"},
+			{"type": "input_json", "data": {"ssn": "123-45-6789"}}
+		]}],
+		"questions": [{
+			"type": "choice",
+			"instructions": [{"type": "input_text", "text": "is 123-45-6789 valid?"}],
+			"choices": [{"value": "yes", "description": "ssn 123-45-6789"}]
+		}]
+	}),
+	Expect::Masked(serde_json::json!({
+		"model": "gpt-decision",
+		"input": [{"content": [
+			{"type": "input_text", "text": "ssn <SSN>"},
+			{"type": "input_json", "data": {"ssn": "<SSN>"}}
+		]}],
+		"questions": [{
+			"type": "choice",
+			"instructions": [{"type": "input_text", "text": "is <SSN> valid?"}],
+			"choices": [{"value": "yes", "description": "ssn <SSN>"}]
+		}]
+	}))
+)]
+#[case::decisions_mask_on_choice_value_rejects(
+	ChatFmt::Decisions,
+	Action::Mask,
+	ssn_only(),
+	serde_json::json!({
+		"model": "gpt-decision",
+		"input": "which one?",
+		"questions": [{"type": "choice", "instructions": "pick", "choices": [{"value": "123-45-6789"}]}]
+	}),
+	Expect::Rejected
+)]
+#[case::systemone_mask_state_and_criteria(
+	ChatFmt::SystemOne,
+	Action::Mask,
+	ssn_only(),
+	serde_json::json!({
+		"model": "jev-1.13.0",
+		"state": {"note": "ssn 123-45-6789"},
+		"questions": {"kind": {"type": "choice", "instructions": "pick", "criteria": {"yes": "ssn 123-45-6789"}}}
+	}),
+	Expect::Masked(serde_json::json!({
+		"model": "jev-1.13.0",
+		"state": {"note": "ssn <SSN>"},
+		"questions": {"kind": {"type": "choice", "instructions": "pick", "criteria": {"yes": "ssn <SSN>"}}}
 	}))
 )]
 fn test_apply_regex_preserves_tool_structure(
@@ -4838,8 +4911,12 @@ mod webhook_mask {
 			reply[*index].content = (*text).into();
 		}
 		let mutation = Policy::webhook_mask_mutation(&sent, reply, req);
-		let (_, rejection) =
-			Policy::apply_request_guard_outcome(GuardrailOutcome::Masked(mutation), req).unwrap();
+		let (_, rejection) = Policy::apply_request_guard_outcome(
+			GuardrailOutcome::Masked(mutation),
+			&RequestRejection::default(),
+			req,
+		)
+		.unwrap();
 		assert!(rejection.is_none());
 	}
 
@@ -4901,7 +4978,8 @@ mod webhook_mask {
 			Policy::evaluate_webhook_request(req, &HeaderMap::new(), client, &webhook, None)
 				.await
 				.unwrap();
-		let (_, rejection) = Policy::apply_request_guard_outcome(outcome, req).unwrap();
+		let (_, rejection) =
+			Policy::apply_request_guard_outcome(outcome, &RequestRejection::default(), req).unwrap();
 		assert!(rejection.is_none());
 	}
 

@@ -588,6 +588,7 @@ impl crate::llm::RequestType for TextRequest {
 			crate::llm::RequestText {
 				scope: ContentScope::Messages,
 				get_messages_idx: Some(0),
+				read_only: false,
 			},
 			&mut self.content,
 		);
@@ -961,12 +962,19 @@ impl Policy {
 
 	fn apply_request_guard_outcome(
 		outcome: GuardrailOutcome<RequestGuardMutation>,
+		rejection: &RequestRejection,
 		req: &mut dyn RequestType,
 	) -> anyhow::Result<(GuardrailAction, Option<Response>)> {
 		Self::apply_guardrail_outcome(outcome, |mutation| {
 			match mutation {
 				RequestGuardMutation::Texts(replacements) => {
-					replacements.apply(|visitor| req.visit_text_mut(visitor), |_| true);
+					let refused = replacements.apply(
+						|visitor| req.visit_text_mut(visitor),
+						|text| !text.read_only,
+					);
+					if refused {
+						return Ok(Some(rejection.as_response()));
+					}
 				},
 				RequestGuardMutation::Messages(messages) => req.set_messages(messages),
 			}
@@ -1053,7 +1061,7 @@ impl Policy {
 				},
 				result => result?,
 			};
-		let (action, rejection) = Self::apply_request_guard_outcome(outcome, req)?;
+		let (action, rejection) = Self::apply_request_guard_outcome(outcome, &guard.rejection, req)?;
 		record_guardrail(
 			guardrail_log,
 			GuardrailPhase::Request,
@@ -1536,7 +1544,7 @@ impl Policy {
 		guard_scope: &[ContentScope],
 	) -> anyhow::Result<GuardrailAction> {
 		let outcome = Self::evaluate_regex_request(req, rgx, rej, guard_scope);
-		let (action, _) = Self::apply_request_guard_outcome(outcome, req)?;
+		let (action, _) = Self::apply_request_guard_outcome(outcome, rej, req)?;
 		Ok(action)
 	}
 

@@ -1,14 +1,17 @@
 use agent_core::prelude::Strng;
 use agent_core::strng;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::types::{RequestType, responses};
+use crate::types::{ContentScope, RequestText, RequestType, responses, visit_json_strings};
 use crate::{AIError, InputFormat, LLMRequest, SimpleChatCompletionMessage};
 
 #[derive(Debug, Deserialize, Clone, Serialize)]
 pub struct Request {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub model: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub input: Option<responses::RequestInput>,
 	#[serde(flatten, default)]
 	pub rest: serde_json::Value,
 }
@@ -53,17 +56,49 @@ impl RequestType for Request {
 	}
 
 	fn get_messages(&self) -> Vec<SimpleChatCompletionMessage> {
-		unimplemented!("get_messages is used for prompt guard; prompt guard is disabled for decisions.")
+		self
+			.input
+			.as_ref()
+			.map(responses::input_messages)
+			.unwrap_or_default()
 	}
 
-	fn set_messages(&mut self, _messages: Vec<SimpleChatCompletionMessage>) {
-		unimplemented!("set_messages is used for prompt guard; prompt guard is disabled for decisions.")
+	fn set_messages(&mut self, messages: Vec<SimpleChatCompletionMessage>) {
+		self.input = Some(responses::messages_input(messages));
 	}
 
-	fn visit_text_mut(&mut self, _f: &mut dyn FnMut(crate::types::RequestText, &mut String)) {
-		unimplemented!(
-			"visit_text_mut is used for prompt guard; prompt guard is disabled for decisions."
-		)
+	fn visit_text_mut(&mut self, f: &mut dyn FnMut(RequestText, &mut String)) {
+		if let Some(input) = &mut self.input {
+			responses::visit_input_text(input, f);
+		}
+		let prompt = RequestText::from(ContentScope::SystemPrompt);
+		let read_only = RequestText::read_only(ContentScope::SystemPrompt);
+		let mut visit = |value: Option<&mut Value>, kind: RequestText| {
+			if let Some(value) = value {
+				visit_json_strings(value, &mut |text| f(kind, text));
+			}
+		};
+		// Answers are keyed by names, choice values and level labels, so those can't be masked.
+		let questions = self.rest.get_mut("questions").and_then(Value::as_array_mut);
+		for question in questions.into_iter().flatten() {
+			visit(question.get_mut("name"), read_only);
+			match question.get_mut("instructions") {
+				Some(Value::Array(parts)) => {
+					for part in parts {
+						visit(part.get_mut("text"), prompt);
+						visit(part.get_mut("data"), prompt);
+					}
+				},
+				instructions => visit(instructions, prompt),
+			}
+			for (list, key) in [("choices", "value"), ("levels", "label")] {
+				let options = question.get_mut(list).and_then(Value::as_array_mut);
+				for option in options.into_iter().flatten() {
+					visit(option.get_mut(key), read_only);
+					visit(option.get_mut("description"), prompt);
+				}
+			}
+		}
 	}
 }
 

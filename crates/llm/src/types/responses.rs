@@ -63,9 +63,21 @@ impl RawInputItem {
 		Self::from_typed(InputItem::from(msg))
 	}
 
+	/// Decisions input lets a message's role default to `user`.
+	fn role(&self) -> Option<&str> {
+		match self.0.get("role") {
+			Some(role) => role.as_str(),
+			None => self
+				.0
+				.get("type")
+				.is_none_or(|kind| kind == "message")
+				.then_some("user"),
+		}
+	}
+
 	/// The role and raw content of an item `get_messages()` includes.
 	fn simple_role_and_content(&self) -> Option<(Strng, &Value)> {
-		let role = match self.0.get("role")?.as_str()? {
+		let role = match self.role()? {
 			"user" => strng::literal!("user"),
 			"assistant" => strng::literal!("assistant"),
 			"system" => strng::literal!("system"),
@@ -106,7 +118,7 @@ impl RawInputItem {
 		message: Option<usize>,
 		f: &mut dyn FnMut(RequestText, &mut String),
 	) {
-		if let Some(role) = self.0.get("role").and_then(|r| r.as_str()) {
+		if let Some(role) = self.role() {
 			let scope = match role {
 				"system" | "developer" => ContentScope::SystemPrompt,
 				_ => ContentScope::Messages,
@@ -114,6 +126,7 @@ impl RawInputItem {
 			let content = RequestText {
 				scope,
 				get_messages_idx: message,
+				read_only: false,
 			};
 			match self.0.get_mut("content") {
 				Some(Value::String(text)) => f(content, text),
@@ -123,6 +136,12 @@ impl RawInputItem {
 						visit_json_at(part, &["refusal"], scope, &mut |scope, text| {
 							f(scope.into(), text)
 						});
+						// Decisions input also accepts JSON parts
+						if part.get("type").and_then(Value::as_str) == Some("input_json")
+							&& let Some(data) = part.get_mut("data")
+						{
+							visit_json_strings(data, &mut |text| f(scope.into(), text));
+						}
 					}
 					scan_value_text_runs(parts, &mut |text| f(content, text));
 				},
@@ -132,6 +151,41 @@ impl RawInputItem {
 		}
 		visit_tool_item_text(&mut self.0, &mut |scope, text| f(scope.into(), text));
 	}
+}
+
+/// Decisions input has the same shape as Responses input.
+pub(crate) fn visit_input_text(
+	input: &mut RequestInput,
+	f: &mut dyn FnMut(RequestText, &mut String),
+) {
+	match input {
+		RequestInput::Text(text) => f(ContentScope::Messages.into(), text),
+		RequestInput::Items(items) => items
+			.iter_mut()
+			.for_each(|item| item.visit_text_mut(None, f)),
+	}
+}
+
+pub(crate) fn input_messages(input: &RequestInput) -> Vec<SimpleChatCompletionMessage> {
+	match input {
+		RequestInput::Text(text) => vec![SimpleChatCompletionMessage {
+			role: strng::literal!("user"),
+			content: strng::new(text),
+		}],
+		RequestInput::Items(items) => items
+			.iter()
+			.filter_map(RawInputItem::as_simple_message)
+			.collect(),
+	}
+}
+
+pub(crate) fn messages_input(messages: Vec<SimpleChatCompletionMessage>) -> RequestInput {
+	RequestInput::Items(
+		messages
+			.into_iter()
+			.map(RawInputItem::from_simple_message)
+			.collect(),
+	)
 }
 
 // Keep this in sync with the typed output visitor below.
@@ -989,18 +1043,7 @@ impl RequestType for Request {
 			})
 			.into_iter()
 			.collect::<Vec<_>>();
-		messages.extend(match &self.input {
-			RequestInput::Text(text) => {
-				vec![SimpleChatCompletionMessage {
-					role: strng::literal!("user"),
-					content: strng::new(text),
-				}]
-			},
-			RequestInput::Items(items) => items
-				.iter()
-				.filter_map(RawInputItem::as_simple_message)
-				.collect(),
-		});
+		messages.extend(input_messages(&self.input));
 		messages
 	}
 
@@ -1041,12 +1084,7 @@ impl RequestType for Request {
 				messages.remove(0);
 			}
 		}
-		self.input = RequestInput::Items(
-			messages
-				.into_iter()
-				.map(RawInputItem::from_simple_message)
-				.collect(),
-		);
+		self.input = messages_input(messages);
 	}
 
 	fn visit_text_mut(&mut self, f: &mut dyn FnMut(RequestText, &mut String)) {

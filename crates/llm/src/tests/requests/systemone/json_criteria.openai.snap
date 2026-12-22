@@ -65,6 +65,12 @@ info:
     "request_model": "jev-1.13.0",
     "provider": "openai",
     "streaming": false,
-    "params": {}
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "My order arrived with a cracked screen."
+      }
+    ]
   }
 }

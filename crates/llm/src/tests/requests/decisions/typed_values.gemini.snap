@@ -85,6 +85,12 @@ info:
     "request_model": "gemini-decision-1",
     "provider": "gemini",
     "streaming": false,
-    "params": {}
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "The user can log in now."
+      }
+    ]
   }
 }

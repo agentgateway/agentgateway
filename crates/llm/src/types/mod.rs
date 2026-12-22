@@ -93,6 +93,8 @@ pub struct RequestText {
 	// allows associating a RequestText to the index of the message in the
 	// simplified view of the request message list `RequestType::get_messages()`
 	pub get_messages_idx: Option<usize>,
+	// scanned, but a mask that would change it rejects the request instead
+	pub read_only: bool,
 }
 
 impl RequestText {
@@ -100,6 +102,15 @@ impl RequestText {
 		Self {
 			scope,
 			get_messages_idx: Some(message),
+			read_only: false,
+		}
+	}
+
+	pub(crate) fn read_only(scope: ContentScope) -> Self {
+		Self {
+			scope,
+			get_messages_idx: None,
+			read_only: true,
 		}
 	}
 }
@@ -109,6 +120,7 @@ impl From<ContentScope> for RequestText {
 		Self {
 			scope,
 			get_messages_idx: None,
+			read_only: false,
 		}
 	}
 }

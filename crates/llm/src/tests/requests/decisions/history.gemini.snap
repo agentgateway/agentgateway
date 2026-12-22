@@ -77,6 +77,32 @@ info:
     "request_model": "gemini-decision-1",
     "provider": "gemini",
     "streaming": false,
-    "params": {}
+    "params": {},
+    "prompt": [
+      {
+        "role": "developer",
+        "content": "You review support tickets."
+      },
+      {
+        "role": "system",
+        "content": "Refunds are allowed within 30 days.\nEscalate repeat issues."
+      },
+      {
+        "role": "user",
+        "content": "My order arrived with a cracked screen."
+      },
+      {
+        "role": "assistant",
+        "content": "Sorry about that. When did it arrive?"
+      },
+      {
+        "role": "user",
+        "content": "Yesterday. I want my money back."
+      },
+      {
+        "role": "assistant",
+        "content": "A refund has been requested."
+      }
+    ]
   }
 }
