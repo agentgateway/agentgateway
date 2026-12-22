@@ -3621,7 +3621,7 @@ fn set_backend_cel_context(
 	{
 		req.extensions_mut().insert(BackendContext {
 			name: bi.backend_name.clone(),
-			endpoint: endpoint.map(|target| target.to_string().into()),
+			endpoint: endpoint.cloned(),
 			backend_type: bi.backend_type,
 			protocol: bp,
 		});

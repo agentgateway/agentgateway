@@ -86,7 +86,7 @@ fn build_test_request() -> crate::http::Request {
 	// Add backend context
 	let backend = BackendContext {
 		name: "test-backend".into(),
-		endpoint: Some("example.com:443".into()),
+		endpoint: Some(Target::Hostname("example.com".into(), 443)),
 		backend_type: BackendType::Service,
 		protocol: BackendProtocol::http,
 	};
