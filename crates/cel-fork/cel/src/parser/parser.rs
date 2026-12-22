@@ -877,7 +877,7 @@ impl r#gen::CELVisitorCompat<'_> for Parser {
 				op.as_ref(),
 				Expr::Select(SelectExpr {
 					operand: Box::new(operand),
-					field,
+					field: field.into(),
 					test: false,
 				}),
 			)

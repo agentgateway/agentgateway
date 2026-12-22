@@ -30,7 +30,7 @@ impl DefaultOptimizer {
 						c.args[0].clone(),
 						IdedExpr {
 							id: operand.id,
-							expr: Expr::Inline(Value::String(StringValue::Owned(Arc::from(field.as_str())))),
+							expr: Expr::Inline(Value::String(StringValue::Owned(field.clone()))),
 						},
 					],
 				}))

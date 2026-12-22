@@ -669,11 +669,8 @@ impl<'a> Value<'a> {
 			} => match resolver.resolve_direct(optimized) {
 				Some(Some(v)) => Ok(v),
 				Some(None) => match optimized {
-					OptimizedExpr::HeaderLookup { request, header } => {
-						let t = if *request { "request" } else { "response" };
-						Err(ExecutionError::NoSuchKey(
-							format!("{t}.headers['{header}']").into(),
-						))
+					OptimizedExpr::HeaderLookup { missing_key, .. } => {
+						Err(ExecutionError::NoSuchKey(missing_key.clone()))
 					},
 				},
 				None => resolve(original),
@@ -706,7 +703,7 @@ impl<'a> Value<'a> {
 					}
 					match left.always_materialize().as_ref() {
 						Value::Map(map) => {
-							let b = map.contains_key(&KeyRef::String(select.field.as_str().into()));
+							let b = map.contains_key(&KeyRef::String(select.field.as_ref().into()));
 							Ok(Value::Bool(b))
 						},
 						_ => Ok(Value::Bool(false)),
@@ -885,7 +882,7 @@ impl<'a> Value<'a> {
 						// TODO: in the future, if required, we could allow lookup of int for a list
 						let result = d
 							.field(k.as_ref())
-							.ok_or_else(|| ExecutionError::NoSuchKey(Arc::from(k.as_ref())));
+							.ok_or_else(|| ExecutionError::NoSuchKey(k.as_owned()));
 						return Self::maybe_optional(is_optional, result);
 					};
 
@@ -957,7 +954,7 @@ impl<'a> Value<'a> {
 					let operand = resolve(&call.args[0])?;
 					let field_literal = resolve_materialized(&call.args[1])?;
 					let field = match field_literal {
-						Value::String(s) => s,
+						Value::String(s) => s.as_owned(),
 						_ => {
 							return Err(ExecutionError::function_error(
 								"_?._",
@@ -1215,7 +1212,7 @@ impl<'a> Value<'a> {
 		}
 	}
 
-	fn member(self, name: &str) -> ResolveResult<'a> {
+	fn member(self, name: &Arc<str>) -> ResolveResult<'a> {
 		// This will always either be because we're trying to access
 		// a property on self, or a method on self.
 		let child = match self {
@@ -1230,7 +1227,7 @@ impl<'a> Value<'a> {
 		if let Some(child) = child {
 			child.into()
 		} else {
-			ExecutionError::NoSuchKey(Arc::from(name)).into()
+			ExecutionError::NoSuchKey(name.clone()).into()
 		}
 	}
 

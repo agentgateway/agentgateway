@@ -169,13 +169,18 @@ impl Optimize {
 			&& !se.test
 			&& let Expr::Ident(base) = &se.operand.expr
 			&& (base == "request" || base == "response")
-			&& se.field == "headers"
+			&& &*se.field == "headers"
 			&& let Ok(header) = HeaderName::from_bytes(field.as_bytes())
 		{
 			let request = base == "request";
+			let missing_key = format!("{base}.headers['{header}']").into();
 			return with_id(Expr::Optimized {
 				original: Box::new(res),
-				optimized: OptimizedExpr::HeaderLookup { request, header },
+				optimized: OptimizedExpr::HeaderLookup {
+					request,
+					header,
+					missing_key,
+				},
 			});
 		}
 

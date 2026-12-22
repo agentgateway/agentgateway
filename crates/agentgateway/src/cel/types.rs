@@ -561,7 +561,9 @@ impl<'a> VariableResolver<'a> for ExecutorResolver<'a> {
 	fn resolve_direct(&self, field: &OptimizedExpr) -> Option<Option<Value<'a>>> {
 		match field {
 			// To avoid a conversion from a string key into a HeaderName, we have a hot path
-			OptimizedExpr::HeaderLookup { request, header } if *request => {
+			OptimizedExpr::HeaderLookup {
+				request, header, ..
+			} if *request => {
 				let Some(r) = self.executor.request.as_ref() else {
 					return Some(None);
 				};
