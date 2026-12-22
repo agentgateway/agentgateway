@@ -646,6 +646,7 @@ fn from_endpoint_scoped(id: &str, mut value: Value) -> (Option<&str>, &str, Valu
 	let (endpoint, name) = split_mcp_endpoint_id(id);
 	if let Some(object) = value.as_object_mut() {
 		object.remove("endpoint");
+		object.remove("id");
 	}
 	(endpoint, name, value)
 }
@@ -1994,7 +1995,13 @@ fn append_list_kind(
 	}
 
 	for resource in db_resources {
-		values.push(resource.value.clone());
+		let mut value = resource.value.clone();
+		if kind == ConfigResourceKind::McpTarget
+			&& let Some(value) = value.as_object_mut()
+		{
+			value.remove("id");
+		}
+		values.push(value);
 	}
 	Ok(())
 }
@@ -2207,9 +2214,14 @@ fn resource_id(kind: ConfigResourceKind, value: &Value) -> anyhow::Result<String
 			None => Ok("default".to_string()),
 		},
 		ConfigResourceKind::McpTarget => {
-			let name = string_field(value, "name", || {
-				format!("{kind} resources require value.name")
-			})?;
+			let name = value.get("id").and_then(Value::as_str).map_or_else(
+				|| {
+					string_field(value, "name", || {
+						format!("{kind} resources require value.name")
+					})
+				},
+				|id| Ok(id.to_string()),
+			)?;
 			if name.contains(':') {
 				return Err(
 					ConfigResourceError::InvalidRequest(format!("{kind} name {name:?} must not contain ':'"))
@@ -3420,10 +3432,21 @@ mod tests {
 		assert_eq!(
 			resource_id(
 				ConfigResourceKind::McpTarget,
-				&json!({"name": "everything"})
+				&json!({"id": "actor-01-everything", "name": "everything"})
 			)
-			.expect("MCP target id"),
-			"everything"
+			.expect("stable MCP target id"),
+			"actor-01-everything"
+		);
+		let target = prepare_resource(
+			ConfigResourceKind::McpTarget,
+			json!({"id": "actor-01-everything", "name": "everything", "stdio": {"cmd": "echo"}}),
+		)
+		.expect("prepare MCP target");
+		let mut config = json!({});
+		upsert_file_config_resource(&mut config, &target, None).expect("upsert MCP target");
+		assert_eq!(
+			config.pointer("/mcp/targets/0"),
+			Some(&json!({"name": "everything", "stdio": {"cmd": "echo"}}))
 		);
 		assert_eq!(
 			resource_id(ConfigResourceKind::McpSettings, &json!({})).expect("MCP settings id"),

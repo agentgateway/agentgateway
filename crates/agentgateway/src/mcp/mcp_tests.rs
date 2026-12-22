@@ -271,6 +271,43 @@ async fn multiplex_target_condition_skips_denied_upstream() {
 }
 
 #[tokio::test]
+async fn conditioned_single_target_preserves_unprefixed_names() {
+	let allowed = mock_streamable_http_server(true).await;
+	let denied = mock_streamable_http_server(true).await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_target_conditions(
+			"mcp",
+			vec![
+				("actor-a", allowed.addr, false),
+				("actor-b", denied.addr, false),
+			],
+			true,
+			vec![
+				Some(Arc::new(cel::Expression::new_strict("true").unwrap())),
+				Some(Arc::new(cel::Expression::new_strict("false").unwrap())),
+			],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+	let tools = client.list_tools(None).await.unwrap();
+	let names = tools
+		.tools
+		.iter()
+		.map(|tool| tool.name.as_ref())
+		.collect_vec();
+	assert!(names.contains(&"echo"), "tools = {names:?}");
+	assert!(
+		names.iter().all(|name| !name.starts_with("actor-")),
+		"tools = {names:?}"
+	);
+	assert!(allowed.init_count().await > 0);
+	assert_eq!(denied.init_count().await, 0);
+}
+
+#[tokio::test]
 async fn multiplex_target_conditions_can_select_no_targets() {
 	let denied_a = mock_streamable_http_server(true).await;
 	let denied_b = mock_streamable_http_server(true).await;
