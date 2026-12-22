@@ -4035,7 +4035,7 @@ routes:
 }
 
 #[tokio::test]
-async fn substrate_doh_authenticates_the_actor_and_enforces_the_dns_name() {
+async fn substrate_doh_authenticates_the_actor_without_filtering_dns_names() {
 	const EGRESS_BIND: &str = "bind/15050";
 	let policy = Arc::new(StdMutex::new(EgressPolicy {
 		rules: vec![protos::ateapi::EgressRule {
@@ -4093,8 +4093,11 @@ gateways:
 			Some(TLSConnectionInfo {
 				src_identity: Some(TlsInfo {
 					certificate: Some(
-						actor_certificate("spiffe://substrate-actor.local/worker-for-actor/demo/my-actor")
-							.into(),
+						actor_certificate(
+							"spiffe://substrate-actor.local/worker-for-actor/demo/my-actor",
+							"uid-1",
+						)
+						.into(),
 					),
 					..Default::default()
 				}),
@@ -4119,13 +4122,14 @@ gateways:
 	let (status, headers, body) = actor_exchange(actor_io(), request()).await;
 	assert_eq!(status, StatusCode::OK);
 	assert_eq!(headers[header::CONTENT_TYPE], "application/dns-message");
-	let denied = hickory_resolver::proto::op::Message::from_vec(&body).unwrap();
-	assert_eq!(denied.metadata.id, 0);
-	assert_eq!(denied.queries, query.queries);
+	let unfiltered = hickory_resolver::proto::op::Message::from_vec(&body).unwrap();
+	assert_eq!(unfiltered.metadata.id, 0);
+	assert_eq!(unfiltered.queries, query.queries);
 	assert_eq!(
-		denied.metadata.response_code,
-		hickory_resolver::proto::op::ResponseCode::NXDomain
+		unfiltered.metadata.response_code,
+		hickory_resolver::proto::op::ResponseCode::NoError
 	);
+	assert!(!unfiltered.answers.is_empty());
 
 	let (status, _, _) =
 		actor_exchange(gateway.serve_tunnel(strng::new(EGRESS_BIND)), request()).await;

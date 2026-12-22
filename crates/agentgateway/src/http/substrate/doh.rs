@@ -4,10 +4,9 @@ use hickory_resolver::net::{DnsError, NetError};
 use hickory_resolver::proto::op::{Message, MessageType, OpCode, ResponseCode};
 use hickory_resolver::proto::rr::DNSClass;
 
-use super::{EgressActorResolution, egress};
+use super::EgressActorResolution;
 use crate::http::{Body, Request, Response};
 use crate::proxy::ProxyError;
-use crate::proxy::httpproxy::PolicyClient;
 use crate::transport::stream::Extension;
 use crate::*;
 
@@ -20,36 +19,30 @@ pub(crate) async fn serve_doh(
 	policy: &EgressActorResolution,
 	mut req: Request,
 ) -> Result<Response, ProxyError> {
-	let identity = policy
+	policy
 		.authorize_request(inputs, connection, &mut req)
 		.await?;
-	let client = PolicyClient::new(inputs.clone()).with_parent(&req);
 	let query = request_message(req).await?;
 	let question = query.queries.first().expect("validated DNS question");
-	let hostname = question.name().to_utf8();
-	let response = match egress::authorize_dns(&policy.target, &client, &identity, &hostname).await {
-		Ok(()) => match inputs
-			.upstream
-			.dns_lookup(question.name().clone(), question.query_type())
-			.await
-		{
-			Ok(mut response) => {
-				response.metadata.id = 0;
-				response.metadata.recursion_desired = query.metadata.recursion_desired;
-				response.queries = query.queries.clone();
-				response
-			},
-			Err(NetError::Dns(DnsError::NoRecordsFound(no_records))) => {
-				let mut response = response_message(&query, no_records.response_code);
-				if let Some(authorities) = no_records.authorities.as_deref() {
-					response.add_authorities(authorities.iter().cloned());
-				}
-				response
-			},
-			Err(_) => response_message(&query, ResponseCode::ServFail),
+	let response = match inputs
+		.upstream
+		.dns_lookup(question.name().clone(), question.query_type())
+		.await
+	{
+		Ok(mut response) => {
+			response.metadata.id = 0;
+			response.metadata.recursion_desired = query.metadata.recursion_desired;
+			response.queries = query.queries.clone();
+			response
 		},
-		Err(ProxyError::SubstrateEgressDenied(_)) => response_message(&query, ResponseCode::NXDomain),
-		Err(error) => return Err(error),
+		Err(NetError::Dns(DnsError::NoRecordsFound(no_records))) => {
+			let mut response = response_message(&query, no_records.response_code);
+			if let Some(authorities) = no_records.authorities.as_deref() {
+				response.add_authorities(authorities.iter().cloned());
+			}
+			response
+		},
+		Err(_) => response_message(&query, ResponseCode::ServFail),
 	};
 	dns_http_response(response)
 }

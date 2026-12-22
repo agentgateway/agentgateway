@@ -962,33 +962,6 @@ async fn fetch_policy(
 	}
 }
 
-pub(super) async fn authorize_dns(
-	target: &SimpleBackendReferenceWithPolicies,
-	client: &PolicyClient,
-	identity: &ActorIdentity,
-	hostname: &str,
-) -> Result<(), ProxyError> {
-	let hostname = hostname
-		.strip_suffix('.')
-		.unwrap_or(hostname)
-		.to_ascii_lowercase();
-	let policy = fetch_policy(target, client, identity).await?;
-	let allowed = policy.rules.iter().any(|rule| {
-		let hostnames = match (&rule.http, &rule.https, &rule.tls_passthrough) {
-			(Some(rule), None, None) => &rule.hostnames,
-			(None, Some(rule), None) => &rule.hostnames,
-			(None, None, Some(rule)) => &rule.hostnames,
-			_ => return false,
-		};
-		hostnames
-			.iter()
-			.any(|pattern| hostname_rank(pattern, &hostname).is_some())
-	});
-	allowed
-		.then_some(())
-		.ok_or_else(|| ProxyError::SubstrateEgressDenied("actor egress policy denied DNS name".into()))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EgressTlsMode {
 	Intercept,
