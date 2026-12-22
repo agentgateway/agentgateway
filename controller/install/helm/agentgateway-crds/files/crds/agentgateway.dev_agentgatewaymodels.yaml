@@ -7495,6 +7495,7 @@ spec:
                 - Deepseek
                 - Fireworks
                 - Gemini
+                - GreenPT
                 - Groq
                 - Huggingface
                 - Meta

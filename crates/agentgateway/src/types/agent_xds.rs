@@ -122,6 +122,7 @@ fn provider_preset_from_proto(
 		ProviderPreset::Typesafe => Ok(llm::custom::ProviderPreset::Typesafe),
 		ProviderPreset::Nebius => Ok(llm::custom::ProviderPreset::Nebius),
 		ProviderPreset::Coreweave => Ok(llm::custom::ProviderPreset::Coreweave),
+		ProviderPreset::Greenpt => Ok(llm::custom::ProviderPreset::Greenpt),
 		ProviderPreset::Unspecified => Err(ProtoError::Generic(format!(
 			"AI backend provider at index {provider_idx} requires a provider preset"
 		))),

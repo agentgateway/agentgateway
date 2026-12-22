@@ -293,6 +293,7 @@ const (
 	ModelProviderTypesafe    ModelProvider = "Typesafe"
 	ModelProviderNebius      ModelProvider = "Nebius"
 	ModelProviderCoreWeave   ModelProvider = "CoreWeave"
+	ModelProviderGreenPT     ModelProvider = "GreenPT"
 	ModelProviderCustom      ModelProvider = "Custom"
 )
 

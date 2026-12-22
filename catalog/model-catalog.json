@@ -37772,6 +37772,1491 @@
         }
       }
     },
+    "greenpt": {
+      "models": {
+        "deepseek-v4-flash-0731": {
+          "name": "DeepSeek V4 Flash 0731",
+          "released": "2026-07-31",
+          "rates": {
+            "input": "0.1596",
+            "output": "0.399",
+            "cacheRead": "0.0456"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 384000
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash",
+          "released": "2026-09-10",
+          "rates": {
+            "input": "0.255552",
+            "output": "1.27776",
+            "cacheRead": "0.012778"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 384000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "deepseek-v4.1-flash-1017": {
+          "name": "DeepSeek V4.1 Flash 1017",
+          "released": "2026-10-17",
+          "rates": {
+            "input": "0.402192",
+            "output": "1.61994",
+            "cacheRead": "0.044688"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 262144
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": false,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        },
+        "deepseek-v4.1-flash-1214": {
+          "name": "DeepSeek V4.1 Flash 1214",
+          "released": "2026-12-14",
+          "rates": {
+            "input": "0.364922",
+            "output": "1.438222",
+            "cacheRead": "0.075131"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 262144
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        },
+        "devstral-2-123b-instruct-2512": {
+          "name": "Devstral 2",
+          "status": "deprecated",
+          "released": "2025-12-09",
+          "rates": {
+            "input": "0.57",
+            "output": "2.736"
+          },
+          "limits": {
+            "context": 200000,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "gemma-3-27b-it": {
+          "name": "Gemma 3 27B",
+          "status": "deprecated",
+          "released": "2025-03-12",
+          "rates": {
+            "input": "0.342",
+            "output": "0.684"
+          },
+          "limits": {
+            "context": 40000,
+            "output": 8192
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "gemma4": {
+          "name": "gemma4",
+          "released": "2026-04-02",
+          "rates": {
+            "input": "0.57",
+            "output": "1.71"
+          },
+          "limits": {
+            "context": 262144,
+            "output": 32768
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "glm-5.1": {
+          "name": "GLM-5.1",
+          "status": "deprecated",
+          "released": "2026-04-07",
+          "rates": {
+            "input": "1.756",
+            "output": "5.518"
+          },
+          "limits": {
+            "context": 202752,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "glm-5.2": {
+          "name": "GLM-5.2",
+          "released": "2026-06-16",
+          "rates": {
+            "input": "1.738325",
+            "output": "5.1589",
+            "cacheRead": "0.4486"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "glm-5.2-caveman": {
+          "name": "GLM-5.2 Caveman",
+          "released": "2026-06-16",
+          "rates": {
+            "input": "1.738325",
+            "output": "5.1589",
+            "cacheRead": "0.4486"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "glm-5.2-caveman-lite": {
+          "name": "GLM-5.2 Caveman Lite",
+          "released": "2026-06-16",
+          "rates": {
+            "input": "1.738325",
+            "output": "5.1589",
+            "cacheRead": "0.4486"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "glm-5.2-caveman-ultra": {
+          "name": "GLM-5.2 Caveman Ultra",
+          "released": "2026-06-16",
+          "rates": {
+            "input": "1.738325",
+            "output": "5.1589",
+            "cacheRead": "0.4486"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "glm-5.2-honey": {
+          "name": "GLM-5.2 Honey",
+          "released": "2026-06-16",
+          "rates": {
+            "input": "1.738325",
+            "output": "5.1589",
+            "cacheRead": "0.4486"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "glm-5.2-honey-lite": {
+          "name": "GLM-5.2 Honey Lite",
+          "released": "2026-06-16",
+          "rates": {
+            "input": "1.738325",
+            "output": "5.1589",
+            "cacheRead": "0.4486"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "glm-5.2-honey-ultra": {
+          "name": "GLM-5.2 Honey Ultra",
+          "released": "2026-06-16",
+          "rates": {
+            "input": "1.738325",
+            "output": "5.1589",
+            "cacheRead": "0.4486"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "glm-5.2-ponytail": {
+          "name": "GLM-5.2 Ponytail",
+          "released": "2026-06-16",
+          "rates": {
+            "input": "1.738325",
+            "output": "5.1589",
+            "cacheRead": "0.4486"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "glm-5.2-ponytail-lite": {
+          "name": "GLM-5.2 Ponytail Lite",
+          "released": "2026-06-16",
+          "rates": {
+            "input": "1.738325",
+            "output": "5.1589",
+            "cacheRead": "0.4486"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "glm-5.2-ponytail-ultra": {
+          "name": "GLM-5.2 Ponytail Ultra",
+          "released": "2026-06-16",
+          "rates": {
+            "input": "1.738325",
+            "output": "5.1589",
+            "cacheRead": "0.4486"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "glm-5.3": {
+          "name": "GLM-5.3",
+          "released": "2026-08-14",
+          "rates": {
+            "input": "1.27754",
+            "output": "5.11016",
+            "cacheRead": "0.319385"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "glm-5.3-flash": {
+          "name": "GLM-5.3-Flash",
+          "released": "2026-08-26",
+          "rates": {
+            "input": "0.127754",
+            "output": "0.511016",
+            "cacheRead": "0.025551"
+          },
+          "limits": {
+            "context": 1000000,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "gpt-oss-120b": {
+          "name": "GPT OSS 120B",
+          "released": "2025-08-05",
+          "rates": {
+            "input": "0.228",
+            "output": "0.798"
+          },
+          "limits": {
+            "context": 131072,
+            "output": 32768
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "green-l": {
+          "name": "Green L",
+          "released": "2025-06-20",
+          "rates": {
+            "input": "0.285",
+            "output": "0.912"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 32768
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "green-l-raw": {
+          "name": "Green L Raw",
+          "released": "2025-06-20",
+          "rates": {
+            "input": "0.285",
+            "output": "0.912"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 32768
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "green-r": {
+          "name": "Green R",
+          "released": "2025-08-05",
+          "rates": {
+            "input": "0.399",
+            "output": "1.083"
+          },
+          "limits": {
+            "context": 131072,
+            "output": 32768
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "green-r-raw": {
+          "name": "Green R Raw",
+          "released": "2025-08-05",
+          "rates": {
+            "input": "0.399",
+            "output": "1.083"
+          },
+          "limits": {
+            "context": 131072,
+            "output": 32768
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "green-s": {
+          "name": "Green S",
+          "released": "2025-01",
+          "endpoints": [
+            "/audio/transcriptions"
+          ],
+          "rates": {
+            "perAudioMinute": "0.00437"
+          },
+          "limits": {
+            "output": 8192
+          },
+          "modalities": {
+            "input": [
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": false,
+            "temperature": false
+          }
+        },
+        "green-s-pro": {
+          "name": "Green S Pro",
+          "released": "2025-02",
+          "endpoints": [
+            "/audio/transcriptions"
+          ],
+          "rates": {
+            "perAudioMinute": "0.00437"
+          },
+          "limits": {
+            "output": 8192
+          },
+          "modalities": {
+            "input": [
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": false,
+            "temperature": false
+          }
+        },
+        "holo2-30b-a3b": {
+          "name": "Holo2 30B A3B",
+          "status": "deprecated",
+          "released": "2025-11",
+          "rates": {
+            "input": "0.399",
+            "output": "0.969"
+          },
+          "limits": {
+            "context": 22016,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": false,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "kimi-k2.6": {
+          "name": "Kimi K2.6",
+          "released": "2026-04-20",
+          "rates": {
+            "input": "0.7524",
+            "output": "4.275",
+            "cacheRead": "0.2508"
+          },
+          "limits": {
+            "context": 262144,
+            "output": 262144
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "kimi-k2.6-fast": {
+          "name": "Kimi K2.6 Fast",
+          "status": "deprecated",
+          "released": "2026-04-20",
+          "rates": {
+            "input": "1.655",
+            "output": "8.778"
+          },
+          "limits": {
+            "context": 262144,
+            "output": 262144
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "kimi-k2.7-code": {
+          "name": "Kimi K2.7 Code",
+          "released": "2026-06-12",
+          "rates": {
+            "input": "0.863555",
+            "output": "4.317775",
+            "cacheRead": "0.222057"
+          },
+          "limits": {
+            "context": 262144,
+            "output": 262144
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": false
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "kimi-k3": {
+          "name": "Kimi K3",
+          "released": "2026-07-16",
+          "rates": {
+            "input": "3.762",
+            "output": "18.81",
+            "cacheRead": "0.9405"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 1048576
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": false
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "kimi-k3.1-pro": {
+          "name": "Kimi K3.1 Pro",
+          "released": "2026-10-23",
+          "rates": {
+            "input": "3.762",
+            "output": "18.81",
+            "cacheRead": "0.9405"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 1048576
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": false
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "llama-3.3-70b-instruct": {
+          "name": "Llama-3.3-70B-Instruct",
+          "released": "2024-12-06",
+          "rates": {
+            "input": "1.254",
+            "output": "1.254"
+          },
+          "limits": {
+            "context": 100000,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "metis": {
+          "name": "Metis",
+          "released": "2026-10-06",
+          "endpoints": [
+            "/systemone"
+          ],
+          "rates": {
+            "input": "0.137",
+            "output": "0"
+          },
+          "limits": {
+            "context": 32768
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": false,
+            "toolCall": false,
+            "temperature": false
+          }
+        },
+        "minimax-m2.5": {
+          "name": "MiniMax-M2.5",
+          "status": "deprecated",
+          "released": "2026-06-01",
+          "rates": {
+            "input": "0.49346",
+            "output": "2.4673",
+            "cacheRead": "0.123365"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 524288
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "minimax-m3": {
+          "name": "MiniMax-M3",
+          "released": "2026-06-01",
+          "rates": {
+            "input": "0.49346",
+            "output": "2.4673",
+            "cacheRead": "0.123365"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 524288
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "mistral-medium-3.5-128b": {
+          "name": "Mistral Medium 3.5",
+          "released": "2026-04-28",
+          "rates": {
+            "input": "2.052",
+            "output": "10.26"
+          },
+          "limits": {
+            "context": 180000,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "high"
+            ]
+          }
+        },
+        "mistral-small-3.2-24b-instruct-2506": {
+          "name": "Mistral Small 3.2",
+          "released": "2025-06-20",
+          "rates": {
+            "input": "0.228",
+            "output": "0.456"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 32768
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "pixtral-12b-2409": {
+          "name": "Pixtral 12B",
+          "status": "deprecated",
+          "released": "2024-09-11",
+          "rates": {
+            "input": "0.285",
+            "output": "0.285"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 4096
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "qwen3-235b-a22b-instruct-2507": {
+          "name": "Qwen3 235B A22B Instruct 2507",
+          "released": "2025-07-21",
+          "rates": {
+            "input": "1.026",
+            "output": "3.078"
+          },
+          "limits": {
+            "context": 262144,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "qwen3-coder-30b-a3b-instruct": {
+          "name": "Qwen3-Coder 30B-A3B Instruct",
+          "status": "deprecated",
+          "released": "2025-07-31",
+          "rates": {
+            "input": "0.285",
+            "output": "1.083"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 32768
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "qwen3.5-397b-a17b": {
+          "name": "Qwen3.5 397B-A17B",
+          "released": "2026-02-15",
+          "rates": {
+            "input": "0.798",
+            "output": "4.959"
+          },
+          "limits": {
+            "context": 262144,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "qwen3.6-35b-a3b": {
+          "name": "Qwen3.6 35B-A3B",
+          "released": "2026-04-17",
+          "rates": {
+            "input": "0.342",
+            "output": "2.052"
+          },
+          "limits": {
+            "context": 262144,
+            "output": 32768
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "voxtral-small-24b-2507": {
+          "name": "Voxtral Small 24B",
+          "status": "deprecated",
+          "released": "2025-07-15",
+          "rates": {
+            "input": "0.228",
+            "output": "0.513"
+          },
+          "limits": {
+            "context": 32768,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": false,
+            "toolCall": true,
+            "temperature": true
+          }
+        }
+      }
+    },
     "groq": {
       "models": {
         "allam-2-7b": {

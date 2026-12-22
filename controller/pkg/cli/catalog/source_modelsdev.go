@@ -52,6 +52,7 @@ var modelsDevProviderIDs = map[string]string{
 	"perplexity-agent": "perplexity",
 	"nebius":           "nebius",
 	"wandb":            "coreweave",
+	"greenpt":          "greenpt",
 }
 
 // databricksUnityKeepsPrefix lists serving endpoint names whose Unity name keeps the databricks-
