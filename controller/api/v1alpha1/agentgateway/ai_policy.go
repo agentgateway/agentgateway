@@ -40,10 +40,12 @@ import (
 type AIPromptEnrichment struct {
 	// Messages to prepend to the prompt sent by the client.
 	// +optional
+	// +listType=atomic
 	Prepend []Message `json:"prepend,omitempty"`
 
 	// Messages to append to the prompt sent by the client.
 	// +optional
+	// +listType=atomic
 	Append []Message `json:"append,omitempty"`
 }
 
@@ -151,11 +153,13 @@ type Regex struct {
 	// Regex patterns to match against the request or response.
 	// Matches and built-ins are additive.
 	// +optional
+	// +listType=atomic
 	Matches []LongString `json:"matches,omitempty"`
 
 	// Built-in regex patterns to match against the request or response.
 	// Matches and built-ins are additive.
 	// +optional
+	// +listType=atomic
 	Builtins []BuiltIn `json:"builtins,omitempty"`
 
 	// On a match, `Mask` (default) redacts, `Reject` blocks, and `Audit` records the match and
@@ -182,6 +186,7 @@ type Webhook struct {
 	// are used when forwarding responses.
 	// By default, no headers are forwarded.
 	// +optional
+	// +listType=atomic
 	ForwardHeaderMatches []gwv1.HTTPHeaderMatch `json:"forwardHeaderMatches,omitempty"`
 
 	// Behavior when the webhook guardrail is unavailable
@@ -213,6 +218,7 @@ type CustomResponse struct {
 
 	// Headers to include in the rejection response.
 	// +optional
+	// +listType=atomic
 	Headers []gwv1.HTTPHeader `json:"headers,omitempty"`
 }
 
@@ -537,12 +543,14 @@ type AIPromptGuard struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=8
 	// +optional
+	// +listType=atomic
 	Request []PromptguardRequest `json:"request,omitempty"`
 
 	// Prompt guards to apply to responses returned by the LLM provider.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=8
 	// +optional
+	// +listType=atomic
 	Response []PromptguardResponse `json:"response,omitempty"`
 }
 

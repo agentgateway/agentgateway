@@ -28,6 +28,7 @@ type AuthorizationPolicy struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=256
 	// +required
+	// +listType=atomic
 	MatchExpressions []CELExpression `json:"matchExpressions"`
 }
 
