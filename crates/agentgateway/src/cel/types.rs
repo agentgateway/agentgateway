@@ -546,17 +546,23 @@ impl<'a> VariableResolver<'a> for ExecutorResolver<'a> {
 			_ => None,
 		}
 	}
-	// A bit annoying, but a nice speed up for us
-	fn resolve_member(&self, expr: &str, member: &str) -> Option<Value<'a>> {
-		match expr {
-			"request" => self.executor.request.as_ref().and_then(|r| r.field(member)),
-			"response" => self
-				.executor
-				.response
-				.as_ref()
-				.and_then(|r| r.field(member)),
-			_ => None,
-		}
+	// Skips the intermediate Value for the variable, for the ones most expressions read. A variable
+	// that is not set has no members.
+	fn resolve_member(&self, expr: &str, member: &str) -> Option<Option<Value<'a>>> {
+		let e = self.executor;
+		Some(match expr {
+			"request" => e.request.field(member),
+			"response" => e.response.field(member),
+			"jwt" => e.jwt.field(member),
+			"apiKey" => e.api_key.field(member),
+			"basicAuth" => e.basic_auth.field(member),
+			"source" => e.source.field(member),
+			"backend" => e.backend.field(member),
+			"llm" => e.llm.field(member),
+			"llmRequest" => e.llm_request.field(member),
+			"mcp" => e.mcp.field(member),
+			_ => return None,
+		})
 	}
 	fn resolve_direct(&self, field: &OptimizedExpr) -> Option<Option<Value<'a>>> {
 		match field {

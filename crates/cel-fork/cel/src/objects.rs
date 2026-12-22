@@ -692,7 +692,7 @@ impl<'a> Value<'a> {
 				if !select.test {
 					if let Expr::Ident(name) = &left_op.expr {
 						if let Some(v) = resolver.resolve_member(name, &select.field) {
-							return Ok(v);
+							return v.ok_or_else(|| ExecutionError::NoSuchKey(select.field.clone()));
 						}
 					}
 				}

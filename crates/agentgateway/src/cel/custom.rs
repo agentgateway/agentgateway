@@ -272,7 +272,7 @@ impl<'a> VariableResolver<'a> for CustomResolver<'a, '_> {
 		self.base.variables()
 	}
 
-	fn resolve_member(&self, expr: &str, member: &str) -> Option<Value<'a>> {
+	fn resolve_member(&self, expr: &str, member: &str) -> Option<Option<Value<'a>>> {
 		if self.masked().any(|m| m == expr) {
 			return None;
 		}
