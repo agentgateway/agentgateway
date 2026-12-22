@@ -1,4 +1,5 @@
 use cel::common::ast::{CallExpr, Expr, SelectExpr};
+use cel::context::DefaultVariableResolver;
 use cel::objects::{OpaqueValue, StringValue};
 use cel::{Context, ExecutionError, FunctionContext, IdedExpr, ResolveResult, Value};
 use serde::Serialize;
@@ -58,6 +59,19 @@ impl DefaultOptimizer {
 				};
 				let parsed = super::cidr::IP::new(&arg)?;
 				Some(Expr::Inline(Value::Object(OpaqueValue::new(parsed))))
+			},
+			"duration" | "timestamp" if c.args.len() == 1 && c.target.is_none() => {
+				let Expr::Inline(_) = &c.args[0].expr else {
+					return None;
+				};
+				let call = IdedExpr {
+					id: 0,
+					expr: Expr::Call(c.clone()),
+				};
+				// An invalid constant is left to fail when it is evaluated.
+				let ctx = Context::default();
+				let value = Value::resolve(&call, &ctx, &DefaultVariableResolver).ok()?;
+				Some(Expr::Inline(value.as_static()))
 			},
 			"matches" if c.args.len() == 1 && c.target.is_some() => {
 				Self::precompile_regex("precompiled_matches", c)
