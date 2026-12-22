@@ -261,26 +261,7 @@ impl WriteEvents for StreamWriter {
 		}
 		self.ensure_response_open();
 		self.close_output(true);
-		let terminal = match reason {
-			None | Some(StopReason::Completed | StopReason::StopSequence(_) | StopReason::ToolUse) => {
-				Terminal::Completed
-			},
-			Some(StopReason::Length | StopReason::ContextWindow) => {
-				self.mark_open_item_incomplete();
-				Terminal::Incomplete
-			},
-			Some(StopReason::ContentFilter) => Terminal::Failed(ResponseError {
-				code: ResponseErrorCode::Other("content_filter".to_string()),
-				message: "Content filtered".to_string(),
-				misalignment: None,
-				param: None,
-				r#type: None,
-			}),
-			Some(StopReason::SchemaEnforcementFailed) => {
-				self.mark_open_item_incomplete();
-				Terminal::Failed(schema_enforcement_error())
-			},
-		};
+		let terminal = self.terminal(reason);
 		self.queued_events.push_back(Closing::Ended(Box::new(Ended {
 			terminal,
 			usage: usage.map(|usage| response_usage(&usage)),
@@ -630,6 +611,29 @@ impl StreamWriter {
 			});
 			self.finished_items.insert(index, item);
 			self.queued_events.push_back(Closing::ItemDone(index));
+		}
+	}
+
+	fn terminal(&mut self, reason: Option<StopReason>) -> Terminal {
+		match reason {
+			None | Some(StopReason::Completed | StopReason::StopSequence(_) | StopReason::ToolUse) => {
+				Terminal::Completed
+			},
+			Some(StopReason::Length | StopReason::ContextWindow) => {
+				self.mark_open_item_incomplete();
+				Terminal::Incomplete
+			},
+			Some(StopReason::ContentFilter) => Terminal::Failed(ResponseError {
+				code: ResponseErrorCode::Other("content_filter".to_string()),
+				message: "Content filtered".to_string(),
+				misalignment: None,
+				param: None,
+				r#type: None,
+			}),
+			Some(StopReason::SchemaEnforcementFailed) => {
+				self.mark_open_item_incomplete();
+				Terminal::Failed(schema_enforcement_error())
+			},
 		}
 	}
 

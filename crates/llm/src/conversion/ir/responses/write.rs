@@ -31,25 +31,7 @@ impl WriteFromIr<ir::Reply> for responses::Response {
 		writer.end_message();
 		let builder = types::responses::ResponseBuilder::new(id, model);
 		let mut response = builder.response(responses::Status::Completed, None, None, None);
-		match stop_reason {
-			StopReason::Completed | StopReason::ToolUse | StopReason::StopSequence(None) => {},
-			StopReason::StopSequence(Some(_)) => writer.dropped.unsupported("stop_sequence"),
-			StopReason::Length | StopReason::ContextWindow | StopReason::ContentFilter => {
-				let reason = if stop_reason == StopReason::ContentFilter {
-					"content_filter"
-				} else {
-					"max_output_tokens"
-				};
-				response.status = responses::Status::Incomplete;
-				response.incomplete_details = Some(responses::IncompleteDetails {
-					reason: reason.to_string(),
-				});
-			},
-			StopReason::SchemaEnforcementFailed => {
-				response.status = responses::Status::Failed;
-				response.error = Some(schema_enforcement_error());
-			},
-		}
+		writer.set_status(&mut response, &stop_reason);
 		response.usage = usage.map(|usage| writer.usage(usage));
 		response.service_tier = writer.service_tier(speed, service_tier);
 		response.output = writer.output;
@@ -174,6 +156,28 @@ impl Writer<'_> {
 				content: std::mem::take(&mut self.message),
 				status: responses::OutputStatus::Completed,
 			}));
+	}
+
+	fn set_status(&mut self, response: &mut responses::Response, stop_reason: &StopReason) {
+		match stop_reason {
+			StopReason::Completed | StopReason::ToolUse | StopReason::StopSequence(None) => {},
+			StopReason::StopSequence(Some(_)) => self.dropped.unsupported("stop_sequence"),
+			StopReason::Length | StopReason::ContextWindow | StopReason::ContentFilter => {
+				let reason = if stop_reason == &StopReason::ContentFilter {
+					"content_filter"
+				} else {
+					"max_output_tokens"
+				};
+				response.status = responses::Status::Incomplete;
+				response.incomplete_details = Some(responses::IncompleteDetails {
+					reason: reason.to_string(),
+				});
+			},
+			StopReason::SchemaEnforcementFailed => {
+				response.status = responses::Status::Failed;
+				response.error = Some(schema_enforcement_error());
+			},
+		}
 	}
 
 	fn usage(&mut self, usage: Usage) -> responses::ResponseUsage {
