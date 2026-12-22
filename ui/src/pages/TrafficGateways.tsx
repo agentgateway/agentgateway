@@ -9,6 +9,7 @@ import {
 } from '@/components/ConfigDiffDrawer';
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import {
+	ConfirmDialog,
 	Drawer,
 	Dropdown,
 	EmptyState,
@@ -84,6 +85,7 @@ export function TrafficGatewaysPage() {
 	const help = useSchemaHelp();
 	const [drawer, setDrawer] = useStickyQueryParam('gateway');
 	const [migrationOpen, setMigrationOpen] = useState(false);
+	const [deleting, setDeleting] = useState<{ gateway: string; listener?: number } | null>(null);
 	const gatewayMap = useMemo(
 		() => trafficGatewayMap(gatewayQuery.data?.resources),
 		[gatewayQuery.data]
@@ -138,8 +140,32 @@ export function TrafficGatewaysPage() {
 		);
 	}
 
-	function deleteGateway(name: string) {
-		deleteResource.mutate({ kind: 'traffic.gateway', id: name });
+	const deletingRow = useLoadedRow(
+		gatewayQuery.data?.resources,
+		'traffic.gateway',
+		deleting?.gateway
+	);
+
+	function confirmDelete() {
+		if (!deleting) return;
+		const done = { onSettled: () => setDeleting(null) };
+		const { gateway: name, listener } = deleting;
+		if (listener === undefined) {
+			deleteResource.mutate({ kind: 'traffic.gateway', id: name, row: deletingRow }, done);
+			return;
+		}
+		const gateway = structuredClone(gatewayMap[name]);
+		gateway.listeners = gateway.listeners?.filter((_, index) => index !== listener);
+		if (!gateway.listeners?.length) delete gateway.listeners;
+		upsertResource.mutate(
+			{
+				kind: 'traffic.gateway',
+				value: { name, ...cleanGateway(gateway) },
+				previousId: name,
+				row: deletingRow
+			},
+			done
+		);
 	}
 
 	function databaseGateway(name: string) {
@@ -160,7 +186,6 @@ export function TrafficGatewaysPage() {
 				kind: 'traffic.gateway',
 				value: { name: gatewayName, ...cleanGateway(gateway) },
 				previousId: gatewayName,
-				// Row actions save without opening a drawer.
 				row: editingRow?.id === gatewayName ? editingRow : undefined
 			},
 			{ onSuccess: closeDrawer }
@@ -274,7 +299,7 @@ export function TrafficGatewaysPage() {
 											disabled={hybrid && !databaseGateway(name)}
 											reason="File-owned gateways cannot be deleted here"
 											tooltip="Delete gateway"
-											onClick={() => deleteGateway(name)}
+											onClick={() => setDeleting({ gateway: name })}
 										/>
 									</div>
 								</div>
@@ -348,13 +373,7 @@ export function TrafficGatewaysPage() {
 																icon={<Trash2 size={16} />}
 																disabled={hybrid && !databaseGateway(name)}
 																onClick={() =>
-																	saveGatewayListeners(name, gateway => {
-																		if (!gateway.listeners) return;
-																		gateway.listeners = gateway.listeners.filter(
-																			(_, index) => index !== listenerIndex
-																		);
-																		if (gateway.listeners.length === 0) delete gateway.listeners;
-																	})
+																	setDeleting({ gateway: name, listener: listenerIndex })
 																}
 															/>
 														</Tooltip>
@@ -370,6 +389,35 @@ export function TrafficGatewaysPage() {
 				)}
 			</Panel>
 
+			{deleting ? (
+				<ConfirmDialog
+					title={deleting.listener === undefined ? 'Delete gateway?' : 'Delete listener?'}
+					destructive
+					confirmLabel={deleting.listener === undefined ? 'Delete gateway' : 'Delete listener'}
+					confirmDisabled={saving}
+					onCancel={() => setDeleting(null)}
+					onConfirm={confirmDelete}
+				>
+					{deleting.listener === undefined ? (
+						<p>
+							Delete <strong>{deleting.gateway}</strong>? The gateway stops listening on port{' '}
+							{gatewayPortLabel(gatewayMap[deleting.gateway] ?? {})}, and anything attached to it
+							becomes unreachable.
+						</p>
+					) : (
+						<p>
+							Delete listener{' '}
+							<strong>
+								{gatewayListenerName(
+									gatewayMap[deleting.gateway]?.listeners?.[deleting.listener] ?? {},
+									deleting.listener
+								)}
+							</strong>{' '}
+							from <strong>{deleting.gateway}</strong>? Traffic matching it is no longer accepted.
+						</p>
+					)}
+				</ConfirmDialog>
+			) : null}
 			{activeGateway ? (
 				<GatewayEditor
 					key={`${activeGateway.previousName ?? 'new'}:${drawer ?? ''}`}
