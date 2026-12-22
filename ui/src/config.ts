@@ -107,6 +107,7 @@ export function providerDisplayName(
 		perplexity: 'Perplexity',
 		nebius: 'Nebius Token Factory',
 		coreweave: 'CoreWeave Serverless Inference',
+		workersai: 'Cloudflare Workers AI',
 		custom: 'Custom'
 	};
 	return names[provider] ?? provider;

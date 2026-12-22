@@ -7507,6 +7507,7 @@ spec:
                 - TogetherAI
                 - Typesafe
                 - VertexAI
+                - WorkersAI
                 - XAI
                 type: string
               vertexai:

@@ -1157,16 +1157,23 @@ impl LocalLLMModels {
 	}
 
 	#[allow(deprecated)]
-	fn apply_provider_defaults(&mut self) {
+	fn apply_provider_defaults(&mut self) -> anyhow::Result<()> {
 		if self.params.base_url.is_some()
 			|| self.params.host_override.is_some()
 			|| self.params.path_override.is_some()
 		{
-			return;
+			return Ok(());
 		}
 		if let LocalModelAIProvider::Preset(preset) = &self.provider {
-			self.params.base_url = Some(strng::new(preset.base_url()));
+			let Some(base_url) = preset.base_url() else {
+				bail!(
+					"model {} uses a provider without a default endpoint and must set params.baseUrl",
+					self.name
+				);
+			};
+			self.params.base_url = Some(strng::new(base_url));
 		}
+		Ok(())
 	}
 
 	#[allow(deprecated)]
@@ -5325,7 +5332,7 @@ async fn convert_llm_config(
 			})?;
 			model_config.apply_provider_reference(provider)?;
 		}
-		model_config.apply_provider_defaults();
+		model_config.apply_provider_defaults()?;
 		model_config.apply_base_url()?;
 		let model_name = strng::new(&model_config.name);
 		// Index is needed when the same model pattern without an ID has different match criteria.
