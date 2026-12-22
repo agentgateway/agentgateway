@@ -1466,6 +1466,7 @@ message BackendPolicySpec {
       PHONE_NUMBER = 3;
       EMAIL = 4;
       CA_SIN = 5;
+      URL = 6;
     }
 
     message RegexRule {

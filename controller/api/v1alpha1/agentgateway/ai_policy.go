@@ -80,6 +80,9 @@ const (
 
 	// Default regex matching for Canadian Social Insurance Numbers.
 	CA_SIN BuiltIn = "CaSin"
+
+	// Default regex matching for URLs.
+	URL BuiltIn = "Url"
 )
 
 // Action to take if a regex pattern is matched in a request or response.
