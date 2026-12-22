@@ -7,7 +7,7 @@ use crate::types::{
 	ContentScope, NormalizedMessage, NormalizedMessagePart, OutputMessage, OutputMessagePart,
 	RequestText, RequestType, ResponseType, SimpleChatCompletionMessage, visit_json_at,
 };
-use crate::webhook::{Message, ResponseChoice};
+use crate::webhook::{Message, MessagePart, ResponseChoice};
 use crate::{AIError, InputFormat, LLMRequest, LLMRequestParams, LLMResponse};
 
 #[derive(Debug, Deserialize, Clone, Serialize, Default)]
@@ -566,6 +566,22 @@ impl RequestType for Request {
 		get_messages_v2_helper(&self.messages, &self.system)
 	}
 
+	fn get_webhook_messages(&self) -> Vec<Message> {
+		crate::types::attach_tool_calls(
+			self.get_messages(),
+			self.messages.iter().map(|m| match &m.content {
+				Some(ContentBlock::Array(parts)) => parts
+					.iter()
+					.filter_map(|part| match part {
+						ContentPart::Unknown(value) => tool_call_part(value),
+						ContentPart::Text { .. } => None,
+					})
+					.collect(),
+				_ => vec![],
+			}),
+		)
+	}
+
 	fn set_messages(&mut self, messages: Vec<SimpleChatCompletionMessage>) {
 		let (system_prompts, message_prompts): (Vec<_>, Vec<_>) = messages
 			.into_iter()
@@ -673,6 +689,21 @@ fn normalized_anthropic_part(part: &ContentPart) -> Option<NormalizedMessagePart
 			_ => None,
 		},
 	}
+}
+
+fn tool_call_part(block: &serde_json::Value) -> Option<MessagePart> {
+	let string = |key| block.get(key).and_then(serde_json::Value::as_str);
+	matches!(
+		string("type"),
+		Some("tool_use" | "server_tool_use" | "mcp_tool_use")
+	)
+	.then(|| {
+		MessagePart::tool_call(
+			string("id"),
+			string("name").unwrap_or_default(),
+			block.get("input"),
+		)
+	})
 }
 
 // visit every documented part type
@@ -1001,7 +1032,10 @@ impl ResponseType for Response {
 			anyhow::bail!("webhook response message count mismatch");
 		}
 		for (m, wh) in self.content.iter_mut().zip(choices) {
-			m.text = Some(wh.message.content.to_string());
+			// only text blocks carry text; tool calls and thinking are not maskable here
+			if let Some(text) = &mut m.text {
+				*text = wh.message.content.to_string();
+			}
 		}
 		Ok(())
 	}
@@ -1016,6 +1050,8 @@ impl ResponseType for Response {
 					message: Message {
 						role: "assistant".into(),
 						content: content.into(),
+						parts: tool_call_part(&c.rest).into_iter().collect(),
+						tool_only: false,
 					},
 				}
 			})
@@ -1968,10 +2004,15 @@ pub mod typed {
 						ContentBlock::Text(t) => t.text.clone(),
 						_ => String::new(),
 					};
+					let part = serde_json::to_value(c)
+						.ok()
+						.and_then(|block| super::tool_call_part(&block));
 					crate::webhook::ResponseChoice {
 						message: crate::webhook::Message {
 							role: "assistant".into(),
 							content: content.into(),
+							parts: part.into_iter().collect(),
+							tool_only: false,
 						},
 					}
 				})

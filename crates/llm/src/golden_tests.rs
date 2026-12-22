@@ -3797,3 +3797,130 @@ mod request_text {
 		check::<types::generate_content::RequestWithContext>("requests/gemini");
 	}
 }
+
+/// A webhook that opts in to tool calls must see every tool input that the text visitor scans.
+mod webhook_tool_calls {
+	use super::*;
+	use crate::ContentScope;
+	use crate::webhook::Message;
+
+	fn check(name: &str, messages: &[Message], inputs: &[String]) {
+		let sent: Vec<&str> = messages
+			.iter()
+			.flat_map(|m| &m.parts)
+			.map(|part| part.text.as_str())
+			.collect();
+		let missing: Vec<&String> = inputs
+			.iter()
+			.filter(|input| {
+				let escaped = serde_json::to_string(input).unwrap();
+				let escaped = &escaped[1..escaped.len() - 1];
+				!sent
+					.iter()
+					.any(|text| text.contains(input.as_str()) || text.contains(escaped))
+			})
+			.collect();
+		assert!(
+			missing.is_empty(),
+			"{name}: tool inputs not sent: {missing:?}"
+		);
+	}
+
+	fn check_requests<R: RequestType + DeserializeOwned>(dir: &str) {
+		for entry in fs::read_dir(fixture_path(dir)).expect("failed to read fixtures") {
+			let path = entry.expect("failed to read entry").path();
+			if path.extension().is_none_or(|ext| ext != "json") {
+				continue;
+			}
+			let input = fs::read_to_string(&path).expect("failed to read fixture");
+			let Ok(mut request) = serde_json::from_str::<R>(&input) else {
+				continue;
+			};
+			let messages = request.get_webhook_messages();
+			let text: Vec<_> = messages
+				.iter()
+				.filter(|m| !m.tool_only)
+				.map(|m| (m.role.clone(), m.content.clone()))
+				.collect();
+			let expected: Vec<_> = request
+				.get_messages()
+				.into_iter()
+				.map(|m| (m.role, m.content))
+				.collect();
+			assert_eq!(text, expected, "{path:?}");
+
+			let mut inputs = Vec::new();
+			request.visit_text_mut(&mut |content, text| {
+				if content.scope == ContentScope::ToolInput {
+					inputs.push(text.clone());
+				}
+			});
+			check(&path.display().to_string(), &messages, &inputs);
+		}
+	}
+
+	fn check_response<R: ResponseType + DeserializeOwned>(file: &str) {
+		let input = fs::read_to_string(fixture_path(file)).expect("failed to read fixture");
+		let mut response: R = serde_json::from_str(&input).expect("failed to parse fixture");
+		let mut inputs = Vec::new();
+		response.visit_text_mut(&mut |content, text| {
+			if content.scope == ContentScope::ToolInput {
+				inputs.push(text.clone());
+			}
+		});
+		// the provider's safety warning on a computer call, not an argument
+		inputs.retain(|text| text != "check");
+		assert!(!inputs.is_empty(), "{file} has no tool input");
+		let messages: Vec<_> = response
+			.to_webhook_choices()
+			.into_iter()
+			.map(|c| c.message)
+			.collect();
+		check(file, &messages, &inputs);
+	}
+
+	#[test]
+	fn requests_cover_tool_input() {
+		check_requests::<types::completions::Request>("requests/completions");
+		check_requests::<types::messages::Request>("requests/messages");
+		check_requests::<types::responses::Request>("requests/responses");
+		check_requests::<types::generate_content::RequestWithContext>("requests/gemini");
+	}
+
+	#[test]
+	fn responses_cover_tool_input() {
+		check_response::<types::completions::Response>("response/completions/guardrails.json");
+		check_response::<types::messages::Response>("response/anthropic/guardrails.json");
+		check_response::<types::generate_content::Response>("response/vertex-gemini/guardrails.json");
+		check_response::<types::responses::Response>("response/responses/guardrails.json");
+	}
+
+	// the tool runs the original string, so that is what the webhook has to judge
+	#[test]
+	fn responses_arguments_are_sent_verbatim() {
+		for text in ["\"hello\"", "null", "{ \"a\": 1, \"a\": 2 }"] {
+			let items = json!([
+				{"type": "custom_tool_call", "id": "c", "call_id": "c", "name": "run", "input": text},
+				{"type": "function_call", "id": "f", "call_id": "f", "name": "run", "arguments": text},
+				{"type": "code_interpreter_call", "id": "i", "container_id": "x", "code": text,
+				 "outputs": null, "status": "completed"},
+			]);
+			let request: types::responses::Request =
+				serde_json::from_value(json!({"model": "m", "input": items})).unwrap();
+			let response: types::responses::Response = serde_json::from_value(json!({
+				"id": "r", "object": "response", "created_at": 1, "model": "m", "status": "completed",
+				"output": items,
+			}))
+			.unwrap();
+			let choices = response.to_webhook_choices().into_iter().map(|c| c.message);
+			let sent: Vec<String> = request
+				.get_webhook_messages()
+				.into_iter()
+				.chain(choices)
+				.flat_map(|m| m.parts)
+				.map(|part| part.text)
+				.collect();
+			assert_eq!(sent, vec![text; 6]);
+		}
+	}
+}

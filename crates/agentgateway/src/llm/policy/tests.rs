@@ -3960,17 +3960,41 @@ fn request_guard_scope_rejects_empty_list() {
 
 #[test]
 fn prompt_guard_scope_support() {
-	// claiming tool coverage on a guard that only ever sees message text must fail validation
-	let err = serde_json::from_value::<PromptGuard>(serde_json::json!({
-		"request": [{
-			"webhook": {"target": {"host": "localhost:8080"}},
-			"scope": ["messages", "toolInput"],
-		}]
-	}))
-	.unwrap()
-	.validate()
-	.unwrap_err();
-	assert!(err.to_string().contains("do not support scope"), "{err}");
+	// claiming coverage that a webhook doesn't have must fail validation
+	let validate = |phase: &str, scope: serde_json::Value| {
+		serde_json::from_value::<PromptGuard>(serde_json::json!({
+			phase: [{"webhook": {"target": {"host": "localhost:8080"}}, "scope": scope}]
+		}))
+		.unwrap()
+		.validate()
+	};
+	for scope in [
+		serde_json::json!(["messages", "toolInput"]),
+		serde_json::json!(["toolInput"]),
+		serde_json::json!([
+			"systemPrompt",
+			"messages",
+			"toolOutput",
+			"toolInput",
+			"toolOutput"
+		]),
+	] {
+		let err = validate("request", scope).unwrap_err();
+		assert!(err.contains("can only add toolInput"), "{err}");
+	}
+	for scope in [
+		serde_json::json!(["toolInput"]),
+		serde_json::json!(["messages", "toolOutput"]),
+	] {
+		let err = validate("response", scope).unwrap_err();
+		assert!(err.contains("can only add toolInput"), "{err}");
+	}
+	validate(
+		"request",
+		serde_json::json!(["systemPrompt", "messages", "toolInput"]),
+	)
+	.unwrap();
+	validate("response", serde_json::json!(["messages", "toolInput"])).unwrap();
 
 	// omitting scope, or spelling out what webhooks inspect (in any order), is honest
 	for scope in [None, Some(serde_json::json!(["messages", "systemPrompt"]))] {
@@ -4897,10 +4921,16 @@ mod webhook_mask {
 			failure_mode: FailureMode::FailClosed,
 			action: RejectAuditAction::Reject,
 		};
-		let (outcome, _) =
-			Policy::evaluate_webhook_request(req, &HeaderMap::new(), client, &webhook, None)
-				.await
-				.unwrap();
+		let (outcome, _) = Policy::evaluate_webhook_request(
+			req,
+			&HeaderMap::new(),
+			client,
+			&webhook,
+			None,
+			&default_content_scope(),
+		)
+		.await
+		.unwrap();
 		let (_, rejection) = Policy::apply_request_guard_outcome(outcome, req).unwrap();
 		assert!(rejection.is_none());
 	}
@@ -5151,5 +5181,429 @@ mod webhook_mask {
 			let mutation = Policy::webhook_mask_mutation(&sent, reply.clone(), &mut req);
 			assert!(matches!(mutation, RequestGuardMutation::Messages(m) if m == reply));
 		}
+	}
+}
+
+mod webhook_tool_calls {
+	use serde::de::DeserializeOwned;
+	use serde_json::{Value, json};
+	use wiremock::matchers::method;
+	use wiremock::{Mock, MockServer, ResponseTemplate};
+
+	use super::*;
+	use crate::llm::types::{completions, generate_content, messages, responses};
+
+	const ARGS: &str = r#"{"path":"/prod","force":true}"#;
+
+	fn parse<T: DeserializeOwned>(body: Value) -> T {
+		serde_json::from_value(body).unwrap()
+	}
+
+	fn completions_request() -> Box<dyn RequestType> {
+		Box::new(parse::<completions::Request>(json!({
+			"model": "m",
+			"messages": [
+				{"role": "user", "content": "SECRET"},
+				{"role": "assistant", "content": null, "tool_calls": [
+					{"id": "call_1", "type": "function", "function": {"name": "delete_all", "arguments": ARGS}},
+					{"id": "call_2", "type": "custom", "custom": {"name": "run", "input": "ls"}},
+				]},
+				{"role": "tool", "tool_call_id": "call_1", "content": "done"},
+			],
+		})))
+	}
+
+	fn messages_request() -> Box<dyn RequestType> {
+		Box::new(parse::<messages::Request>(json!({
+			"model": "m",
+			"max_tokens": 1,
+			"system": "",
+			"messages": [
+				{"role": "user", "content": "SECRET"},
+				{"role": "assistant", "content": [
+					{"type": "tool_use", "id": "call_1", "name": "delete_all", "input": args()},
+				]},
+				{"role": "user", "content": [
+					{"type": "tool_result", "tool_use_id": "call_1", "content": "done"},
+				]},
+			],
+		})))
+	}
+
+	fn responses_request() -> Box<dyn RequestType> {
+		Box::new(parse::<responses::Request>(json!({
+			"model": "m",
+			"instructions": "be terse",
+			"input": [
+				{"role": "user", "content": "SECRET"},
+				{"type": "function_call", "call_id": "call_1", "name": "delete_all", "arguments": ARGS},
+				{"type": "function_call_output", "call_id": "call_1", "output": "done"},
+				{"role": "user", "content": "thanks"},
+			],
+		})))
+	}
+
+	fn gemini_request() -> Box<dyn RequestType> {
+		Box::new(parse::<generate_content::RequestWithContext>(json!({
+			"contents": [
+				{"role": "user", "parts": [{"text": "SECRET"}]},
+				{"role": "model", "parts": [{"functionCall": {"name": "delete_all", "args": args()}}]},
+			],
+		})))
+	}
+
+	fn completions_response() -> Box<dyn ResponseType> {
+		Box::new(parse::<completions::Response>(json!({
+			"id": "c", "object": "chat.completion", "created": 1, "model": "m",
+			"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+				"role": "assistant",
+				"content": "SECRET",
+				"tool_calls": [
+					{"id": "call_1", "type": "function", "function": {"name": "delete_all", "arguments": ARGS}},
+				],
+			}}],
+		})))
+	}
+
+	fn messages_response() -> Box<dyn ResponseType> {
+		Box::new(parse::<messages::Response>(anthropic_reply()))
+	}
+
+	fn typed_messages_response() -> Box<dyn ResponseType> {
+		Box::new(parse::<messages::typed::MessagesResponse>(anthropic_reply()))
+	}
+
+	fn responses_response() -> Box<dyn ResponseType> {
+		Box::new(parse::<responses::Response>(json!({
+			"id": "r", "object": "response", "created_at": 1, "model": "m", "status": "completed",
+			"output": [
+				{"type": "function_call", "id": "f", "call_id": "call_1", "name": "delete_all",
+				 "arguments": ARGS, "status": "completed"},
+				{"type": "message", "id": "m", "role": "assistant", "status": "completed",
+				 "content": [{"type": "output_text", "text": "SECRET", "annotations": []}]},
+			],
+		})))
+	}
+
+	fn gemini_response() -> Box<dyn ResponseType> {
+		Box::new(parse::<generate_content::Response>(json!({
+			"candidates": [{"content": {"role": "model", "parts": [
+				{"text": "SECRET"},
+				{"functionCall": {"name": "delete_all", "args": args()}},
+			]}}],
+		})))
+	}
+
+	fn anthropic_reply() -> Value {
+		json!({
+			"id": "m", "type": "message", "role": "assistant", "model": "m",
+			"stop_reason": "tool_use", "stop_sequence": null,
+			"usage": {"input_tokens": 1, "output_tokens": 1},
+			"content": [
+				{"type": "text", "text": "SECRET"},
+				{"type": "tool_use", "id": "call_1", "name": "delete_all", "input": args()},
+			],
+		})
+	}
+
+	fn args() -> Value {
+		serde_json::from_str(ARGS).unwrap()
+	}
+
+	fn call(id: Option<&str>) -> Value {
+		let mut part = json!({"scope": "toolInput", "name": "delete_all", "text": ARGS});
+		if let Some(id) = id {
+			part["id"] = json!(id);
+		}
+		part
+	}
+
+	fn request_guard(server: &MockServer, tool_calls: bool) -> RequestGuard {
+		let mut guard = guard_config(server);
+		if tool_calls {
+			guard["scope"] = json!(["systemPrompt", "messages", "toolInput"]);
+		}
+		parse(guard)
+	}
+
+	fn response_guard(server: &MockServer, tool_calls: bool) -> ResponseGuard {
+		let mut guard = guard_config(server);
+		if tool_calls {
+			guard["scope"] = json!(["messages", "toolInput"]);
+		}
+		parse(guard)
+	}
+
+	fn guard_config(server: &MockServer) -> Value {
+		json!({"webhook": {"target": {"host": server.address().to_string()}}})
+	}
+
+	async fn webhook(action: impl Fn(Value) -> Value + Send + Sync + 'static) -> MockServer {
+		let server = MockServer::start().await;
+		Mock::given(method("POST"))
+			.respond_with(move |req: &wiremock::Request| {
+				let body: Value = req.body_json().unwrap();
+				ResponseTemplate::new(200).set_body_json(json!({"action": action(body["body"].clone())}))
+			})
+			.mount(&server)
+			.await;
+		server
+	}
+
+	fn pass(_: Value) -> Value {
+		json!({"reason": "ok"})
+	}
+
+	fn mask(body: Value) -> Value {
+		json!({"body": serde_json::from_str::<Value>(&body.to_string().replace("SECRET", "***")).unwrap()})
+	}
+
+	/// A webhook server that doesn't know about `parts`.
+	fn mask_without_parts(body: Value) -> Value {
+		let mut action = mask(body);
+		let body = &mut action["body"];
+		for message in body["messages"].as_array_mut().into_iter().flatten() {
+			message.as_object_mut().unwrap().remove("parts");
+		}
+		for choice in body["choices"].as_array_mut().into_iter().flatten() {
+			choice["message"].as_object_mut().unwrap().remove("parts");
+		}
+		action
+	}
+
+	fn edit_tool_call(body: Value) -> Value {
+		json!({"body": serde_json::from_str::<Value>(&body.to_string().replace("/prod", "/dev")).unwrap()})
+	}
+
+	fn reject_delete_all(body: Value) -> Value {
+		if body.to_string().contains("delete_all") {
+			json!({"body": "denied", "status_code": 403})
+		} else {
+			pass(body)
+		}
+	}
+
+	async fn sent(server: &MockServer) -> Value {
+		let requests = server.received_requests().await.unwrap();
+		assert_eq!(requests.len(), 1);
+		requests[0].body_json::<Value>().unwrap()["body"].clone()
+	}
+
+	async fn guard_request(
+		server: &MockServer,
+		req: &mut dyn RequestType,
+		tool_calls: bool,
+	) -> anyhow::Result<Option<Response>> {
+		Policy::apply_single_request_guard(
+			&request_guard(server, tool_calls),
+			req,
+			&HeaderMap::new(),
+			&crate::test_helpers::policy_client(),
+			None,
+			None,
+			None,
+		)
+		.await
+		.map(|(_, rejection)| rejection)
+	}
+
+	async fn guard_response(
+		server: &MockServer,
+		resp: &mut dyn ResponseType,
+		tool_calls: bool,
+	) -> anyhow::Result<Option<Response>> {
+		Policy::apply_single_response_guard(
+			&response_guard(server, tool_calls),
+			resp,
+			&HeaderMap::new(),
+			&crate::test_helpers::policy_client(),
+			webhook::EvaluationContext::response(None, None),
+			None,
+			false,
+		)
+		.await
+		.map(|(_, rejection)| rejection)
+	}
+
+	fn body(resp: &dyn ResponseType) -> Value {
+		serde_json::from_slice(&resp.serialize().unwrap()).unwrap()
+	}
+
+	fn masked(body: Value) -> Value {
+		serde_json::from_str(&body.to_string().replace("SECRET", "***")).unwrap()
+	}
+
+	#[rstest::rstest]
+	#[case::completions(completions_request(), json!([
+		{"role": "user", "content": "SECRET"},
+		{"role": "assistant", "content": "", "parts": [
+			call(Some("call_1")),
+			{"scope": "toolInput", "id": "call_2", "name": "run", "text": "ls"},
+		]},
+		{"role": "tool", "content": "done"},
+	]))]
+	#[case::messages(messages_request(), json!([
+		{"role": "user", "content": "SECRET"},
+		{"role": "assistant", "content": "", "parts": [call(Some("call_1"))]},
+		{"role": "user", "content": ""},
+	]))]
+	#[case::responses(responses_request(), json!([
+		{"role": "system", "content": "be terse"},
+		{"role": "user", "content": "SECRET"},
+		{"role": "assistant", "content": "", "parts": [call(Some("call_1"))]},
+		{"role": "user", "content": "thanks"},
+	]))]
+	#[case::gemini(gemini_request(), json!([
+		{"role": "user", "content": "SECRET"},
+		{"role": "assistant", "content": "", "parts": [call(None)]},
+	]))]
+	#[tokio::test]
+	async fn request_payload(#[case] mut req: Box<dyn RequestType>, #[case] expected: Value) {
+		let server = webhook(pass).await;
+		guard_request(&server, req.as_mut(), true).await.unwrap();
+		assert_eq!(sent(&server).await, json!({"messages": expected}));
+	}
+
+	#[rstest::rstest]
+	#[case::completions(completions_response(), json!([
+		{"role": "assistant", "content": "SECRET", "parts": [call(Some("call_1"))]},
+	]))]
+	#[case::messages(messages_response(), json!([
+		{"role": "assistant", "content": "SECRET"},
+		{"role": "assistant", "content": "", "parts": [call(Some("call_1"))]},
+	]))]
+	#[case::typed_messages(typed_messages_response(), json!([
+		{"role": "assistant", "content": "SECRET"},
+		{"role": "assistant", "content": "", "parts": [call(Some("call_1"))]},
+	]))]
+	#[case::responses(responses_response(), json!([
+		{"role": "assistant", "content": "", "parts": [call(Some("call_1"))]},
+		{"role": "assistant", "content": "SECRET"},
+	]))]
+	#[case::gemini(gemini_response(), json!([
+		{"role": "assistant", "content": "SECRET", "parts": [call(None)]},
+	]))]
+	#[tokio::test]
+	async fn response_payload(#[case] mut resp: Box<dyn ResponseType>, #[case] expected: Value) {
+		let server = webhook(pass).await;
+		guard_response(&server, resp.as_mut(), true).await.unwrap();
+		let expected: Vec<_> = expected
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|message| json!({"message": message}))
+			.collect();
+		assert_eq!(sent(&server).await, json!({"choices": expected}));
+	}
+
+	// without toolInput the payload is only roles and text
+	#[rstest::rstest]
+	#[case::completions(completions_request(), completions_response(), 3, 1)]
+	#[case::messages(messages_request(), messages_response(), 3, 2)]
+	#[case::responses(responses_request(), responses_response(), 3, 1)]
+	#[case::gemini(gemini_request(), gemini_response(), 2, 1)]
+	#[tokio::test]
+	async fn default_payload_has_no_tool_calls(
+		#[case] mut req: Box<dyn RequestType>,
+		#[case] mut resp: Box<dyn ResponseType>,
+		#[case] messages: usize,
+		#[case] choices: usize,
+	) {
+		let server = webhook(reject_delete_all).await;
+		assert!(
+			guard_request(&server, req.as_mut(), false)
+				.await
+				.unwrap()
+				.is_none()
+		);
+		let body = sent(&server).await;
+		assert_eq!(body["messages"].as_array().unwrap().len(), messages);
+		assert!(!body.to_string().contains("parts"), "{body}");
+
+		let server = webhook(reject_delete_all).await;
+		assert!(
+			guard_response(&server, resp.as_mut(), false)
+				.await
+				.unwrap()
+				.is_none()
+		);
+		let body = sent(&server).await;
+		assert_eq!(body["choices"].as_array().unwrap().len(), choices);
+		assert!(!body.to_string().contains("parts"), "{body}");
+	}
+
+	#[rstest::rstest]
+	#[case::completions(completions_request(), completions_response())]
+	#[case::messages(messages_request(), messages_response())]
+	#[case::typed_messages(messages_request(), typed_messages_response())]
+	#[case::responses(responses_request(), responses_response())]
+	#[case::gemini(gemini_request(), gemini_response())]
+	#[tokio::test]
+	async fn rejects_and_masks_around_tool_calls(
+		#[case] mut req: Box<dyn RequestType>,
+		#[case] mut resp: Box<dyn ResponseType>,
+	) {
+		let req_body = req.to_value().unwrap();
+		let resp_body = body(resp.as_ref());
+
+		let server = webhook(reject_delete_all).await;
+		for rejection in [
+			guard_request(&server, req.as_mut(), true).await.unwrap(),
+			guard_response(&server, resp.as_mut(), true).await.unwrap(),
+		] {
+			assert_eq!(rejection.unwrap().status(), 403);
+		}
+
+		// tool calls are read-only
+		let server = webhook(edit_tool_call).await;
+		let err = guard_request(&server, req.as_mut(), true)
+			.await
+			.unwrap_err();
+		assert!(err.to_string().contains("changed a tool call"), "{err}");
+		let err = guard_response(&server, resp.as_mut(), true)
+			.await
+			.unwrap_err();
+		assert!(err.to_string().contains("changed a tool call"), "{err}");
+		assert_eq!(req.to_value().unwrap(), req_body);
+		assert_eq!(body(resp.as_ref()), resp_body);
+
+		let server = webhook(mask_without_parts).await;
+		guard_request(&server, req.as_mut(), true).await.unwrap();
+		guard_response(&server, resp.as_mut(), true).await.unwrap();
+		assert_eq!(req.to_value().unwrap(), masked(req_body));
+		assert_eq!(body(resp.as_ref()), masked(resp_body));
+	}
+
+	#[rstest::rstest]
+	#[case::completions(completions_response())]
+	#[case::messages(messages_response())]
+	#[case::typed_messages(typed_messages_response())]
+	#[case::responses(responses_response())]
+	#[case::gemini(gemini_response())]
+	#[tokio::test]
+	async fn mask_leaves_tool_calls_alone(
+		#[case] mut resp: Box<dyn ResponseType>,
+		#[values(false, true)] tool_calls: bool,
+	) {
+		let before = body(resp.as_ref());
+		let server = webhook(mask).await;
+		guard_response(&server, resp.as_mut(), tool_calls)
+			.await
+			.unwrap();
+		assert_eq!(body(resp.as_ref()), masked(before));
+	}
+
+	#[tokio::test]
+	async fn dropping_a_message_next_to_tool_calls_is_an_error() {
+		let server = webhook(|mut body| {
+			body["messages"].as_array_mut().unwrap().remove(0);
+			json!({"body": body})
+		})
+		.await;
+		let mut req = completions_request();
+		let err = guard_request(&server, req.as_mut(), true)
+			.await
+			.unwrap_err();
+		assert!(err.to_string().contains("message count or roles"), "{err}");
 	}
 }

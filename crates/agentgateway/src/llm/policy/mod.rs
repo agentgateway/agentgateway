@@ -504,7 +504,8 @@ impl crate::llm::ResponseType for TextResponse {
 			message: crate::llm::SimpleChatCompletionMessage {
 				role: "assistant".into(),
 				content: self.content.clone().into(),
-			},
+			}
+			.into(),
 		}]
 	}
 
@@ -1078,7 +1079,7 @@ impl Policy {
 				None,
 			)),
 			RequestGuardKind::Webhook(wh) => {
-				Self::evaluate_webhook_request(req, http_headers, client, wh, original).await
+				Self::evaluate_webhook_request(req, http_headers, client, wh, original, &guard.scope).await
 			},
 			RequestGuardKind::OpenAIModeration(m) => {
 				Self::evaluate_moderation(req, claims, client, m, &guard.rejection, &guard.scope).await
@@ -1646,6 +1647,7 @@ impl Policy {
 		client: &PolicyClient,
 		webhook: &Webhook,
 		original: Option<&cel::RequestSnapshot>,
+		guard_scope: &[ContentScope],
 	) -> anyhow::Result<(GuardrailOutcome<RequestGuardMutation>, Option<GuardDetail>)> {
 		let llm_request = webhook
 			.headers
@@ -1654,7 +1656,7 @@ impl Policy {
 			.then(|| req.to_value())
 			.transpose()?;
 		let context = webhook::EvaluationContext::new(original, llm_request.as_ref());
-		let sent = req.get_messages();
+		let sent = Self::webhook_messages(req.get_webhook_messages(), guard_scope);
 		let headers = Self::get_webhook_forward_headers(http_headers, &webhook.forward_header_matches);
 		let whr = webhook::send_request(client, webhook, context, &headers, sent.clone()).await?;
 		if webhook.action == RejectAuditAction::Audit {
@@ -1673,6 +1675,46 @@ impl Policy {
 			));
 		}
 		Self::webhook_request_outcome(whr.action, &sent, req)
+	}
+
+	/// Tool calls are only sent to guards that list toolInput.
+	fn webhook_messages(
+		mut messages: Vec<webhook::Message>,
+		guard_scope: &[ContentScope],
+	) -> Vec<webhook::Message> {
+		if !guard_scope.contains(&ContentScope::ToolInput) {
+			messages.retain(|m| !m.tool_only);
+			for message in &mut messages {
+				message.parts.clear();
+			}
+		}
+		messages
+	}
+
+	/// Reduce a Mask reply to the text-only view. Tool calls are read-only, so a reply that changes
+	/// them, or a conversation that contains them, is an error.
+	fn webhook_text_mask(
+		sent: &[webhook::Message],
+		reply: Vec<webhook::Message>,
+	) -> anyhow::Result<Vec<webhook::Message>> {
+		let same_shape =
+			reply.len() == sent.len() && reply.iter().zip(sent).all(|(r, s)| r.role == s.role);
+		if !same_shape {
+			if sent.iter().any(|s| !s.parts.is_empty()) || reply.iter().any(|r| !r.parts.is_empty()) {
+				anyhow::bail!("webhook mask changed the message count or roles alongside tool calls");
+			}
+			return Ok(reply);
+		}
+		let mut text = Vec::with_capacity(reply.len());
+		for (r, s) in reply.into_iter().zip(sent) {
+			if !r.parts.is_empty() && r.parts != s.parts {
+				anyhow::bail!("webhook mask changed a tool call");
+			}
+			if !s.tool_only {
+				text.push(r);
+			}
+		}
+		Ok(text)
 	}
 
 	/// Apply a same-shape Mask as text patches so request structure survives. The reply is one
@@ -1728,7 +1770,7 @@ impl Policy {
 
 	fn webhook_request_outcome(
 		action: RequestAction,
-		sent: &[crate::llm::SimpleChatCompletionMessage],
+		sent: &[webhook::Message],
 		req: &mut dyn RequestType,
 	) -> anyhow::Result<(GuardrailOutcome<RequestGuardMutation>, Option<GuardDetail>)> {
 		match action {
@@ -1740,8 +1782,12 @@ impl Policy {
 				let MaskActionBody::PromptMessages(body) = mask.body else {
 					anyhow::bail!("invalid webhook response");
 				};
+				let reply = Self::webhook_text_mask(sent, body.messages)?
+					.into_iter()
+					.map(Into::into)
+					.collect();
 				Ok((
-					GuardrailOutcome::Masked(Self::webhook_mask_mutation(sent, body.messages, req)),
+					GuardrailOutcome::Masked(Self::webhook_mask_mutation(&req.get_messages(), reply, req)),
 					Some(GuardDetail {
 						action_reason: mask.reason,
 						..Default::default()
@@ -1783,10 +1829,20 @@ impl Policy {
 		client: &PolicyClient,
 		webhook: &Webhook,
 		context: webhook::EvaluationContext<'_>,
+		guard_scope: &[ContentScope],
 	) -> anyhow::Result<(GuardrailOutcome<ResponseGuardMutation>, Option<GuardDetail>)> {
-		let messages = resp.to_webhook_choices();
+		let choices = resp.to_webhook_choices();
+		let sent = Self::webhook_messages(
+			choices.into_iter().map(|c| c.message).collect(),
+			guard_scope,
+		);
+		let choices = sent
+			.iter()
+			.cloned()
+			.map(|message| webhook::ResponseChoice { message })
+			.collect();
 		let headers = Self::get_webhook_forward_headers(http_headers, &webhook.forward_header_matches);
-		let whr = webhook::send_response(client, webhook, context, &headers, messages).await?;
+		let whr = webhook::send_response(client, webhook, context, &headers, choices).await?;
 		if webhook.action == RejectAuditAction::Audit {
 			let (would_action, reason) = match whr.action {
 				ResponseAction::Mask(m) => ("mask", m.reason),
@@ -1802,11 +1858,12 @@ impl Policy {
 				}),
 			));
 		}
-		Self::webhook_response_outcome(whr.action)
+		Self::webhook_response_outcome(whr.action, &sent)
 	}
 
 	fn webhook_response_outcome(
 		action: ResponseAction,
+		sent: &[webhook::Message],
 	) -> anyhow::Result<(GuardrailOutcome<ResponseGuardMutation>, Option<GuardDetail>)> {
 		match action {
 			ResponseAction::Mask(mask) => {
@@ -1817,8 +1874,13 @@ impl Policy {
 				let MaskActionBody::ResponseChoices(body) = mask.body else {
 					anyhow::bail!("invalid webhook response");
 				};
+				let reply = body.choices.into_iter().map(|c| c.message).collect();
+				let choices = Self::webhook_text_mask(sent, reply)?
+					.into_iter()
+					.map(|message| webhook::ResponseChoice { message })
+					.collect();
 				Ok((
-					GuardrailOutcome::Masked(ResponseGuardMutation::Choices(body.choices)),
+					GuardrailOutcome::Masked(ResponseGuardMutation::Choices(choices)),
 					Some(GuardDetail {
 						action_reason: mask.reason,
 						..Default::default()
@@ -2097,7 +2159,7 @@ impl Policy {
 				None,
 			)),
 			ResponseGuardKind::Webhook(wh) => {
-				Self::evaluate_webhook_response(resp, http_headers, client, wh, context).await
+				Self::evaluate_webhook_response(resp, http_headers, client, wh, context, &guard.scope).await
 			},
 			ResponseGuardKind::BedrockGuardrails(bg) => {
 				Self::evaluate_bedrock_guardrails_response(
@@ -2181,20 +2243,24 @@ fn de_content_scope<'de, D: serde::Deserializer<'de>>(
 }
 
 impl RequestGuard {
-	/// Webhooks always inspect systemPrompt + messages; reject any other explicit scope rather than
-	/// silently ignore it. The (omitted) default scope is accepted as well.
+	/// Webhooks always inspect systemPrompt + messages, and toolInput when listed; reject any other
+	/// explicit scope rather than silently ignore it. The (omitted) default scope is accepted as well.
 	pub(crate) fn validate_scope(&self) -> Result<(), String> {
 		if !matches!(self.kind, RequestGuardKind::Webhook(_)) {
 			return Ok(());
 		}
-		let is = |want: &[ContentScope]| {
-			self.scope.len() == want.len() && want.iter().all(|s| self.scope.contains(s))
-		};
+		let base: Vec<_> = self
+			.scope
+			.iter()
+			.filter(|s| **s != ContentScope::ToolInput)
+			.collect();
+		let is =
+			|want: &[ContentScope]| base.len() == want.len() && want.iter().all(|s| base.contains(&s));
 		if is(&default_content_scope()) || is(&[ContentScope::SystemPrompt, ContentScope::Messages]) {
 			return Ok(());
 		}
 		Err(
-			"scope: webhook guards do not support scope; they always inspect systemPrompt + messages"
+			"scope: webhook guards must inspect systemPrompt + messages, and can only add toolInput"
 				.into(),
 		)
 	}
@@ -2680,16 +2746,18 @@ fn de_response_scope<'de, D: serde::Deserializer<'de>>(
 }
 
 impl ResponseGuard {
-	/// Webhooks always inspect messages; other guards walk scoped response text.
+	/// Webhooks always inspect messages, and toolInput when listed; other guards walk scoped response text.
 	pub(crate) fn validate_scope(&self) -> Result<(), String> {
-		if !matches!(self.kind, ResponseGuardKind::Webhook(_)) || self.scope == default_response_scope()
+		if !matches!(self.kind, ResponseGuardKind::Webhook(_))
+			|| (self.scope.contains(&ContentScope::Messages)
+				&& self
+					.scope
+					.iter()
+					.all(|s| matches!(s, ContentScope::Messages | ContentScope::ToolInput)))
 		{
 			return Ok(());
 		}
-		Err(
-			"scope: webhook response guards do not support a non-default scope; they always inspect messages"
-				.into(),
-		)
+		Err("scope: webhook response guards must inspect messages, and can only add toolInput".into())
 	}
 
 	fn failure_mode(&self) -> FailureMode {
