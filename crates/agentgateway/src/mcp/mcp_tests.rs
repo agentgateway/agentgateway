@@ -1831,6 +1831,7 @@ async fn assert_capability_forwarding(protocol_version: &str, modern: bool) {
 	let seen = capture.lock().unwrap();
 	let call = seen
 		.iter()
+		.map(|(_, body)| body)
 		.find(|b| b["method"] == "tools/call")
 		.expect("upstream should see the tools/call");
 	let caps = &call["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"];
@@ -3560,6 +3561,216 @@ async fn modern_request_with_valid_meta_still_forwards() {
 	assert_eq!(response.status(), reqwest::StatusCode::OK);
 	let json = read_response_message(response).await;
 	assert!(json.get("error").is_none(), "unexpected error: {json}");
+}
+
+/// Without tracing configured, MCP requests must carry the caller's `traceparent` verbatim
+/// in both the HTTP header and `_meta`.
+#[tokio::test]
+async fn mcp_tracing_disabled_preserves_incoming_traceparent_meta() {
+	const SAMPLED: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+	const UNSAMPLED: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00";
+
+	for traceparent in [SAMPLED, UNSAMPLED] {
+		let (mock, capture) = mock_mrtr_streamable_http_server().await;
+		let (_bind, io) = setup_proxy(&mock, false, false).await;
+		let mut meta = modern_meta();
+		meta["traceparent"] = serde_json::json!(traceparent);
+		let body = serde_json::json!({
+			"jsonrpc": "2.0",
+			"id": 1,
+			"method": "tools/call",
+			"params": {
+				"_meta": meta,
+				"name": "guarded_echo",
+				"arguments": {}
+			}
+		});
+		let resp = mcp_json_post(&reqwest::Client::new(), &format!("http://{io}/mcp"), &body)
+			.header("traceparent", traceparent)
+			.header("mcp-protocol-version", "2026-07-28")
+			.header("mcp-method", "tools/call")
+			.header("mcp-name", "guarded_echo")
+			.send()
+			.await
+			.unwrap();
+		assert_eq!(resp.status(), reqwest::StatusCode::OK);
+		let _ = resp.bytes().await.unwrap();
+
+		let seen = capture.lock().unwrap();
+		let (headers, call) = seen
+			.iter()
+			.find(|(_, b)| b["method"] == "tools/call")
+			.expect("upstream should see the tools/call");
+		assert_eq!(
+			headers.get("traceparent").and_then(|v| v.to_str().ok()),
+			Some(traceparent),
+			"without tracing configured, the HTTP traceparent header must pass through unchanged"
+		);
+		assert_eq!(
+			call["params"]["_meta"]["traceparent"], traceparent,
+			"without tracing configured, _meta.traceparent must pass through unchanged, got {call}"
+		);
+	}
+}
+
+/// With tracing configured, MCP requests continue the caller's sampled trace under a new
+/// gateway span in both the HTTP header and `_meta`, and export the gateway spans.
+#[tokio::test]
+async fn mcp_tracing_configured_continues_sampled_parent_with_own_span() {
+	unsafe {
+		std::env::set_var("OTEL_BLRP_SCHEDULE_DELAY", "20");
+		std::env::set_var("OTEL_BSP_SCHEDULE_DELAY", "20");
+	}
+	use std::sync::Mutex as StdMutex;
+
+	use crate::test_helpers::oteltracemock;
+
+	struct CountingTraceHandler {
+		spans: Arc<StdMutex<Vec<opentelemetry_proto::tonic::trace::v1::Span>>>,
+	}
+
+	#[async_trait::async_trait]
+	impl oteltracemock::Handler for CountingTraceHandler {
+		async fn export(
+			&mut self,
+			request: &opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest,
+		) -> Result<
+			opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceResponse,
+			tonic::Status,
+		> {
+			self.spans.lock().unwrap().extend(
+				request
+					.resource_spans
+					.iter()
+					.flat_map(|resource| &resource.scope_spans)
+					.flat_map(|scope| &scope.spans)
+					.cloned(),
+			);
+			oteltracemock::ok_response()
+		}
+	}
+
+	const TRACE_ID: &str = "0af7651916cd43dd8448eb211c80319c";
+	const PARENT_SPAN_ID: &str = "b7ad6b7169203331";
+	let sampled = format!("00-{TRACE_ID}-{PARENT_SPAN_ID}-01");
+
+	let spans = Arc::new(StdMutex::new(Vec::new()));
+	let otel = oteltracemock::OtelTraceMock::new({
+		let spans = Arc::clone(&spans);
+		move || CountingTraceHandler {
+			spans: Arc::clone(&spans),
+		}
+	})
+	.spawn()
+	.await;
+
+	let (mock, capture) = mock_mrtr_streamable_http_server().await;
+	let (mut bind, io) = setup_proxy(&mock, false, false).await;
+	bind
+		.attach_frontend_policy(serde_json::json!({
+			"tracing": {
+				"host": otel.address.to_string(),
+				"clientSampling": true
+			}
+		}))
+		.await;
+	let mut meta = modern_meta();
+	meta["traceparent"] = serde_json::json!(sampled);
+	let body = serde_json::json!({
+		"jsonrpc": "2.0",
+		"id": 1,
+		"method": "tools/call",
+		"params": {
+			"_meta": meta,
+			"name": "guarded_echo",
+			"arguments": {}
+		}
+	});
+	let resp = mcp_json_post(&reqwest::Client::new(), &format!("http://{io}/mcp"), &body)
+		.header("traceparent", sampled.as_str())
+		.header("mcp-protocol-version", "2026-07-28")
+		.header("mcp-method", "tools/call")
+		.header("mcp-name", "guarded_echo")
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(resp.status(), reqwest::StatusCode::OK);
+	let _ = resp.bytes().await.unwrap();
+
+	let (forwarded_header, forwarded_meta) = {
+		let seen = capture.lock().unwrap();
+		let (headers, call) = seen
+			.iter()
+			.find(|(_, b)| b["method"] == "tools/call")
+			.expect("upstream should see the tools/call");
+		let forwarded_header = headers
+			.get("traceparent")
+			.expect("traceparent should be forwarded upstream")
+			.to_str()
+			.unwrap()
+			.to_string();
+		let forwarded_meta = call["params"]["_meta"]["traceparent"]
+			.as_str()
+			.expect("_meta.traceparent should be forwarded upstream")
+			.to_string();
+		(forwarded_header, forwarded_meta)
+	};
+	assert_eq!(
+		forwarded_meta, forwarded_header,
+		"_meta.traceparent must match the forwarded HTTP header"
+	);
+	assert!(
+		forwarded_header.starts_with(&format!("00-{TRACE_ID}-")),
+		"upstream traceparent must stay in the client's trace, got {forwarded_header}"
+	);
+	assert!(
+		!forwarded_header.contains(PARENT_SPAN_ID),
+		"upstream traceparent must carry the gateway's own span id, got {forwarded_header}"
+	);
+	assert!(forwarded_header.ends_with("-01"), "got {forwarded_header}");
+	let forwarded_span_id = forwarded_header
+		.split('-')
+		.nth(2)
+		.expect("traceparent should have a span id")
+		.to_string();
+
+	tokio::time::timeout(std::time::Duration::from_secs(10), async {
+		loop {
+			let ready = {
+				let spans = spans.lock().unwrap();
+				let has_request_span = spans
+					.iter()
+					.any(|span| hex::encode(&span.parent_span_id) == PARENT_SPAN_ID);
+				let has_outbound_span = spans
+					.iter()
+					.any(|span| hex::encode(&span.span_id) == forwarded_span_id);
+				has_request_span && has_outbound_span
+			};
+			if ready {
+				break;
+			}
+			tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+		}
+	})
+	.await
+	.expect("request and MCP outbound spans should be exported for a sampled parent");
+
+	let spans = spans.lock().unwrap();
+	let request = spans
+		.iter()
+		.find(|span| hex::encode(&span.parent_span_id) == PARENT_SPAN_ID)
+		.expect("exported request span should have the client's parent span id");
+	assert_eq!(hex::encode(&request.trace_id), TRACE_ID);
+	assert_eq!(request.flags & 0x01, 0x01);
+	let outbound = spans
+		.iter()
+		.find(|span| hex::encode(&span.span_id) == forwarded_span_id)
+		.expect("forwarded span id should name an exported MCP outbound span");
+	assert_eq!(hex::encode(&outbound.trace_id), TRACE_ID);
+	assert_eq!(
+		hex::encode(&outbound.parent_span_id),
+		hex::encode(&request.span_id)
+	);
 }
 
 #[tokio::test]
@@ -6059,7 +6270,7 @@ async fn mock_streamable_http_server_with_discover_versions(
 	}
 }
 
-type BodyCapture = std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>;
+type BodyCapture = std::sync::Arc<std::sync::Mutex<Vec<(http::HeaderMap, serde_json::Value)>>>;
 
 async fn mock_mrtr_streamable_http_server() -> (MockServer, BodyCapture) {
 	agent_core::telemetry::testing::setup_test_logging();
@@ -6068,11 +6279,11 @@ async fn mock_mrtr_streamable_http_server() -> (MockServer, BodyCapture) {
 	let capture_clone = capture.clone();
 	let router = axum::Router::new().route(
 		"/mcp",
-		axum::routing::post(move |body: axum::Json<serde_json::Value>| {
+		axum::routing::post(move |headers: http::HeaderMap, body: axum::Json<serde_json::Value>| {
 			use axum::response::IntoResponse;
 			let capture = capture_clone.clone();
 			async move {
-				capture.lock().unwrap().push(body.0.clone());
+				capture.lock().unwrap().push((headers, body.0.clone()));
 				let id = body.get("id").cloned().unwrap_or(serde_json::Value::Null);
 				let method = body.get("method").and_then(|m| m.as_str()).unwrap_or("");
 				let params = body.get("params").cloned().unwrap_or(serde_json::json!({}));
@@ -10625,6 +10836,7 @@ async fn modern_multi_target_resolve_propagates_meta() {
 	let requests = capture.lock().unwrap();
 	let probe = requests
 		.iter()
+		.map(|(_, body)| body)
 		.find(|r| r["method"] == "tools/list")
 		.unwrap();
 	for (key, value) in meta.as_object().unwrap() {

@@ -1551,24 +1551,22 @@ impl HTTPProxy {
 		let (trace_sampled, trace_decision) = sampler.trace_sampled(req, trace_parent.as_ref());
 		dtrace::trace(|trace| trace.trace_sampling(trace_decision));
 
-		// Use dynamic tracer from frontend policy if available, otherwise use static tracer
-		if trace_sampled {
-			log.tracer = if let Some(tp) = frontend_policies.tracing.as_deref() {
-				debug!(
-					resources_count=%tp.config.resources.len(),
-					attrs_count=%tp.config.attributes.len(),
-					"Using dynamic tracer from frontend policy"
-				);
+		// Only rewrite trace context when a tracing policy is configured.
+		// If not configured, the traceparent must pass through.
+		if trace_sampled && let Some(tp) = frontend_policies.tracing.as_deref() {
+			debug!(
+				resources_count=%tp.config.resources.len(),
+				attrs_count=%tp.config.attributes.len(),
+				"Using dynamic tracer from frontend policy"
+			);
 
-				tp.get_or_init(self.policy_client())
-					.map(|t| Some(t.clone()))
-					.unwrap_or_else(|e| {
-						warn!("ignoring invalid tracing policy: {e}");
-						None
-					})
-			} else {
-				None
-			};
+			log.tracer = tp
+				.get_or_init(self.policy_client())
+				.map(|t| Some(t.clone()))
+				.unwrap_or_else(|e| {
+					warn!("ignoring invalid tracing policy: {e}");
+					None
+				});
 			// Register CEL expressions from the tracer
 			if let Some(tracer) = &log.tracer {
 				log.cel.register(tracer.fields.as_ref());
