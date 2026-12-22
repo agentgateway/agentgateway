@@ -790,6 +790,17 @@ impl Gateway {
 					if let Some(buffer) = buffer {
 						req.extensions_mut().insert(BufferLimit::new(buffer));
 					}
+					if req.uri().path() == "/dns-query" {
+						let response = match substrate_egress_actor_resolution.as_ref() {
+							Some(policy) => {
+								crate::http::substrate::serve_doh(&inputs, connection.as_ref(), policy, req)
+									.await
+									.unwrap_or_else(|error| error.into_response_with_grpc(false))
+							},
+							None => ProxyError::MethodNotAllowed.into_response_with_grpc(false),
+						};
+						return Ok::<_, Infallible>(response);
+					}
 					if req.method() != ::http::Method::CONNECT {
 						return Ok::<_, Infallible>(
 							ProxyError::MethodNotAllowed.into_response_with_grpc(false),

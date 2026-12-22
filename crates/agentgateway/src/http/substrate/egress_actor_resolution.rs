@@ -126,6 +126,15 @@ impl EgressActorResolution {
 		connection: &Extension,
 		req: &mut Request,
 	) -> Result<ActorIdentity, ProxyError> {
+		self.authorize_request(inputs, connection, req).await
+	}
+
+	pub(crate) async fn authorize_request(
+		&self,
+		inputs: &Arc<ProxyInputs>,
+		connection: &Extension,
+		req: &mut Request,
+	) -> Result<ActorIdentity, ProxyError> {
 		connection
 			.copy::<TCPConnectionInfo>(req.extensions_mut())
 			.expect("tcp connection must be set");

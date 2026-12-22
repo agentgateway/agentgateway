@@ -4034,6 +4034,104 @@ routes:
 	assert_eq!(body, "plain");
 }
 
+#[tokio::test]
+async fn substrate_doh_authenticates_the_actor_and_enforces_the_dns_name() {
+	const EGRESS_BIND: &str = "bind/15050";
+	let policy = Arc::new(StdMutex::new(EgressPolicy {
+		rules: vec![protos::ateapi::EgressRule {
+			http: Some(protos::ateapi::HttpRule {
+				hostnames: vec!["localhost".to_owned()],
+				..Default::default()
+			}),
+			..Default::default()
+		}],
+		..Default::default()
+	}));
+	let api = ateapimock::AteApiMock::new({
+		let policy = policy.clone();
+		move || ReplaceablePolicyHandler {
+			policy: policy.clone(),
+		}
+	})
+	.spawn()
+	.await;
+	let gateway = crate::tests::llm::setup_local_llm_config(&format!(
+		r#"
+frontendPolicies:
+  connect:
+    mode: tunnel
+  substrateEgressActorResolution:
+    host: {api}
+gateways:
+  egress:
+    port: 15050
+    bindAddress: 127.0.0.1
+"#,
+		api = api.address,
+	))
+	.await;
+
+	let mut query = hickory_resolver::proto::op::Message::query();
+	query.metadata.id = 0;
+	query.add_query(hickory_resolver::proto::op::Query::query(
+		hickory_resolver::proto::rr::Name::from_ascii("localhost.").unwrap(),
+		hickory_resolver::proto::rr::RecordType::A,
+	));
+	let query_bytes = query.to_vec().unwrap();
+	let request = || {
+		::http::Request::builder()
+			.method(Method::POST)
+			.uri("/dns-query")
+			.header(header::HOST, "egress.internal")
+			.header(header::CONTENT_TYPE, "application/dns-message")
+			.body(Body::from(query_bytes.clone()))
+			.unwrap()
+	};
+	let actor_io = || {
+		gateway.serve_tunnel_with_tls_info(
+			strng::new(EGRESS_BIND),
+			Some(TLSConnectionInfo {
+				src_identity: Some(TlsInfo {
+					certificate: Some(
+						actor_certificate("spiffe://substrate-actor.local/worker-for-actor/demo/my-actor")
+							.into(),
+					),
+					..Default::default()
+				}),
+				..Default::default()
+			}),
+		)
+	};
+
+	let (status, headers, body) = actor_exchange(actor_io(), request()).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(headers[header::CONTENT_TYPE], "application/dns-message");
+	let answer = hickory_resolver::proto::op::Message::from_vec(&body).unwrap();
+	assert_eq!(answer.metadata.id, 0);
+	assert_eq!(answer.queries, query.queries);
+	assert_eq!(
+		answer.metadata.response_code,
+		hickory_resolver::proto::op::ResponseCode::NoError
+	);
+	assert!(!answer.answers.is_empty());
+
+	policy.lock().unwrap().rules.clear();
+	let (status, headers, body) = actor_exchange(actor_io(), request()).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(headers[header::CONTENT_TYPE], "application/dns-message");
+	let denied = hickory_resolver::proto::op::Message::from_vec(&body).unwrap();
+	assert_eq!(denied.metadata.id, 0);
+	assert_eq!(denied.queries, query.queries);
+	assert_eq!(
+		denied.metadata.response_code,
+		hickory_resolver::proto::op::ResponseCode::NXDomain
+	);
+
+	let (status, _, _) =
+		actor_exchange(gateway.serve_tunnel(strng::new(EGRESS_BIND)), request()).await;
+	assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
 /// The config has the shape of the catalog additions merged into
 /// Substrate's egress gateway config, without TLS and with test addresses.
 ///

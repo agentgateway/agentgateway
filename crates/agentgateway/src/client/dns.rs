@@ -10,7 +10,9 @@ use hickory_resolver::TokioResolver;
 use hickory_resolver::config::{ResolverConfig, ResolverOpts};
 use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use hickory_resolver::net::{DnsError, NetError};
+use hickory_resolver::proto::op::Message;
 use hickory_resolver::proto::op::ResponseCode;
+use hickory_resolver::proto::rr::{Name, RecordType};
 
 use crate::*;
 
@@ -222,6 +224,17 @@ impl CachedResolver {
 				Some(e) => describe_error(&e),
 				None => anyhow!("no ip"),
 			})
+	}
+
+	pub async fn lookup(&self, name: Name, record_type: RecordType) -> Result<Message, NetError> {
+		match self.dns.as_ref() {
+			Resolver::Real(resolver) => resolver.lookup(name, record_type).await.map(Into::into),
+			#[cfg(test)]
+			Resolver::Mock(_) => Err(NetError::from(std::io::Error::new(
+				std::io::ErrorKind::Unsupported,
+				"raw DNS lookup is unavailable for this resolver",
+			))),
+		}
 	}
 }
 

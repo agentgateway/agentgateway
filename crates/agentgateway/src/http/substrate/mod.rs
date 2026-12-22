@@ -1,8 +1,10 @@
 pub(crate) mod ateattr;
+mod doh;
 mod egress;
 mod egress_actor_resolution;
 mod ingress;
 
+pub(crate) use doh::serve_doh;
 pub use egress::SubstrateEgress;
 pub(crate) use egress::{EgressRequestProtocol, EgressTlsMode, authorize_tls, reject_upgrade};
 pub(crate) use egress_actor_resolution::ActorIdentity;
