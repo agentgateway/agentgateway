@@ -277,7 +277,19 @@ impl DynamicType for IpAddr {
 	}
 
 	fn materialize(&self) -> Value<'_> {
-		Value::from(self.to_string())
+		match self {
+			IpAddr::V4(ip) => {
+				let mut text = String::with_capacity("255.255.255.255".len());
+				for (i, octet) in ip.octets().into_iter().enumerate() {
+					if i > 0 {
+						text.push('.');
+					}
+					text.push_str(itoa::Buffer::new().format(octet));
+				}
+				Value::from(text)
+			},
+			IpAddr::V6(ip) => Value::from(ip.to_string()),
+		}
 	}
 }
 
