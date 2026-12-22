@@ -211,11 +211,9 @@ fn _assert_covariant<'short>(v: Value<'static>) -> Value<'short> {
 
 impl PartialEq for Value<'_> {
 	fn eq(&self, other: &Self) -> bool {
-		// Materialize Dynamic values before comparison
-		let self_mat = self.always_materialize();
-		let other_mat = other.always_materialize();
-
-		match (self_mat.as_ref(), other_mat.as_ref()) {
+		match (self, other) {
+			(Value::Dynamic(a), b) => a.materialize() == *b,
+			(a, Value::Dynamic(b)) => *a == b.materialize(),
 			(Value::Map(a), Value::Map(b)) => a == b,
 			(Value::List(a), Value::List(b)) => {
 				a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| a == b)
@@ -351,11 +349,9 @@ impl Eq for Value<'_> {}
 
 impl PartialOrd for Value<'_> {
 	fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-		// Materialize Dynamic values before comparison
-		let self_mat = self.always_materialize();
-		let other_mat = other.always_materialize();
-
-		match (self_mat.as_ref(), other_mat.as_ref()) {
+		match (self, other) {
+			(Value::Dynamic(a), b) => a.materialize().partial_cmp(b),
+			(a, Value::Dynamic(b)) => a.partial_cmp(&b.materialize()),
 			(Value::Int(a), Value::Int(b)) => Some(a.cmp(b)),
 			(Value::UInt(a), Value::UInt(b)) => Some(a.cmp(b)),
 			(Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
@@ -853,7 +849,7 @@ impl<'a> Value<'a> {
 				},
 				operators::LOGICAL_OR => {
 					let left = try_bool(resolve(&call.args[0]));
-					return if Ok(true) == left {
+					return if matches!(left, Ok(true)) {
 						Ok(true.into())
 					} else {
 						let right = if let Value::Bool(b) = resolve_materialized(&call.args[1])? {
@@ -870,7 +866,7 @@ impl<'a> Value<'a> {
 				},
 				operators::LOGICAL_AND => {
 					let left = try_bool(resolve(&call.args[0]));
-					return if Ok(false) == left {
+					return if matches!(left, Ok(false)) {
 						Ok(false.into())
 					} else {
 						let right = if let Value::Bool(b) = resolve_materialized(&call.args[1])? {
