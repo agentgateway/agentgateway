@@ -747,7 +747,7 @@ impl<'a> Value<'a> {
 				| operators::MODULO) => {
 					// Parser builds `a op b op c op ...` as a left-recursive tree; walk the
 					// left spine iteratively so deep chains don't recurse (and overflow).
-					let mut rhs_rev = vec![&call.args[1]];
+					let mut rhs_rev = Vec::new();
 					let mut leftmost = &call.args[0];
 					while let Expr::Call(inner) = &leftmost.expr
 						&& inner.args.len() == 2
@@ -756,8 +756,24 @@ impl<'a> Value<'a> {
 						rhs_rev.push(&inner.args[1]);
 						leftmost = &inner.args[0];
 					}
-					let mut acc = resolve(leftmost)?;
-					for rhs in rhs_rev.into_iter().rev() {
+					let rest = rhs_rev.into_iter().rev().chain([&call.args[1]]);
+					let mut acc = resolve_materialized(leftmost)?;
+					if op == operators::ADD
+						&& let Value::String(first) = &acc
+					{
+						// Only a string can be added to a string, so the rest of the chain is appended to it.
+						let mut text = String::with_capacity(first.len() + 64);
+						text.push_str(first);
+						for rhs in rest {
+							match resolve_materialized(rhs)? {
+								Value::String(r) => text.push_str(&r),
+								// This addition always fails. It reports the text so far and `r` in the error.
+								r => return Value::from(text) + r,
+							}
+						}
+						return Ok(text.into());
+					}
+					for rhs in rest {
 						let r = resolve(rhs)?;
 						acc = match op {
 							operators::ADD => (acc + r)?,
@@ -1629,6 +1645,10 @@ mod tests {
 		test_execution_error(
 			"'foo' + 10",
 			ExecutionError::UnsupportedBinaryOperator("add", "foo".into(), Value::Int(10)),
+		);
+		test_execution_error(
+			"'foo' + 'bar' + 'baz' + 10",
+			ExecutionError::UnsupportedBinaryOperator("add", "foobarbaz".into(), Value::Int(10)),
 		);
 	}
 
