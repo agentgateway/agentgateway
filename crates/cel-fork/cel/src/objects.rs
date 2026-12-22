@@ -332,8 +332,8 @@ fn fold_step<'a>(
 }
 
 /// Applies an ordering operator. NaN compared against any number is false.
-fn compare<'a>(left: Value<'_>, right: Value<'_>, op: fn(Ordering) -> bool) -> ResolveResult<'a> {
-	match left.partial_cmp(&right) {
+fn compare<'a>(left: &Value<'_>, right: &Value<'_>, op: fn(Ordering) -> bool) -> ResolveResult<'a> {
+	match left.partial_cmp(right) {
 		Some(o) => Ok(Value::Bool(op(o))),
 		None
 			if matches!(left, Value::Int(_) | Value::UInt(_) | Value::Float(_))
@@ -730,6 +730,14 @@ impl<'a> Value<'a> {
 	) -> ResolveResult<'a> {
 		let resolve = |e| Value::resolve(e, ctx, resolver);
 		let resolve_materialized = |e| Value::resolve_materialized(e, ctx, resolver);
+		// For operands that are only read: constants are used in place.
+		let resolve_operand =
+			|e: &'vars Expression| -> Result<Cow<'vars, Value<'vars>>, ExecutionError> {
+				match &e.expr {
+					Expr::Inline(v) => Ok(Cow::Borrowed(v)),
+					_ => Ok(Cow::Owned(resolve_materialized(e)?)),
+				}
+			};
 		if call.args.len() == 3 && call.func_name == operators::CONDITIONAL {
 			let cond = resolve(&call.args[0])?;
 			return if cond.to_bool()? {
@@ -787,54 +795,54 @@ impl<'a> Value<'a> {
 					return Ok(acc);
 				},
 				operators::EQUALS => {
-					let left = resolve_materialized(&call.args[0])?;
-					let right = resolve_materialized(&call.args[1])?;
+					let left = resolve_operand(&call.args[0])?;
+					let right = resolve_operand(&call.args[1])?;
 					return Value::Bool(left.eq(&right)).into();
 				},
 				operators::NOT_EQUALS => {
-					let left = resolve_materialized(&call.args[0])?;
-					let right = resolve_materialized(&call.args[1])?;
+					let left = resolve_operand(&call.args[0])?;
+					let right = resolve_operand(&call.args[1])?;
 					return Value::Bool(left.ne(&right)).into();
 				},
 				operators::LESS => {
-					let left = resolve_materialized(&call.args[0])?;
-					let right = resolve_materialized(&call.args[1])?;
-					return compare(left, right, |o| o == Ordering::Less);
+					let left = resolve_operand(&call.args[0])?;
+					let right = resolve_operand(&call.args[1])?;
+					return compare(&left, &right, |o| o == Ordering::Less);
 				},
 				operators::LESS_EQUALS => {
-					let left = resolve_materialized(&call.args[0])?;
-					let right = resolve_materialized(&call.args[1])?;
-					return compare(left, right, |o| o != Ordering::Greater);
+					let left = resolve_operand(&call.args[0])?;
+					let right = resolve_operand(&call.args[1])?;
+					return compare(&left, &right, |o| o != Ordering::Greater);
 				},
 				operators::GREATER => {
-					let left = resolve_materialized(&call.args[0])?;
-					let right = resolve_materialized(&call.args[1])?;
-					return compare(left, right, |o| o == Ordering::Greater);
+					let left = resolve_operand(&call.args[0])?;
+					let right = resolve_operand(&call.args[1])?;
+					return compare(&left, &right, |o| o == Ordering::Greater);
 				},
 				operators::GREATER_EQUALS => {
-					let left = resolve_materialized(&call.args[0])?;
-					let right = resolve_materialized(&call.args[1])?;
-					return compare(left, right, |o| o != Ordering::Less);
+					let left = resolve_operand(&call.args[0])?;
+					let right = resolve_operand(&call.args[1])?;
+					return compare(&left, &right, |o| o != Ordering::Less);
 				},
 				operators::IN => {
-					let left = resolve_materialized(&call.args[0])?;
+					let left = resolve_operand(&call.args[0])?;
 					let right = resolve(&call.args[1])?;
 					if let Value::Dynamic(d) = &right
-						&& let Value::String(k) = &left
+						&& let Value::String(k) = left.as_ref()
 						&& d.field(k.as_ref()).is_some()
 					{
 						// Optimistically attempt to lookup without materializing.
 						// This will fail for lists, string vs string, etc and fallback to slow path.
 						return Value::Bool(true).into();
 					}
-					match (left, right.always_materialize_owned()) {
+					match (left.as_ref(), right.always_materialize_owned()) {
 						(Value::String(l), Value::String(r)) => {
 							return Value::Bool(r.as_ref().contains(l.as_ref())).into();
 						},
 						(any, Value::List(v)) => {
-							return Value::Bool(v.as_ref().contains(&any)).into();
+							return Value::Bool(v.as_ref().contains(any)).into();
 						},
-						(any, Value::Map(m)) => match KeyRef::try_from(&any) {
+						(any, Value::Map(m)) => match KeyRef::try_from(any) {
 							Ok(key) => return Value::Bool(m.get(&key).is_some()).into(),
 							Err(_) => return Value::Bool(false).into(),
 						},
@@ -880,10 +888,12 @@ impl<'a> Value<'a> {
 				},
 				operators::INDEX | operators::OPT_INDEX => {
 					let mut value: Value<'a> = resolve(&call.args[0])?;
-					let idx = resolve_materialized(&call.args[1])?;
+					let idx = resolve_operand(&call.args[1])?;
 					let mut is_optional = call.func_name == operators::OPT_INDEX;
 
-					if let Ok(opt_val) = <&OptionalValue>::try_from(&value) {
+					if let Value::Object(obj) = &value
+						&& let Some(opt_val) = obj.downcast_ref::<OptionalValue>()
+					{
 						is_optional = true;
 						value = match opt_val.value() {
 							Some(inner) => inner.clone(),
@@ -893,7 +903,7 @@ impl<'a> Value<'a> {
 						};
 					}
 					if let Value::Dynamic(d) = &value
-						&& let Value::String(k) = idx
+						&& let Value::String(k) = idx.as_ref()
 					{
 						// TODO: in the future, if required, we could allow lookup of int for a list
 						let result = d
@@ -903,8 +913,8 @@ impl<'a> Value<'a> {
 					};
 
 					// Since we already established we cannot use dynamic, materialize
-					let result = match (value.always_materialize_owned(), idx) {
-						(Value::List(items), Value::Int(idx)) => {
+					let result = match (value.always_materialize_owned(), idx.as_ref()) {
+						(Value::List(items), &Value::Int(idx)) => {
 							if idx >= 0 && (idx as usize) < items.len() {
 								let x: Value<'a> = items.as_ref()[idx as usize].clone();
 								x.into()
@@ -912,14 +922,14 @@ impl<'a> Value<'a> {
 								Err(ExecutionError::IndexOutOfBounds(idx.into()))
 							}
 						},
-						(Value::List(items), Value::UInt(idx)) => {
+						(Value::List(items), &Value::UInt(idx)) => {
 							if (idx as usize) < items.len() {
 								items.as_ref()[idx as usize].clone().into()
 							} else {
 								Err(ExecutionError::IndexOutOfBounds(idx.into()))
 							}
 						},
-						(Value::List(items), Value::Float(idx)) => {
+						(Value::List(items), &Value::Float(idx)) => {
 							// Whole-number doubles index like an int.
 							if idx.fract() == 0.0 && idx >= 0.0 && idx < items.len() as f64 {
 								items.as_ref()[idx as usize].clone().into()
@@ -929,26 +939,26 @@ impl<'a> Value<'a> {
 								Err(ExecutionError::UnsupportedListIndex(idx.into()))
 							}
 						},
-						(Value::String(_), Value::Int(idx)) => {
+						(Value::String(_), &Value::Int(idx)) => {
 							Err(ExecutionError::NoSuchKey(idx.to_string().into()))
 						},
 						(Value::Map(map), Value::String(property)) => map
-							.get(&KeyRef::String(StringValue::Borrowed(&property)))
+							.get(&KeyRef::String(StringValue::Borrowed(property)))
 							.cloned()
 							.ok_or_else(|| ExecutionError::NoSuchKey(property.as_owned())),
-						(Value::Map(map), Value::Bool(property)) => map
+						(Value::Map(map), &Value::Bool(property)) => map
 							.get(&KeyRef::Bool(property))
 							.cloned()
 							.ok_or_else(|| ExecutionError::NoSuchKey(property.to_string().into())),
-						(Value::Map(map), Value::Int(property)) => map
+						(Value::Map(map), &Value::Int(property)) => map
 							.get(&KeyRef::Int(property))
 							.cloned()
 							.ok_or_else(|| ExecutionError::NoSuchKey(property.to_string().into())),
-						(Value::Map(map), Value::UInt(property)) => map
+						(Value::Map(map), &Value::UInt(property)) => map
 							.get(&KeyRef::Uint(property))
 							.cloned()
 							.ok_or_else(|| ExecutionError::NoSuchKey(property.to_string().into())),
-						(Value::Map(map), Value::Float(property)) => {
+						(Value::Map(map), &Value::Float(property)) => {
 							let idx = Value::Float(property);
 							match KeyRef::try_from(&idx) {
 								Ok(key) => map.get(&key).cloned(),
