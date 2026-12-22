@@ -7494,6 +7494,7 @@ spec:
                 - Deepinfra
                 - Deepseek
                 - Fireworks
+                - FlexAI
                 - Gemini
                 - Groq
                 - Huggingface

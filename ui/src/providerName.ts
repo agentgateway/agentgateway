@@ -27,6 +27,7 @@ export const providerNames: ProviderName[] = [
 	'perplexity',
 	'nebius',
 	'coreweave',
+	'flexai',
 	'custom'
 ];
 

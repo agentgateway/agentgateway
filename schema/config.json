@@ -14335,7 +14335,8 @@
         "perplexity",
         "typesafe",
         "nebius",
-        "coreweave"
+        "coreweave",
+        "flexai"
       ]
     },
     "LocalLLMProviderDefaults": {

@@ -70,6 +70,7 @@ pub enum ProviderPreset {
 	Typesafe,
 	Nebius,
 	Coreweave,
+	Flexai,
 }
 
 impl ProviderPreset {
@@ -93,6 +94,7 @@ impl ProviderPreset {
 			Self::Typesafe => "https://api.typesafe.ai/v1",
 			Self::Nebius => "https://api.tokenfactory.nebius.com/v1",
 			Self::Coreweave => "https://api.inference.wandb.ai/v1",
+			Self::Flexai => "https://api.flex.ai/v1",
 		}
 	}
 
@@ -203,6 +205,15 @@ impl ProviderPreset {
 				vec![format(Completions, None), format(Embeddings, None)],
 			),
 			Self::Coreweave => ("coreweave", vec![format(Completions, None)]),
+			Self::Flexai => (
+				"flexai",
+				vec![
+					format(Completions, None),
+					format(Responses, None),
+					format(Embeddings, None),
+					format(Rerank, None),
+				],
+			),
 		};
 		Provider {
 			model_override: model,

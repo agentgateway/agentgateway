@@ -12,6 +12,8 @@ import databricksIcon from '@/assets/providers/databricks.svg';
 import deepinfraIcon from '@/assets/providers/deepinfra.svg';
 import deepseekIcon from '@/assets/providers/deepseek.svg';
 import fireworksIcon from '@/assets/providers/fireworks.svg';
+import flexaiIcon from '@/assets/providers/flexai.svg';
+import flexaiDarkIcon from '@/assets/providers/flexai-dark.svg';
 import geminiIcon from '@/assets/providers/gemini.svg';
 import groqIcon from '@/assets/providers/groq.svg';
 import huggingfaceIcon from '@/assets/providers/huggingface.svg';
@@ -58,12 +60,14 @@ const providerIcons: Record<string, string> = {
 	perplexity: perplexityIcon,
 	nebius: nebiusIcon,
 	coreweave: coreweaveIcon,
+	flexai: flexaiIcon,
 	custom: agwIcon
 };
 
 const darkProviderIcons: Record<string, string> = {
 	typesafe: typesafeDarkIcon,
-	coreweave: coreweaveDarkIcon
+	coreweave: coreweaveDarkIcon,
+	flexai: flexaiDarkIcon
 };
 
 const monochromeProviders = new Set<string>([
