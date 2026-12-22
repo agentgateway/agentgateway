@@ -2,8 +2,10 @@
 // under Apache 2.0 license (https://github.com/Kuadrant/wasm-shim/blob/main/LICENSE)
 // TODO: https://github.com/cel-rust/cel-rust/issues/103, have this upstreamed
 
+use std::sync::Arc;
+
 use cel::extractors::{Argument, This};
-use cel::objects::StringValue;
+use cel::objects::{ListValue, StringValue};
 use cel::{Context, ExecutionError, FunctionContext, ResolveResult, Value};
 
 pub fn insert_all(ctx: &mut Context) {
@@ -139,6 +141,9 @@ pub fn join<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<
 
 pub fn lower_ascii<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
 	let this: StringValue = this.load_value(ftx)?;
+	if !this.bytes().any(|b| b.is_ascii_uppercase()) {
+		return Ok(Value::String(this));
+	}
 	Ok(this.as_ref().to_ascii_lowercase().into())
 }
 
@@ -149,11 +154,9 @@ pub fn strip_prefix<'a>(
 ) -> ResolveResult<'a> {
 	let this: StringValue = this.load_value(ftx)?;
 	let prefix: StringValue = prefix.load_value(ftx)?;
-	let stripped = this
-		.as_ref()
-		.strip_prefix(prefix.as_ref())
-		.unwrap_or(this.as_ref());
-	Ok(stripped.to_string().into())
+	Ok(Value::String(
+		this.part(|s| s.strip_prefix(prefix.as_ref()).unwrap_or(s)),
+	))
 }
 
 pub fn strip_suffix<'a>(
@@ -163,21 +166,22 @@ pub fn strip_suffix<'a>(
 ) -> ResolveResult<'a> {
 	let this: StringValue = this.load_value(ftx)?;
 	let suffix: StringValue = suffix.load_value(ftx)?;
-	let stripped = this
-		.as_ref()
-		.strip_suffix(suffix.as_ref())
-		.unwrap_or(this.as_ref());
-	Ok(stripped.to_string().into())
+	Ok(Value::String(
+		this.part(|s| s.strip_suffix(suffix.as_ref()).unwrap_or(s)),
+	))
 }
 
 pub fn upper_ascii<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
 	let this: StringValue = this.load_value(ftx)?;
+	if !this.bytes().any(|b| b.is_ascii_lowercase()) {
+		return Ok(Value::String(this));
+	}
 	Ok(this.as_ref().to_ascii_uppercase().into())
 }
 
 pub fn trim<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
 	let this: StringValue = this.load_value(ftx)?;
-	Ok(this.as_ref().trim().to_string().into())
+	Ok(Value::String(this.part(str::trim)))
 }
 
 pub fn replace<'a>(
@@ -232,16 +236,29 @@ pub fn split<'a>(
 			});
 		},
 	};
-	let (this, sep) = (this.as_ref(), sep.as_ref());
-	let parts: Vec<&str> = match (sep.is_empty(), limit) {
-		(false, None) => this.split(sep).collect(),
-		(false, Some(n)) => this.splitn(n, sep).collect(),
+	let items = match &this {
+		StringValue::Borrowed(s) => split_parts(s, &sep, limit)
+			.into_iter()
+			.map(Value::from)
+			.collect(),
+		StringValue::Owned(s) => split_parts(s, &sep, limit)
+			.into_iter()
+			.map(|part| Value::String(Arc::<str>::from(part).into()))
+			.collect(),
+	};
+	Ok(Value::List(ListValue::PartiallyOwned(items)))
+}
+
+fn split_parts<'s>(s: &'s str, sep: &str, limit: Option<usize>) -> Vec<&'s str> {
+	match (sep.is_empty(), limit) {
+		(false, None) => s.split(sep).collect(),
+		(false, Some(n)) => s.splitn(n, sep).collect(),
 		(true, Some(0)) => vec![],
 		// An empty separator splits into characters, with the last part holding the remainder.
 		(true, limit) => {
 			let n = limit.unwrap_or(usize::MAX);
 			let mut parts = Vec::new();
-			let mut rest = this;
+			let mut rest = s;
 			while let Some(c) = rest.chars().next()
 				&& parts.len() + 1 < n
 			{
@@ -254,14 +271,7 @@ pub fn split<'a>(
 			}
 			parts
 		},
-	};
-	Ok(
-		parts
-			.into_iter()
-			.map(|s| Value::String(s.to_owned().into()))
-			.collect::<Vec<Value>>()
-			.into(),
-	)
+	}
 }
 
 pub fn substring<'a>(
@@ -280,15 +290,9 @@ pub fn substring<'a>(
 					message: format!("Can't have end be before the start: `{end} < {start}"),
 				});
 			}
-			Ok(
-				this
-					.as_ref()
-					.chars()
-					.skip(start)
-					.take(end - start)
-					.collect::<String>()
-					.into(),
-			)
+			Ok(Value::String(this.part(|s| {
+				&s[char_to_byte_idx(s, start)..char_to_byte_idx(s, end)]
+			})))
 		},
 		2 => {
 			let end = ftx.value(1)?.as_unsigned()?;
@@ -298,15 +302,9 @@ pub fn substring<'a>(
 					message: format!("Can't have end be before the start: `{end} < {start}"),
 				});
 			}
-			Ok(
-				this
-					.as_ref()
-					.chars()
-					.skip(start)
-					.take(end - start)
-					.collect::<String>()
-					.into(),
-			)
+			Ok(Value::String(this.part(|s| {
+				&s[char_to_byte_idx(s, start)..char_to_byte_idx(s, end)]
+			})))
 		},
 		_ => Err(ExecutionError::FunctionError {
 			function: "String.substring".to_owned(),

@@ -15,6 +15,22 @@ impl<'a> StringValue<'a> {
 			StringValue::Owned(o) => Arc::clone(o),
 		}
 	}
+
+	/// Returns the part of this string that `f` selects, copying it only if this string is not
+	/// borrowed.
+	pub fn part(&self, f: impl for<'s> FnOnce(&'s str) -> &'s str) -> StringValue<'a> {
+		match self {
+			StringValue::Borrowed(v) => StringValue::Borrowed(f(v)),
+			StringValue::Owned(o) => {
+				let part = f(o);
+				if part.len() == o.len() {
+					StringValue::Owned(Arc::clone(o))
+				} else {
+					StringValue::Owned(Arc::from(part))
+				}
+			},
+		}
+	}
 }
 
 impl<'a> Deref for StringValue<'a> {
