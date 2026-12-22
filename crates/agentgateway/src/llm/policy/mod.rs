@@ -2249,14 +2249,16 @@ impl RequestGuard {
 		if !matches!(self.kind, RequestGuardKind::Webhook(_)) {
 			return Ok(());
 		}
-		let base: Vec<_> = self
-			.scope
-			.iter()
-			.filter(|s| **s != ContentScope::ToolInput)
-			.collect();
-		let is =
-			|want: &[ContentScope]| base.len() == want.len() && want.iter().all(|s| base.contains(&s));
-		if is(&default_content_scope()) || is(&[ContentScope::SystemPrompt, ContentScope::Messages]) {
+		let is = |want: &[ContentScope]| {
+			self.scope.len() == want.len() && want.iter().all(|s| self.scope.contains(s))
+		};
+		if is(&default_content_scope())
+			|| is(&[ContentScope::SystemPrompt, ContentScope::Messages])
+			|| is(&[
+				ContentScope::SystemPrompt,
+				ContentScope::Messages,
+				ContentScope::ToolInput,
+			]) {
 			return Ok(());
 		}
 		Err(

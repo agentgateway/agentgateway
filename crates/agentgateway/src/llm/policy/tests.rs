@@ -3971,13 +3971,7 @@ fn prompt_guard_scope_support() {
 	for scope in [
 		serde_json::json!(["messages", "toolInput"]),
 		serde_json::json!(["toolInput"]),
-		serde_json::json!([
-			"systemPrompt",
-			"messages",
-			"toolOutput",
-			"toolInput",
-			"toolOutput"
-		]),
+		serde_json::json!(["systemPrompt", "messages", "toolOutput", "toolInput"]),
 	] {
 		let err = validate("request", scope).unwrap_err();
 		assert!(err.contains("can only add toolInput"), "{err}");
