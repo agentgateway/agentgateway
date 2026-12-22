@@ -127,7 +127,7 @@ pub fn join<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<
 			.as_ref()
 			.iter()
 			.map(|v| match v {
-				Value::String(s) => Ok(s.as_ref().to_string()),
+				Value::String(s) => Ok(s.as_ref()),
 				_ => Err(ExecutionError::FunctionError {
 					function: "List.join".to_owned(),
 					message: "Expects a list of String values!".to_owned(),
