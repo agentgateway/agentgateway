@@ -2065,23 +2065,11 @@ impl<'a> Headers<'a> {
 		Err(ExecutionError::no_such_key(name))
 	}
 
-	fn raw_values(&self, name: &str) -> Option<Vec<Cow<'_, str>>> {
-		let values = self
-			.as_ref()
-			.get_all(name)
-			.iter()
-			.map(|value| {
-				if self.redact_sensitive && value.is_sensitive() {
-					Some(Cow::Borrowed(Self::REDACTED))
-				} else {
-					Some(Cow::Borrowed(std::str::from_utf8(value.as_bytes()).ok()?))
-				}
-			})
-			.collect::<Option<Vec<_>>>()?;
-		if values.is_empty() {
-			None
+	fn text(&self, value: &'a http::HeaderValue) -> Option<&'a str> {
+		if self.redact_sensitive && value.is_sensitive() {
+			Some(Self::REDACTED)
 		} else {
-			Some(values)
+			std::str::from_utf8(value.as_bytes()).ok()
 		}
 	}
 
@@ -2139,8 +2127,17 @@ impl<'a> Headers<'a> {
 		Value::List(ListValue::PartiallyOwned(items.into()))
 	}
 
-	fn lookup_value(&self, name: &str) -> Option<Value<'_>> {
-		let values = self.raw_values(name)?;
+	fn lookup_value(&self, name: impl http::header::AsHeaderName) -> Option<Value<'_>> {
+		let mut values = self.headers.get_all(name).iter();
+		let first = self.text(values.next()?)?;
+		let mut rest = values.peekable();
+		if rest.peek().is_none() && matches!(self.mode, HeadersMode::First | HeadersMode::Join) {
+			return Some(Value::from(first));
+		}
+		let values = std::iter::once(Some(first))
+			.chain(rest.map(|value| self.text(value)))
+			.map(|text| text.map(Cow::Borrowed))
+			.collect::<Option<Vec<_>>>()?;
 		match self.mode {
 			HeadersMode::First => Some(Self::default_value(values)),
 			HeadersMode::Join => Some(Self::joined_value(values)),
@@ -2163,12 +2160,8 @@ impl DynamicType for Headers<'_> {
 	fn materialize(&self) -> Value<'_> {
 		let mut map = vector_map::VecMap::with_capacity(self.as_ref().len());
 		for name in self.as_ref().keys() {
-			let key = cel::objects::KeyRef::from(name.as_str());
-			if map.contains_key(&key) {
-				continue;
-			}
-			if let Some(value) = self.lookup_value(name.as_str()) {
-				map.insert(key, value);
+			if let Some(value) = self.lookup_value(name) {
+				map.insert(cel::objects::KeyRef::from(name.as_str()), value);
 			}
 		}
 		Value::Map(cel::objects::MapValue::Borrow(map))
