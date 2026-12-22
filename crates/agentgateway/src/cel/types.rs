@@ -46,7 +46,7 @@ pub struct Executor<'a> {
 
 	pub proxy: ExtensionOrDirect<'a, ProxyContext>,
 
-	pub env: EnvContext,
+	pub env: &'a EnvContext,
 
 	pub source: ExtensionOrDirect<'a, SourceContext>,
 
@@ -283,6 +283,13 @@ impl Default for EnvContext {
 			namespace: (!ENV.pod_namespace.is_empty()).then(|| ENV.pod_namespace.clone()),
 			gateway: (!ENV.gateway.is_empty()).then(|| ENV.gateway.clone()),
 		}
+	}
+}
+
+impl Default for &EnvContext {
+	fn default() -> Self {
+		static CONTEXT: Lazy<EnvContext> = Lazy::new(EnvContext::default);
+		&CONTEXT
 	}
 }
 
@@ -2435,7 +2442,7 @@ impl ExecutorSerde {
 	pub fn as_executor(&self) -> Executor<'_> {
 		let mut exec = Executor::new_empty();
 		if let Some(env) = &self.env {
-			exec.env = env.clone();
+			exec.env = env;
 		}
 
 		// Set request if present
