@@ -627,7 +627,7 @@ async fn streamed_responses_inbound_to_anthropic_restores_namespaced_calls() {
 		.collect();
 	let completed = events.last().unwrap();
 	assert_eq!(completed["type"], "response.completed");
-	let call = &completed["response"]["output"][1];
+	let call = &completed["response"]["output"][0];
 	assert_eq!(
 		(&call["namespace"], &call["name"], &call["arguments"]),
 		(&json!("kernel"), &json!("js"), &json!(r#"{"code":"1"}"#))

@@ -30,7 +30,7 @@ pub struct StreamWriter {
 	namespaces: Option<Arc<NamespaceToolMap>>,
 	sequence_number: u64,
 	next_output_index: u32,
-	message: Message,
+	message: Option<Message>,
 	reasoning: Option<Reasoning>,
 	calls: HashMap<u32, Call>,
 	/// The item the provider is still writing, which a cut reply leaves unfinished.
@@ -44,8 +44,7 @@ pub struct StreamWriter {
 
 struct Message {
 	id: String,
-	index: Option<u32>,
-	text_opened: bool,
+	index: u32,
 	text: String,
 }
 
@@ -63,7 +62,6 @@ struct Call {
 }
 
 enum Closing {
-	MessageAdded(u32),
 	RedactedAdded(u32),
 	ContentDone(u32),
 	PartDone(u32),
@@ -90,12 +88,7 @@ impl StreamWriter {
 			namespaces,
 			sequence_number: 0,
 			next_output_index: 0,
-			message: Message {
-				id: item_id("msg"),
-				index: None,
-				text_opened: false,
-				text: String::new(),
-			},
+			message: None,
 			reasoning: None,
 			calls: HashMap::new(),
 			open_item: None,
@@ -153,23 +146,12 @@ impl WriteEvents for StreamWriter {
 			// Each message holds one text part, so refusal text joins it.
 			Event::Text(delta) | Event::Refusal(delta) => {
 				self.ensure_response_open();
-				let index = self.open_message();
+				let (id, index) = self.open_message();
 				self.open_item = Some(index);
-				if !std::mem::replace(&mut self.message.text_opened, true) {
-					let id = self.message.id.clone();
-					self.event(|sequence_number| {
-						ResponseStreamEvent::ResponseContentPartAdded(ResponseContentPartAddedEvent {
-							sequence_number,
-							item_id: id,
-							output_index: index,
-							content_index: 0,
-							part: OutputContent::OutputText(text_content(String::new())),
-						})
-					});
+				if let Some(message) = &mut self.message {
+					self.held_bytes += delta.len();
+					message.text.push_str(&delta);
 				}
-				self.held_bytes += delta.len();
-				self.message.text.push_str(&delta);
-				let id = self.message.id.clone();
 				self.event(|sequence_number| {
 					ResponseStreamEvent::ResponseOutputTextDelta(ResponseTextDeltaEvent {
 						sequence_number,
@@ -229,23 +211,23 @@ impl WriteEvents for StreamWriter {
 			},
 			Event::RedactedReasoning(data) => {
 				self.ensure_response_open();
-				self.finish_reasoning(None);
+				self.finish_previous_item();
 				self.add_redacted_reasoning(&data);
 				self.open_item = None;
 				false
 			},
 			// A signature delta ends the reasoning block even when the provider sends an empty signature.
 			Event::Signature(signature) if signature.is_empty() => {
-				self.finish_reasoning_block(None);
+				self.end_reasoning(None);
 				false
 			},
 			Event::Signature(signature) => {
 				self.ensure_response_open();
 				self.open_reasoning();
-				self.finish_reasoning_block(Some(&signature));
+				self.end_reasoning(Some(&signature));
 				false
 			},
-			// Every item finishes as the reply ends.
+			// Text and calls finish as the next item starts or the reply ends.
 			Event::TextDone | Event::ToolDone { .. } => false,
 		}
 	}
@@ -264,7 +246,7 @@ impl WriteEvents for StreamWriter {
 			drops.unsupported("usage audio tokens");
 		}
 		self.ensure_response_open();
-		self.close_output(true);
+		self.close_output();
 		let terminal = self.terminal(reason);
 		self.queued_events.push_back(Closing::Ended(Box::new(Ended {
 			terminal,
@@ -274,7 +256,7 @@ impl WriteEvents for StreamWriter {
 
 	fn fail(&mut self, error: ProviderError, usage: Option<Usage>) {
 		self.ensure_response_open();
-		self.close_output(false);
+		self.close_output();
 		let code = match error.kind {
 			ProviderErrorKind::RateLimited => ResponseErrorCode::RateLimitExceeded,
 			ProviderErrorKind::Overloaded | ProviderErrorKind::Server => ResponseErrorCode::ServerError,
@@ -299,19 +281,6 @@ impl WriteEvents for StreamWriter {
 		};
 		let sequence_number = self.sequence_number + 1;
 		let event = match closing {
-			Closing::MessageAdded(output_index) => {
-				ResponseStreamEvent::ResponseOutputItemAdded(ResponseOutputItemAddedEvent {
-					sequence_number,
-					output_index,
-					item: OutputItem::Message(OutputMessage {
-						content: Vec::new(),
-						id: self.message.id.clone(),
-						role: AssistantRole::Assistant,
-						phase: None,
-						status: OutputStatus::InProgress,
-					}),
-				})
-			},
 			Closing::RedactedAdded(output_index) => {
 				let mut item = self.finished_items[&output_index].clone();
 				let OutputItem::Reasoning(reasoning) = &mut item else {
@@ -394,8 +363,7 @@ impl WriteEvents for StreamWriter {
 
 	/// Including the buffered output in the failure would exceed the same limit.
 	fn fail_too_large(&mut self) {
-		self.message.index = None;
-		self.message.text = String::new();
+		self.message = None;
 		self.reasoning = None;
 		self.calls = HashMap::new();
 		self.finished_items = BTreeMap::new();
@@ -439,6 +407,7 @@ impl StreamWriter {
 		if let Some(reasoning) = &self.reasoning {
 			return (reasoning.id.clone(), reasoning.index);
 		}
+		self.finish_previous_item();
 		let id = item_id("rs");
 		let index = self.next_output_index();
 		self.held_bytes += crate::conversion::HELD_ITEM_BYTES;
@@ -460,26 +429,44 @@ impl StreamWriter {
 		(id, index)
 	}
 
-	fn open_message(&mut self) -> u32 {
-		if let Some(index) = self.message.index {
-			return index;
+	fn open_message(&mut self) -> (String, u32) {
+		if let Some(message) = &self.message {
+			return (message.id.clone(), message.index);
 		}
+		self.finish_previous_item();
+		let id = item_id("msg");
 		let index = self.next_output_index();
-		self.message.index = Some(index);
-		let item = OutputItem::Message(OutputMessage {
-			content: Vec::new(),
-			id: self.message.id.clone(),
-			role: AssistantRole::Assistant,
-			phase: None,
-			status: OutputStatus::InProgress,
+		self.held_bytes += crate::conversion::HELD_ITEM_BYTES;
+		self.item_added(
+			index,
+			OutputItem::Message(OutputMessage {
+				content: Vec::new(),
+				id: id.clone(),
+				role: AssistantRole::Assistant,
+				phase: None,
+				status: OutputStatus::InProgress,
+			}),
+		);
+		self.event(|sequence_number| {
+			ResponseStreamEvent::ResponseContentPartAdded(ResponseContentPartAddedEvent {
+				sequence_number,
+				item_id: id.clone(),
+				output_index: index,
+				content_index: 0,
+				part: OutputContent::OutputText(text_content(String::new())),
+			})
 		});
-		self.item_added(index, item);
-		index
+		self.message = Some(Message {
+			id: id.clone(),
+			index,
+			text: String::new(),
+		});
+		(id, index)
 	}
 
 	/// The signature's reasoning item carries the call's ID so the client can send both back.
 	fn open_call(&mut self, call_index: u32, name: String, signature: Option<String>) {
-		self.open_message();
+		self.finish_previous_item();
 		let id = item_id("call");
 		self.held_bytes += crate::conversion::HELD_ITEM_BYTES + name.len();
 		if let Some(signature) = signature {
@@ -519,16 +506,28 @@ impl StreamWriter {
 		);
 	}
 
-	/// Signed reasoning is whole, so a cut that follows leaves no item open.
-	fn finish_reasoning_block(&mut self, signature: Option<&str>) {
-		self.open_item = None;
-		self.finish_reasoning(signature);
+	/// Finishes the open message or reasoning and sends its closing events ahead of the item that
+	/// starts next. Calls stay open because a provider can send parallel calls in turns.
+	fn finish_previous_item(&mut self) {
+		for index in [self.store_reasoning(None), self.store_message()]
+			.into_iter()
+			.flatten()
+		{
+			self.queue_done(index);
+		}
+		while self.write_queued() {}
 	}
 
-	fn finish_reasoning(&mut self, signature: Option<&str>) {
-		let Some(Reasoning { id, index, text }) = self.reasoning.take() else {
-			return;
-		};
+	/// The reasoning is sent as completed, so a cut that follows leaves no item open.
+	fn end_reasoning(&mut self, signature: Option<&str>) {
+		self.open_item = None;
+		if let Some(index) = self.store_reasoning(signature) {
+			self.queue_done(index);
+		}
+	}
+
+	fn store_reasoning(&mut self, signature: Option<&str>) -> Option<u32> {
+		let Reasoning { id, index, text } = self.reasoning.take()?;
 		// Clients may omit visible reasoning text on replay.
 		let encrypted_content = signature.map(|signature| {
 			let carrier = ReasoningCarrier::Thinking {
@@ -539,10 +538,6 @@ impl StreamWriter {
 			self.held_bytes += carrier.len();
 			carrier
 		});
-		if !text.is_empty() {
-			self.queued_events.push_back(Closing::ContentDone(index));
-		}
-		self.queued_events.push_back(Closing::ItemDone(index));
 		let item = OutputItem::Reasoning(ReasoningItem {
 			id: Some(id),
 			summary: Vec::new(),
@@ -555,6 +550,31 @@ impl StreamWriter {
 			status: Some(OutputStatus::Completed),
 		});
 		self.finished_items.insert(index, item);
+		Some(index)
+	}
+
+	fn store_message(&mut self) -> Option<u32> {
+		let Message { id, index, text } = self.message.take()?;
+		let item = OutputItem::Message(OutputMessage {
+			content: vec![OutputMessageContent::OutputText(text_content(text))],
+			id,
+			role: AssistantRole::Assistant,
+			phase: None,
+			status: OutputStatus::Completed,
+		});
+		self.finished_items.insert(index, item);
+		Some(index)
+	}
+
+	fn queue_done(&mut self, index: u32) {
+		match &self.finished_items[&index] {
+			OutputItem::Message(_) => self
+				.queued_events
+				.extend([Closing::ContentDone(index), Closing::PartDone(index)]),
+			OutputItem::Reasoning(ReasoningItem { content: None, .. }) => {},
+			_ => self.queued_events.push_back(Closing::ContentDone(index)),
+		}
+		self.queued_events.push_back(Closing::ItemDone(index));
 	}
 
 	fn add_redacted_reasoning(&mut self, data: &str) {
@@ -575,46 +595,25 @@ impl StreamWriter {
 			.extend([Closing::RedactedAdded(index), Closing::ItemDone(index)]);
 	}
 
-	fn close_output(&mut self, add_missing_message: bool) {
-		self.finish_reasoning(None);
-		if add_missing_message && self.message.index.is_none() {
-			let index = self.next_output_index();
-			self.message.index = Some(index);
-			self.queued_events.push_back(Closing::MessageAdded(index));
-		}
-		let mut calls: Vec<Call> = self.calls.drain().map(|(_, call)| call).collect();
-		calls.sort_by_key(|call| call.index);
+	fn close_output(&mut self) {
+		let mut open: Vec<u32> = [self.store_reasoning(None), self.store_message()]
+			.into_iter()
+			.flatten()
+			.collect();
 		for Call {
 			id,
 			index,
 			name,
 			arguments,
-		} in calls
+		} in std::mem::take(&mut self.calls).into_values()
 		{
 			let item = function_call(&id, &name, arguments, OutputStatus::Completed);
 			self.finished_items.insert(index, item);
-			self
-				.queued_events
-				.extend([Closing::ContentDone(index), Closing::ItemDone(index)]);
+			open.push(index);
 		}
-		if let Some(index) = self.message.index {
-			let mut content = Vec::new();
-			if self.message.text_opened {
-				let text = std::mem::take(&mut self.message.text);
-				content.push(OutputMessageContent::OutputText(text_content(text)));
-				self
-					.queued_events
-					.extend([Closing::ContentDone(index), Closing::PartDone(index)]);
-			}
-			let item = OutputItem::Message(OutputMessage {
-				content,
-				id: self.message.id.clone(),
-				role: AssistantRole::Assistant,
-				phase: None,
-				status: OutputStatus::Completed,
-			});
-			self.finished_items.insert(index, item);
-			self.queued_events.push_back(Closing::ItemDone(index));
+		open.sort_unstable();
+		for index in open {
+			self.queue_done(index);
 		}
 	}
 

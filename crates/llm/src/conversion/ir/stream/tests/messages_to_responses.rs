@@ -31,7 +31,12 @@ fn streams_text_and_tool_arguments_as_they_arrive() {
 			],
 			vec!["output_text.delta lo"],
 			vec![],
-			vec!["output_item.added function_call get_weather"],
+			vec![
+				"output_text.done Hello",
+				"content_part.done",
+				"output_item.done message",
+				"output_item.added function_call get_weather",
+			],
 			vec![r#"function_call_arguments.delta {"city":"#],
 			vec![r#"function_call_arguments.delta "Lima"}"#],
 			vec![],
@@ -39,9 +44,6 @@ fn streams_text_and_tool_arguments_as_they_arrive() {
 			vec![
 				r#"function_call_arguments.done get_weather {"city":"Lima"}"#,
 				"output_item.done function_call get_weather",
-				"output_text.done Hello",
-				"content_part.done",
-				"output_item.done message",
 				"completed",
 			],
 			vec![],
@@ -54,6 +56,55 @@ fn streams_text_and_tool_arguments_as_they_arrive() {
 }
 
 #[test]
+fn text_split_by_other_blocks_keeps_its_order() {
+	let output = run(vec![
+		start(),
+		text_block(0),
+		text(0, "One"),
+		stop(0),
+		thinking_block(1),
+		thinking(1, "more"),
+		signature(1, "sig-1"),
+		stop(1),
+		text_block(2),
+		text(2, "Two"),
+		stop(2),
+		tool_block(3, "toolu_1", "lookup"),
+		arguments(3, "{}"),
+		stop(3),
+		end("tool_use", &json!({"output_tokens": 9})),
+		message_stop(),
+	]);
+	assert_eq!(
+		output.after[5].iter().map(describe).collect::<Vec<_>>(),
+		[
+			"output_text.done One",
+			"content_part.done",
+			"output_item.done message",
+			"output_item.added reasoning",
+			"reasoning_text.delta more",
+		],
+		"a message finishes before the next item starts"
+	);
+	assert_eq!(
+		output
+			.of_type("response.output_item.done")
+			.iter()
+			.map(|event| event["output_index"].as_u64().unwrap())
+			.collect::<Vec<_>>(),
+		[0, 1, 2, 3]
+	);
+	let replayed: Vec<Value> = replay_assistant_turn(reply_output(&output))
+		.into_iter()
+		.map(|block| match block["type"].as_str().unwrap() {
+			"text" => block["text"].clone(),
+			kind => json!(kind),
+		})
+		.collect();
+	assert_eq!(replayed, ["One", "thinking", "Two", "tool_use"]);
+}
+
+#[test]
 fn tool_without_arguments_gets_an_empty_object() {
 	let output = run(vec![
 		start(),
@@ -63,7 +114,7 @@ fn tool_without_arguments_gets_an_empty_object() {
 		message_stop(),
 	]);
 	assert_eq!(
-		output.terminal()["response"]["output"][1]["arguments"],
+		output.terminal()["response"]["output"][0]["arguments"],
 		"{}"
 	);
 }
@@ -96,7 +147,7 @@ fn restores_tool_namespace_and_name() {
 	let namespace_and_name = |item: &Value| (item["namespace"].clone(), item["name"].clone());
 	let restored = (json!("kernel"), json!("js"));
 	assert_eq!(
-		namespace_and_name(&output.of_type("response.output_item.added")[1]["item"]),
+		namespace_and_name(&output.of_type("response.output_item.added")[0]["item"]),
 		restored
 	);
 	assert_eq!(
@@ -108,7 +159,7 @@ fn restores_tool_namespace_and_name() {
 		restored
 	);
 	assert_eq!(
-		namespace_and_name(&output.terminal()["response"]["output"][1]),
+		namespace_and_name(&output.terminal()["response"]["output"][0]),
 		restored
 	);
 	assert!(
@@ -229,20 +280,21 @@ fn ends_with_failure(
 #[case::call_after_reasoning(vec![
 	thinking_block(0), thinking(0, "plan"), signature(0, "sig-1"), stop(0),
 	tool_block(1, "toolu_1", "lookup"), arguments(1, r#"{"q": "Llanfair"#), stop(1),
-], &["reasoning completed", "message completed", "function_call incomplete"])]
+], &["reasoning completed", "function_call incomplete"])]
 #[case::text_after_call(vec![
 	tool_block(0, "toolu_1", "lookup"), arguments(0, r#"{"q": "x"}"#), stop(0),
 	text_block(1), text(1, "Looking"), stop(1),
-], &["message incomplete", "function_call completed"])]
+], &["function_call completed", "message incomplete"])]
 #[case::call_between_text(vec![
 	text_block(0), text(0, "One"), stop(0),
 	tool_block(1, "toolu_1", "lookup"), arguments(1, r#"{"q": "x"}"#), stop(1),
 	text_block(2), text(2, "Two"), stop(2),
-], &["message incomplete", "function_call completed"])]
+], &["message completed", "function_call completed", "message incomplete"])]
 #[case::reasoning_after_call(vec![
 	tool_block(0, "toolu_1", "lookup"), arguments(0, r#"{"q": "x"}"#), stop(0),
 	thinking_block(1), thinking(1, "more"), stop(1),
-], &["message completed", "function_call completed", "reasoning incomplete"])]
+], &["function_call completed", "reasoning incomplete"])]
+#[case::nothing_written(vec![], &[])]
 #[case::signed_reasoning_last(vec![
 	text_block(0), text(0, "One"), stop(0),
 	thinking_block(1), thinking(1, "more"), signature(1, "sig-1"), stop(1),

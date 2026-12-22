@@ -2667,16 +2667,16 @@ data: [DONE]
 		let delta = json!({"id": "c", "model": "m", "choices": [{"index": 0, "delta": {"content": "x".repeat(100)}}]});
 		let stream = |deltas: usize| format!("data: {delta}\n\n").repeat(deltas) + FINISH_CHUNK;
 
-		let (events, logged) = translate_to_responses(stream(10)).await;
+		let (events, logged) = translate_to_responses(stream(5)).await;
 		let done = events.last().unwrap();
 		assert_eq!(done["type"], "response.completed");
 		assert_eq!(
 			done["response"]["output"][0]["content"][0]["text"],
-			"x".repeat(1000)
+			"x".repeat(500)
 		);
 		assert_eq!(logged.total_tokens, Some(2));
 
-		let (events, logged) = translate_to_responses(stream(11)).await;
+		let (events, logged) = translate_to_responses(stream(6)).await;
 		let failed = events.last().unwrap();
 		assert_eq!(failed["type"], "response.failed");
 		assert_eq!(failed["response"]["output"], json!([]));
@@ -2687,8 +2687,8 @@ data: [DONE]
 		let mut overflowing = delta.clone();
 		overflowing["usage"] = usage["usage"].clone();
 		for body in [
-			format!("data: {usage}\n\n") + &format!("data: {delta}\n\n").repeat(11),
-			format!("data: {delta}\n\n").repeat(10) + &format!("data: {overflowing}\n\n"),
+			format!("data: {usage}\n\n") + &format!("data: {delta}\n\n").repeat(6),
+			format!("data: {delta}\n\n").repeat(5) + &format!("data: {overflowing}\n\n"),
 		] {
 			let (events, logged) = translate_to_responses(body + "data: [DONE]\n\n").await;
 			assert_eq!(events.last().unwrap()["type"], "response.failed");
@@ -2720,7 +2720,7 @@ data: [DONE]
 			translate_to_responses(format!("data: {delta}\n\n").repeat(3) + FINISH_CHUNK).await;
 		let done = events.last().unwrap();
 		assert_eq!(done["type"], "response.completed");
-		assert_eq!(done["response"]["output"][1]["name"], name);
+		assert_eq!(done["response"]["output"][0]["name"], name);
 	}
 
 	/// Nothing reaches the client after the response ends, though usage the provider still sends counts.
