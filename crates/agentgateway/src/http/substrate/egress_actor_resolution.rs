@@ -1,4 +1,5 @@
 use protos::ateapi::ActorState;
+use serde::Deserialize;
 use tonic::Code;
 use x509_parser::extensions::GeneralName;
 
@@ -15,8 +16,15 @@ use crate::*;
 pub(crate) struct ActorIdentity {
 	pub(crate) atespace: String,
 	pub(crate) actor_name: String,
-	// Supplied by GetActor for logging; the certificate identifies the actor by name.
 	pub(crate) actor_uid: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct WorkerForActorIdentity {
+	atespace: String,
+	actor_name: String,
+	actor_uid: String,
 }
 
 /// Validates an actor's identity before accepting a CONNECT tunnel.
@@ -28,7 +36,7 @@ pub struct EgressActorResolution {
 }
 
 impl EgressActorResolution {
-	fn identity(req: &Request) -> Result<ActorRef, ProxyError> {
+	fn identity(req: &Request) -> Result<(ActorRef, String), ProxyError> {
 		let certificate = req
 			.extensions()
 			.get::<TLSConnectionInfo>()
@@ -77,10 +85,39 @@ impl EgressActorResolution {
 			.and_then(|path| path.split_once('/'))
 			.filter(|(atespace, name)| valid_resource_name(atespace) && valid_resource_name(name))
 			.ok_or_else(invalid_identity)?;
-		Ok(ActorRef {
-			atespace: atespace.to_owned(),
-			name: name.to_owned(),
-		})
+		let mut extensions = certificate
+			.extensions()
+			.iter()
+			.filter(|extension| extension.oid.to_id_string() == "1.3.6.1.4.1.11129.2.12.2");
+		let extension = extensions.next().ok_or_else(|| {
+			ProxyError::SubstrateEgressDenied(
+				"actor certificate is missing its worker identity extension".to_owned(),
+			)
+		})?;
+		if extensions.next().is_some() {
+			return Err(ProxyError::SubstrateEgressDenied(
+				"actor certificate has multiple worker identity extensions".to_owned(),
+			));
+		}
+		let identity: WorkerForActorIdentity =
+			serde_json::from_slice(extension.value).map_err(|error| {
+				ProxyError::SubstrateEgressDenied(format!(
+					"actor certificate has an invalid worker identity extension: {error}"
+				))
+			})?;
+		if identity.atespace != atespace || identity.actor_name != name || identity.actor_uid.is_empty()
+		{
+			return Err(ProxyError::SubstrateEgressDenied(
+				"actor certificate worker identity does not match its SPIFFE identity".to_owned(),
+			));
+		}
+		Ok((
+			ActorRef {
+				atespace: atespace.to_owned(),
+				name: name.to_owned(),
+			},
+			identity.actor_uid,
+		))
 	}
 
 	pub(crate) async fn authorize_connect(
@@ -93,9 +130,13 @@ impl EgressActorResolution {
 			.copy::<TCPConnectionInfo>(req.extensions_mut())
 			.expect("tcp connection must be set");
 		connection.copy::<TLSConnectionInfo>(req.extensions_mut());
-		let actor = Self::identity(req)?;
+		let (actor, actor_uid) = Self::identity(req)?;
 		self
-			.authorize(&PolicyClient::new(inputs.clone()).with_parent(req), &actor)
+			.authorize(
+				&PolicyClient::new(inputs.clone()).with_parent(req),
+				&actor,
+				&actor_uid,
+			)
 			.await
 	}
 
@@ -103,6 +144,7 @@ impl EgressActorResolution {
 		&self,
 		client: &PolicyClient,
 		actor: &ActorRef,
+		actor_uid: &str,
 	) -> Result<ActorIdentity, ProxyError> {
 		let channel = self
 			.target
@@ -141,13 +183,22 @@ impl EgressActorResolution {
 				"actor is not running or resuming".to_owned(),
 			));
 		}
+		let current_uid = current
+			.metadata
+			.map(|metadata| metadata.uid)
+			.filter(|uid| !uid.is_empty())
+			.ok_or_else(|| {
+				ProxyError::SubstrateEgressDenied("actor identity is missing a UID".to_owned())
+			})?;
+		if current_uid != actor_uid {
+			return Err(ProxyError::SubstrateEgressDenied(
+				"actor identity changed after certificate issuance".to_owned(),
+			));
+		}
 		Ok(ActorIdentity {
 			atespace: actor.atespace.clone(),
 			actor_name: actor.name.clone(),
-			actor_uid: current
-				.metadata
-				.map(|metadata| metadata.uid)
-				.filter(|uid| !uid.is_empty()),
+			actor_uid: Some(current_uid),
 		})
 	}
 }
@@ -166,6 +217,23 @@ mod tests {
 			.iter()
 			.map(|uri| SanType::URI((*uri).try_into().unwrap()))
 			.collect();
+		if let Some((atespace, actor_name)) = uris.first().and_then(|uri| {
+			uri
+				.strip_prefix("spiffe://substrate-actor.local/worker-for-actor/")
+				.and_then(|path| path.split_once('/'))
+		}) {
+			params
+				.custom_extensions
+				.push(CustomExtension::from_oid_content(
+					&[1, 3, 6, 1, 4, 1, 11129, 2, 12, 2],
+					serde_json::to_vec(&serde_json::json!({
+						"Atespace": atespace,
+						"ActorName": actor_name,
+						"ActorUid": "uid-1",
+					}))
+					.unwrap(),
+				));
+		}
 		request_with_certificate(params)
 	}
 
@@ -186,7 +254,7 @@ mod tests {
 	}
 
 	#[test]
-	fn actor_identity_is_parsed_from_the_worker_uri_without_an_extension() {
+	fn actor_identity_is_parsed_from_the_worker_certificate() {
 		for (atespace, name) in [
 			("demo", "my-actor"),
 			(
@@ -195,9 +263,11 @@ mod tests {
 			),
 		] {
 			let uri = format!("spiffe://substrate-actor.local/worker-for-actor/{atespace}/{name}");
-			let identity = EgressActorResolution::identity(&request_with_identity(&[&uri])).unwrap();
+			let (identity, actor_uid) =
+				EgressActorResolution::identity(&request_with_identity(&[&uri])).unwrap();
 			assert_eq!(identity.atespace, atespace);
 			assert_eq!(identity.name, name);
+			assert_eq!(actor_uid, "uid-1");
 		}
 	}
 
@@ -241,6 +311,11 @@ mod tests {
 			assert!(EgressActorResolution::identity(&request_with_identity(&uris)).is_err());
 		}
 		let params = CertificateParams::new(vec!["example.com".to_owned()]).unwrap();
+		assert!(EgressActorResolution::identity(&request_with_certificate(params)).is_err());
+		let mut params = CertificateParams::default();
+		params
+			.subject_alt_names
+			.push(SanType::URI(uri.try_into().unwrap()));
 		assert!(EgressActorResolution::identity(&request_with_certificate(params)).is_err());
 	}
 
