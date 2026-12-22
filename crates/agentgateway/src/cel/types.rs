@@ -799,19 +799,21 @@ impl<'a> Executor<'a> {
 		let resolver = ExecutorResolver { executor: self };
 		let start = dtrace::timed_start();
 		let res = Value::resolve(expr.ast(), context(), &resolver);
-		dtrace::trace(|t| {
-			t.cel_eval(
-				start,
-				Instant::now(),
-				// TODO: include the source policy of the expression
-				&expr.original_expression,
-				resolver.slow_debug(),
-				res
-					.clone()
-					.map(|v| v.json().unwrap_or_else(|e| json!({"error": e.to_string()})))
-					.unwrap_or_else(|e| json!({"error": e.to_string()})),
-			)
-		});
+		if start.is_some() {
+			dtrace::trace(|t| {
+				t.cel_eval(
+					start,
+					Instant::now(),
+					// TODO: include the source policy of the expression
+					&expr.original_expression,
+					resolver.slow_debug(),
+					res
+						.clone()
+						.map(|v| v.json().unwrap_or_else(|e| json!({"error": e.to_string()})))
+						.unwrap_or_else(|e| json!({"error": e.to_string()})),
+				)
+			});
+		}
 		match res {
 			Ok(v) => Ok(v),
 			Err(e) => {
