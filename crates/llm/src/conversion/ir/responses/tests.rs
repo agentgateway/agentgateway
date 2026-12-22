@@ -125,6 +125,28 @@ fn early_stop_leaves_signed_reasoning_completed(#[case] signature: &str, #[case]
 	assert_eq!(wire["output"][0]["status"], status);
 }
 
+#[rstest]
+#[case::finished(r#"{"x": 1}"#, "completed")]
+#[case::interrupted(r#"{"x": "#, "incomplete")]
+fn early_stop_leaves_every_interrupted_call_incomplete(
+	#[case] first_arguments: &str,
+	#[case] first_status: &str,
+) {
+	let mut reply = reasoning_reply(StopReason::Length);
+	reply.parts = [first_arguments, "{"]
+		.map(|arguments| ReplyPart::ToolCall {
+			id: "call_1".to_string(),
+			name: "f".to_string(),
+			arguments: arguments.to_string().into(),
+			thought_signature: None,
+		})
+		.into();
+	let Ok(response) = Response::from_ir(reply, &mut Drops::new(false));
+	let wire = serde_json::to_value(&response).expect("serializes");
+	assert_eq!(wire["output"][0]["status"], first_status);
+	assert_eq!(wire["output"][1]["status"], "incomplete");
+}
+
 #[test]
 fn replays_reasoning_written_to_responses() {
 	let mut dropped = Drops::new(true);

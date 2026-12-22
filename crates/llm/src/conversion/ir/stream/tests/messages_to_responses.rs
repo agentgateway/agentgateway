@@ -169,6 +169,48 @@ fn restores_tool_namespace_and_name() {
 }
 
 #[test]
+fn failure_leaves_only_the_interrupted_call_incomplete() {
+	let output = run(vec![
+		start(),
+		thinking_block(0),
+		thinking(0, "plan"),
+		signature(0, "sig-1"),
+		stop(0),
+		text_block(1),
+		text(1, "Looking"),
+		stop(1),
+		tool_block(2, "toolu_1", "lookup"),
+		arguments(2, r#"{"q": "Llanberis"}"#),
+		stop(2),
+		tool_block(3, "toolu_2", "lookup"),
+		arguments(3, r#"{"q": "Llanfair"#),
+		overloaded(),
+	]);
+	let expected = [
+		"reasoning completed",
+		"message completed",
+		"function_call completed",
+		"function_call incomplete",
+	];
+	assert_eq!(output.terminal()["type"], "response.failed");
+	assert_eq!(
+		reply_output(&output)
+			.iter()
+			.map(item_status)
+			.collect::<Vec<_>>(),
+		expected
+	);
+	assert_eq!(
+		output
+			.of_type("response.output_item.done")
+			.iter()
+			.map(|event| item_status(&event["item"]))
+			.collect::<Vec<_>>(),
+		expected
+	);
+}
+
+#[test]
 fn completes_with_final_usage() {
 	let output = run(vec![
 		event(&json!({"type": "message_start", "message": {
@@ -200,7 +242,7 @@ fn completes_with_final_usage() {
 
 #[rstest]
 #[case::max_tokens("max_tokens", "response.incomplete")]
-#[case::refusal("refusal", "response.failed")]
+#[case::refusal("refusal", "response.incomplete")]
 #[case::schema_enforcement_failed("schema_enforcement_failed", "response.failed")]
 #[case::stop_sequence("stop_sequence", "response.completed")]
 #[case::unknown_reason("a_new_reason", "response.completed")]
@@ -274,8 +316,7 @@ fn ends_with_failure(
 	assert_eq!(output.error.as_deref(), body_error);
 }
 
-/// Anthropic stops every block, the cut one included, so the item the provider wrote last is the
-/// one `max_tokens` cut. Signed or redacted reasoning is whole, as in buffered replies.
+// Anthropic sends `content_block_stop` even for a truncated block.
 #[rstest]
 #[case::call_after_reasoning(vec![
 	thinking_block(0), thinking(0, "plan"), signature(0, "sig-1"), stop(0),
@@ -324,19 +365,12 @@ fn max_tokens_marks_the_last_written_item_incomplete(
 		reply["incomplete_details"],
 		json!({"reason": "max_output_tokens"})
 	);
-	let status = |item: &Value| {
-		format!(
-			"{} {}",
-			item["type"].as_str().unwrap(),
-			item["status"].as_str().unwrap()
-		)
-	};
 	assert_eq!(
 		reply["output"]
 			.as_array()
 			.unwrap()
 			.iter()
-			.map(status)
+			.map(item_status)
 			.collect::<Vec<_>>(),
 		expected
 	);
@@ -345,7 +379,7 @@ fn max_tokens_marks_the_last_written_item_incomplete(
 	assert_eq!(
 		done
 			.iter()
-			.map(|event| status(&event["item"]))
+			.map(|event| item_status(&event["item"]))
 			.collect::<Vec<_>>(),
 		expected,
 		"item.done events agree with the final response"
@@ -721,6 +755,78 @@ fn logs_reply_and_tool_calls() {
 		1
 	);
 	assert!(logged.first_token.is_some());
+}
+
+#[rstest]
+#[case::interleaved(&[
+	json!({"type": "text", "text": "One"}),
+	json!({"type": "thinking", "thinking": "more", "signature": "sig-1"}),
+	json!({"type": "text", "text": "Two"}),
+	json!({"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"q": 1}}),
+], "tool_use")]
+#[case::refusal(&[json!({"type": "text", "text": "One"})], "refusal")]
+#[case::cut_text(&[json!({"type": "text", "text": "One"})], "max_tokens")]
+#[case::cut_after_signed_reasoning(&[
+	json!({"type": "thinking", "thinking": "more", "signature": "sig-1"}),
+], "max_tokens")]
+#[case::cut_after_redacted_reasoning(&[
+	json!({"type": "redacted_thinking", "data": "opaque"}),
+], "max_tokens")]
+#[case::cut_before_output(&[], "max_tokens")]
+fn streamed_reply_matches_the_buffered_one(#[case] content: &[Value], #[case] reason: &str) {
+	let message = |content: &[Value], reason: Option<&str>| {
+		json!({"id": "msg_1", "type": "message", "role": "assistant", "model": "claude",
+			"content": content, "stop_reason": reason, "stop_sequence": null,
+			"usage": {"input_tokens": 10, "output_tokens": 2, "speed": "fast"}})
+	};
+	let mut pieces = vec![event(
+		&json!({"type": "message_start", "message": message(&[], None)}),
+	)];
+	for (index, part) in (0..).zip(content) {
+		let string = |field: &str| part[field].as_str().unwrap();
+		match string("type") {
+			"text" => pieces.extend([text_block(index), text(index, string("text"))]),
+			"thinking" => pieces.extend([
+				thinking_block(index),
+				thinking(index, string("thinking")),
+				signature(index, string("signature")),
+			]),
+			"tool_use" => pieces.extend([
+				tool_block(index, string("id"), string("name")),
+				arguments(index, &part["input"].to_string()),
+			]),
+			_ => pieces.push(block(index, part)),
+		}
+		pieces.push(stop(index));
+	}
+	pieces.extend([end(reason, &json!({"output_tokens": 2})), message_stop()]);
+	let output = run(pieces);
+
+	let body = Bytes::from(message(content, Some(reason)).to_string());
+	let buffered =
+		crate::conversion::messages::from_responses::translate_response(&body, None).unwrap();
+	let buffered: Value = serde_json::from_slice(&buffered.serialize().unwrap()).unwrap();
+	// The gateway makes up item IDs, and the two replies are written at different times.
+	let comparable = |response: &Value| {
+		let mut response = response.clone();
+		response.as_object_mut().unwrap().remove("created_at");
+		for item in response["output"].as_array_mut().unwrap() {
+			item.as_object_mut().unwrap().remove("id");
+		}
+		response
+	};
+	assert_eq!(
+		comparable(&output.terminal()["response"]),
+		comparable(&buffered)
+	);
+}
+
+fn item_status(item: &Value) -> String {
+	format!(
+		"{} {}",
+		item["type"].as_str().unwrap(),
+		item["status"].as_str().unwrap()
+	)
 }
 
 fn reply_output(output: &Output) -> Vec<Value> {
