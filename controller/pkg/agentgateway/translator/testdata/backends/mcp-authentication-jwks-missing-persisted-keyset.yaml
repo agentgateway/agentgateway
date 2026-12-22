@@ -54,3 +54,9 @@ status:
       reason: PartiallyValid
       status: "True"
       type: Accepted
+    - lastTransitionTime: fake
+      message: spec.policies.mcp.authentication is deprecated. Use spec.traffic.jwtAuthentication.mcp
+        on an AgentgatewayPolicy instead.
+      reason: DeprecatedMCPAuthentication
+      status: "True"
+      type: Deprecated
