@@ -988,11 +988,7 @@ impl<'a> Value<'a> {
 						Value::Int(i) => i
 							.checked_neg()
 							.map(Value::Int)
-							.ok_or(ExecutionError::Overflow(
-								"negate",
-								Value::Int(i),
-								Value::Null,
-							)),
+							.ok_or_else(|| ExecutionError::Overflow("negate", Value::Int(i), Value::Null)),
 						Value::Float(f) => Ok(Value::Float(-f)),
 						value => Err(ExecutionError::UnsupportedUnaryOperator(
 							"minus",
@@ -1290,12 +1286,12 @@ impl<'a> ops::Add<Value<'a>> for Value<'a> {
 		) {
 			(Value::Int(l), Value::Int(r)) => l
 				.checked_add(r)
-				.ok_or(ExecutionError::Overflow("add", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("add", l.into(), r.into()))
 				.map(Value::Int),
 
 			(Value::UInt(l), Value::UInt(r)) => l
 				.checked_add(r)
-				.ok_or(ExecutionError::Overflow("add", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("add", l.into(), r.into()))
 				.map(Value::UInt),
 
 			(Value::Float(l), Value::Float(r)) => Value::Float(l + r).into(),
@@ -1321,7 +1317,7 @@ impl<'a> ops::Add<Value<'a>> for Value<'a> {
 
 			(Value::Duration(l), Value::Duration(r)) => l
 				.checked_add(&r)
-				.ok_or(ExecutionError::Overflow("add", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("add", l.into(), r.into()))
 				.map(Value::Duration),
 
 			(Value::Timestamp(l), Value::Duration(r)) => checked_op(TsOp::Add, &l, &r),
@@ -1347,19 +1343,19 @@ impl<'a> ops::Sub<Value<'a>> for Value<'a> {
 		) {
 			(Value::Int(l), Value::Int(r)) => l
 				.checked_sub(r)
-				.ok_or(ExecutionError::Overflow("sub", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("sub", l.into(), r.into()))
 				.map(Value::Int),
 
 			(Value::UInt(l), Value::UInt(r)) => l
 				.checked_sub(r)
-				.ok_or(ExecutionError::Overflow("sub", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("sub", l.into(), r.into()))
 				.map(Value::UInt),
 
 			(Value::Float(l), Value::Float(r)) => Value::Float(l - r).into(),
 
 			(Value::Duration(l), Value::Duration(r)) => l
 				.checked_sub(&r)
-				.ok_or(ExecutionError::Overflow("sub", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("sub", l.into(), r.into()))
 				.map(Value::Duration),
 
 			(Value::Timestamp(l), Value::Duration(r)) => checked_op(TsOp::Sub, &l, &r),
@@ -1390,14 +1386,14 @@ impl<'a> ops::Div<Value<'a>> for Value<'a> {
 					Err(ExecutionError::DivisionByZero(l.into()))
 				} else {
 					l.checked_div(r)
-						.ok_or(ExecutionError::Overflow("div", l.into(), r.into()))
+						.ok_or_else(|| ExecutionError::Overflow("div", l.into(), r.into()))
 						.map(Value::Int)
 				}
 			},
 
 			(Value::UInt(l), Value::UInt(r)) => l
 				.checked_div(r)
-				.ok_or(ExecutionError::DivisionByZero(l.into()))
+				.ok_or_else(|| ExecutionError::DivisionByZero(l.into()))
 				.map(Value::UInt),
 
 			(Value::Float(l), Value::Float(r)) => Value::Float(l / r).into(),
@@ -1422,12 +1418,12 @@ impl<'a> ops::Mul<Value<'a>> for Value<'a> {
 		) {
 			(Value::Int(l), Value::Int(r)) => l
 				.checked_mul(r)
-				.ok_or(ExecutionError::Overflow("mul", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("mul", l.into(), r.into()))
 				.map(Value::Int),
 
 			(Value::UInt(l), Value::UInt(r)) => l
 				.checked_mul(r)
-				.ok_or(ExecutionError::Overflow("mul", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("mul", l.into(), r.into()))
 				.map(Value::UInt),
 
 			(Value::Float(l), Value::Float(r)) => Value::Float(l * r).into(),
@@ -1455,14 +1451,14 @@ impl<'a> ops::Rem<Value<'a>> for Value<'a> {
 					Err(ExecutionError::RemainderByZero(l.into()))
 				} else {
 					l.checked_rem(r)
-						.ok_or(ExecutionError::Overflow("rem", l.into(), r.into()))
+						.ok_or_else(|| ExecutionError::Overflow("rem", l.into(), r.into()))
 						.map(Value::Int)
 				}
 			},
 
 			(Value::UInt(l), Value::UInt(r)) => l
 				.checked_rem(r)
-				.ok_or(ExecutionError::RemainderByZero(l.into()))
+				.ok_or_else(|| ExecutionError::RemainderByZero(l.into()))
 				.map(Value::UInt),
 
 			(left, right) => Err(ExecutionError::UnsupportedBinaryOperator(

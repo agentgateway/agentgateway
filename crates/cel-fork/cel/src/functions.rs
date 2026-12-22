@@ -85,10 +85,7 @@ impl<'a, 'vars: 'a, 'rf> FunctionContext<'vars, 'rf> {
 		let arg = self
 			.args
 			.get(index)
-			.ok_or(ExecutionError::invalid_argument_count(
-				index + 1,
-				self.args.len(),
-			))?;
+			.ok_or_else(|| ExecutionError::invalid_argument_count(index + 1, self.args.len()))?;
 		Value::resolve(arg, self.ptx, self.variables)
 	}
 
@@ -121,10 +118,7 @@ impl<'a, 'vars: 'a, 'rf> FunctionContext<'vars, 'rf> {
 		self
 			.args
 			.get(index)
-			.ok_or(ExecutionError::invalid_argument_count(
-				index + 1,
-				self.args.len(),
-			))
+			.ok_or_else(|| ExecutionError::invalid_argument_count(index + 1, self.args.len()))
 	}
 }
 
