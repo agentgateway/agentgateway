@@ -474,7 +474,7 @@ a.brand-version:focus-visible {
 
 .mobile-nav-menu .ant-dropdown-menu {
 	width: min(320px, calc(100vw - 32px));
-	max-height: min(520px, calc(100vh - 82px));
+	max-height: calc(100dvh - 70px);
 	overflow: auto;
 }
 
@@ -6420,8 +6420,7 @@ textarea {
 		grid-template-columns: 1fr;
 	}
 
-	.target-row.weighted,
-	.target-row.failover {
+	.target-row.weighted {
 		grid-template-columns: 1fr;
 	}
 
@@ -6660,7 +6659,36 @@ textarea {
 /* Traffic: row actions, card-like buttons and option checkboxes */
 .ant-table-cell > .row-actions {
 	justify-content: flex-end;
-	gap: 8px;
+	gap: 2px;
+}
+
+.ant-table-cell > .row-actions .ant-btn-icon-only {
+	width: 30px;
+	height: 30px;
+}
+
+.ant-table-cell > .row-actions .ant-btn-icon-only:not(:hover, :focus-visible) {
+	color: var(--muted);
+}
+
+/* The name of a table row, which opens it. */
+.table-name {
+	border: 0;
+	background: none;
+	color: var(--text);
+	padding: 0;
+	font-weight: 600;
+	text-align: left;
+	overflow-wrap: anywhere;
+}
+
+.table-name:not(:disabled):hover {
+	color: var(--ant-color-link);
+	text-decoration: underline;
+}
+
+.table-name:disabled {
+	cursor: default;
 }
 
 /* Small in-table actions (Show, Copy, Edit) were bold. */
@@ -7683,4 +7711,255 @@ textarea {
 
 .client-section[open] > summary::before {
 	transform: rotate(45deg);
+}
+
+/* Table rows as cards. */
+@media (max-width: 760px) {
+	#root .data-table .ant-table-container table,
+	#root .model-inventory table {
+		display: block;
+		min-width: 0;
+		max-width: 100%;
+	}
+
+	#root .data-table :is(colgroup, .ant-table-thead, .ant-table-measure-row),
+	#root .model-inventory thead {
+		display: none;
+	}
+
+	#root .data-table .ant-table-tbody,
+	#root .model-inventory tbody {
+		display: block;
+	}
+
+	#root .data-table .ant-table-tbody > .ant-table-row,
+	#root .model-inventory tbody tr {
+		position: relative;
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px 16px;
+		border-bottom: 1px solid var(--line);
+		padding: 14px 16px;
+	}
+
+	#root .data-table .ant-table-tbody > .ant-table-row:last-child,
+	#root .model-inventory tbody:last-child tr:last-child {
+		border-bottom: 0;
+	}
+
+	#root .data-table .ant-table .ant-table-row > .ant-table-cell,
+	#root .model-inventory tr > :is(th, td) {
+		/* A column, since antd aligns cells with inline styles. */
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		width: auto;
+		max-width: none;
+		min-width: 0;
+		border: 0;
+		background: transparent;
+		padding: 0;
+		text-align: left;
+		overflow-wrap: anywhere;
+	}
+
+	#root .data-table .ant-table-row > .ant-table-cell[data-label]:not(:first-child)::before {
+		display: block;
+		margin-bottom: 3px;
+		color: var(--muted);
+		content: attr(data-label);
+		font-family: var(--font-sans);
+		font-size: 12px;
+	}
+
+	#root .data-table .ant-table-row > :is(.ant-table-cell:first-child, .wide) {
+		grid-column: 1 / -1;
+	}
+
+	#root .data-table .ant-table-row > .ant-table-cell:first-child {
+		padding-right: 80px;
+		font-size: 15px;
+	}
+
+	.data-table .ant-table .ant-table-row > .ant-table-cell:has(> .row-actions) {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+	}
+
+	#root .data-table .ant-table-cell > .row-actions .ant-btn-icon-only,
+	#root .model-inventory .inventory-actions .ant-btn {
+		width: 36px;
+		height: 36px;
+	}
+
+	#root .data-table .ant-table-expanded-row,
+	#root .data-table .ant-table-expanded-row > td,
+	#root .data-table .ant-table-placeholder,
+	#root .data-table .ant-table-placeholder > td {
+		display: block;
+	}
+
+	#root .cost-catalog .data-table .ant-table-row > .wide {
+		order: -1;
+	}
+
+	#root .cost-catalog .data-table .ant-table-row > .ant-table-cell.wide[data-label]::before {
+		content: none;
+	}
+
+	#root .data-table .ant-table-cell > :is(.breakdown-share, .log-call-preview, .log-call-error) {
+		align-self: stretch;
+	}
+
+	/* A call: status, model and time, then the prompt and how long it took. */
+	#root .log-table.data-table .ant-table .ant-table-tbody > .ant-table-row {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		gap: 8px 12px;
+		align-items: center;
+	}
+
+	#root .log-table.data-table .ant-table .ant-table-row > .ant-table-cell[data-label]::before {
+		content: none;
+	}
+
+	#root .log-table.data-table .ant-table .ant-table-row > .log-td-time {
+		order: 3;
+		grid-column: auto;
+		padding: 0;
+		font-size: 12px;
+	}
+
+	#root .log-table.data-table .ant-table .log-td-time .log-cell-primary {
+		color: var(--muted);
+	}
+
+	#root .log-table.data-table .ant-table .log-td-time .log-cell-secondary,
+	#root .log-table.data-table .ant-table .ant-table-row > .ant-table-row-expand-icon-cell,
+	#root .log-table.data-table .ant-table .ant-table-row > [data-label='Cost'] {
+		display: none;
+	}
+
+	#root .log-table.data-table .ant-table .ant-table-row > [data-label='Status'] {
+		order: 1;
+	}
+
+	#root .log-table.data-table .ant-table .ant-table-row > [data-label='Model'] {
+		order: 2;
+	}
+
+	#root .log-table.data-table .ant-table .ant-table-row > [data-label='Prompt'] {
+		order: 4;
+		grid-column: 1 / 3;
+	}
+
+	#root .log-table.data-table .ant-table .ant-table-row > [data-label='Duration'] {
+		order: 5;
+		align-items: flex-end;
+		align-self: start;
+	}
+
+	#root .log-table .log-row.bad {
+		box-shadow: inset 3px 0 0 var(--bad);
+	}
+
+	#root .log-table .log-row.bad > td:first-child {
+		box-shadow: none;
+	}
+
+	#root .model-inventory tbody th {
+		grid-column: 1 / -1;
+	}
+
+	#root .model-inventory tbody tr {
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 4px 12px;
+	}
+
+	#root .model-inventory tbody tr:has(> th) > th {
+		padding-bottom: 6px;
+	}
+
+	#root .model-inventory .inventory-destination {
+		order: 1;
+	}
+
+	#root .model-inventory .inventory-traffic {
+		order: 2;
+	}
+
+	#root .model-inventory .inventory-source,
+	#root .model-inventory .inventory-policies {
+		order: 3;
+		grid-column: 1 / -1;
+	}
+
+	#root .model-inventory .inventory-policies:not(:empty)::before {
+		content: 'Policies: ';
+	}
+}
+
+@media (max-width: 620px) {
+	.page-actions,
+	.page-actions > .button-row {
+		width: 100%;
+	}
+
+	.page-actions .ant-btn,
+	.page-actions .ant-picker {
+		flex: 1 1 auto;
+	}
+
+	.status-banner.ant-alert:has(.ant-alert-actions) {
+		flex-wrap: wrap;
+	}
+
+	.status-banner.ant-alert .ant-alert-actions {
+		width: 100%;
+		margin: 10px 0 0 28px;
+	}
+
+	.drawer-footer.ant-drawer-footer {
+		padding: 12px;
+	}
+
+	.drawer-footer .ant-btn {
+		padding-inline: 10px;
+	}
+
+	.logs-filter-bar > :is(.multi-check, .logs-stream-toggle) {
+		flex: 1 1 100%;
+	}
+
+	.logs-stream-toggle.ant-checkbox-wrapper {
+		min-height: 36px;
+	}
+
+	.logs-stream-toggle .ant-checkbox {
+		margin-inline-start: 0;
+	}
+
+	/* iOS zooms the page when a smaller input takes focus. */
+	:root :is(input, textarea)[class]:not(.monaco-editor *) {
+		font-size: 16px;
+	}
+
+	.mini-chat {
+		min-height: 220px;
+	}
+
+	.settings-nav .ant-menu-item-group-title {
+		display: none;
+	}
+
+	.settings-nav .ant-menu-item-group-list {
+		display: flex;
+		gap: 4px;
+	}
+
+	.settings-nav .ant-menu-item {
+		width: auto;
+		margin: 0;
+	}
 }

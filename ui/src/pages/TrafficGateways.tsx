@@ -1,4 +1,4 @@
-import { Button, Checkbox, Input, Table, Tag } from 'antd';
+import { Button, Checkbox, Input, Tag } from 'antd';
 import { GitBranch, Network, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
@@ -7,6 +7,7 @@ import {
 	ConfigDiffSaveActions,
 	configDiffText
 } from '@/components/ConfigDiffDrawer';
+import { DataTable } from '@/components/DataTable';
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import {
 	ConfirmDialog,
@@ -196,7 +197,6 @@ export function TrafficGatewaysPage() {
 	const saveError =
 		update.error?.message ?? upsertResource.error?.message ?? deleteResource.error?.message ?? null;
 	const drawerError = update.error?.message ?? upsertResource.error?.message;
-	const saved = update.isSuccess || upsertResource.isSuccess || deleteResource.isSuccess;
 
 	return (
 		<div className="page-stack">
@@ -215,7 +215,6 @@ export function TrafficGatewaysPage() {
 					{saveError}
 				</StatusBanner>
 			) : null}
-			{saved ? <StatusBanner state="ok" title="Configuration saved" /> : null}
 			{showLegacyBindsWarning ? (
 				<StatusBanner
 					state="warn"
@@ -304,7 +303,7 @@ export function TrafficGatewaysPage() {
 									</div>
 								</div>
 								{gateway.listeners?.length ? (
-									<Table<TrafficGatewayListener>
+									<DataTable<TrafficGatewayListener>
 										size="middle"
 										rowKey={listener => gateway.listeners?.indexOf(listener) ?? 0}
 										dataSource={gateway.listeners}
@@ -314,7 +313,14 @@ export function TrafficGatewaysPage() {
 												title: 'Name',
 												key: 'name',
 												render: (_, listener, listenerIndex) => (
-													<strong>{gatewayListenerName(listener, listenerIndex)}</strong>
+													<button
+														type="button"
+														className="table-name"
+														disabled={hybrid && !databaseGateway(name)}
+														onClick={() => setDrawer(`listener:edit:${name}:${listenerIndex}`)}
+													>
+														{gatewayListenerName(listener, listenerIndex)}
+													</button>
 												)
 											},
 											{
@@ -354,6 +360,7 @@ export function TrafficGatewaysPage() {
 															}
 														>
 															<Button
+																type="text"
 																aria-label="Edit listener"
 																icon={<Pencil size={16} />}
 																disabled={hybrid && !databaseGateway(name)}
@@ -368,6 +375,7 @@ export function TrafficGatewaysPage() {
 															}
 														>
 															<Button
+																type="text"
 																danger
 																aria-label="Delete listener"
 																icon={<Trash2 size={16} />}

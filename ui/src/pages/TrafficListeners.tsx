@@ -1,8 +1,9 @@
-import { Button, Input, Table, Tag } from 'antd';
+import { Button, Input, Tag } from 'antd';
 import { Network, Pencil, Plus, Route as RouteIcon, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
+import { DataTable } from '@/components/DataTable';
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
 import {
@@ -150,7 +151,6 @@ function TrafficListenersEditorPage() {
 					{update.error.message}
 				</StatusBanner>
 			) : null}
-			{update.isSuccess ? <StatusBanner state="ok" title="Configuration saved" /> : null}
 			{stats.invalidListeners ? (
 				<StatusBanner
 					state="warn"
@@ -235,7 +235,7 @@ function TrafficListenersEditorPage() {
 										</div>
 									</div>
 									{bind.listeners.length ? (
-										<Table<TrafficListener>
+										<DataTable<TrafficListener>
 											size="middle"
 											rowKey={listener => bind.listeners.indexOf(listener)}
 											dataSource={bind.listeners}
@@ -245,7 +245,13 @@ function TrafficListenersEditorPage() {
 													title: 'Name',
 													key: 'name',
 													render: (_, listener, listenerIndex) => (
-														<strong>{listenerDisplayName(listener, listenerIndex)}</strong>
+														<button
+															type="button"
+															className="table-name"
+															onClick={() => openListenerEditor(bindIndex, listener, listenerIndex)}
+														>
+															{listenerDisplayName(listener, listenerIndex)}
+														</button>
 													)
 												},
 												{
@@ -277,7 +283,7 @@ function TrafficListenersEditorPage() {
 															<Tooltip content="Add route">
 																<ButtonLink
 																	color="default"
-																	variant="outlined"
+																	variant="text"
 																	aria-label="Add route"
 																	icon={<RouteIcon size={16} />}
 																	to="/traffic/routes"
@@ -286,6 +292,7 @@ function TrafficListenersEditorPage() {
 															</Tooltip>
 															<Tooltip content="Edit listener">
 																<Button
+																	type="text"
 																	aria-label="Edit listener"
 																	icon={<Pencil size={16} />}
 																	onClick={() =>
@@ -295,6 +302,7 @@ function TrafficListenersEditorPage() {
 															</Tooltip>
 															<Tooltip content="Delete listener">
 																<Button
+																	type="text"
 																	danger
 																	aria-label="Delete listener"
 																	icon={<Trash2 size={16} />}

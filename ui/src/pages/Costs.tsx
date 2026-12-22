@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Checkbox, Input, Table, Tag } from 'antd';
+import { Button, Checkbox, Input, Tag } from 'antd';
 import { ChevronDown, Database, Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -11,6 +11,7 @@ import {
 } from '@/api/costsApi';
 import { catalogProviderKeys } from '@/components/CatalogModelSelector';
 import { ConfigDiffSaveActions, ConfigSaveButton } from '@/components/ConfigDiffDrawer';
+import { DataTable } from '@/components/DataTable';
 import { FreeformCombobox } from '@/components/FreeformCombobox';
 import {
 	ConfirmDialog,
@@ -394,7 +395,7 @@ export function CostsPage() {
 						Could not load model and provider configuration. Showing the full catalog.
 					</StatusBanner>
 				)}
-				<Table<Price>
+				<DataTable<Price>
 					size="middle"
 					loading={active.isLoading || (onlyReachable && (models.isLoading || shared.isLoading))}
 					rowKey={row => JSON.stringify([row.provider, row.model])}
@@ -426,6 +427,7 @@ export function CostsPage() {
 						{
 							title: 'Model',
 							key: 'model',
+							className: 'wide',
 							sorter: (a, b) => a.model.localeCompare(b.model),
 							render: (_, r) => (
 								<div className="cost-model">
@@ -465,15 +467,17 @@ export function CostsPage() {
 							key: 'edit',
 							width: 52,
 							render: (_, row) => (
-								<Tooltip content="Model pricing">
-									<Button
-										type="text"
-										size="small"
-										aria-label={`Pricing for ${row.provider}/${row.model}`}
-										icon={<Pencil size={15} />}
-										onClick={() => open(row)}
-									/>
-								</Tooltip>
+								<div className="row-actions">
+									<Tooltip content="Model pricing">
+										<Button
+											type="text"
+											size="small"
+											aria-label={`Pricing for ${row.provider}/${row.model}`}
+											icon={<Pencil size={15} />}
+											onClick={() => open(row)}
+										/>
+									</Tooltip>
+								</div>
 							)
 						}
 					]}

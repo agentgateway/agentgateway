@@ -111,11 +111,11 @@ export function ModelInventory({
 											</div>
 											{item.subtitle && <div className="model-name-pattern">{item.subtitle}</div>}
 										</td>
-										{hybrid && <td>{item.source}</td>}
-										<td>{item.destination}</td>
-										{showPolicy && <td>{policies(item)}</td>}
+										{hybrid && <td className="inventory-source">{item.source}</td>}
+										<td className="inventory-destination">{item.destination}</td>
+										{showPolicy && <td className="inventory-policies">{policies(item)}</td>}
 										{traffic && (
-											<td>
+											<td className="inventory-traffic">
 												<ModelActivity name={item.match} data={item.stats} />
 											</td>
 										)}
@@ -131,8 +131,8 @@ export function ModelInventory({
 								<tr>
 									<th scope="row">{provider.badge}</th>
 									<td>{provider.add}</td>
-									{hybrid && <td>{provider.source}</td>}
-									<td>{provider.destination || '—'}</td>
+									{hybrid && <td className="inventory-source">{provider.source}</td>}
+									<td className="inventory-destination">{provider.destination || '—'}</td>
 									{showPolicy && <td />}
 									{traffic && <td />}
 									<td>

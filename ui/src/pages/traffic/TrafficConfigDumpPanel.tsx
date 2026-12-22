@@ -1,7 +1,8 @@
 import { Link } from '@tanstack/react-router';
-import { Alert, Button, Table, Tag } from 'antd';
+import { Alert, Button, Tag } from 'antd';
 import { Eye } from 'lucide-react';
 
+import { DataTable } from '@/components/DataTable';
 import {
 	Drawer,
 	EmptyState,
@@ -200,7 +201,7 @@ export function TrafficDumpRoutesView(props: {
 					description="No routes are present in the active gateway dump."
 				/>
 			) : (
-				<Table<DumpRouteRow>
+				<DataTable<DumpRouteRow>
 					size="middle"
 					rowKey={row => `${row.source}-${row.type}-${row.route.key}`}
 					dataSource={inventory.routes}
@@ -265,7 +266,7 @@ function RuntimeListenerTable(props: {
 	onSelect: (listener: DumpListener) => void;
 }) {
 	return (
-		<Table<RuntimeDumpListenerRow>
+		<DataTable<RuntimeDumpListenerRow>
 			size="middle"
 			rowKey={row => row.listener.key}
 			dataSource={props.rows}

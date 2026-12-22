@@ -1,11 +1,12 @@
 import { useNavigate } from '@tanstack/react-router';
-import { Button, Table, Tabs } from 'antd';
+import { Button, Tabs } from 'antd';
 import { Download, FileText, RotateCcw, Save, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import type { ConfigResource } from '@/api/configResourcesApi';
 import { ConfigDiffDrawer, ConfigSaveButton } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
+import { DataTable } from '@/components/DataTable';
 import { lazyEditor } from '@/components/lazyEditor';
 import {
 	ConfirmDialog,
@@ -238,7 +239,7 @@ function DatabaseResourcesPanel(props: {
 				) : props.resources.length === 0 ? (
 					<StatusBanner state="info" title="No database resources" />
 				) : (
-					<Table
+					<DataTable
 						className="raw-config-resource-table"
 						size="small"
 						rowKey={resourceKey}

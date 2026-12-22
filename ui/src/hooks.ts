@@ -1,4 +1,5 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { App } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
 
 import { ApiError } from '@/api/base';
@@ -373,6 +374,8 @@ async function requireWritableRuntime(queryClient: ReturnType<typeof useQueryCli
 	return runtime;
 }
 
+const savedMessage = { key: 'config-saved', content: 'Configuration saved' };
+
 function invalidateConfigViews(queryClient: ReturnType<typeof useQueryClient>) {
 	void queryClient.invalidateQueries({ queryKey: ['configResources'] });
 	void queryClient.invalidateQueries({ queryKey: ['config'] });
@@ -410,6 +413,7 @@ export function useUpdateRawConfig() {
 
 export function useUpdateConfig() {
 	const queryClient = useQueryClient();
+	const { message } = App.useApp();
 	return useMutation({
 		mutationFn: async (updater: (config: GatewayConfig) => GatewayConfig | undefined) => {
 			await requireWritableConfigFile(queryClient);
@@ -422,6 +426,7 @@ export function useUpdateConfig() {
 			return config;
 		},
 		onSuccess: next => {
+			void message.success(savedMessage);
 			queryClient.setQueryData(['config'], next);
 			return invalidateConfigViews(queryClient);
 		}
@@ -574,6 +579,7 @@ const singletonKinds = new Set<ConfigResourceKind>([
 
 export function useUpsertConfigResource() {
 	const queryClient = useQueryClient();
+	const { message } = App.useApp();
 	return useMutation({
 		mutationFn: async (input: UpsertConfigResourceInput) => {
 			await requireWritableRuntime(queryClient);
@@ -586,7 +592,10 @@ export function useUpsertConfigResource() {
 			}
 			return putConfigResources(input.kind, [input.value], !singletonKinds.has(input.kind));
 		},
-		onSuccess: () => invalidateConfigViews(queryClient)
+		onSuccess: () => {
+			void message.success(savedMessage);
+			return invalidateConfigViews(queryClient);
+		}
 	});
 }
 
@@ -602,6 +611,7 @@ type UpsertConfigResourceInput = {
 
 export function useDeleteConfigResource() {
 	const queryClient = useQueryClient();
+	const { message } = App.useApp();
 	return useMutation({
 		mutationFn: async (input: { kind: ConfigResourceKind; id: string; row?: ConfigResource }) => {
 			await requireWritableRuntime(queryClient);
@@ -610,12 +620,16 @@ export function useDeleteConfigResource() {
 				deleteConfigResource(input.kind, input.id, revision)
 			);
 		},
-		onSuccess: () => invalidateConfigViews(queryClient)
+		onSuccess: () => {
+			void message.success(savedMessage);
+			return invalidateConfigViews(queryClient);
+		}
 	});
 }
 
 export function useUpsertPolicyResource() {
 	const queryClient = useQueryClient();
+	const { message } = App.useApp();
 	return useMutation({
 		mutationFn: async (input: {
 			kind: PolicyResourceKind;
@@ -629,7 +643,10 @@ export function useUpsertPolicyResource() {
 				updateConfigResource(input.kind, input.id, input.value, revision)
 			);
 		},
-		onSuccess: () => invalidateConfigViews(queryClient)
+		onSuccess: () => {
+			void message.success(savedMessage);
+			return invalidateConfigViews(queryClient);
+		}
 	});
 }
 

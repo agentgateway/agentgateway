@@ -349,7 +349,6 @@ function ModelsEditorPage() {
 
 	const saving = upsertResource.isPending || deleteResource.isPending;
 	const saveError = upsertResource.error?.message ?? deleteResource.error?.message ?? null;
-	const saved = upsertResource.isSuccess || deleteResource.isSuccess;
 
 	function openModelEditor(model: LlmModel) {
 		resetSaves();
@@ -517,7 +516,6 @@ function ModelsEditorPage() {
 					{saveError}
 				</StatusBanner>
 			) : null}
-			{saved && !activeEditing ? <StatusBanner state="ok" title="Configuration saved" /> : null}
 
 			<Panel>
 				{isLoading ? (
@@ -620,9 +618,11 @@ function ModelsEditorPage() {
 								routing?.conditional ??
 								routing?.failover
 							)?.targets?.map(target => target.model);
+							// Failover tries its targets in order.
+							const targetSeparator = routing?.failover ? ' → ' : ' · ';
 							const destination =
 								row.kind === 'virtual' ? (
-									targets?.join(' · ') || virtualModelSummary(row.model)
+									targets?.join(targetSeparator) || virtualModelSummary(row.model)
 								) : upstream?.kind === 'strip' ? (
 									`Strip ${upstream.prefix}`
 								) : (

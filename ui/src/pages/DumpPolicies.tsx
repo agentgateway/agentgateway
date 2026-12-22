@@ -1,6 +1,7 @@
-import { Button, Table, Tag } from 'antd';
+import { Button, Tag } from 'antd';
 import { Eye, ShieldCheck } from 'lucide-react';
 
+import { DataTable } from '@/components/DataTable';
 import {
 	Drawer,
 	EmptyState,
@@ -56,7 +57,7 @@ export function DumpPoliciesPage() {
 						description="No top-level policies are present in the active gateway dump."
 					/>
 				) : (
-					<Table<TargetedPolicy>
+					<DataTable<TargetedPolicy>
 						rowKey="key"
 						scroll={{ x: 860 }}
 						locale={{ emptyText: 'No top-level policies' }}
