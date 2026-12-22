@@ -971,13 +971,13 @@ impl Gateway {
 			unverified_workload,
 		);
 		if let Some(identity) = stream.ext::<ActorIdentity>() {
-			src.substrate = Some(crate::cel::SubstrateSourceContext {
+			src.substrate = Some(Arc::new(crate::cel::SubstrateSourceContext {
 				actor: crate::cel::SubstrateActorContext {
 					uid: identity.actor_uid.as_deref().map(Into::into),
 					name: identity.actor_name.as_str().into(),
 					atespace: identity.atespace.as_str().into(),
 				},
-			});
+			}));
 		}
 		src.tls_handshake = tls.and_then(|t| t.handshake.clone());
 		let mut dst = crate::cel::DestinationContext::from_tcp_connection(tcp);
@@ -1236,13 +1236,13 @@ impl Gateway {
 			unverified_workload,
 		);
 		if let Some(identity) = stream.ext::<ActorIdentity>() {
-			source.substrate = Some(crate::cel::SubstrateSourceContext {
+			source.substrate = Some(Arc::new(crate::cel::SubstrateSourceContext {
 				actor: crate::cel::SubstrateActorContext {
 					uid: identity.actor_uid.as_deref().map(Into::into),
 					name: identity.actor_name.as_str().into(),
 					atespace: identity.atespace.as_str().into(),
 				},
-			});
+			}));
 		}
 		source.tls_handshake = tls.and_then(|tls| tls.handshake.clone());
 		if let Some(headers) = stream.ext_mut().remove::<ConnectHeaders>() {

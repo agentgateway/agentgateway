@@ -326,7 +326,7 @@ pub struct SourceContext {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub unverified_workload: Option<WorkloadContext>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub substrate: Option<SubstrateSourceContext>,
+	pub substrate: Option<Arc<SubstrateSourceContext>>,
 	/// HTTP CONNECT request headers, when this stream originated from a CONNECT
 	/// tunnel. Empty otherwise. Exposed in CEL as `source.connectHeaders`, which
 	/// supports the same accessors as `request.headers` (indexing, `join()`,
