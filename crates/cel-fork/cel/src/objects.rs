@@ -1119,8 +1119,7 @@ impl<'a> Value<'a> {
 				EntryExpr::StructField(_) => panic!("WAT?"),
 				EntryExpr::MapEntry(e) => (&e.key, &e.value, e.optional),
 			};
-			let key = Value::resolve(k, ctx, resolver)?
-				.as_static()
+			let key = Value::resolve_materialized(k, ctx, resolver)?
 				.try_into()
 				.map_err(ExecutionError::UnsupportedKeyType)?;
 			let value = Value::resolve(v, ctx, resolver)?.as_static();
