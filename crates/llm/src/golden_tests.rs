@@ -1139,10 +1139,14 @@ mod responses {
 				if let Value::String(raw) = &mut resp_val {
 					*raw = raw.replace("\r\n", "\n");
 				}
-				json!({
+				let mut report = json!({
 					"response": resp_val,
 					"parsed": llm_response,
-				})
+				});
+				if let Some(status) = resp.error_status() {
+					report["status"] = json!(status.as_u16());
+				}
+				report
 			},
 			Err(error) => json!({ "error": error.to_string() }),
 		};
@@ -1365,6 +1369,14 @@ mod responses {
 		("multiple_text_blocks", ALL_ANTHROPIC),
 		("max_tokens", ALL_ANTHROPIC),
 		("refusal", &[MESSAGES_TO_COMPLETIONS, MESSAGES_TO_RESPONSES]),
+		(
+			"schema_enforcement_failed",
+			&[
+				MESSAGES_TO_MESSAGES,
+				MESSAGES_TO_COMPLETIONS,
+				MESSAGES_TO_RESPONSES,
+			],
+		),
 		(
 			"redacted_thinking",
 			&[MESSAGES_TO_COMPLETIONS, MESSAGES_TO_RESPONSES],

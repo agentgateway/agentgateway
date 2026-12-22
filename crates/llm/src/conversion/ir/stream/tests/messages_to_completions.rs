@@ -329,6 +329,29 @@ fn per_pass_output_tokens_sum_to_logged_total() {
 }
 
 #[test]
+fn schema_failure_ends_with_an_error_even_after_tool_deltas() {
+	let output = run(vec![
+		start(),
+		tool_block(0, "toolu_1", "lookup"),
+		arguments(0, "{}"),
+		stop(0),
+		end("schema_enforcement_failed", &json!({"output_tokens": 9})),
+		message_stop(),
+	]);
+	let sent = output.sent();
+	assert_eq!(
+		sent.last().unwrap()["error"]["type"],
+		"schema_enforcement_failed"
+	);
+	assert!(
+		sent
+			.iter()
+			.all(|event| event["choices"][0]["finish_reason"].is_null())
+	);
+	assert_eq!(output.telemetry.output_tokens, Some(9));
+}
+
+#[test]
 fn provider_error_after_output_omits_done_and_keeps_logging_usage() {
 	let output = run(vec![
 		start(),

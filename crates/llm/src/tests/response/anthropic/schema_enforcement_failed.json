@@ -1,0 +1,18 @@
+{
+  "id": "msg_schema_enforcement_failed",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-opus-5-6",
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"city\":\"Lima\",\"temperature\":"
+    }
+  ],
+  "stop_reason": "schema_enforcement_failed",
+  "stop_sequence": null,
+  "usage": {
+    "input_tokens": 45,
+    "output_tokens": 10
+  }
+}

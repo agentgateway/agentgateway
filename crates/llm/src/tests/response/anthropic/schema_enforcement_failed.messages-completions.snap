@@ -1,0 +1,38 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/anthropic/schema_enforcement_failed.json
+info:
+  id: msg_schema_enforcement_failed
+  type: message
+  role: assistant
+  model: claude-opus-5-6
+  content:
+    - type: text
+      text: "{\"city\":\"Lima\",\"temperature\":"
+  stop_reason: schema_enforcement_failed
+  stop_sequence: ~
+  usage:
+    input_tokens: 45
+    output_tokens: 10
+---
+{
+  "response": {
+    "error": {
+      "message": "Model output did not match the requested schema",
+      "type": "schema_enforcement_failed",
+      "param": null,
+      "code": "schema_enforcement_failed"
+    }
+  },
+  "parsed": {
+    "input_tokens": 45,
+    "output_tokens": 10,
+    "total_tokens": 55,
+    "provider_model": "claude-opus-5-6",
+    "response_id": "msg_schema_enforcement_failed",
+    "finish_reasons": [
+      "schema_enforcement_failed"
+    ]
+  },
+  "status": 400
+}

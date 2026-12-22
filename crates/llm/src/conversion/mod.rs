@@ -362,6 +362,45 @@ impl<T: crate::types::ResponseType> crate::types::ResponseType for ProviderRespo
 	fn log_client_tool_calls(&mut self) {
 		self.tool_calls = ToolCallSource::ClientResponse;
 	}
+
+	fn error_status(&self) -> Option<http::StatusCode> {
+		self.response.error_status()
+	}
+}
+
+/// A billed reply whose output is withheld: the client receives the error, while accounting and
+/// logs use the response.
+struct RejectedReply<T> {
+	response: T,
+	status: http::StatusCode,
+	error: async_openai::error::WrappedError,
+}
+
+impl<T: crate::types::ResponseType> crate::types::ResponseType for RejectedReply<T> {
+	fn to_llm_response(&self, log_content: crate::LogContentFields) -> crate::LLMResponse {
+		self.response.to_llm_response(log_content)
+	}
+
+	fn to_webhook_choices(&self) -> Vec<crate::webhook::ResponseChoice> {
+		Vec::new()
+	}
+
+	fn set_webhook_choices(
+		&mut self,
+		_choices: Vec<crate::webhook::ResponseChoice>,
+	) -> anyhow::Result<()> {
+		anyhow::bail!("a rejected reply has no choices")
+	}
+
+	fn serialize(&self) -> serde_json::Result<Vec<u8>> {
+		serde_json::to_vec(&self.error)
+	}
+
+	fn visit_text_mut(&mut self, _f: &mut dyn FnMut(crate::types::ResponseText, &mut String)) {}
+
+	fn error_status(&self) -> Option<http::StatusCode> {
+		Some(self.status)
+	}
 }
 
 #[cfg(test)]

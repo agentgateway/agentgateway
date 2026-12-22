@@ -66,6 +66,7 @@ pub enum StopReason {
 	/// The output reached a token limit.
 	Length,
 	ContentFilter,
+	SchemaEnforcementFailed,
 	ContextWindow,
 }
 

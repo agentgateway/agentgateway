@@ -3054,11 +3054,18 @@ impl AIProvider {
 				&bytes,
 				model_catalog.map(|c| c.as_handle()),
 			)?;
+			let error_status = resp.error_status();
+			if let Some(status) = error_status {
+				parts.status = status;
+			}
 			let prompt_guard_headers =
 				response_prompt_guard_headers(&parts.headers, rate_limit.request_traceparent.as_ref());
 
 			// Apply response prompt guard
-			if req.input_format.supports_prompt_guard() && !rate_limit.prompt_guard.is_empty() {
+			if error_status.is_none()
+				&& req.input_format.supports_prompt_guard()
+				&& !rate_limit.prompt_guard.is_empty()
+			{
 				let llm = Box::new(LLMContext::from_llm_info(
 					LLMInfo::new(
 						req.clone(),

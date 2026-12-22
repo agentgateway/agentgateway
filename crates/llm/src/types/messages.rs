@@ -1679,6 +1679,8 @@ pub mod typed {
 		PauseTurn,
 		/// The model exceeded the context window.
 		ModelContextWindowExceeded,
+		/// Structured output or a strict tool call failed schema validation.
+		SchemaEnforcementFailed,
 	}
 
 	/// Treat unknown stop reasons as `None` so the reply and its usage still decode.

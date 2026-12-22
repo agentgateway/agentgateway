@@ -29,20 +29,28 @@ impl WriteFromIr<ir::Reply> for responses::Response {
 			writer.part(part);
 		}
 		writer.end_message();
-		let (status, incomplete_details) = writer.status(&stop_reason);
-		let usage = usage.map(|usage| writer.usage(usage));
-		let service_tier = writer.service_tier(speed, service_tier);
-
 		let builder = types::responses::ResponseBuilder::new(id, model);
-		let mut response = builder.response(status, usage, None, incomplete_details);
+		let mut response = builder.response(responses::Status::Completed, None, None, None);
+		writer.set_status(&mut response, &stop_reason);
+		response.usage = usage.map(|usage| writer.usage(usage));
+		response.service_tier = writer.service_tier(speed, service_tier);
 		response.output = writer.output;
-		if matches!(response.status, responses::Status::Incomplete)
+		if !matches!(response.status, responses::Status::Completed)
 			&& let Some(item) = response.output.last_mut()
 		{
 			mark_incomplete(item);
 		}
-		response.service_tier = service_tier;
 		Ok(response)
+	}
+}
+
+pub(super) fn schema_enforcement_error() -> responses::ResponseError {
+	responses::ResponseError {
+		code: responses::ResponseErrorCode::Other("schema_enforcement_failed".to_string()),
+		message: "Model output did not match the requested schema".to_string(),
+		misalignment: None,
+		param: None,
+		r#type: None,
 	}
 }
 
@@ -150,27 +158,25 @@ impl Writer<'_> {
 			}));
 	}
 
-	fn status(
-		&mut self,
-		reason: &StopReason,
-	) -> (responses::Status, Option<responses::IncompleteDetails>) {
-		let incomplete_reason = match reason {
-			StopReason::Completed | StopReason::ToolUse | StopReason::StopSequence(None) => None,
-			StopReason::StopSequence(Some(_)) => {
-				self.dropped.unsupported("stop_sequence");
-				None
-			},
-			StopReason::Length | StopReason::ContextWindow => Some("max_output_tokens"),
-			StopReason::ContentFilter => Some("content_filter"),
-		};
-		match incomplete_reason {
-			None => (responses::Status::Completed, None),
-			Some(reason) => (
-				responses::Status::Incomplete,
-				Some(responses::IncompleteDetails {
+	fn set_status(&mut self, response: &mut responses::Response, stop_reason: &StopReason) {
+		match stop_reason {
+			StopReason::Completed | StopReason::ToolUse | StopReason::StopSequence(None) => {},
+			StopReason::StopSequence(Some(_)) => self.dropped.unsupported("stop_sequence"),
+			StopReason::Length | StopReason::ContextWindow | StopReason::ContentFilter => {
+				let reason = if stop_reason == &StopReason::ContentFilter {
+					"content_filter"
+				} else {
+					"max_output_tokens"
+				};
+				response.status = responses::Status::Incomplete;
+				response.incomplete_details = Some(responses::IncompleteDetails {
 					reason: reason.to_string(),
-				}),
-			),
+				});
+			},
+			StopReason::SchemaEnforcementFailed => {
+				response.status = responses::Status::Failed;
+				response.error = Some(schema_enforcement_error());
+			},
 		}
 	}
 
