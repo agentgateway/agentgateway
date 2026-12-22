@@ -4037,8 +4037,7 @@ routes:
 /// The config has the shape of the catalog additions merged into
 /// Substrate's egress gateway config, without TLS and with test addresses.
 ///
-/// The egress policy's host rule for `llm.internal` is the only gate. Nothing here limits which
-/// of the gateway's models an actor may call.
+/// The egress policy gates the internal host and the model's authorization gates its actor.
 #[tokio::test]
 async fn substrate_egress_serves_gateway_models_to_actors_allowed_the_model_host() {
 	const EGRESS_BIND: &str = "bind/15031";
@@ -4096,6 +4095,9 @@ llm:
   models:
   - name: gpt-5
     provider: openAI
+    authorization:
+      rules:
+      - 'source.substrate.actor.uid == "uid-1" && source.substrate.actor.name == "my-actor" && source.substrate.actor.atespace == "demo"'
     params:
       baseUrl: http://{provider}/v1
       apiKey: gateway-provider-key

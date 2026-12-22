@@ -325,6 +325,8 @@ pub struct SourceContext {
 	/// authors should prefer `source.identity.*` for trust-sensitive checks.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub unverified_workload: Option<WorkloadContext>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub substrate: Option<SubstrateSourceContext>,
 	/// HTTP CONNECT request headers, when this stream originated from a CONNECT
 	/// tunnel. Empty otherwise. Exposed in CEL as `source.connectHeaders`, which
 	/// supports the same accessors as `request.headers` (indexing, `join()`,
@@ -344,6 +346,21 @@ pub struct SourceContext {
 	)]
 	#[dynamic(rename = "connectHeaders", with_value = "connect_headers_to_value")]
 	pub connect_headers: http::HeaderMap,
+}
+
+#[apply(schema!)]
+#[derive(cel::DynamicType)]
+pub struct SubstrateSourceContext {
+	pub actor: SubstrateActorContext,
+}
+
+#[apply(schema!)]
+#[derive(cel::DynamicType)]
+pub struct SubstrateActorContext {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub uid: Option<Strng>,
+	pub name: Strng,
+	pub atespace: Strng,
 }
 
 #[apply(schema!)]
@@ -391,6 +408,7 @@ impl SourceContext {
 			tls_info,
 			tls_handshake: None,
 			unverified_workload,
+			substrate: None,
 			connect_headers: http::HeaderMap::new(),
 		}
 	}
@@ -2601,6 +2619,7 @@ pub fn full_example_executor() -> ExecutorSerde {
 				namespace: "ns-1".into(),
 				service_account: "sa-1".into(),
 			}),
+			substrate: None,
 			connect_headers: http::HeaderMap::from_iter([(
 				http::HeaderName::from_static("x-custom-header"),
 				http::HeaderValue::from_static("custom-value"),
