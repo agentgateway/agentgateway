@@ -7,6 +7,7 @@ use self::typed::{
 	Role,
 };
 use super::*;
+use crate::webhook::{Message, MessagePart, ResponseChoice};
 use crate::{
 	AIError, InputFormat, LLMRequest, LLMRequestParams, LLMResponse, RequestType, ResponseType,
 };
@@ -1031,6 +1032,22 @@ impl RequestType for Request {
 		messages
 	}
 
+	fn get_webhook_messages(&self) -> Vec<Message> {
+		let mut text = self.get_messages().into_iter().map(Message::from);
+		let RequestInput::Items(items) = &self.input else {
+			return text.collect();
+		};
+		let system = self.instructions.as_ref().and_then(|_| text.next());
+		let messages = items.iter().filter_map(|item| {
+			if item.simple_role_and_content().is_some() {
+				text.next()
+			} else {
+				tool_call_part(&item.0).map(Message::tool_only)
+			}
+		});
+		system.into_iter().chain(messages).collect()
+	}
+
 	fn set_messages(&mut self, mut messages: Vec<SimpleChatCompletionMessage>) {
 		if self.instructions.is_some() {
 			self.instructions = messages
@@ -1142,7 +1159,7 @@ fn normalized_response_item(item: &Value) -> Option<NormalizedMessage> {
 			"code",
 		]
 		.into_iter()
-		.find_map(|key| item.get(key))
+		.find_map(|key| item.get(key).filter(|value| !value.is_null()))
 		.cloned()
 		.unwrap_or_else(|| Value::Object(Default::default()));
 		let mut parts = vec![NormalizedMessagePart::tool_call(
@@ -1196,6 +1213,29 @@ fn normalized_response_item(item: &Value) -> Option<NormalizedMessage> {
 		});
 	}
 	None
+}
+
+fn tool_call_part(item: &Value) -> Option<MessagePart> {
+	let call = normalized_response_item(item)?
+		.parts
+		.into_iter()
+		.find(|part| part.r#type == NormalizedMessagePartType::ToolCall)?;
+	let mut name = call.name.unwrap_or_default();
+	if let Some(namespace) = item.get("namespace").and_then(Value::as_str)
+		&& !namespace.is_empty()
+	{
+		let separator = crate::conversion::namespace_tools::NAMESPACE_SEPARATOR;
+		name = strng::format!("{namespace}{separator}{name}");
+	}
+	// normalizing parses JSON strings, but a guard has to see what the tool will run
+	let raw = ["arguments", "input", "code"]
+		.into_iter()
+		.find_map(|key| item.get(key).filter(|value| value.is_string()));
+	Some(MessagePart::tool_call(
+		call.id.as_deref(),
+		&name,
+		raw.or(call.arguments.as_ref()),
+	))
 }
 
 fn extract_output_messages(resp: &Response) -> Option<Vec<OutputMessage>> {
@@ -1394,10 +1434,15 @@ impl ResponseType for Response {
 						message: crate::webhook::Message {
 							role: "assistant".into(),
 							content: content.into(),
+							parts: vec![],
+							tool_only: false,
 						},
 					})
 				},
-				_ => None, // Ignore non-message outputs (tool calls, reasoning, etc.)
+				item => {
+					let message = Message::tool_only(tool_call_part(&serde_json::to_value(item).ok()?)?);
+					Some(ResponseChoice { message })
+				},
 			})
 			.collect()
 	}

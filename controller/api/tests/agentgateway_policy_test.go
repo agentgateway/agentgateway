@@ -192,3 +192,53 @@ spec:
 		})
 	}
 }
+
+func TestWebhookGuardScopeValidation(t *testing.T) {
+	const policy = `apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: webhook-scope
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: gateway
+  backend:
+    ai:
+      promptGuard:
+        %s:
+        - scope: [%s]
+          webhook:
+            backendRef:
+              name: webhook
+              port: 8000
+`
+
+	tests := []struct {
+		phase string
+		scope string
+		valid bool
+	}{
+		{phase: "request", scope: "SystemPrompt, Messages", valid: true},
+		{phase: "request", scope: "SystemPrompt, Messages, ToolInput", valid: true},
+		{phase: "request", scope: "Messages, ToolInput"},
+		{phase: "request", scope: "SystemPrompt, Messages, ToolOutput"},
+		{phase: "response", scope: "Messages", valid: true},
+		{phase: "response", scope: "Messages, ToolInput", valid: true},
+		{phase: "response", scope: "ToolInput"},
+		{phase: "response", scope: "Messages, ToolOutput"},
+	}
+
+	validator := NewAgentgatewayValidator(t)
+	for _, test := range tests {
+		t.Run(test.phase+" "+test.scope, func(t *testing.T) {
+			err := validator.ValidateCustomResourceYAML(fmt.Sprintf(policy, test.phase, test.scope), nil)
+			if test.valid && err != nil {
+				t.Fatalf("expected policy to be valid, got %v", err)
+			}
+			if !test.valid && (err == nil || !strings.Contains(err.Error(), "can only add ToolInput")) {
+				t.Fatalf("expected webhook scope validation error, got %v", err)
+			}
+		})
+	}
+}

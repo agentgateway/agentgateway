@@ -16,6 +16,7 @@ use agent_core::prelude::Strng;
 use agent_core::strng;
 use serde::Serialize;
 
+use crate::webhook::{Message, MessagePart};
 use crate::{AIError, LLMRequest, LLMResponse, apply};
 
 pub enum ChatRequest {
@@ -244,6 +245,10 @@ pub trait RequestType: Send + Sync {
 			.map(NormalizedMessage::from)
 			.collect()
 	}
+	/// `get_messages()` plus tool calls.
+	fn get_webhook_messages(&self) -> Vec<Message> {
+		self.get_messages().into_iter().map(Into::into).collect()
+	}
 	fn set_messages(&mut self, messages: Vec<SimpleChatCompletionMessage>);
 	fn to_value(&self) -> serde_json::Result<serde_json::Value>;
 	fn visit_text_mut(&mut self, f: &mut dyn FnMut(RequestText, &mut String));
@@ -333,6 +338,19 @@ pub(crate) fn scan_text_runs<T>(
 		parts.drain(i..end - 1);
 		i += 1;
 	}
+}
+
+/// Attach each message's tool calls to its `get_messages()` entry. The lists are matched from the
+/// end because `get_messages()` can start with a system prompt that `tool_calls` has no entry for.
+pub(crate) fn attach_tool_calls(
+	messages: Vec<SimpleChatCompletionMessage>,
+	tool_calls: impl DoubleEndedIterator<Item = Vec<MessagePart>>,
+) -> Vec<Message> {
+	let mut messages: Vec<Message> = messages.into_iter().map(Into::into).collect();
+	for (message, parts) in messages.iter_mut().rev().zip(tool_calls.rev()) {
+		message.parts = parts;
+	}
+	messages
 }
 
 /// Join text parts with `sep`, ignoring empty parts.

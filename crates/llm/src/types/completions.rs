@@ -7,7 +7,7 @@ use crate::types::{
 	ContentScope, NormalizedMessage, NormalizedMessagePart, OutputMessage, OutputMessagePart,
 	ResponseType, SimpleChatCompletionMessage,
 };
-use crate::webhook::{Message, ResponseChoice};
+use crate::webhook::{Message, MessagePart, ResponseChoice};
 use crate::{AIError, InputFormat, LLMRequest, LLMRequestParams, LLMResponse, json};
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -410,8 +410,18 @@ impl ResponseType for Response {
 					.map(ResponseContent::text)
 					.unwrap_or_default()
 					.into();
+				let calls = c
+					.message
+					.rest
+					.get("tool_calls")
+					.and_then(|calls| calls.as_array());
 				ResponseChoice {
-					message: Message { role, content },
+					message: Message {
+						role,
+						content,
+						parts: tool_call_parts(calls.into_iter().flatten(), &c.message.rest),
+						tool_only: false,
+					},
 				}
 			})
 			.collect()
@@ -451,6 +461,42 @@ impl ResponseType for Response {
 			);
 		}
 	}
+}
+
+/// The tool calls of a message. `rest` holds the deprecated `function_call`.
+fn tool_call_parts<'a>(
+	tool_calls: impl Iterator<Item = &'a serde_json::Value>,
+	rest: &'a serde_json::Value,
+) -> Vec<MessagePart> {
+	let string = |value: &'a serde_json::Value, key| value.get(key).and_then(|v| v.as_str());
+	tool_calls
+		.map(|call| {
+			let (tool, arguments) = match call.get("custom") {
+				Some(custom) => (custom, custom.get("input")),
+				None => {
+					let function = call.get("function").unwrap_or(call);
+					(function, function.get("arguments"))
+				},
+			};
+			MessagePart::tool_call(
+				string(call, "id"),
+				string(tool, "name").unwrap_or_default(),
+				arguments,
+			)
+		})
+		.chain(
+			rest
+				.get("function_call")
+				.filter(|call| !call.is_null())
+				.map(|call| {
+					MessagePart::tool_call(
+						None,
+						string(call, "name").unwrap_or_default(),
+						call.get("arguments"),
+					)
+				}),
+		)
+		.collect()
 }
 
 fn visit_reasoning_text(
@@ -735,6 +781,16 @@ impl super::RequestType for Request {
 			.collect::<Vec<_>>();
 		crate::types::attach_tool_result_names(&mut messages);
 		messages
+	}
+
+	fn get_webhook_messages(&self) -> Vec<Message> {
+		super::attach_tool_calls(
+			self.get_messages(),
+			self
+				.messages
+				.iter()
+				.map(|m| tool_call_parts(m.tool_calls.iter().flatten(), &m.rest)),
+		)
 	}
 
 	fn set_messages(&mut self, messages: Vec<SimpleChatCompletionMessage>) {

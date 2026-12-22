@@ -127,9 +127,87 @@ pub mod json {
 }
 
 pub mod webhook {
+	use agent_core::prelude::Strng;
+	use agent_core::strng;
 	use serde::{Deserialize, Serialize};
+	use serde_json::Value;
 
-	pub type Message = crate::SimpleChatCompletionMessage;
+	use crate::{ContentScope, SimpleChatCompletionMessage};
+
+	#[derive(Debug, Clone, Serialize, Deserialize)]
+	#[serde(rename_all = "snake_case", deny_unknown_fields)]
+	pub struct Message {
+		/// role is the author of the message, such as "system", "user", or "assistant".
+		pub role: Strng,
+		/// content is the text of the message.
+		pub content: Strng,
+		/// parts lists the tool calls in the message. Only sent to guards with the toolInput scope.
+		#[serde(default, skip_serializing_if = "Vec::is_empty")]
+		pub parts: Vec<MessagePart>,
+		/// The API keeps this tool call outside of any message, so there is no text to mask.
+		#[serde(skip)]
+		pub tool_only: bool,
+	}
+
+	impl Message {
+		pub(crate) fn tool_only(part: MessagePart) -> Self {
+			Self {
+				role: strng::literal!("assistant"),
+				content: Strng::default(),
+				parts: vec![part],
+				tool_only: true,
+			}
+		}
+	}
+
+	impl From<SimpleChatCompletionMessage> for Message {
+		fn from(message: SimpleChatCompletionMessage) -> Self {
+			Self {
+				role: message.role,
+				content: message.content,
+				parts: Vec::new(),
+				tool_only: false,
+			}
+		}
+	}
+
+	impl From<Message> for SimpleChatCompletionMessage {
+		fn from(message: Message) -> Self {
+			Self {
+				role: message.role,
+				content: message.content,
+			}
+		}
+	}
+
+	#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+	#[serde(rename_all = "snake_case", deny_unknown_fields)]
+	pub struct MessagePart {
+		/// scope is the kind of content in this part.
+		pub scope: ContentScope,
+		/// id is the tool call ID, when the API provides one.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub id: Option<Strng>,
+		/// name is the name of the called tool.
+		pub name: Strng,
+		/// text is the tool call arguments, usually a JSON document.
+		pub text: String,
+	}
+
+	impl MessagePart {
+		pub(crate) fn tool_call(id: Option<&str>, name: &str, arguments: Option<&Value>) -> Self {
+			Self {
+				scope: ContentScope::ToolInput,
+				id: id.map(strng::new),
+				name: strng::new(name),
+				text: match arguments {
+					None | Some(Value::Null) => String::new(),
+					Some(Value::String(text)) => text.clone(),
+					Some(value) => value.to_string(),
+				},
+			}
+		}
+	}
 
 	#[derive(Debug, Clone, Serialize, Deserialize)]
 	#[serde(rename_all = "snake_case")]

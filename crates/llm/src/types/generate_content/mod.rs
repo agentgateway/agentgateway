@@ -306,6 +306,13 @@ impl RequestType for RequestWithContext {
 		get_messages_v2_helper(&self.inner.contents, &self.inner.system_instruction)
 	}
 
+	fn get_webhook_messages(&self) -> Vec<webhook::Message> {
+		crate::types::attach_tool_calls(
+			self.get_messages(),
+			self.inner.contents.iter().map(tool_call_parts),
+		)
+	}
+
 	fn set_messages(&mut self, messages: Vec<SimpleChatCompletionMessage>) {
 		set_messages_helper(
 			&mut self.inner.contents,
@@ -338,6 +345,39 @@ impl RequestType for RequestWithContext {
 			visit_content_text(content, &mut |text| f(text_ref, text));
 		}
 	}
+}
+
+fn tool_call_parts(content: &typed::Content) -> Vec<webhook::MessagePart> {
+	content
+		.parts
+		.iter()
+		.filter_map(|part| match part {
+			typed::Part::FunctionCall(part) => {
+				let call = &part.function_call;
+				Some(webhook::MessagePart::tool_call(
+					call.id.as_deref(),
+					&call.name,
+					Some(&call.args),
+				))
+			},
+			typed::Part::ExecutableCode(part) => Some(webhook::MessagePart::tool_call(
+				None,
+				"code_execution",
+				part.executable_code.get("code"),
+			)),
+			typed::Part::ToolCall(part) => {
+				let string = |key| part.tool_call.get(key).and_then(serde_json::Value::as_str);
+				Some(webhook::MessagePart::tool_call(
+					string("id"),
+					string("toolType")
+						.or_else(|| string("tool_type"))
+						.unwrap_or_default(),
+					part.tool_call.get("args"),
+				))
+			},
+			_ => None,
+		})
+		.collect()
 }
 
 fn get_messages_v2_helper(
@@ -635,6 +675,8 @@ impl ResponseType for Response {
 				message: webhook::Message {
 					role: strng::literal!("assistant"),
 					content: strng::new(c.content.as_ref().map(candidate_text).unwrap_or_default()),
+					parts: c.content.as_ref().map(tool_call_parts).unwrap_or_default(),
+					tool_only: false,
 				},
 			})
 			.collect()
