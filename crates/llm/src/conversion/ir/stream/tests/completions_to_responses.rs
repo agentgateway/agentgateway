@@ -210,6 +210,43 @@ fn text_after_a_call_follows_it() {
 }
 
 #[test]
+fn text_finishes_before_a_refusal_in_the_same_chunk_starts() {
+	let output = run(vec![
+		delta(&json!({"content": "Well, ", "refusal": "no."})),
+		finish("stop"),
+		usage(3, 2, 5),
+	]);
+	let parts: Vec<(&str, &Value)> = output
+		.sent()
+		.into_iter()
+		.filter(|event| event["content_index"].is_u64())
+		.map(|event| (event["type"].as_str().unwrap(), &event["content_index"]))
+		.collect();
+	assert_eq!(
+		parts,
+		[
+			("response.content_part.added", &json!(0)),
+			("response.output_text.delta", &json!(0)),
+			("response.output_text.done", &json!(0)),
+			("response.content_part.done", &json!(0)),
+			("response.content_part.added", &json!(1)),
+			("response.output_text.delta", &json!(1)),
+			("response.output_text.done", &json!(1)),
+			("response.content_part.done", &json!(1)),
+		]
+	);
+	let numbers: Vec<u64> = output
+		.sent()
+		.iter()
+		.map(|event| event["sequence_number"].as_u64().unwrap())
+		.collect();
+	assert!(
+		numbers.iter().copied().eq(1..=numbers.len() as u64),
+		"{numbers:?}"
+	);
+}
+
+#[test]
 fn repeated_call_id_keeps_one_call_with_latest_name() {
 	let output = run(vec![
 		call(0, Some("p"), Some("first"), None),
@@ -478,10 +515,16 @@ fn ends_on_finish_reason_and_usage_or_done(
 	);
 }
 
-#[test]
-fn splits_large_closing_events_across_frames() {
+#[rstest]
+#[case::at_the_end(vec![])]
+#[case::before_a_call(vec![call(0, Some("p"), Some("f"), Some("{}"))])]
+#[case::before_reasoning_and_text(vec![reasoning("r"), text("more")])]
+fn splits_large_closing_events_across_frames(#[case] after_text: Vec<Piece>) {
 	let long = "x".repeat(128 * 1024);
-	let output = run(vec![text(&long), finish("stop"), usage(1, 1, 2)]);
+	let mut pieces = vec![text(&long)];
+	pieces.extend(after_text);
+	pieces.extend([finish("stop"), usage(1, 1, 2)]);
+	let output = run(pieces);
 	assert_eq!(
 		output.terminal()["response"]["output"][0]["content"][0]["text"],
 		long.as_str()

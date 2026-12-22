@@ -30,10 +30,8 @@ fn streams_text_and_tool_arguments_as_they_arrive() {
 				"output_text.delta Hel",
 			],
 			vec!["output_text.delta lo"],
-			vec![],
+			vec!["output_text.done Hello", "content_part.done"],
 			vec![
-				"output_text.done Hello",
-				"content_part.done",
 				"output_item.done message",
 				"output_item.added function_call get_weather",
 			],
@@ -53,6 +51,41 @@ fn streams_text_and_tool_arguments_as_they_arrive() {
 	assert_eq!(reply["model"], "claude");
 	assert_eq!(reply["output"][0]["content"][0]["text"], "Hello");
 	assert_eq!(reply["output"][1]["arguments"], r#"{"city":"Lima"}"#);
+}
+
+#[test]
+fn adjacent_text_blocks_are_parts_of_one_message() {
+	let output = run(vec![
+		start(),
+		text_block(0),
+		text(0, "One"),
+		stop(0),
+		text_block(1),
+		text(1, "Two"),
+		stop(1),
+		end_turn(),
+		message_stop(),
+	]);
+	let part_events: Vec<_> = output
+		.sent()
+		.into_iter()
+		.filter(|event| event.get("content_index").is_some())
+		.map(|event| format!("{} {}", event["content_index"], describe(event)))
+		.collect();
+	assert_eq!(
+		part_events,
+		[
+			"0 content_part.added",
+			"0 output_text.delta One",
+			"0 output_text.done One",
+			"0 content_part.done",
+			"1 content_part.added",
+			"1 output_text.delta Two",
+			"1 output_text.done Two",
+			"1 content_part.done",
+		]
+	);
+	assert_eq!(output.of_type("response.output_item.done").len(), 1);
 }
 
 #[test]
@@ -78,8 +111,6 @@ fn text_split_by_other_blocks_keeps_its_order() {
 	assert_eq!(
 		output.after[5].iter().map(describe).collect::<Vec<_>>(),
 		[
-			"output_text.done One",
-			"content_part.done",
 			"output_item.done message",
 			"output_item.added reasoning",
 			"reasoning_text.delta more",
@@ -643,14 +674,17 @@ fn large_signed_reasoning_keeps_frames_bounded() {
 #[case::accumulated_small_unsigned_blocks((0..64)
  .flat_map(|index| [thinking_block(index), thinking(index, "think"), signature(index, ""), stop(index)])
  .collect(), 30, &["output_item.added reasoning", "reasoning_text.delta think", "failed"])]
-fn buffer_limit_rejects_held_reasoning(
-	#[case] reasoning_events: Vec<Piece>,
+#[case::accumulated_text_parts((0..64)
+ .flat_map(|index| [text_block(index), text(index, "x"), stop(index)])
+ .collect(), 23, &["content_part.added", "output_text.delta x", "failed"])]
+fn buffer_limit_rejects_held_output(
+	#[case] content_events: Vec<Piece>,
 	#[case] failure_chunk: usize,
 	#[case] crossing_events: &[&str],
 	#[values(LOG_ALL, LogContentFields::default())] log_content: LogContentFields,
 ) {
 	let mut pieces = vec![start()];
-	pieces.extend(reasoning_events);
+	pieces.extend(content_events);
 	pieces.extend([end_turn(), message_stop()]);
 	let output = run_with(pieces, 4 * 1024, log_content, None);
 	let events = events_by_piece(&output, describe);
@@ -764,6 +798,13 @@ fn logs_reply_and_tool_calls() {
 	json!({"type": "text", "text": "Two"}),
 	json!({"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"q": 1}}),
 ], "tool_use")]
+#[case::adjacent_text(&[
+	json!({"type": "text", "text": "One"}),
+	json!({"type": "text", "text": "Two"}),
+	json!({"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"q": 1}}),
+	json!({"type": "text", "text": "Three"}),
+	json!({"type": "text", "text": "Four"}),
+], "end_turn")]
 #[case::refusal(&[json!({"type": "text", "text": "One"})], "refusal")]
 #[case::cut_text(&[json!({"type": "text", "text": "One"})], "max_tokens")]
 #[case::cut_after_signed_reasoning(&[

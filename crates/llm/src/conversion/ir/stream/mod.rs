@@ -136,9 +136,8 @@ pub trait WriteEvents {
 		0
 	}
 
-	/// Writes the next event that `finish` or `fail` queued, and returns false once none is left.
-	/// Queued events go out between batches, so closing events that each repeat the whole reply are
-	/// not all held at once.
+	/// Writes the next queued event, and returns false once none is left. Queued events go out between
+	/// batches, so closing events that each repeat the whole reply are not all held at once.
 	fn write_queued(&mut self) -> bool {
 		false
 	}

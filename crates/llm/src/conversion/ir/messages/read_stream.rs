@@ -24,6 +24,7 @@ pub struct StreamReader {
 	tools: HashMap<usize, Tool>,
 	/// Open blocks left out of the client's reply. Their tool arguments are still logged.
 	skipped: HashSet<usize>,
+	open_text: Option<usize>,
 	next_tool: u32,
 	usage: AccountingUsage,
 	tool_calls: StreamingToolCalls,
@@ -45,6 +46,7 @@ impl StreamReader {
 		Self {
 			tools: HashMap::new(),
 			skipped: HashSet::new(),
+			open_text: None,
 			next_tool: 0,
 			usage: AccountingUsage::default(),
 			tool_calls: StreamingToolCalls::new(log_tool_calls),
@@ -136,6 +138,9 @@ impl ReadEvents for StreamReader {
 			// Chat Completions clients expect a JSON object even when the tool takes no arguments.
 			Wire::ContentBlockStop { index } => {
 				self.skipped.remove(&index);
+				if self.open_text.take_if(|open| *open == index).is_some() {
+					emit(Event::TextDone, state);
+				}
 				if let Some(Tool {
 					index,
 					has_arguments: false,
@@ -186,7 +191,11 @@ impl ReadEvents for StreamReader {
 				..
 			} if !state.finished() => emit(Event::RedactedReasoning(data), state),
 			Wire::ContentBlockStart {
-				content_block: ContentBlock::Text(_) | ContentBlock::Thinking { .. },
+				index,
+				content_block: ContentBlock::Text(_),
+			} => self.open_text = Some(index),
+			Wire::ContentBlockStart {
+				content_block: ContentBlock::Thinking { .. },
 				..
 			}
 			| Wire::Ping => {},

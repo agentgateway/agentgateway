@@ -890,6 +890,7 @@ pub mod from_responses {
 	}
 
 	/// Namespaced calls go out under their namespace and own name.
+	#[must_use]
 	pub fn translate_stream(
 		b: Body,
 		buffer_limit: usize,
