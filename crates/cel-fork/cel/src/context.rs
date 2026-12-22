@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use hashbrown::Equivalent;
 
@@ -32,7 +32,7 @@ use crate::objects::{KeyRef, MapValue, TryIntoValue, Value};
 ///                  ↑
 /// Only in scope for the duration of the map expression
 pub struct Context {
-	pub functions: BTreeMap<String, Function>,
+	pub functions: hashbrown::HashMap<String, Function>,
 	pub qualified_functions: hashbrown::HashMap<(String, String), Function>,
 }
 
