@@ -31,6 +31,7 @@ span more than one agentgateway traffic type.
 * [mcp-openapi](mcp-openapi/README.md): serve an OpenAPI specification as MCP tools.
 * [mcp-apps](mcp-apps/README.md): proxy MCP Apps (interactive tool UIs) across multiplexed targets.
 * [mcp-telemetry](mcp-telemetry/README.md): visualize traces and metrics for MCP calls.
+* [mcp-kyde](mcp-kyde/README.md): project MCP tool traces into per-agent OTLP resources for out-of-band anomaly detection.
 
 ### LLM
 

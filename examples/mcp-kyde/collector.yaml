@@ -1,0 +1,64 @@
+# Private network only. The receiver sees cleartext recipients.
+# Use a dedicated collector, a stable high-entropy hex KYDE_SALT and
+# opaque service IDs (never email addresses) as gateway JWT subjects.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: ${env:KYDE_LISTEN:-127.0.0.1:4318}
+
+processors:
+  filter/calls:
+    error_mode: propagate
+    traces:
+      span:
+        - 'kind != SPAN_KIND_SERVER'
+        - 'attributes["gen_ai.tool.name"] == nil'
+        - 'attributes["mcp.method.name"] != "tools/call"'
+        - 'attributes["mcp.session.id"] == nil or attributes["mcp.session.id"] == ""'
+      spanevent:
+        - 'true'
+  transform/project:
+    error_mode: propagate
+    trace_statements:
+      - context: resource
+        statements:
+          - keep_keys(resource.attributes, [])
+      - context: scope
+        statements:
+          - keep_keys(scope.attributes, [])
+      - context: span
+        statements:
+          # Discard any supplied service name or fingerprint before deriving our own.
+          - keep_keys(span.attributes, ["gen_ai.tool.name", "mcp.session.id", "jwt.sub", "agentgateway.user", "kyde.to", "kyde.error"])
+          - set(span.attributes["service.name"], span.attributes["agentgateway.user"])
+          - set(span.attributes["service.name"], span.attributes["jwt.sub"]) where span.attributes["jwt.sub"] != nil and span.attributes["jwt.sub"] != ""
+          - set(span.attributes["kyde.entity.recipient"], SHA256(Concat(["${env:KYDE_SALT}", span.attributes["kyde.to"]], "|"))) where "${env:KYDE_SALT}" != "" and IsString(span.attributes["kyde.to"]) and span.attributes["kyde.to"] != ""
+          - set(span.status.code, STATUS_CODE_OK) where span.attributes["kyde.error"] == "false" and span.status.code != STATUS_CODE_ERROR
+          - set(span.status.code, STATUS_CODE_ERROR) where span.attributes["kyde.error"] == "true"
+          - set(span.status.message, "")
+          - set(span.name, "tools/call")
+          - keep_keys(span.attributes, ["service.name", "gen_ai.tool.name", "mcp.session.id", "kyde.entity.recipient"])
+  filter/identity:
+    error_mode: propagate
+    traces:
+      span:
+        - 'attributes["service.name"] == nil or not IsMatch(attributes["service.name"], "^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}$")'
+  # Different agents can share a resource within the same OTLP batch.
+  groupbyattrs/agent:
+    keys: [service.name]
+  batch: {}
+
+exporters:
+  otlphttp/kyde:
+    endpoint: ${env:KYDE_INGEST}
+    encoding: json
+    headers:
+      x-kyde-key: ${env:KYDE_KEY}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [filter/calls, transform/project, filter/identity, groupbyattrs/agent, batch]
+      exporters: [otlphttp/kyde]
