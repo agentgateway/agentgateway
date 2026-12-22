@@ -5141,6 +5141,101 @@ textarea {
 	gap: 22px;
 }
 
+.policy-list {
+	overflow: hidden;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--surface);
+}
+
+.policy-row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	min-height: 58px;
+	border: 0;
+	background: none;
+	color: var(--text);
+	padding: 9px 14px;
+	text-align: left;
+}
+
+.policy-row + .policy-row {
+	border-top: 1px solid var(--line);
+}
+
+.policy-row:not(:disabled):hover {
+	background: var(--surface-2);
+}
+
+.policy-row:focus-visible {
+	outline: 2px solid var(--primary);
+	outline-offset: -2px;
+	border-radius: 7px;
+}
+
+.policy-row:disabled {
+	cursor: not-allowed;
+	opacity: 0.55;
+}
+
+.policy-row .policy-icon {
+	width: 20px;
+	height: 20px;
+	border: 0;
+	background: none;
+	color: var(--muted);
+}
+
+.policy-row.enabled .policy-icon {
+	color: var(--primary);
+}
+
+.policy-row-text {
+	display: grid;
+	flex: 1;
+	gap: 2px;
+	min-width: 0;
+}
+
+.policy-row strong {
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.policy-row small {
+	overflow: hidden;
+	color: var(--muted);
+	font-size: 13px;
+	line-height: 1.4;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+@media (max-width: 620px) {
+	.policy-row small {
+		display: -webkit-box;
+		white-space: normal;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+	}
+}
+
+.policy-row.enabled small {
+	color: var(--text);
+}
+
+.policy-row .ant-tag {
+	flex: none;
+	margin: 0;
+}
+
+.policy-row > svg {
+	flex: none;
+	color: var(--muted);
+}
+
 .policy-page-section h3 {
 	margin: 0 0 10px;
 	color: var(--muted);
@@ -5149,63 +5244,14 @@ textarea {
 	letter-spacing: 0;
 }
 
-.policy-page-grid {
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-	gap: 18px;
-	align-items: stretch;
-}
-
-.policy-tile {
-	display: flex;
-	height: 100%;
-	min-height: 132px;
-	flex-direction: column;
-	gap: 8px;
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: var(--surface);
-	color: var(--text);
-	padding: 13px;
-	text-align: left;
-	text-decoration: none;
-	box-shadow: var(--shadow);
-}
-
-.policy-tile:hover {
-	border-color: color-mix(in srgb, var(--primary) 45%, var(--line));
-	background: var(--surface-2);
-}
-
-.policy-tile.enabled {
-	border-color: color-mix(in srgb, var(--ok) 32%, var(--line));
-}
-
-.policy-tile strong {
-	font-size: 15px;
-}
-
-.policy-tile > span:not(.policy-icon) {
-	color: var(--text);
-	font-size: 13px;
+.policy-page-section h3 > span {
+	margin-left: 8px;
+	color: var(--ok);
 	font-weight: 500;
-	line-height: 1.35;
-}
-
-.policy-tile small {
-	margin-top: auto;
-	color: var(--muted);
-	font-size: 12px;
-	line-height: 1.35;
-}
-
-.policy-tile-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
 }
 
 .policy-icon {
+	flex: none;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -5654,13 +5700,11 @@ textarea {
 	background: var(--surface-2);
 }
 
-.traffic-policy-summary strong,
-.traffic-policy-list-item strong {
+.traffic-policy-summary strong {
 	display: block;
 }
 
-.traffic-policy-summary small,
-.traffic-policy-list-item small {
+.traffic-policy-summary small {
 	display: block;
 	margin-top: 3px;
 	color: var(--muted);
@@ -5679,34 +5723,6 @@ textarea {
 	display: flex;
 	flex-direction: column;
 	gap: 18px;
-}
-
-.traffic-policy-catalog-grid {
-	display: grid;
-	grid-template-columns: 1fr;
-	gap: 10px;
-}
-
-.traffic-policy-list-item {
-	display: grid;
-	grid-template-columns: auto minmax(0, 1fr) auto;
-	gap: 12px;
-	align-items: center;
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: var(--surface);
-	color: var(--text);
-	padding: 11px 12px;
-	text-align: left;
-}
-
-.traffic-policy-list-item:hover {
-	border-color: color-mix(in srgb, var(--primary) 45%, var(--line));
-	background: var(--surface-2);
-}
-
-.traffic-policy-list-item.enabled {
-	border-color: color-mix(in srgb, var(--ok) 35%, var(--line));
 }
 
 .traffic-dump-panel {
@@ -6773,8 +6789,7 @@ textarea {
 	color: var(--ok);
 }
 
-.ant-btn.traffic-policy-summary,
-.ant-btn.traffic-policy-list-item {
+.ant-btn.traffic-policy-summary {
 	display: grid;
 	height: auto;
 	white-space: normal;
@@ -6791,15 +6806,6 @@ textarea {
 
 .ant-btn.traffic-policy-summary:not(:disabled):is(:hover, :active) {
 	background: var(--surface-2);
-}
-
-.ant-btn.traffic-policy-list-item {
-	padding: 11px 12px;
-}
-
-.ant-btn.traffic-policy-list-item .ant-tag {
-	justify-self: end;
-	margin: 0;
 }
 
 /* A checkbox with a title and description lines up with the title's first line, not the middle. */
@@ -6872,38 +6878,6 @@ textarea {
 
 .target-prefix + .ant-input {
 	border-radius: 0 6px 6px 0;
-}
-
-/* Policies and guardrails (antd) */
-.ant-btn.policy-tile {
-	display: flex;
-	height: 100%;
-	flex-direction: column;
-	align-items: stretch;
-	justify-content: flex-start;
-	border-color: var(--line);
-	padding: 13px;
-	text-align: left;
-	white-space: normal;
-	font-weight: 400;
-}
-
-.ant-btn.policy-tile:not(:disabled):hover {
-	border-color: color-mix(in srgb, var(--primary) 45%, var(--line));
-	background: var(--surface-2);
-	color: var(--text);
-}
-
-.ant-btn.policy-tile:not(:disabled):active {
-	background: color-mix(in srgb, var(--primary) 8%, var(--surface-2));
-}
-
-.ant-btn.policy-tile.enabled:not(:hover) {
-	border-color: color-mix(in srgb, var(--ok) 32%, var(--line));
-}
-
-.policy-tile-header .ant-tag {
-	margin: 0;
 }
 
 .config-option-row .ant-checkbox-label {
@@ -7088,11 +7062,6 @@ textarea {
 
 .policy-scope .custom-select {
 	min-width: 200px;
-}
-
-.policy-tile-badges {
-	display: inline-flex;
-	gap: 6px;
 }
 
 .provider-tiles {

@@ -1,4 +1,4 @@
-import { Button, Tag } from 'antd';
+import { Button } from 'antd';
 import {
 	Bot,
 	Braces,
@@ -36,6 +36,7 @@ import {
 } from '@/components/Primitives';
 import { queryParam, writeQueryParam } from '@/drawerRouteState';
 import { PolicyEditorBody, type PolicyEditorKind, usePolicyRaw } from '@/policies/PolicyDrawer';
+import { PolicyRowContent } from '@/policies/PolicyRow';
 import { policyEnabled, policySummary, titleFromKey } from '@/policies/policyUtils';
 import { policyUi } from '@/policies/registry';
 import { useSchemaHelp } from '@/schemaHelp';
@@ -307,9 +308,16 @@ function TrafficPolicyCatalog(props: {
 						key={section.title}
 					>
 						<h3>{section.title}</h3>
-						<div className="traffic-policy-catalog-grid">
-							{section.policies.map(policy => (
-								<TrafficPolicyTile key={policy.key} policy={policy} onOpen={props.onOpen} />
+						<div className="policy-list">
+							{section.policies.map(({ key, ...policy }) => (
+								<button
+									key={key}
+									type="button"
+									className={policy.enabled ? 'policy-row enabled' : 'policy-row'}
+									onClick={() => props.onOpen(key)}
+								>
+									<PolicyRowContent {...policy} />
+								</button>
 							))}
 						</div>
 					</section>
@@ -327,30 +335,6 @@ function TrafficPolicyCatalog(props: {
 				</details>
 			) : null}
 		</div>
-	);
-}
-
-function TrafficPolicyTile(props: { policy: TrafficPolicyItem; onOpen: (key: string) => void }) {
-	const Icon = props.policy.icon;
-	return (
-		<Button
-			className={
-				props.policy.enabled ? 'traffic-policy-list-item enabled' : 'traffic-policy-list-item'
-			}
-			block
-			onClick={() => props.onOpen(props.policy.key)}
-		>
-			<span className="policy-icon">
-				<Icon size={17} />
-			</span>
-			<span>
-				<strong>{props.policy.title}</strong>
-				<small>{props.policy.summary || props.policy.description}</small>
-			</span>
-			<Tag color={props.policy.enabled ? 'success' : undefined}>
-				{props.policy.enabled ? 'enabled' : 'disabled'}
-			</Tag>
-		</Button>
 	);
 }
 

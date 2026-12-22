@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
-import { Button, Collapse, Tag } from 'antd';
+import { Collapse } from 'antd';
 import { Shield, TriangleAlert } from 'lucide-react';
-import type { ComponentType, ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { type PolicyResourceKind, settingsBySource } from '@/api/configResourcesApi';
@@ -20,6 +20,7 @@ import {
 } from '@/hooks';
 import { mcpResourceId, splitMcpResourceId } from '@/mcp';
 import { PolicyDrawer } from '@/policies/PolicyDrawer';
+import { PolicyRowContent } from '@/policies/PolicyRow';
 import { policyEnabled, policySummary, titleFromKey } from '@/policies/policyUtils';
 import { policyUi } from '@/policies/registry';
 import type { PolicyKey } from '@/policies/types';
@@ -414,10 +415,15 @@ export function PolicyCatalogPage(props: {
 			<div className="policy-section-list">
 				{groupedPolicyItems.map(section => (
 					<section className="policy-page-section" key={section.title}>
-						<h3>{section.title}</h3>
-						<div className="policy-page-grid">
+						<h3>
+							{section.title}
+							{section.policies.some(policy => policy.enabled) ? (
+								<span>{section.policies.filter(policy => policy.enabled).length} enabled</span>
+							) : null}
+						</h3>
+						<div className="policy-list">
 							{section.policies.map(policy => (
-								<PolicyTile
+								<PolicyRow
 									key={policy.key}
 									policy={policy}
 									managedLink={props.managedLinks?.[policy.key]}
@@ -493,35 +499,29 @@ export function PolicyCatalogPage(props: {
 	);
 }
 
-function PolicyTile(props: {
-	policy: {
-		key: PolicyKey;
-		title: string;
-		enabled: boolean;
-		summary: string;
-		description: string;
-		icon: ComponentType<{ size?: number }>;
-	};
+function PolicyRow(props: {
+	policy: ComponentProps<typeof PolicyRowContent> & { key: PolicyKey };
 	managedLink?: { to: string; summary: string };
 	disabled?: boolean;
 	onOpen: (policyKey: PolicyKey) => void;
 }) {
-	const className = props.policy.enabled ? 'policy-tile enabled' : 'policy-tile';
+	const { key, ...content } = props.policy;
 	if (props.managedLink) {
 		return (
-			<Link className={className} to={props.managedLink.to}>
-				<PolicyTileContent policy={props.policy} summary={props.managedLink.summary} />
+			<Link className="policy-row" to={props.managedLink.to}>
+				<PolicyRowContent {...content} summary={props.managedLink.summary} />
 			</Link>
 		);
 	}
 	return (
-		<Button
-			className={className}
+		<button
+			type="button"
+			className={content.enabled ? 'policy-row enabled' : 'policy-row'}
 			disabled={props.disabled}
-			onClick={() => props.onOpen(props.policy.key)}
+			onClick={() => props.onOpen(key)}
 		>
-			<PolicyTileContent policy={props.policy} />
-		</Button>
+			<PolicyRowContent {...content} />
+		</button>
 	);
 }
 
@@ -544,39 +544,4 @@ function setPolicyHash(policyKey: PolicyKey | null, mode: 'push' | 'replace') {
 		History.prototype.replaceState.call(window.history, null, '', nextUrl);
 	}
 	window.scrollTo(scrollX, scrollY);
-}
-
-function PolicyTileContent(props: {
-	policy: {
-		title: string;
-		enabled: boolean;
-		summary: string;
-		note?: string;
-		description: string;
-		icon: ComponentType<{ size?: number }>;
-	};
-	summary?: string;
-}) {
-	const Icon = props.policy.icon;
-	const summary = props.summary ?? props.policy.summary;
-	return (
-		<>
-			<div className="policy-tile-header">
-				<span className="policy-icon">
-					<Icon size={18} />
-				</span>
-				<span className="policy-tile-badges">
-					{props.policy.note ? <Tag color="purple">{props.policy.note}</Tag> : null}
-					{props.policy.enabled || !props.policy.note ? (
-						<Tag color={props.policy.enabled ? 'success' : undefined}>
-							{props.policy.enabled ? 'enabled' : 'disabled'}
-						</Tag>
-					) : null}
-				</span>
-			</div>
-			<strong>{props.policy.title}</strong>
-			{summary ? <span>{summary}</span> : null}
-			<small>{props.policy.description}</small>
-		</>
-	);
 }
