@@ -31,6 +31,12 @@ const (
 	//
 	PolicyConditionAttached PolicyConditionType = "Attached"
 
+	// PolicyConditionDeprecated indicates that the policy uses a deprecated field.
+	PolicyConditionDeprecated PolicyConditionType = "Deprecated"
+
+	// PolicyReasonDeprecatedMCPAuthentication indicates use of backend MCP authentication.
+	PolicyReasonDeprecatedMCPAuthentication PolicyConditionReason = "DeprecatedMCPAuthentication"
+
 	// PolicyReasonValid is used with the `Accepted` condition when the policy
 	// has been accepted by the system.
 	PolicyReasonValid PolicyConditionReason = "Valid"

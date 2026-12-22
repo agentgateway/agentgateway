@@ -265,10 +265,15 @@ func TranslateAgwBackend(
 		if len(backends) == 0 {
 			condition.Status = metav1.ConditionFalse
 			condition.Reason = "TranslationError"
-			return &agentgateway.AgentgatewayBackendStatus{
-				Conditions: kstatus.UpdateConditionIfChanged(backend.Status.Conditions, condition),
-			}, results
 		}
+	}
+
+	conditions := kstatus.UpdateConditionIfChanged(backend.Status.Conditions, condition)
+	status := &agentgateway.AgentgatewayBackendStatus{
+		Conditions: plugins.UpdateBackendPolicyDeprecation(conditions, backend.Generation, backend.Spec.Policies, "spec.policies"),
+	}
+	if len(backends) == 0 {
+		return status, results
 	}
 
 	gtws := references.LookupGatewaysForBackend(ctx.Krt, utils.TypedNamespacedName{
@@ -288,9 +293,7 @@ func TranslateAgwBackend(
 		}
 	}
 
-	return &agentgateway.AgentgatewayBackendStatus{
-		Conditions: kstatus.UpdateConditionIfChanged(backend.Status.Conditions, condition),
-	}, results
+	return status, results
 }
 
 func applyMCPTargetSettings(targets []*api.MCPTarget, target agentgateway.McpTargetSelector) error {

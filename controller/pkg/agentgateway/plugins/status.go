@@ -9,6 +9,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	"github.com/agentgateway/agentgateway/controller/pkg/reports"
 )
 
@@ -31,6 +32,24 @@ type Condition struct {
 type ConfigError struct {
 	Reason  string
 	Message string
+}
+
+// UpdateBackendPolicyDeprecation reports deprecated fields on standalone and inline backend policies.
+func UpdateBackendPolicyDeprecation(conditions []metav1.Condition, generation int64, policy *agentgateway.BackendFull, path string) []metav1.Condition {
+	if policy == nil || policy.MCP == nil || policy.MCP.Authentication == nil {
+		if kstatus.GetCondition(conditions, agentgateway.PolicyConditionDeprecated).Reason == agentgateway.PolicyReasonDeprecatedMCPAuthentication {
+			return kstatus.RemoveCondition(slices.Clone(conditions), agentgateway.PolicyConditionDeprecated)
+		}
+		return conditions
+	}
+	return kstatus.UpdateConditionIfChanged(conditions, metav1.Condition{
+		Type:               agentgateway.PolicyConditionDeprecated,
+		Status:             metav1.ConditionTrue,
+		Reason:             agentgateway.PolicyReasonDeprecatedMCPAuthentication,
+		Message:            path + ".mcp.authentication is deprecated. Use spec.traffic.jwtAuthentication.mcp on an AgentgatewayPolicy instead.",
+		ObservedGeneration: generation,
+		LastTransitionTime: metav1.Now(),
+	})
 }
 
 // MergeAncestors merges an existing ancestor with in incoming one. We preserve order, prune stale references set by our controller,

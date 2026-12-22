@@ -36,6 +36,21 @@ spec:
           - read
           - write
           resourceDocumentation: https://docs.example.com/mcp
+# Migration to traffic JWT authentication clears the previous warning.
+status:
+  ancestors:
+  - ancestorRef:
+      group: gateway.networking.k8s.io
+      kind: Gateway
+      name: test
+      namespace: default
+    controllerName: agentgateway.dev/agentgateway
+    conditions:
+    - lastTransitionTime: "2026-04-22T17:57:23Z"
+      message: spec.backend.mcp.authentication is deprecated.
+      reason: DeprecatedMCPAuthentication
+      status: "True"
+      type: Deprecated
 ---
 # Output
 output:

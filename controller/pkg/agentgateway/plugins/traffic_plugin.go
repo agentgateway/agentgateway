@@ -324,6 +324,10 @@ func TranslateAgentgatewayPolicy(
 		}, existingStatus, policy.Generation, attachmentErrorConditionMap(baseConds, attachmentErrors), controller))
 	}
 
+	for i := range ancestors {
+		ancestors[i].Conditions = UpdateBackendPolicyDeprecation(ancestors[i].Conditions, policy.Generation, policy.Spec.Backend, "spec.backend")
+	}
+
 	// Sort only our new entries. MergeAncestors keeps existing entries in place, matching the order the status
 	// syncer writes, so a re-sort of the whole list would make desired and live status differ without a change.
 	slices.SortStableFunc(ancestors, func(a, b gwv1.PolicyAncestorStatus) int {
