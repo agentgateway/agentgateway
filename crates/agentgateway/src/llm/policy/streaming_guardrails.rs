@@ -210,11 +210,11 @@ impl StreamingEvaluator for ResponseGuardEvaluator {
 /// Encoded as a single `data: {...}\n\n` SSE frame.
 fn guardrail_blocked_sse_bytes(blocked: StreamingGuardrailOutcome) -> Bytes {
 	let event = serde_json::Value::Object(blocked.into_event());
-	let name = event["type"]
-		.as_str()
-		.filter(|t| !t.contains(['\r', '\n']))
-		.map(|t| format!("event: {t}\n"))
-		.unwrap_or_default();
+	let name = if event["type"] == "error" {
+		"event: error\n"
+	} else {
+		""
+	};
 	Bytes::from(format!("{name}data: {event}\n\n"))
 }
 
@@ -651,12 +651,20 @@ mod tests {
 		"{\n\"error\": {\"message\": \"no\"}\n}",
 		"data: {\"error\":{\"message\":\"no\"}}\n\n"
 	)]
+	#[case::responses(
+		r#"{"type":"error","code":"blocked","message":"no"}"#,
+		"event: error\ndata: {\"type\":\"error\",\"code\":\"blocked\",\"message\":\"no\"}\n\n"
+	)]
+	#[case::bare_error(
+		r#"{"type":"permission_error","message":"no"}"#,
+		"data: {\"error\":{\"type\":\"permission_error\",\"message\":\"no\"}}\n\n"
+	)]
 	#[case::plain_text(
 		"no",
 		"data: {\"error\":{\"type\":\"guardrail_blocked\",\"code\":\"guardrail_intervention\",\"message\":\"no\"}}\n\n"
 	)]
-	fn custom_rejection_stream_event(#[case] body: &'static str, #[case] expected: &str) {
-		let event = guardrail_blocked_sse_bytes(StreamingGuardrailOutcome::BlockedCustom(body.into()));
+	fn rejection_stream_event(#[case] body: &'static str, #[case] expected: &str) {
+		let event = guardrail_blocked_sse_bytes(StreamingGuardrailOutcome::Blocked(body.into()));
 		assert_eq!(event, expected);
 	}
 
@@ -1084,7 +1092,7 @@ mod tests {
 		assert_eq!(
 			evaluate_window(&mut evs, "some text")
 				.await
-				.map(StreamingGuardrailOutcome::into_body)
+				.map(|StreamingGuardrailOutcome::Blocked(body)| body)
 				.as_deref(),
 			Some(&b"Content blocked by guardrail policy"[..])
 		);

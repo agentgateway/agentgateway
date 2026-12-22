@@ -203,7 +203,7 @@ fn encode_ws_text_frame_masked(payload: &[u8], mask: [u8; 4]) -> Bytes {
 /// Synthetic WebSocket error event sent when a guardrail blocks content.
 fn guardrail_blocked_ws_event_bytes(blocked: StreamingGuardrailOutcome) -> Bytes {
 	let mut event = blocked.into_event();
-	event.entry("type").or_insert_with(|| "error".into());
+	event.insert("type".to_string(), "error".into());
 	encode_ws_text_frame(serde_json::Value::Object(event).to_string().as_bytes())
 }
 
@@ -620,15 +620,15 @@ mod tests {
 	use super::*;
 
 	#[rstest::rstest]
-	#[case::custom_event(
-		StreamingGuardrailOutcome::BlockedCustom(r#"{"type":"error","error":{"code":"blocked"}}"#.into()),
+	#[case::overrides_type(
+		StreamingGuardrailOutcome::Blocked(r#"{"type":"other","error":{"code":"blocked"}}"#.into()),
 		json!({"type": "error", "error": {"code": "blocked"}})
 	)]
-	#[case::custom_without_type(
-		StreamingGuardrailOutcome::BlockedCustom(r#"{"error":{"code":"blocked"}}"#.into()),
-		json!({"type": "error", "error": {"code": "blocked"}})
+	#[case::bare_error(
+		StreamingGuardrailOutcome::Blocked(r#"{"type":"permission_error"}"#.into()),
+		json!({"type": "error", "error": {"type": "permission_error"}})
 	)]
-	#[case::static_body(
+	#[case::plain_text(
 		StreamingGuardrailOutcome::Blocked("no".into()),
 		json!({"type": "error", "error": {
 			"type": "guardrail_blocked", "code": "guardrail_intervention", "message": "no"

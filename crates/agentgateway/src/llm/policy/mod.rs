@@ -494,28 +494,25 @@ pub trait StreamingEvaluator: Send {
 pub enum StreamingGuardrailOutcome {
 	/// Content was blocked; include the rejection body to encode for the stream.
 	Blocked(Bytes),
-	BlockedCustom(Bytes),
 }
 
 impl StreamingGuardrailOutcome {
-	fn into_body(self) -> Bytes {
-		match self {
-			Self::Blocked(body) | Self::BlockedCustom(body) => body,
-		}
-	}
-
+	/// Event with the rejection under `error`; bodies that already have that key are kept as is.
 	pub(crate) fn into_event(self) -> serde_json::Map<String, serde_json::Value> {
-		if let Self::BlockedCustom(body) = &self
-			&& let Ok(event) = serde_json::from_slice(body)
-		{
-			return event;
-		}
-		let body = self.into_body();
-		let error = serde_json::json!({
-			"type": "guardrail_blocked",
-			"code": "guardrail_intervention",
-			"message": String::from_utf8_lossy(&body),
-		});
+		let Self::Blocked(body) = self;
+		let error = match serde_json::from_slice::<serde_json::Map<_, _>>(&body) {
+			Ok(event)
+				if event.contains_key("error") || event.get("type").is_some_and(|t| t == "error") =>
+			{
+				return event;
+			},
+			Ok(error) => error.into(),
+			Err(_) => serde_json::json!({
+				"type": "guardrail_blocked",
+				"code": "guardrail_intervention",
+				"message": String::from_utf8_lossy(&body),
+			}),
+		};
 		serde_json::Map::from_iter([("error".to_string(), error)])
 	}
 }
@@ -668,7 +665,7 @@ impl PromptGuard {
 							.await
 							.map(|b| b.to_bytes())
 							.unwrap_or_else(|_| g.rejection.body.clone());
-						blocked = Some(g.rejection.streaming_outcome(body));
+						blocked = Some(StreamingGuardrailOutcome::Blocked(body));
 						break;
 					}
 					// The realtime path cannot rewrite the original WebSocket frame.
@@ -758,7 +755,7 @@ impl PromptGuard {
 		let streaming = match rejection {
 			Some(rejected) => {
 				let body = rejected.into_body().collect().await?.to_bytes();
-				Some(guard.rejection.streaming_outcome(body))
+				Some(StreamingGuardrailOutcome::Blocked(body))
 			},
 			None => None,
 		};
@@ -2380,14 +2377,6 @@ impl RequestRejection {
 				warn!("guardrail rejection bodyExpression failed, using the original rejection: {e}");
 				rejected
 			},
-		}
-	}
-
-	fn streaming_outcome(&self, body: Bytes) -> StreamingGuardrailOutcome {
-		if self.body_expression.is_some() {
-			StreamingGuardrailOutcome::BlockedCustom(body)
-		} else {
-			StreamingGuardrailOutcome::Blocked(body)
 		}
 	}
 
