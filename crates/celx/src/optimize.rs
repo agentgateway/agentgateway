@@ -1,12 +1,15 @@
-use std::sync::Arc;
-
 use cel::common::ast::{CallExpr, Expr, SelectExpr};
 use cel::objects::{OpaqueValue, StringValue};
 use cel::{Context, ExecutionError, FunctionContext, IdedExpr, ResolveResult, Value};
 use serde::Serialize;
 
 pub fn insert_all(ctx: &mut Context) {
-	ctx.add_function("precompiled_matches", PrecompileRegex::precompiled_matches)
+	ctx.add_function("precompiled_matches", PrecompileRegex::precompiled_matches);
+	ctx.add_function("precompiled_replace", PrecompileRegex::precompiled_replace);
+	ctx.add_function(
+		"precompiled_replace_all",
+		PrecompileRegex::precompiled_replace_all,
+	);
 }
 
 pub struct DefaultOptimizer;
@@ -57,31 +60,37 @@ impl DefaultOptimizer {
 				Some(Expr::Inline(Value::Object(OpaqueValue::new(parsed))))
 			},
 			"matches" if c.args.len() == 1 && c.target.is_some() => {
-				let t = c.target.clone()?;
-				let arg = c.args.first()?.clone();
-				let id = arg.id;
-				let Value::String(arg) = expr_as_value(arg)? else {
-					return None;
-				};
-
-				// TODO: translate regex compile failures into inlined failures
-				let opaque = Value::Object(OpaqueValue::new(PrecompileRegex(
-					regex::Regex::new(&arg).ok()?,
-				)));
-				let id_expr = IdedExpr {
-					id,
-					expr: Expr::Inline(opaque),
-				};
-				// We invert this to be 'regex.precompiled_matches(string)'
-				// instead of 'string.matches(regex)'
-				Some(Expr::Call(CallExpr {
-					func_name: "precompiled_matches".to_string(),
-					target: Some(Box::new(id_expr)),
-					args: vec![*t],
-				}))
+				Self::precompile_regex("precompiled_matches", c)
+			},
+			"regexReplace" if c.args.len() == 2 && c.target.is_some() => {
+				Self::precompile_regex("precompiled_replace", c)
+			},
+			"regexReplaceAll" if c.args.len() == 2 && c.target.is_some() => {
+				Self::precompile_regex("precompiled_replace_all", c)
 			},
 			_ => None,
 		}
+	}
+
+	/// Compiles the constant regex that is the first argument of `c`. The call is inverted to be
+	/// `regex.func_name(string, ..)` instead of `string.matches(regex, ..)`.
+	fn precompile_regex(func_name: &str, c: &CallExpr) -> Option<Expr> {
+		let IdedExpr { id, expr } = c.args.first()?;
+		let Expr::Inline(Value::String(pattern)) = expr else {
+			return None;
+		};
+		// TODO: translate regex compile failures into inlined failures
+		let regex = PrecompileRegex(regex::Regex::new(pattern).ok()?);
+		let mut args = c.args.clone();
+		args[0] = *c.target.clone()?;
+		Some(Expr::Call(CallExpr {
+			func_name: func_name.to_string(),
+			target: Some(Box::new(IdedExpr {
+				id: *id,
+				expr: Expr::Inline(Value::Object(OpaqueValue::new(regex))),
+			})),
+			args,
+		}))
 	}
 }
 impl cel::Optimizer for DefaultOptimizer {
@@ -114,21 +123,37 @@ impl Eq for PrecompileRegex {}
 
 impl PrecompileRegex {
 	crate::impl_functions! {{}, {}}
+	fn load<'b>(ftx: &'b FunctionContext<'_, '_>) -> Result<&'b regex::Regex, ExecutionError> {
+		let (got, regex) = match &ftx.this {
+			Some(Value::Object(obj)) => (obj.type_name(), obj.downcast_ref::<Self>()),
+			Some(this) => (this.type_of().as_str(), None),
+			None => return Err(ExecutionError::missing_argument_or_target()),
+		};
+		match regex {
+			Some(regex) => Ok(&regex.0),
+			None => Err(ExecutionError::UnexpectedType {
+				got,
+				want: "precompiled_regex",
+			}),
+		}
+	}
 	pub fn precompiled_matches<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
-		let this: Value = ftx.this()?;
-		let val: Arc<str> = ftx.arg(0)?;
-		let Value::Object(obj) = this else {
-			return Err(ExecutionError::UnexpectedType {
-				got: this.type_of().as_str(),
-				want: "precompiled_regex",
-			});
+		let regex = Self::load(ftx)?;
+		let Value::String(val) = ftx.value(0)? else {
+			return Err(ExecutionError::no_such_key("todo"));
 		};
-		let Some(rgx) = obj.downcast_ref::<Self>() else {
-			return Err(ExecutionError::UnexpectedType {
-				got: obj.type_name(),
-				want: "precompiled_regex",
-			});
-		};
-		Ok(Value::Bool(rgx.0.is_match(&val)))
+		Ok(Value::Bool(regex.is_match(&val)))
+	}
+	pub fn precompiled_replace<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
+		let regex = Self::load(ftx)?;
+		let val: StringValue = ftx.arg(0)?;
+		let replacement: StringValue = ftx.arg(1)?;
+		Ok(regex.replace(&val, &*replacement).into_owned().into())
+	}
+	pub fn precompiled_replace_all<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
+		let regex = Self::load(ftx)?;
+		let val: StringValue = ftx.arg(0)?;
+		let replacement: StringValue = ftx.arg(1)?;
+		Ok(regex.replace_all(&val, &*replacement).into_owned().into())
 	}
 }
