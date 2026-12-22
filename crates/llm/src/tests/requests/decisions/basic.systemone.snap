@@ -35,6 +35,12 @@ info:
     "request_model": "gpt-6-luna",
     "provider": "systemone",
     "streaming": false,
-    "params": {}
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "The package was left in the rain and the box is soaked through."
+      }
+    ]
   }
 }

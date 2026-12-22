@@ -28,6 +28,12 @@ info:
     "request_model": "jev-1.13.0",
     "provider": "gemini",
     "streaming": false,
-    "params": {}
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "{\"order_id\":123,\"status\":\"damaged\"}"
+      }
+    ]
   }
 }

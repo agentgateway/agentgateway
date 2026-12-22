@@ -1,8 +1,9 @@
 use agent_core::prelude::Strng;
 use agent_core::strng;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::types::RequestType;
+use crate::types::{ContentScope, RequestText, RequestType, visit_json_strings};
 use crate::{AIError, InputFormat, LLMRequest, SimpleChatCompletionMessage};
 
 /// TypeSafe /v1/systemone request. See https://docs.typesafe.ai/api.
@@ -54,17 +55,52 @@ impl RequestType for Request {
 	}
 
 	fn get_messages(&self) -> Vec<SimpleChatCompletionMessage> {
-		unimplemented!("get_messages is used for prompt guard; prompt guard is disabled for systemone.")
+		let content = match self.rest.get("state") {
+			None | Some(Value::Null) => return Vec::new(),
+			Some(Value::String(text)) => strng::new(text),
+			Some(state) => strng::new(state.to_string()),
+		};
+		vec![SimpleChatCompletionMessage {
+			role: strng::literal!("user"),
+			content,
+		}]
 	}
 
-	fn set_messages(&mut self, _messages: Vec<SimpleChatCompletionMessage>) {
-		unimplemented!("set_messages is used for prompt guard; prompt guard is disabled for systemone.")
+	fn set_messages(&mut self, messages: Vec<SimpleChatCompletionMessage>) {
+		let state = messages
+			.iter()
+			.map(|message| message.content.as_str())
+			.collect::<Vec<_>>()
+			.join("\n");
+		if let Value::Object(rest) = &mut self.rest {
+			rest.insert("state".to_string(), Value::String(state));
+		}
 	}
 
-	fn visit_text_mut(&mut self, _f: &mut dyn FnMut(crate::types::RequestText, &mut String)) {
-		unimplemented!(
-			"visit_text_mut is used for prompt guard; prompt guard is disabled for systemone."
-		)
+	fn visit_text_mut(&mut self, f: &mut dyn FnMut(RequestText, &mut String)) {
+		let prompt = RequestText::from(ContentScope::SystemPrompt);
+		let read_only = RequestText::read_only(ContentScope::SystemPrompt);
+		let mut visit = |value: Option<&mut Value>, kind: RequestText| {
+			if let Some(value) = value {
+				visit_json_strings(value, &mut |text| f(kind, text));
+			}
+		};
+		visit(self.rest.get_mut("state"), ContentScope::Messages.into());
+		// Question and choice keys are the answer keys, so they're visited as read-only copies.
+		let questions = self
+			.rest
+			.get_mut("questions")
+			.and_then(Value::as_object_mut);
+		for (name, question) in questions.into_iter().flatten() {
+			visit(Some(&mut Value::String(name.clone())), read_only);
+			if let Some(Value::Object(criteria)) = question.get("criteria") {
+				for value in criteria.keys() {
+					visit(Some(&mut Value::String(value.clone())), read_only);
+				}
+			}
+			visit(question.get_mut("instructions"), prompt);
+			visit(question.get_mut("criteria"), prompt);
+		}
 	}
 }
 
