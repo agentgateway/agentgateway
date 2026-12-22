@@ -20,14 +20,14 @@ use crate::http::ext_authz::proto::{
 use crate::http::filters::BackendRequestTimeout;
 use crate::http::{
 	HeaderName, HeaderOrPseudo, PolicyResponse, Request, RequestOrResponse, Response,
-	envoy_proto_common, jwt,
+	envoy_proto_common,
 };
 use crate::proxy::dtrace::{Severity, pol_event, pol_result_timed};
 use crate::proxy::httpproxy::PolicyClient;
 use crate::proxy::{ProxyError, ProxyResponseReason, dtrace};
-use crate::telemetry::log::{RequestLog, copy_span_writer};
+use crate::telemetry::log::RequestLog;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
-use crate::transport::stream::{TCPConnectionInfo, TLSConnectionInfo};
+use crate::transport::stream::TLSConnectionInfo;
 use crate::types::agent::RetryableBackend;
 use crate::*;
 
@@ -251,12 +251,12 @@ impl ExtAuthz {
 		destination: crate::cel::DestinationContext,
 	) -> Result<(), ProxyError> {
 		debug_assert!(matches!(self.protocol, Protocol::Http { .. }));
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("/")
 			.body(http::Body::empty())
 			.map_err(|e| ProxyError::Processing(e.into()))?;
-		req.extensions_mut().insert(source);
-		req.extensions_mut().insert(destination);
+		req.ctx.source = Some(Box::new(source));
+		req.ctx.destination = Some(Box::new(destination));
 
 		match self.check_http(client, &mut req).await {
 			Ok(_) => Ok(()),
@@ -406,19 +406,21 @@ impl ExtAuthz {
 		pol_event!(Severity::Info, "{}", cache_lookup);
 		let policy_client =
 			client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::ExtAuthz);
-		let chan = self.target.grpc_channel(policy_client.clone());
+		let mut chan = self.target.grpc_channel(policy_client.clone());
+		chan.timeout = Some(Duration::from_secs(2));
+		chan.span_writer = req.ctx.span_writer.clone();
 		let mut grpc_client = AuthorizationClient::new(chan)
 			.max_decoding_message_size(defaults::GRPC_MAX_DECODING_MESSAGE_SIZE);
 		// Get connection info with proper error handling
 		// Clone the fields we need to avoid borrow checker issues
 		let (peer_addr, local_addr, connection_start_time) = {
-			let tcp_info = req.extensions().get::<TCPConnectionInfo>().ok_or_else(|| {
-				warn!("TCPConnectionInfo not found in request extensions");
+			let tcp_info = req.ctx.tcp.as_ref().ok_or_else(|| {
+				warn!("TCPConnectionInfo missing from request");
 				ProxyError::Processing(anyhow::anyhow!("Missing TCP connection info"))
 			})?;
 			(tcp_info.peer_addr, tcp_info.local_addr, tcp_info.start)
 		};
-		let tls_info = req.extensions().get::<TLSConnectionInfo>().cloned();
+		let tls_info = req.ctx.tls.as_deref().cloned();
 
 		// Handle multi-value headers: comma-separated except cookies use "; " separator
 		// https://github.com/envoyproxy/envoy/blob/d9e0412bd471a80e0938102c0c8cbff1caedd4cf/source/common/http/header_map_impl.cc#L28-L33
@@ -477,8 +479,9 @@ impl ExtAuthz {
 		let request_time = SystemTime::now() - connection_start_time.elapsed();
 
 		let request_id = req
-			.extensions()
-			.get::<crate::telemetry::trc::TraceParent>()
+			.ctx
+			.trace_parent
+			.as_deref()
 			.map(|tp| tp.to_string())
 			.unwrap_or_else(|| crate::telemetry::trc::TraceParent::new().to_string());
 
@@ -571,12 +574,7 @@ impl ExtAuthz {
 			}),
 		};
 		let mut authz_req = tonic::Request::new(authz_req);
-		// Set the default request timeout. This can be overridden by a timeout on the Backend object itself.
-		authz_req
-			.extensions_mut()
-			.insert(BackendRequestTimeout(Duration::from_secs(2)));
-		copy_span_writer(req.extensions(), authz_req.extensions_mut());
-		let mut span = policy_client.start_grpc_span(
+		let mut span = policy_client.with_parent(req).start_grpc_span(
 			&mut authz_req,
 			self.target.target.as_ref(),
 			"/envoy.service.auth.v3.Authorization/Check",
@@ -797,11 +795,13 @@ impl ExtAuthz {
 
 		// If the user defined their own path expression, use that.
 		// Else, use the original URL path.
-		let rb = ::http::Request::builder().method(req.method()).uri(path);
+		let rb = crate::http::Request::builder()
+			.method(req.method())
+			.uri(path);
 		let mut check_req = rb
 			.body(http::Body::empty())
 			.map_err(|e| ProxyError::Processing(e.into()))?;
-		copy_span_writer(req.extensions(), check_req.extensions_mut());
+		check_req.ctx.span_writer = req.ctx.span_writer.clone();
 
 		// Include any request headers
 		let include = if self.include_request_headers.is_empty() {
@@ -839,9 +839,7 @@ impl ExtAuthz {
 			);
 		}
 		// Set the default request timeout. This can be overridden by a timeout on the Backend object itself.
-		check_req
-			.extensions_mut()
-			.insert(BackendRequestTimeout(Duration::from_secs(2)));
+		check_req.ctx.backend_timeout = Some(BackendRequestTimeout(Duration::from_secs(2)));
 		let client = client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::ExtAuthz);
 		let resp = self.target.call(&client, check_req.map(|_| body)).await;
 		let mut resp = match resp {
@@ -881,9 +879,7 @@ impl ExtAuthz {
 						},
 					})
 					.collect::<serde_json::Map<_, _>>();
-				req
-					.extensions_mut()
-					.insert(ExtAuthzDynamicMetadata(m.clone()));
+				req.ctx.extauthz = Some(Box::new(ExtAuthzDynamicMetadata(m.clone())));
 				dynamic_metadata = Some(m);
 			}
 			self.insert_cache(
@@ -982,7 +978,7 @@ impl ExtAuthz {
 				Some(Metadata { filter_metadata: m })
 			},
 			None => {
-				if let Some(jc) = req.extensions().get::<jwt::Claims>() {
+				if let Some(jc) = req.ctx.jwt.as_deref() {
 					Some(Metadata {
 						filter_metadata: HashMap::from([(
 							"envoy.filters.http.jwt_authn".to_string(),
@@ -1323,9 +1319,7 @@ impl CachedHttpPolicyResponse {
 					}
 				}
 				if let Some(dynamic_metadata) = dynamic_metadata {
-					req
-						.extensions_mut()
-						.insert(ExtAuthzDynamicMetadata(dynamic_metadata));
+					req.ctx.extauthz = Some(Box::new(ExtAuthzDynamicMetadata(dynamic_metadata)));
 				}
 				Ok(PolicyResponse::default())
 			},
@@ -1355,9 +1349,7 @@ fn insert_dynamic_metadata(
 	if let Some(dynamic_metadata) = dynamic_metadata
 		&& !dynamic_metadata.is_empty()
 	{
-		req
-			.extensions_mut()
-			.insert(ExtAuthzDynamicMetadata(dynamic_metadata));
+		req.ctx.extauthz = Some(Box::new(ExtAuthzDynamicMetadata(dynamic_metadata)));
 	}
 }
 

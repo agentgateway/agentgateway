@@ -100,7 +100,7 @@ async fn exchange_token_with_timeout(
 	mut form: Vec<(&'static str, String)>,
 	timeout: Duration,
 ) -> Result<TokenResponse, Error> {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::POST)
 		.uri(provider.token_endpoint.as_str())
 		.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
@@ -116,7 +116,7 @@ async fn exchange_token_with_timeout(
 	let mut req = req
 		.body(Body::from(body))
 		.map_err(|e| Error::Config(format!("failed to build token exchange request: {e}")))?;
-	req.extensions_mut().insert(BackendRequestTimeout(timeout));
+	req.ctx.backend_timeout = Some(BackendRequestTimeout(timeout));
 	let resp = client
 		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Oidc)
 		.simple_call(req)

@@ -9,6 +9,8 @@ disallowed-methods = [
   { path = "rustls::crypto::default_fips_provider", reason = "TLS providers must come from agentgateway::crypto::tls", allow-invalid = true },
   { path = "rustls_symcrypt::default_symcrypt_provider", reason = "TLS providers must come from agentgateway::crypto::tls", allow-invalid = true },
   { path = "rustls::ConfigBuilder::with_ech", reason = "ECH changes whether a rustls client config is FIPS-compatible", allow-invalid = true },
+  { path = "http::Request::extensions", reason = "gateway request state belongs in typed fields on crate::http::RequestContext (req.ctx)" },
+  { path = "http::Request::extensions_mut", reason = "gateway request state belongs in typed fields on crate::http::RequestContext (req.ctx)" },
 ]
 
 disallowed-fields = [
@@ -19,4 +21,5 @@ disallowed-fields = [
   { path = "rustls::crypto::CryptoProvider::signature_verification_algorithms", reason = "TLS providers may only be assembled in agentgateway::crypto::tls" },
   { path = "rustls::crypto::CryptoProvider::secure_random", reason = "TLS providers may only be assembled in agentgateway::crypto::tls" },
   { path = "rustls::crypto::CryptoProvider::key_provider", reason = "TLS providers may only be assembled in agentgateway::crypto::tls" },
+  { path = "http::request::Parts::extensions", reason = "gateway request state belongs in typed fields on crate::http::RequestContext (req.ctx)" },
 ]

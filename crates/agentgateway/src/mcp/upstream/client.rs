@@ -46,11 +46,9 @@ impl McpHttpClient {
 		&self,
 		mut req: crate::http::Request,
 	) -> Result<http::Response<crate::http::Body>, ProxyError> {
-		req
-			.extensions_mut()
-			.insert(crate::telemetry::upstream::UpstreamTarget(
-				self.target_name.clone(),
-			));
+		req.ctx.upstream_target = Some(Box::new(crate::telemetry::upstream::UpstreamTarget(
+			self.target_name.clone(),
+		)));
 		let client = self.client.with_parent(&req);
 		let mut policies = self.base_policies.clone();
 		let pinned = (self.stateful && policies.override_dest.is_none())

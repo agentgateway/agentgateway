@@ -660,7 +660,7 @@ struct Transport {
 
 impl Transport {
 	async fn send(&self, body: Bytes, retry_codes: &[::http::StatusCode]) -> Outcome {
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.method(::http::Method::POST)
 			.uri(self.uri.clone());
 		let req = if self.grpc {

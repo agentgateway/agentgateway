@@ -9,7 +9,6 @@ use serde_json::{Map, Value};
 use tracing::{debug, trace, warn};
 
 use super::{AuthorizationLocation, BackendAuthError};
-use crate::http::jwt::Claims;
 use crate::http::oauth::{
 	TOKEN_TYPE_ACCESS, TOKEN_TYPE_ID, TOKEN_TYPE_ID_JAG, TOKEN_TYPE_JWT, TOKEN_TYPE_WAG,
 };
@@ -991,8 +990,9 @@ fn subject_may_act_claim<'a>(
 	subject_token: &str,
 ) -> Option<Cow<'a, Map<String, Value>>> {
 	let validated_claims = req
-		.extensions()
-		.get::<Claims>()
+		.ctx
+		.jwt
+		.as_deref()
 		.filter(|claims| claims.jwt.expose_secret() == subject_token);
 	if let Some(claims) = validated_claims {
 		return may_act_claim_from_value(claims.inner.get("may_act")).map(Cow::Borrowed);

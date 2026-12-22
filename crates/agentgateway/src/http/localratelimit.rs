@@ -349,7 +349,7 @@ mod policy_tests {
 	}
 
 	fn request_with(headers: &[(&str, &str)]) -> http::Request {
-		let mut req = ::http::Request::builder().uri("http://localhost/v1/chat/completions");
+		let mut req = crate::http::Request::builder().uri("http://localhost/v1/chat/completions");
 		for (name, value) in headers {
 			req = req.header(*name, *value);
 		}
@@ -435,7 +435,7 @@ mod policy_tests {
 		let rl = keyed_requests_limit(1, "llm.requestModel");
 		let with_model = |model: &str| {
 			let mut req = request("alice");
-			req.extensions_mut().insert(crate::cel::RequestModel {
+			req.ctx.llm().request_model = Some(crate::cel::RequestModel {
 				request_model: model.into(),
 				original_model: model.into(),
 			});

@@ -117,7 +117,7 @@ mod tests {
 
 	fn request_context() -> IncomingRequestContext {
 		let mut ctx = IncomingRequestContext::empty();
-		ctx.extensions_mut().insert(crate::mcp::MCPInfo::default());
+		ctx.request.ctx.mcp().info = Some(Default::default());
 		ctx
 	}
 

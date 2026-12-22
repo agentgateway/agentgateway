@@ -22,7 +22,7 @@ use crate::types::agent::SimpleBackendReferenceWithPolicies;
 use crate::*;
 
 /// Per-request bag of values that `mcpGuardrails` request-phase processors attach via
-/// `McpRequestResult.metadata`. Merged into the request extensions and exposed
+/// `McpRequestResult.metadata`. Merged into the request context and exposed
 /// to CEL as `mcpGuardrails.<key>` for backend request filters (e.g. `transformation`).
 /// Multiple processors merge into the same map; later writes win on key collisions.
 #[apply(schema!)]
@@ -403,7 +403,7 @@ pub async fn run_call_request<
 	req_ctx: &mut IncomingRequestContext,
 	client: &PolicyClient,
 ) -> Outcome<P> {
-	let client = client.with_parent_extensions(req_ctx.extensions());
+	let client = client.with_parent_context(&req_ctx.request.ctx);
 	for processor in &ext.processors {
 		if !processor.runs_request(ctx.method) {
 			continue;
@@ -430,7 +430,7 @@ pub async fn run_response(
 	req_ctx: &IncomingRequestContext,
 	client: &PolicyClient,
 ) -> Outcome<rmcp::model::ServerResult> {
-	let client = client.with_parent_extensions(req_ctx.extensions());
+	let client = client.with_parent_context(&req_ctx.request.ctx);
 	let mut body = MCPBody::new(Some(result));
 	for processor in &ext.processors {
 		if !processor.runs_response(method) {

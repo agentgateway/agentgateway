@@ -419,9 +419,7 @@ mod tests {
 			request: ClientRequest::PingRequest(Default::default()),
 		};
 		let mut ctx = IncomingRequestContext::empty();
-		ctx
-			.extensions_mut()
-			.insert(BackendRequestTimeout(Duration::from_secs(2)));
+		ctx.request.ctx.backend_timeout = Some(BackendRequestTimeout(Duration::from_secs(2)));
 
 		let Err(err) = upstream.generic_stream("stalled", req, &ctx).await else {
 			panic!("expected timeout");

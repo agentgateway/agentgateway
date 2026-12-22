@@ -3023,7 +3023,7 @@ mod tests {
 	}
 
 	fn request_for_policy_selection() -> crate::http::Request {
-		::http::Request::builder()
+		crate::http::Request::builder()
 			.uri("http://example.com/")
 			.body(crate::http::Body::empty())
 			.expect("request should build")
@@ -3169,7 +3169,7 @@ mod tests {
 		assert!(routes.contains(&route_key));
 		let route = routes.iter().find(|route| route.key == route_key).unwrap();
 		let matches_path = |path: &str| {
-			let request = ::http::Request::builder()
+			let request = crate::http::Request::builder()
 				.uri(path)
 				.body(crate::http::Body::empty())
 				.unwrap();

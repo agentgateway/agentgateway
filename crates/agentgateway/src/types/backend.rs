@@ -1,5 +1,4 @@
 use crate::http::filters::BackendRequestTimeout;
-use crate::proxy::httpproxy::HttpsListener;
 use crate::types::agent::SimpleBackendReference;
 use crate::{apply, *};
 
@@ -33,7 +32,7 @@ pub struct HTTP {
 impl HTTP {
 	pub fn apply(&self, req: &mut http::Request, version_override: Option<::http::Version>) {
 		if let Some(timeout) = self.request_timeout {
-			req.extensions_mut().insert(BackendRequestTimeout(timeout));
+			req.ctx.backend_timeout = Some(BackendRequestTimeout(timeout));
 		};
 		// Version override comes from a Service having a version specified. A policy is more specific
 		// so we use the policy first.
@@ -47,7 +46,7 @@ impl HTTP {
 				// protocol.
 				// If they are plaintext, however, that means the client very intentionally sent HTTP/2, and we respect that.
 				// Additionally, since gRPC is known to only work over HTTP/2, we special case that.
-				if req.extensions().get::<HttpsListener>().is_some() {
+				if req.ctx.https_listener {
 					// Do not trust the downstream, use HTTP/1.1
 					if http::is_grpc_content_type(req.headers()) {
 						Some(::http::Version::HTTP_2)

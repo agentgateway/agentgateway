@@ -12,7 +12,7 @@ fn compressor(
 	accept_encoding: &'static str,
 	algorithms: Vec<CompressionAlgorithm>,
 ) -> ResponseCompressor {
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.header(ACCEPT_ENCODING, accept_encoding)
 		.body(Body::empty())
 		.unwrap();
@@ -28,7 +28,7 @@ fn response(content_type: &str, body: &'static str) -> Response {
 }
 
 fn request(encoding: &str, body: bytes::Bytes) -> Request {
-	::http::Request::builder()
+	crate::http::Request::builder()
 		.header(CONTENT_ENCODING, encoding)
 		.header(CONTENT_LENGTH, body.len())
 		.body(Body::from(body))
@@ -190,7 +190,7 @@ fn response_compression_head_and_plaintext_headers() {
 	let policy = ResponseCompression {
 		algorithms: vec![CompressionAlgorithm::Gzip],
 	};
-	let head = ::http::Request::builder()
+	let head = crate::http::Request::builder()
 		.method(http::Method::HEAD)
 		.header(ACCEPT_ENCODING, GZIP)
 		.body(Body::empty())

@@ -26,19 +26,12 @@ async fn classify_request(req: &mut Request) -> RequestType {
 					|| path.ends_with("/.well-known/agent-card.json")) =>
 		{
 			// Use the original URL so we know where to send them back to
-			let uri = req
-				.extensions()
-				.get::<filters::OriginalUrl>()
-				.map(|u| u.0.clone())
-				.unwrap_or_else(|| req.uri().clone());
+			let uri = req.original_uri().clone();
 			let uri = crate::http::x_headers::apply_forwarded_scheme(uri, req.headers());
 			// Also record the (possibly rewritten) backend path so we can compute
 			// relative interface URLs on the response side.
 			let backend_path = req.uri().path().to_string();
-			let rewrite = req
-				.extensions()
-				.get::<filters::AppliedUrlRewrite>()
-				.cloned();
+			let rewrite = req.ctx.url_rewrite.as_deref().cloned();
 			RequestType::AgentCard(uri, backend_path, rewrite)
 		},
 		(m, _) if m == http::Method::POST => {

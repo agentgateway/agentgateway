@@ -12,7 +12,7 @@ use crate::types::frontend::PathNormalization;
 
 #[cfg(test)]
 fn request(uri: &str) -> Request {
-	::http::Request::builder()
+	Request::builder()
 		.uri(format!("https://example.com{uri}"))
 		.body(Body::empty())
 		.expect("valid request")
@@ -165,7 +165,7 @@ fn path_normalization_skips_non_origin_form() {
 	use PathNormalization::*;
 	let all = [MergeSlash, DotSegment, DecodeUnreserved, RejectEscapedSlash];
 
-	let mut options = ::http::Request::builder()
+	let mut options = Request::builder()
 		.method(::http::Method::OPTIONS)
 		.uri("*")
 		.body(Body::empty())
@@ -173,7 +173,7 @@ fn path_normalization_skips_non_origin_form() {
 	normalize_path_for_proxy(&mut options, &all).expect("OPTIONS * is left alone");
 	assert_eq!(options.uri(), "*");
 
-	let mut connect = ::http::Request::builder()
+	let mut connect = Request::builder()
 		.method(::http::Method::CONNECT)
 		.uri("example.com:443")
 		.body(Body::empty())

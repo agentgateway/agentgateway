@@ -36,8 +36,11 @@ use rmcp::model::{
 	SubscriptionsListenRequestMethod, UnsubscribeRequestMethod, UpdateTaskMethod,
 };
 pub use router::App;
+pub(crate) use streamablehttp::RequestProtocol;
 use thiserror::Error;
-pub(crate) use upstream::{OpenAPITools, openapi_server_prefix, parse_openapi_schema};
+pub(crate) use upstream::{
+	McpHttpClient, OpenAPITools, openapi_server_prefix, parse_openapi_schema,
+};
 
 use crate::http::SyncResponse;
 use crate::proxy::ProxyError;
@@ -432,7 +435,7 @@ pub(crate) async fn maybe_convert_mcp_error<T>(
 	{
 		return Err(err);
 	}
-	let limit = crate::http::buffer_limit(req);
+	let limit = req.buffer_limit();
 	let parsed = match req.body_mut().inspect(limit).await {
 		Ok(crate::http::BodyInspection::Complete(bytes)) => {
 			serde_json::from_slice::<rmcp::model::ClientJsonRpcMessage>(&bytes).ok()

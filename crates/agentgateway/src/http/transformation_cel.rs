@@ -160,7 +160,6 @@ impl Transformation {
 		request: Option<&RequestSnapshot>,
 	) -> anyhow::Result<()> {
 		if let Some(request_metadata) = request.and_then(|req| req.metadata.as_ref()) {
-			// Transformation metadata is currently stored in request/response extensions.
 			// Seed request metadata into the response extension so response-phase CEL,
 			// response snapshots, and log CEL all see one accumulated metadata map.
 			// Keep existing response keys so response metadata wins on conflicts.
@@ -272,18 +271,10 @@ impl Transformation {
 	}
 
 	fn get_meta<'a>(r: &'a mut RequestOrResponse<'_>) -> &'a mut TransformationMetadata {
-		let ext = match r {
-			RequestOrResponse::Request(req) => req.extensions_mut(),
-			RequestOrResponse::Response(resp) => resp.extensions_mut(),
-		};
-
-		if ext.get::<TransformationMetadata>().is_none() {
-			ext.insert(TransformationMetadata::default());
+		match r {
+			RequestOrResponse::Request(req) => req.ctx.metadata.get_or_insert_default(),
+			RequestOrResponse::Response(resp) => resp.extensions_mut().get_or_insert_default(),
 		}
-
-		ext
-			.get_mut::<TransformationMetadata>()
-			.expect("we just put this there!")
 	}
 }
 

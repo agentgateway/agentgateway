@@ -60,7 +60,7 @@ config:
 	let exp = Expression::new_strict("agwCustomNestedIsGet()").unwrap();
 	let mut cb = ContextBuilder::new();
 	cb.register_expression(&exp);
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::GET)
 		.body(Body::empty())
 		.unwrap();
@@ -109,7 +109,7 @@ fn test_permissive() {
 }
 #[test]
 fn test_eval() {
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(Method::GET)
 		.header("x-example", "value")
 		.body(Body::empty())
@@ -120,7 +120,7 @@ fn test_eval() {
 #[test]
 fn expression() {
 	let expr = r#"request.method == "GET" && request.headers["x-example"] == "value""#;
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(Method::GET)
 		.uri("http://example.com")
 		.header("x-example", "value")
@@ -134,7 +134,7 @@ async fn log_only_request_body_records_without_buffering() {
 	let exp = Expression::new_strict("request.body").unwrap();
 	let mut cb = ContextBuilder::new();
 	cb.register_log_expression(&exp);
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::POST)
 		.uri("http://example.com")
 		.body(Body::from_stream(tokio_stream::iter([Ok::<
@@ -142,9 +142,7 @@ async fn log_only_request_body_records_without_buffering() {
 			std::convert::Infallible,
 		>("hello")])))
 		.unwrap();
-	req
-		.extensions_mut()
-		.insert(crate::http::BufferLimit::new(5));
+	req.ctx.buffer_limit = Some(crate::http::BufferLimit::new(5));
 
 	cb.maybe_buffer_request_body(&mut req).await.unwrap();
 
@@ -170,7 +168,7 @@ async fn request_body_expression_buffers_before_log() {
 	let exp = Expression::new_strict("request.body").unwrap();
 	let mut cb = ContextBuilder::new();
 	cb.register_expression(&exp);
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::POST)
 		.uri("http://example.com")
 		.body(Body::from_stream(tokio_stream::iter([Ok::<
@@ -178,9 +176,7 @@ async fn request_body_expression_buffers_before_log() {
 			std::convert::Infallible,
 		>("hello")])))
 		.unwrap();
-	req
-		.extensions_mut()
-		.insert(crate::http::BufferLimit::new(5));
+	req.ctx.buffer_limit = Some(crate::http::BufferLimit::new(5));
 
 	cb.maybe_buffer_request_body(&mut req).await.unwrap();
 
@@ -198,7 +194,7 @@ async fn request_body_expression_fails_when_body_exceeds_buffer_limit() {
 	let exp = Expression::new_strict("request.body").unwrap();
 	let mut cb = ContextBuilder::new();
 	cb.register_expression(&exp);
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::POST)
 		.uri("http://example.com")
 		.body(Body::from_stream(tokio_stream::iter([Ok::<
@@ -206,9 +202,7 @@ async fn request_body_expression_fails_when_body_exceeds_buffer_limit() {
 			std::convert::Infallible,
 		>("hello")])))
 		.unwrap();
-	req
-		.extensions_mut()
-		.insert(crate::http::BufferLimit::new(4));
+	req.ctx.buffer_limit = Some(crate::http::BufferLimit::new(4));
 
 	cb.maybe_buffer_request_body(&mut req).await.unwrap();
 
@@ -226,7 +220,7 @@ async fn request_body_expression_fails_when_body_read_fails() {
 	let exp = Expression::new_strict("request.body").unwrap();
 	let mut cb = ContextBuilder::new();
 	cb.register_expression(&exp);
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::POST)
 		.uri("http://example.com")
 		.body(Body::from_stream(tokio_stream::iter([
@@ -252,7 +246,7 @@ async fn request_body_prefix_is_available_when_body_exceeds_buffer_limit() {
 	let exp = Expression::new_strict("request.bodyPrefix").unwrap();
 	let mut cb = ContextBuilder::new();
 	cb.register_expression(&exp);
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::POST)
 		.uri("http://example.com")
 		.body(Body::from_stream(tokio_stream::iter([Ok::<
@@ -260,9 +254,7 @@ async fn request_body_prefix_is_available_when_body_exceeds_buffer_limit() {
 			std::convert::Infallible,
 		>("hello")])))
 		.unwrap();
-	req
-		.extensions_mut()
-		.insert(crate::http::BufferLimit::new(4));
+	req.ctx.buffer_limit = Some(crate::http::BufferLimit::new(4));
 
 	cb.maybe_buffer_request_body(&mut req).await.unwrap();
 
@@ -372,7 +364,7 @@ fn list_in() {
 }
 
 fn request_with_header_modes() -> crate::http::Request {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::GET)
 		.uri("http://example.com")
 		.header("single", "z")
@@ -505,7 +497,7 @@ mod headers {
 	#[test]
 	fn cookie() {
 		let req = || {
-			::http::Request::builder()
+			crate::http::Request::builder()
 				.method(http::Method::GET)
 				.uri("http://example.com")
 				.header("cookie", "session=abc; theme=light")
@@ -582,7 +574,7 @@ mod headers {
 	#[test]
 	fn non_utf8_values() {
 		let req = || {
-			let mut req = ::http::Request::new(crate::http::Body::empty());
+			let mut req = crate::http::Request::new(crate::http::Body::empty());
 			for (name, value) in [
 				("bad", b"\xff".as_slice()),
 				("bad-last", b"1"),
@@ -627,7 +619,7 @@ mod headers {
 
 	#[test]
 	fn cookie_missing() {
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.method(http::Method::GET)
 			.uri("http://example.com")
 			.header("cookie", "session=abc")
@@ -658,16 +650,16 @@ fn jwt_token_is_redacted_by_default() {
 
 #[test]
 fn recurse_jwt_claims() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::GET)
 		.uri("http://example.com")
 		.body(Body::empty())
 		.unwrap();
 	let claims = json!({"sub": "user", "act": {"sub": "agent-a", "act": {"sub": "agent-b"}}});
-	req.extensions_mut().insert(crate::http::jwt::Claims {
+	req.ctx.jwt = Some(Box::new(crate::http::jwt::Claims {
 		inner: claims.as_object().unwrap().clone(),
 		jwt: secrecy::SecretString::new("fake.jwt.token".into()),
-	});
+	}));
 	assert_eq!(
 		json!(["user", "agent-a", "agent-b"]),
 		eval_request(r#"jwt.recurse("act").map(a, a.sub)"#, req)
@@ -685,7 +677,7 @@ mod query_accessors {
 	use crate::http::Body;
 
 	fn request() -> crate::http::Request {
-		::http::Request::builder()
+		crate::http::Request::builder()
 			.method(Method::GET)
 			.uri("http://example.com/api/test?foo=bar&foo=baz&zap=zip")
 			.body(Body::empty())
@@ -774,7 +766,7 @@ fn has_on_dynamic_map() {
 #[test]
 fn unset_values() {
 	let req = || {
-		::http::Request::builder()
+		crate::http::Request::builder()
 			.method(Method::GET)
 			.uri("http://example.com")
 			.header("x-example", "value")

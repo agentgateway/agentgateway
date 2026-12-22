@@ -255,7 +255,7 @@ impl tower::Service<::http::Request<tonic::body::Body>> for GrpcChannel {
 		let target = self.target.clone();
 		let transport = self.transport.clone();
 		let ca_headers = self.headers.clone();
-		let mut req = req.map(http::Body::new);
+		let mut req = http::Request::from_http(req.map(http::Body::new));
 
 		Box::pin(async move {
 			ca_headers.iter().for_each(|(k, v)| {

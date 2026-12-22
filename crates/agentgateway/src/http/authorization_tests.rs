@@ -432,7 +432,7 @@ fn bench(b: Bencher) {
 }
 
 fn req(claims: serde_json::Value) -> Option<RequestSnapshot> {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::POST)
 		.uri("http://example.com/mcp")
 		.body(Body::empty())
@@ -440,10 +440,10 @@ fn req(claims: serde_json::Value) -> Option<RequestSnapshot> {
 	let serde_json::Value::Object(claims) = claims else {
 		unreachable!()
 	};
-	req.extensions_mut().insert(jwt::Claims {
+	req.ctx.jwt = Some(Box::new(jwt::Claims {
 		inner: claims,
 		jwt: Default::default(),
-	});
+	}));
 
-	Some(cel::snapshot_request(&mut req, true))
+	Some(req.snapshot(true))
 }

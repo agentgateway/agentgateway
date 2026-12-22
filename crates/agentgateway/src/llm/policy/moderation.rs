@@ -26,17 +26,16 @@ pub async fn send_request(
 		.collect()
 	});
 	// let auth = BackendAuth::from(moderation.auth.clone());
-	let mut rb = ::http::Request::builder()
+	let rb = crate::http::Request::builder()
 		.uri("https://api.openai.com/v1/moderations")
 		.method(::http::Method::POST)
 		.header(::http::header::CONTENT_TYPE, "application/json");
-	if let Some(claims) = claims {
-		rb = rb.extension(claims);
-	}
-	let req = rb.body(Bytes::from(serde_json::to_vec(&serde_json::json!({
+
+	let mut req = rb.body(Bytes::from(serde_json::to_vec(&serde_json::json!({
 		"input": content,
 		"model": model,
 	}))?))?;
+	req.ctx.jwt = claims.map(Box::new);
 	let mock_be = Backend::Dynamic(
 		ResourceName::new(strng::literal!("_openai-moderation"), strng::literal!("")),
 		None,

@@ -136,79 +136,78 @@ pub fn select_best_route(
 
 	let host = http::get_host(request).ok()?;
 
-	let (default_response, host) =
-		if let Some(wps) = request.extensions().get::<crate::proxy::WaypointService>() {
-			// When routes are attached to a Service via parentRef, they take priority
-			// over listener-attached routes. If service routes exist but none match,
-			// the request is rejected (per GAMMA spec).
-			let svc = wps.as_ref();
-			let svc_nh = svc.namespaced_hostname();
-			let dst_port = dst.port();
-			let svc_routes = {
-				let binds = stores.read_binds();
-				binds.get_service_routes(&svc_nh)
-			};
-			let (has_svc_routes, svc_route_match) = match svc_routes {
-				Some(svc_routes) => {
-					let mut result = None;
-					for hnm in agent::HostnameMatch::all_matches(&svc.hostname) {
-						// Match port-agnostic routes (service_port == 0) and those scoped
-						// to this port. Precedence stays the normal GAMMA order; being
-						// port-scoped is not a tiebreaker (consistent with Istio).
-						result = svc_routes
-							.get_hostname(&hnm)
-							.filter(|(route, _)| route.service_port == 0 || route.service_port == dst_port)
-							.find(|(_, m)| matches_request(m, request))
-							.map(|(route, matcher)| (route.clone(), matcher.path.clone()));
-						if result.is_some() {
-							break;
-						}
-					}
-					(true, result)
-				},
-				None => (false, None),
-			};
-			if let Some(result) = svc_route_match {
-				return Some(result);
-			}
-			if has_svc_routes {
-				// GAMMA: service routes exist but none matched -> reject
-				return None;
-			}
-
-			// No service-keyed routes: fall through to hostname matching with default route
-			let default_route = Route {
-				key: strng::literal!("_waypoint-default"),
-				service_key: Some(svc.namespaced_hostname()),
-				service_port: 0,
-				name: RouteName {
-					name: strng::literal!("_waypoint-default"),
-					namespace: svc.namespace.clone(),
-					rule_name: None,
-					kind: None,
-				},
-				hostnames: vec![],
-				matches: vec![],
-				inline_policies: vec![],
-				llm_router: None,
-				backends: vec![RouteBackendReference {
-					weight: 1,
-					target: BackendReference::Service {
-						name: svc.namespaced_hostname(),
-						port: dst_port,
-					}
-					.into(),
-					inline_policies: Vec::new(),
-				}],
-			};
-			let def = Some((
-				Arc::new(default_route),
-				PathMatch::PathPrefix(strng::new("/")),
-			));
-			(def, Cow::Owned(svc.hostname.to_string()))
-		} else {
-			(None, lowercase_host(host))
+	let (default_response, host) = if let Some(wps) = request.ctx.waypoint.as_ref() {
+		// When routes are attached to a Service via parentRef, they take priority
+		// over listener-attached routes. If service routes exist but none match,
+		// the request is rejected (per GAMMA spec).
+		let svc = wps.as_ref();
+		let svc_nh = svc.namespaced_hostname();
+		let dst_port = dst.port();
+		let svc_routes = {
+			let binds = stores.read_binds();
+			binds.get_service_routes(&svc_nh)
 		};
+		let (has_svc_routes, svc_route_match) = match svc_routes {
+			Some(svc_routes) => {
+				let mut result = None;
+				for hnm in agent::HostnameMatch::all_matches(&svc.hostname) {
+					// Match port-agnostic routes (service_port == 0) and those scoped
+					// to this port. Precedence stays the normal GAMMA order; being
+					// port-scoped is not a tiebreaker (consistent with Istio).
+					result = svc_routes
+						.get_hostname(&hnm)
+						.filter(|(route, _)| route.service_port == 0 || route.service_port == dst_port)
+						.find(|(_, m)| matches_request(m, request))
+						.map(|(route, matcher)| (route.clone(), matcher.path.clone()));
+					if result.is_some() {
+						break;
+					}
+				}
+				(true, result)
+			},
+			None => (false, None),
+		};
+		if let Some(result) = svc_route_match {
+			return Some(result);
+		}
+		if has_svc_routes {
+			// GAMMA: service routes exist but none matched -> reject
+			return None;
+		}
+
+		// No service-keyed routes: fall through to hostname matching with default route
+		let default_route = Route {
+			key: strng::literal!("_waypoint-default"),
+			service_key: Some(svc.namespaced_hostname()),
+			service_port: 0,
+			name: RouteName {
+				name: strng::literal!("_waypoint-default"),
+				namespace: svc.namespace.clone(),
+				rule_name: None,
+				kind: None,
+			},
+			hostnames: vec![],
+			matches: vec![],
+			inline_policies: vec![],
+			llm_router: None,
+			backends: vec![RouteBackendReference {
+				weight: 1,
+				target: BackendReference::Service {
+					name: svc.namespaced_hostname(),
+					port: dst_port,
+				}
+				.into(),
+				inline_policies: Vec::new(),
+			}],
+		};
+		let def = Some((
+			Arc::new(default_route),
+			PathMatch::PathPrefix(strng::new("/")),
+		));
+		(def, Cow::Owned(svc.hostname.to_string()))
+	} else {
+		(None, lowercase_host(host))
+	};
 	let listener_routes = {
 		let binds = stores.read_binds();
 		binds.get_listener_routes(&listener.key)

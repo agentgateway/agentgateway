@@ -50,9 +50,7 @@ impl Buffer {
 			return Ok(());
 		}
 
-		let limit = request
-			.max_bytes
-			.unwrap_or_else(|| crate::http::buffer_limit(req));
+		let limit = request.max_bytes.unwrap_or_else(|| req.buffer_limit());
 		match buffer_body(req.body_mut(), limit, request.failure_mode).await {
 			Ok(()) => {},
 			Err(e) => {
@@ -62,9 +60,7 @@ impl Buffer {
 		}
 		// Explicit policy limits override the request's default.
 		if let Some(limit) = request.max_bytes {
-			req
-				.extensions_mut()
-				.insert(crate::transport::BufferLimit::new(limit));
+			req.ctx.buffer_limit = Some(crate::transport::BufferLimit::new(limit));
 		}
 		Ok(())
 	}

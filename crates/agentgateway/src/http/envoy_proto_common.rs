@@ -177,7 +177,10 @@ mod tests {
 		}
 	}
 
-	fn apply_request_options(req: &mut ::http::Request<Body>, options: &[ProtoHeaderValueOption]) {
+	fn apply_request_options(
+		req: &mut crate::http::Request<Body>,
+		options: &[ProtoHeaderValueOption],
+	) {
 		let mut rr = RequestOrResponse::Request(req);
 		for option in options {
 			apply_header_option(&mut rr, option);
@@ -333,7 +336,7 @@ mod tests {
 
 	#[test]
 	fn test_apply_header_option_request() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com")
 			.header("existing", "value1")
 			.body(Body::empty())
@@ -358,7 +361,7 @@ mod tests {
 
 	#[test]
 	fn test_apply_pseudo_headers_request_with_raw_value() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/old-path")
 			.method("GET")
 			.body(Body::empty())
@@ -382,7 +385,7 @@ mod tests {
 
 	#[test]
 	fn test_apply_pseudo_headers_request_with_value_field() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/old-path")
 			.method("GET")
 			.body(Body::empty())
@@ -402,7 +405,7 @@ mod tests {
 
 	#[test]
 	fn test_pseudo_headers_request_raw_value_precedence() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/path")
 			.method("GET")
 			.body(Body::empty())
@@ -484,7 +487,7 @@ mod tests {
 
 	#[test]
 	fn test_apply_mixed_headers_and_pseudo_headers_request() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/path")
 			.method("GET")
 			.header("x-custom", "old-value")
@@ -519,7 +522,7 @@ mod tests {
 
 	#[test]
 	fn test_apply_host_header_request_lifts_to_authority() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/path")
 			.method("GET")
 			.header("host", "stale.example.com")
@@ -546,7 +549,7 @@ mod tests {
 
 	#[test]
 	fn test_apply_host_header_request_add_if_absent_sets_authority() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/path")
 			.method("GET")
 			.body(Body::empty())
@@ -572,7 +575,7 @@ mod tests {
 
 	#[test]
 	fn test_apply_host_header_request_remove_keeps_authority() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/path")
 			.method("GET")
 			.header("host", "stale.example.com")

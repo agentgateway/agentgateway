@@ -12,25 +12,14 @@ use tracing::{debug, warn};
 use crate::cel;
 use crate::http::envoy_proto_common::json_to_prost_value;
 use crate::http::ext_proc::GrpcReferenceChannel;
-use crate::http::filters::BackendRequestTimeout;
 use crate::mcp::guardrails::wire::ext_mcp_client::ExtMcpClient;
 use crate::mcp::guardrails::wire::{
 	self, AuthorizationError, McpRequest, McpResponse, mcp_request_result, mcp_response_result,
 };
-use crate::mcp::guardrails::{
-	FailureMode, HeaderFilter, MCPBody, McpGuardrailsDynamicMetadata, Outcome, Remote,
-};
+use crate::mcp::guardrails::{FailureMode, HeaderFilter, MCPBody, Outcome, Remote};
 use crate::mcp::upstream::IncomingRequestContext;
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
-
-fn with_default_timeout<T>(msg: T) -> tonic::Request<T> {
-	let mut req = tonic::Request::new(msg);
-	req
-		.extensions_mut()
-		.insert(BackendRequestTimeout(Duration::from_secs(10)));
-	req
-}
 
 pub(crate) async fn check_request<P: serde::Serialize + serde::de::DeserializeOwned>(
 	remote: &Remote,
@@ -60,7 +49,7 @@ pub(crate) async fn check_request<P: serde::Serialize + serde::de::DeserializeOw
 	let policy_client =
 		client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail);
 	let mut grpc = build_client(remote, policy_client.clone());
-	let mut tonic_req = with_default_timeout(req);
+	let mut tonic_req = tonic::Request::new(req);
 	let mut span = policy_client.start_grpc_span(
 		&mut tonic_req,
 		remote.target.target.as_ref(),
@@ -137,7 +126,7 @@ fn apply_request_side(
 		apply_header_mutation(method, backends, hm, req_ctx.headers_mut());
 	}
 	if let Some(m) = metadata {
-		merge_metadata_into_extensions(method, backends, &m, req_ctx.extensions_mut());
+		merge_metadata(method, backends, &m, &mut req_ctx.request.ctx);
 	}
 }
 
@@ -185,15 +174,14 @@ fn apply_header_mutation(
 	}
 }
 
-fn merge_metadata_into_extensions(
+fn merge_metadata(
 	method: &str,
 	backends: &[String],
 	s: &Struct,
-	ext: &mut ::http::Extensions,
+	ctx: &mut crate::http::RequestContext,
 ) {
-	let mut acc = ext
-		.remove::<McpGuardrailsDynamicMetadata>()
-		.unwrap_or_default();
+	let mcp = ctx.mcp();
+	let mut acc = mcp.guardrails.take().unwrap_or_default();
 	for (k, v) in &s.fields {
 		match serde_json::to_value(v) {
 			Ok(j) => {
@@ -206,10 +194,10 @@ fn merge_metadata_into_extensions(
 	}
 	if !acc.0.is_empty() {
 		// The request snapshot is taken before this hook runs; the router copies this into it.
-		if let Some(log) = ext.get::<crate::telemetry::log::McpGuardrailsLog>() {
+		if let Some(log) = mcp.guardrails_log.as_ref() {
 			log.store(Some(acc.clone()));
 		}
-		ext.insert(acc);
+		mcp.guardrails = Some(acc);
 	}
 }
 
@@ -242,7 +230,7 @@ pub(crate) async fn check_response(
 	let policy_client =
 		client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Guardrail);
 	let mut grpc = build_client(remote, policy_client.clone());
-	let mut tonic_req = with_default_timeout(req);
+	let mut tonic_req = tonic::Request::new(req);
 	let mut span = policy_client.start_grpc_span(
 		&mut tonic_req,
 		remote.target.target.as_ref(),
@@ -314,7 +302,9 @@ fn eval_to_value(
 }
 
 fn build_client(remote: &Remote, client: PolicyClient) -> ExtMcpClient<GrpcReferenceChannel> {
-	ExtMcpClient::new(remote.target.grpc_channel(client))
+	let mut channel = remote.target.grpc_channel(client);
+	channel.timeout = Some(Duration::from_secs(10));
+	ExtMcpClient::new(channel)
 		.max_decoding_message_size(crate::defaults::GRPC_MAX_DECODING_MESSAGE_SIZE)
 }
 
@@ -323,7 +313,7 @@ fn build_client(remote: &Remote, client: PolicyClient) -> ExtMcpClient<GrpcRefer
 // too. Values are raw bytes: header values are not guaranteed to be UTF-8.
 fn collect_headers(
 	filter: &HeaderFilter,
-	req: &::http::Request<Option<Bytes>>,
+	req: &crate::http::Request<Option<Bytes>>,
 ) -> Vec<wire::McpHeader> {
 	let mut out = Vec::new();
 	// Pseudo-headers are single-valued.
@@ -415,7 +405,7 @@ mod tests {
 	use prost_wkt_types::Struct as ProtoStruct;
 
 	use super::*;
-	use crate::mcp::guardrails::{McpGuardrailsDynamicMetadata, wire};
+	use crate::mcp::guardrails::wire;
 
 	fn struct_from_json(v: serde_json::Value) -> ProtoStruct {
 		serde_json::from_value(v).unwrap()
@@ -536,15 +526,13 @@ mod tests {
 	}
 
 	#[test]
-	fn metadata_merge_creates_extension_and_accumulates() {
-		let mut ext = ::http::Extensions::new();
+	fn metadata_merge_accumulates() {
+		let mut ctx = crate::http::RequestContext::default();
 		let first = struct_from_json(serde_json::json!({ "tenant": "acme", "tier": "gold" }));
-		merge_metadata_into_extensions("tools/call", &["be".to_string()], &first, &mut ext);
+		merge_metadata("tools/call", &["be".to_string()], &first, &mut ctx);
 		let second = struct_from_json(serde_json::json!({ "tier": "platinum", "extra": 1 }));
-		merge_metadata_into_extensions("tools/call", &["be".to_string()], &second, &mut ext);
-		let acc = ext
-			.get::<McpGuardrailsDynamicMetadata>()
-			.expect("extension created");
+		merge_metadata("tools/call", &["be".to_string()], &second, &mut ctx);
+		let acc = ctx.mcp().guardrails.as_ref().expect("metadata recorded");
 		assert_eq!(acc.0.get("tenant").unwrap(), &serde_json::json!("acme"));
 		assert_eq!(acc.0.get("tier").unwrap(), &serde_json::json!("platinum"));
 		assert_eq!(acc.0.get("extra").unwrap(), &serde_json::json!(1.0));

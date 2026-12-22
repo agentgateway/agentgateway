@@ -9,7 +9,7 @@ use itertools::Itertools;
 use rand::seq::IndexedRandom;
 use serde_json::Value;
 
-use crate::http::{self, Request, RequestBodyExt, Response};
+use crate::http::{self, Request, Response};
 use crate::llm::router_callout::VirtualModelCalloutFailureMode;
 use crate::proxy::ProxyResponseReason;
 use crate::proxy::httpproxy::PolicyClient;
@@ -284,18 +284,15 @@ pub enum VirtualModelRouting {
 	Callout(Arc<llm::router_callout::VirtualModelCallout>),
 }
 
-/// The model name the client asked for, before any virtual model or alias rewrite. Stored as a
-/// request extension so it can be attached to the request log and used for cost lookups.
+/// The model name the client asked for, before any virtual model or alias rewrite.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OriginalModel(pub String);
 
 impl OriginalModel {
 	/// Records the client's model before a rewrite. A model router runs first, so keep its value:
 	/// that is the name the client actually sent.
-	pub(crate) fn record(extensions: &mut ::http::Extensions, model: String) {
-		if extensions.get::<OriginalModel>().is_none() {
-			extensions.insert(OriginalModel(model));
-		}
+	pub(crate) fn record(ctx: &mut crate::http::RequestContext, model: String) {
+		ctx.llm().original_model.get_or_insert(OriginalModel(model));
 	}
 }
 
@@ -465,11 +462,7 @@ impl ModelRouter {
 			.path()
 			.strip_prefix(&self.path_prefix)
 			.filter(|path| path.starts_with('/'))?;
-		let original_path = req
-			.extensions()
-			.get::<crate::http::filters::OriginalUrl>()
-			.map(|original| original.0.path())
-			.unwrap_or(req.uri().path());
+		let original_path = req.original_uri().path();
 		// HTTPRoute prefix rewrites remove the serving prefix before reaching the router.
 		// If another rewrite changed the endpoint itself, retain the HTTP route's trace match.
 		let prefix = original_path.strip_suffix(path)?;
@@ -535,9 +528,7 @@ impl ModelRouter {
 		if !api_key_model_authorized(req, &requested_model.model) {
 			return ResolveResult::Error(Error::ApiKeyModelDenied(requested_model.model));
 		}
-		req
-			.extensions_mut()
-			.insert(OriginalModel(requested_model.model.clone()));
+		req.ctx.llm().original_model = Some(OriginalModel(requested_model.model.clone()));
 		if let Some(virtual_model) = self
 			.virtual_models
 			.iter()
@@ -966,10 +957,7 @@ fn model_authorized(model: &ModelRoute, req: &Request) -> bool {
 }
 
 fn api_key_model_authorized(req: &Request, model: &str) -> bool {
-	let Some(policy) = req
-		.extensions()
-		.get::<crate::http::apikey::ModelAccessPolicy>()
-	else {
+	let Some(policy) = req.ctx.model_access.as_deref() else {
 		return true;
 	};
 	let allowed = policy.allows(model);
@@ -983,12 +971,7 @@ fn api_key_discoverable_models<'a>(
 	req: &'a Request,
 	configured_model: &'a str,
 ) -> impl Iterator<Item = &'a str> + 'a {
-	crate::http::apikey::discoverable_models(
-		req
-			.extensions()
-			.get::<crate::http::apikey::ModelAccessPolicy>(),
-		configured_model,
-	)
+	crate::http::apikey::discoverable_models(req.ctx.model_access.as_deref(), configured_model)
 }
 
 fn model_info(
@@ -1096,8 +1079,10 @@ pub(crate) async fn set_llm_cel_context(req: &mut Request, include_body: bool) -
 	// Clear first so a failed parse below leaves no model rather than a stale one. This runs again
 	// after route policies and virtual model rewrites, so keep the model seen first.
 	let previous = req
-		.extensions_mut()
-		.remove::<cel::RequestModel>()
+		.ctx
+		.llm
+		.as_mut()
+		.and_then(|llm| llm.request_model.take())
 		.map(|m| m.original_model);
 	let include_json_body = include_body && multipart_boundary(req).is_none();
 	let path_model = llm::types::detect::extract_model_from_path(req.uri().path()).is_some();
@@ -1112,12 +1097,14 @@ pub(crate) async fn set_llm_cel_context(req: &mut Request, include_body: bool) -
 	if let Ok(requested) = requested_model(req).await {
 		let request_model = strng::new(requested.model);
 		let original_model = req
-			.extensions()
-			.get::<OriginalModel>()
+			.ctx
+			.llm
+			.as_ref()
+			.and_then(|llm| llm.original_model.as_ref())
 			.map(|m| strng::new(&m.0))
 			.or(previous)
 			.unwrap_or_else(|| request_model.clone());
-		req.extensions_mut().insert(cel::RequestModel {
+		req.ctx.llm().request_model = Some(cel::RequestModel {
 			request_model,
 			original_model,
 		});
@@ -1263,7 +1250,7 @@ pub(crate) fn rewrite_uri_model(req: &mut Request, target: &str) -> RouterResult
 		))
 	})?;
 	if let Some(original) = original {
-		OriginalModel::record(req.extensions_mut(), original.to_string());
+		OriginalModel::record(&mut req.ctx, original.to_string());
 	}
 	Ok(())
 }
@@ -1312,7 +1299,7 @@ pub(crate) async fn rewrite_multipart_request_model(
 	let Some((body, original)) = rewrite_multipart_body_model(&body, &boundary, target).await? else {
 		return Ok(());
 	};
-	OriginalModel::record(req.extensions_mut(), original);
+	OriginalModel::record(&mut req.ctx, original);
 	req.replace_body_bytes(body);
 	req.headers_mut().remove(::http::header::TRANSFER_ENCODING);
 	Ok(())
@@ -1458,7 +1445,7 @@ pub(crate) async fn rewrite_multipart_body_model(
 }
 
 async fn body_bytes(req: &mut Request) -> RouterResult<Bytes> {
-	let limit = http::buffer_limit(req);
+	let limit = req.buffer_limit();
 	let content_encoding = req.headers().typed_get::<ContentEncoding>();
 	if content_encoding.is_some() {
 		let mut encoding = None;
@@ -1519,8 +1506,10 @@ mod tests {
 
 	fn original_model(req: &Request) -> Option<&str> {
 		req
-			.extensions()
-			.get::<OriginalModel>()
+			.ctx
+			.llm
+			.as_ref()
+			.and_then(|llm| llm.original_model.as_ref())
 			.map(|model| model.0.as_str())
 	}
 
@@ -1573,7 +1562,7 @@ mod tests {
 				]),
 			}],
 		);
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/v1/chat/completions")
 			.body(http::Body::from(
 				r#"{"model":"smart-model","max_tokens":256}"#,
@@ -1637,7 +1626,7 @@ mod tests {
 			vec![],
 		);
 		let route_type = |name: &str, path: &str| {
-			let req = ::http::Request::builder()
+			let req = crate::http::Request::builder()
 				.uri(path)
 				.body(http::Body::empty())
 				.expect("valid request");
@@ -1783,7 +1772,7 @@ mod tests {
 		);
 		let client = crate::test_helpers::policy_client();
 		let resolve = async |model: &str| {
-			let mut req = ::http::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.uri("http://example.com/v1/chat/completions")
 				.header("x-session", "s1")
 				.body(http::Body::from(format!(
@@ -1868,16 +1857,14 @@ mod tests {
 				"/model/{model}/invoke-with-response-stream",
 			),
 		] {
-			let mut req = ::http::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.uri(format!("{serving_prefix}{path}?trace=1"))
 				.body(http::Body::empty())
 				.unwrap();
 			if public_prefix != serving_prefix {
-				req
-					.extensions_mut()
-					.insert(crate::http::filters::OriginalUrl(
-						format!("{public_prefix}{path}?trace=1").parse().unwrap(),
-					));
+				req.ctx.original_url = Some(crate::http::filters::OriginalUrl(
+					format!("{public_prefix}{path}?trace=1").parse().unwrap(),
+				));
 			}
 			assert_eq!(
 				router.trace_path(&req).as_deref(),
@@ -1890,13 +1877,11 @@ mod tests {
 	async fn prefix_rewrite_uses_original_uri_and_rejects_partial_segment() {
 		let router = ModelRouter::new(vec![], vec![]).with_path_prefix("/foo".to_string());
 		let original: ::http::Uri = "/public/foo/v1/models?trace=1".parse().unwrap();
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("/foo/v1/models?trace=1")
 			.body(http::Body::empty())
 			.unwrap();
-		req
-			.extensions_mut()
-			.insert(crate::http::filters::OriginalUrl(original));
+		req.ctx.original_url = Some(crate::http::filters::OriginalUrl(original));
 		assert_eq!(
 			router.trace_path(&req).as_deref(),
 			Some("/public/foo/v1/models")
@@ -1914,7 +1899,7 @@ mod tests {
 		assert_eq!(response.status(), ::http::StatusCode::OK);
 		assert_eq!(req.uri(), "/v1/models?trace=1");
 		for uri in ["/foobar/v1/models", "/foo", "example.com:443"] {
-			let mut req = ::http::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.uri(uri)
 				.body(http::Body::empty())
 				.unwrap();
@@ -1950,7 +1935,7 @@ mod tests {
 				}]),
 			}],
 		);
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/v1/chat/completions")
 			.body(http::Body::from(r#"{"model":"weighted-model"}"#))
 			.expect("valid request");
@@ -2019,7 +2004,7 @@ mod tests {
 			],
 		);
 		let resolve = async |model: &str| {
-			let mut req = ::http::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.uri("http://example.com/v1/chat/completions")
 				.body(http::Body::from(format!(r#"{{"model":"{model}"}}"#)))
 				.expect("valid request");
@@ -2074,7 +2059,7 @@ mod tests {
 				]),
 			}],
 		);
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/v1/chat/completions")
 			.header("x-use-missing", "true")
 			.body(http::Body::from(r#"{"model":"conditional-model"}"#))
@@ -2133,12 +2118,12 @@ mod tests {
 			backend_policies: vec![],
 		};
 
-		let allowed = ::http::Request::builder()
+		let allowed = crate::http::Request::builder()
 			.uri("http://example.com/v1/chat/completions")
 			.header("x-model-access", "allowed")
 			.body(http::Body::empty())
 			.expect("valid request");
-		let denied = ::http::Request::builder()
+		let denied = crate::http::Request::builder()
 			.uri("http://example.com/v1/chat/completions")
 			.body(http::Body::empty())
 			.expect("valid request");
@@ -2320,7 +2305,7 @@ mod tests {
 	fn rewrite_uri_model_preserves_alt_sse_on_gemini_streams() {
 		// The streaming route is only SSE because of `?alt=sse`; a virtual-model rewrite that
 		// dropped it would flip the upstream to the JSON-array variant.
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/v1beta/models/virtual:streamGenerateContent?alt=sse&key=abc")
 			.body(http::Body::empty())
 			.unwrap();
@@ -2333,7 +2318,7 @@ mod tests {
 
 	#[test]
 	fn rewrite_uri_model_preserves_query() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/model/virtual/converse?trace=true")
 			.body(http::Body::empty())
 			.unwrap();
@@ -2471,7 +2456,7 @@ mod tests {
 			)
 			.as_bytes(),
 		);
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/v1/audio/transcriptions")
 			.header(
 				::http::header::CONTENT_TYPE,
@@ -2554,7 +2539,7 @@ mod tests {
 			)
 			.as_bytes(),
 		);
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri(path)
 			.header(
 				::http::header::CONTENT_TYPE,
@@ -2564,13 +2549,14 @@ mod tests {
 			.unwrap();
 
 		if let Some(limit) = limit {
-			req.extensions_mut().insert(limit);
+			req.ctx.buffer_limit = Some(limit);
 		}
 
 		set_llm_cel_context(&mut req, true)
 			.await
 			.expect("multipart request should populate CEL model metadata");
-		let model = req.extensions().get::<cel::RequestModel>().unwrap();
+		let llm = req.ctx.llm.as_ref().unwrap();
+		let model = llm.request_model.as_ref().unwrap();
 		assert_eq!(model.request_model.as_str(), expected_model);
 		assert!(req.body().extension::<crate::json::ParsedJson>().is_none());
 		assert_eq!(
@@ -2584,11 +2570,11 @@ mod tests {
 	#[tokio::test]
 	async fn body_bytes_rejects_json_body_over_buffer_limit() {
 		let request_body = br#"{"model":"real-model","messages":[{"role":"user","content":"this part is over the limit"}]}"#;
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/v1/chat/completions")
 			.body(http::Body::from(request_body.to_vec()))
 			.unwrap();
-		req.extensions_mut().insert(BufferLimit(24));
+		req.ctx.buffer_limit = Some(BufferLimit(24));
 
 		let resp = *body_bytes(&mut req)
 			.await
@@ -2612,7 +2598,7 @@ mod tests {
 		let compressed = http::compression::encode_body(body, "gzip")
 			.await
 			.expect("gzip encode");
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/v1/messages")
 			.header(::http::header::CONTENT_ENCODING, "gzip")
 			.header(::http::header::CONTENT_LENGTH, compressed.len())
@@ -2644,7 +2630,7 @@ mod tests {
 			"http://example.com/v1beta/models/gemini-2.5-flash:countTokens",
 			"http://example.com/v1/projects/p/locations/global/publishers/google/models/gemini-2.5-flash:generateContent",
 		] {
-			let mut req = ::http::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.uri(uri)
 				.body(http::Body::from(body.to_vec()))
 				.unwrap();

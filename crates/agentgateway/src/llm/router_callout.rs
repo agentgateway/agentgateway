@@ -199,12 +199,12 @@ impl VirtualModelCallout {
 			),
 		};
 		let path = self.target.path.as_ref().map_or("/", |path| path.as_str());
-		let mut callout_req = ::http::Request::builder()
+		let mut callout_req = crate::http::Request::builder()
 			.method(Method::POST)
 			.uri(path)
 			.header(CONTENT_TYPE, content_type)
-			.extension(http::BufferLimit::new(http::buffer_limit(req)))
 			.body(http::Body::from(body))?;
+		callout_req.ctx.buffer_limit = Some(http::BufferLimit::new(req.buffer_limit()));
 		for (k, expr) in &self.headers {
 			let value = HeaderOrPseudoValue::from_cel_result(k, exec.eval(expr).ok());
 			RequestOrResponse::Request(&mut callout_req).apply_header(
@@ -214,9 +214,7 @@ impl VirtualModelCallout {
 			);
 		}
 		// Can be overridden by a timeout on the target's backend policies.
-		callout_req
-			.extensions_mut()
-			.insert(BackendRequestTimeout(DEFAULT_TIMEOUT));
+		callout_req.ctx.backend_timeout = Some(BackendRequestTimeout(DEFAULT_TIMEOUT));
 		Ok(callout_req)
 	}
 

@@ -61,8 +61,9 @@ where
 		_log: &mut RequestLog,
 		req: &mut crate::http::Request,
 	) -> Result<crate::http::PolicyResponse, ProxyError> {
-		let ctx = agent_policy::PolicyContext::new(&crate::proxy::policy_host::GatewayCel);
-		let action = agent_policy::RequestPolicy::apply(self, ctx, req)
+		let cel = crate::proxy::policy_host::GatewayCel(&req.ctx);
+		let ctx = agent_policy::PolicyContext::new(&cel);
+		let action = agent_policy::RequestPolicy::apply(self, ctx, &mut req.inner)
 			.await
 			.map_err(Into::into)?;
 		Ok(action.response)

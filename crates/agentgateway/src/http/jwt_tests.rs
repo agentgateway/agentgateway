@@ -665,7 +665,7 @@ pub async fn test_apply_permissive_no_token_ok() {
 	let mut log = make_min_req_log();
 	let res = jwt.apply(Some(&mut log), &mut req).await;
 	assert!(res.is_ok());
-	assert!(req.extensions().get::<super::Claims>().is_none());
+	assert!(req.ctx.jwt.is_none());
 }
 
 // Permissive mode: invalid token does not fail the request and keeps the header
@@ -693,7 +693,7 @@ pub async fn test_apply_permissive_invalid_token_ok_and_keeps_header() {
 			.get(crate::http::header::AUTHORIZATION)
 			.is_some()
 	);
-	assert!(req.extensions().get::<super::Claims>().is_none());
+	assert!(req.ctx.jwt.is_none());
 	let _ = (kid, issuer, allowed_aud); // silence unused
 }
 
@@ -727,7 +727,7 @@ pub async fn test_apply_permissive_valid_token_inserts_claims_and_removes_header
 			.get(crate::http::header::AUTHORIZATION)
 			.is_none()
 	);
-	assert!(req.extensions().get::<super::Claims>().is_some());
+	assert!(req.ctx.jwt.is_some());
 }
 
 // Optional mode: allow requests without a token and do not attach claims
@@ -744,7 +744,7 @@ pub async fn test_apply_optional_no_token_ok() {
 	let mut log = make_min_req_log();
 	let res = jwt.apply(Some(&mut log), &mut req).await;
 	assert!(res.is_ok());
-	assert!(req.extensions().get::<super::Claims>().is_none());
+	assert!(req.ctx.jwt.is_none());
 }
 
 // Optional mode: if a token is present but invalid, return an error
@@ -798,7 +798,7 @@ pub async fn test_apply_optional_valid_token_respects_preserve_token() {
 				.is_some(),
 			preserve_token
 		);
-		assert!(req.extensions().get::<super::Claims>().is_some());
+		assert!(req.ctx.jwt.is_some());
 	}
 }
 
@@ -828,7 +828,7 @@ pub async fn test_apply_query_parameter_token_inserts_claims_and_removes_query_p
 	let res = jwt.apply(Some(&mut log), &mut req).await;
 	assert!(res.is_ok());
 	assert_eq!(req.uri().to_string(), "http://example.com/?keep=yes");
-	assert!(req.extensions().get::<super::Claims>().is_some());
+	assert!(req.ctx.jwt.is_some());
 }
 
 fn make_min_req_log() -> crate::telemetry::log::RequestLog {

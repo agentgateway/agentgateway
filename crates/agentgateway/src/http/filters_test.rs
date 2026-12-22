@@ -505,7 +505,7 @@ fn redirection_test() {
 	];
 	for (name, inp, want) in cases {
 		let mut req = request_for_uri(inp.uri);
-		req.extensions_mut().insert(inp.path.clone());
+		req.ctx.path_match = Some(inp.path.clone());
 
 		let got = inp.redirect.apply(&mut req).ok().map(|resp| Want {
 			location: resp.hdr(http::header::LOCATION).to_string(),
@@ -973,7 +973,7 @@ fn rewrite_test() {
 	];
 	for (name, inp, want) in cases {
 		let mut req = request_for_uri(inp.uri);
-		req.extensions_mut().insert(inp.path.clone());
+		req.ctx.path_match = Some(inp.path.clone());
 
 		let got = inp
 			.rewrite
@@ -989,14 +989,10 @@ fn rewrite_test() {
 #[test]
 fn redirect_uses_routed_path_and_original_query() {
 	let mut req = request_for_uri("http://example.com/internal/item?a=1&key=secret");
-	req
-		.extensions_mut()
-		.insert(crate::http::filters::OriginalUrl(
-			"http://example.com/public/item?a=1".parse().unwrap(),
-		));
-	req
-		.extensions_mut()
-		.insert(PathMatch::PathPrefix("/internal".into()));
+	req.ctx.original_url = Some(crate::http::filters::OriginalUrl(
+		"http://example.com/public/item?a=1".parse().unwrap(),
+	));
+	req.ctx.path_match = Some(PathMatch::PathPrefix("/internal".into()));
 	let redirect = RequestRedirect {
 		scheme: None,
 		authority: Some(HostRedirect::Host("other.example.com".parse().unwrap())),

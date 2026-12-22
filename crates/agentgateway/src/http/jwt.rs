@@ -664,10 +664,8 @@ impl Jwt {
 			serde_json::to_string(&claims).unwrap_or_else(|_| "invalid claims".to_string())
 		);
 		// The OIDC marker describes the source of the current claims.
-		req
-			.extensions_mut()
-			.remove::<crate::http::oidc::Authenticated>();
-		req.extensions_mut().insert(claims);
+		req.ctx.oidc_authenticated = false;
+		req.ctx.jwt = Some(Box::new(claims));
 		Ok(())
 	}
 

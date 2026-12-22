@@ -283,7 +283,7 @@ async fn authorize_route(
 	request: axum::extract::Request,
 	next: axum::middleware::Next,
 ) -> Result<Response, ErrorResponse> {
-	let request = request.map(crate::http::Body::new);
+	let request = crate::http::Request::from_axum(request);
 	let attributes = app.state.logging.standard_attributes.load();
 	let executor = cel::Executor::new_request(&request);
 	let user = attributes
@@ -292,16 +292,15 @@ async fn authorize_route(
 			cel::Value::String(value) if !value.is_empty() => Some(value.to_string()),
 			_ => None,
 		});
-	let (mut parts, body) = request.into_parts();
-	parts.extensions.insert(AuthorizationContext { user });
-	Ok(
-		next
-			.run(axum::extract::Request::from_parts(
-				parts,
-				axum::body::Body::new(body),
-			))
-			.await,
-	)
+	let mut request = request.into_axum();
+	#[allow(
+		clippy::disallowed_methods,
+		reason = "axum handlers read state from extensions"
+	)]
+	request
+		.extensions_mut()
+		.insert(AuthorizationContext { user });
+	Ok(next.run(request).await)
 }
 
 #[derive(Serialize)]
@@ -454,15 +453,13 @@ impl From<ConfigResourcesResponse> for UiConfigResourcesResponse {
 }
 
 async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> impl IntoResponse {
-	let req = req.map(crate::http::Body::new);
+	let req = crate::http::Request::from_axum(req);
 	// Use the same compiled, reloadable mapping as request logs, even when log
 	// storage is disabled. This is display metadata, not an authentication check.
 	let attributes = app.state.logging.standard_attributes.load();
 	let executor = cel::Executor::new_request(&req);
-	let session = req
-		.extensions()
-		.get::<crate::http::oidc::AuthenticatedSession>();
-	let claims = req.extensions().get::<crate::http::jwt::Claims>();
+	let session = req.ctx.authenticated_session.as_ref();
+	let claims = req.ctx.jwt.as_deref();
 	let subject = attributes
 		.eval_user(&executor)
 		.and_then(|value| match value {
@@ -538,6 +535,10 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 	)
 }
 
+#[allow(
+	clippy::disallowed_methods,
+	reason = "axum handlers read state from extensions"
+)]
 async fn serve_ui_asset(
 	req: http::Request<axum::body::Body>,
 	assets: &'static Dir<'static>,
@@ -2177,27 +2178,28 @@ mod tests {
 				}))
 				.unwrap(),
 			));
-			let mut req = axum::extract::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.uri("http://localhost/api/runtime")
 				.header("x-display-user", "custom-user")
-				.body(axum::body::Body::empty())
+				.body(crate::http::Body::empty())
 				.unwrap();
 			if jwt {
-				req.extensions_mut().insert(crate::http::jwt::Claims {
+				req.ctx.jwt = Some(Box::new(crate::http::jwt::Claims {
 					inner: serde_json::json!({"sub": "jwt-user", "name": "Display Name", "email": "user@example.com"}).as_object().unwrap().clone(),
 					..Default::default()
-				});
+				}));
 			} else {
-				req.extensions_mut().insert(crate::http::basicauth::Claims {
+				req.ctx.basic_auth = Some(Box::new(crate::http::basicauth::Claims {
 					username: "basic-user".into(),
-				});
+				}));
 			}
 			if can_logout {
-				req
-					.extensions_mut()
-					.insert(crate::http::oidc::AuthenticatedSession { can_logout });
+				req.ctx.authenticated_session =
+					Some(crate::http::oidc::AuthenticatedSession { can_logout });
 			}
-			let response = get_runtime(State(app.clone()), req).await.into_response();
+			let response = get_runtime(State(app.clone()), req.into_axum())
+				.await
+				.into_response();
 			assert_eq!(response.headers()["cache-control"], "no-store");
 			let body = axum::body::to_bytes(response.into_body(), usize::MAX)
 				.await

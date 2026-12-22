@@ -137,9 +137,9 @@ source: request.headers["x-session-id"]
 				start: Instant::now(),
 				raw_peer_addr: None,
 			};
-			request
-				.extensions_mut()
-				.insert(SourceContext::from_tcp_connection(&tcp, None, None));
+			request.ctx.source = Some(Box::new(SourceContext::from_tcp_connection(
+				&tcp, None, None,
+			)));
 			request
 		}
 

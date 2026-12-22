@@ -393,7 +393,7 @@ pub(super) fn start_buffered_request_body(
 	if !should_buffer_body(body_mode, had_body) {
 		return (req, None);
 	}
-	let max_request_bytes = http::buffer_limit(&req);
+	let max_request_bytes = req.buffer_limit();
 	let (req, req_body) = attach_request_body_channel(req, rx_chunk);
 	let phase = BufferedBodyPhase::new(
 		req_body,

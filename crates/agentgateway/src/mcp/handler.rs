@@ -1501,7 +1501,7 @@ impl Relay {
 						id,
 						futures::stream::once(async move { error.into_downstream_message(error_id) }),
 						service_names.and_then(|sn| self.build_guardrails_ctx(&r, &ctx, sn)),
-						ctx.extensions().get::<AsyncLog<MCPInfo>>().cloned(),
+						ctx.request.ctx.mcp.as_ref().and_then(|mcp| mcp.log.clone()),
 						&ctx,
 						self.upstreams.sse_keep_alive,
 					);
@@ -1543,7 +1543,7 @@ impl Relay {
 			id,
 			body,
 			service_names.and_then(|sn| self.build_guardrails_ctx(&r, &ctx, sn)),
-			ctx.extensions().get::<AsyncLog<MCPInfo>>().cloned(),
+			ctx.request.ctx.mcp.as_ref().and_then(|mcp| mcp.log.clone()),
 			&ctx,
 			self.upstreams.sse_keep_alive,
 		)
@@ -1562,7 +1562,7 @@ impl Relay {
 			)));
 		};
 		let guardrails = self.build_guardrails_ctx(&r, &ctx, vec![service_name.to_string()]);
-		let mcp_log = mcp_log.or_else(|| ctx.extensions().get::<AsyncLog<MCPInfo>>().cloned());
+		let mcp_log = mcp_log.or_else(|| ctx.request.ctx.mcp.as_ref().and_then(|mcp| mcp.log.clone()));
 		let cel = CelExecWrapper::from(ctx.clone());
 		let is_directory = matches!(&r.request, ClientRequest::ReadResourceDirectoryRequest(_));
 		let mut stream = self.rewrite_outbound_server_messages(
@@ -1846,7 +1846,7 @@ impl Relay {
 				id,
 				Messages::from_result(r.id.clone(), result),
 				service_names.and_then(|sn| self.build_guardrails_ctx(&r, &ctx, sn)),
-				ctx.extensions().get::<AsyncLog<MCPInfo>>().cloned(),
+				ctx.request.ctx.mcp.as_ref().and_then(|mcp| mcp.log.clone()),
 				&ctx,
 				self.upstreams.sse_keep_alive,
 			);
@@ -1878,7 +1878,7 @@ impl Relay {
 			id,
 			ms,
 			service_names.and_then(|sn| self.build_guardrails_ctx(&r, &ctx, sn)),
-			ctx.extensions().get::<AsyncLog<MCPInfo>>().cloned(),
+			ctx.request.ctx.mcp.as_ref().and_then(|mcp| mcp.log.clone()),
 			&ctx,
 			self.upstreams.sse_keep_alive,
 		)
@@ -2077,9 +2077,11 @@ impl Relay {
 
 pub fn setup_request_log(ctx: &IncomingRequestContext) -> (AsyncLog<MCPInfo>, CelExecWrapper) {
 	let log = ctx
-		.extensions()
-		.get::<AsyncLog<MCPInfo>>()
-		.cloned()
+		.request
+		.ctx
+		.mcp
+		.as_ref()
+		.and_then(|mcp| mcp.log.clone())
 		.unwrap_or_default();
 
 	let cel = CelExecWrapper::from(ctx.clone());
@@ -2129,8 +2131,11 @@ fn respond_with_guardrails(
 
 pub(crate) fn ctx_downstream_modern(ctx: &IncomingRequestContext) -> bool {
 	ctx
-		.extensions()
-		.get::<RequestProtocol>()
+		.request
+		.ctx
+		.mcp
+		.as_ref()
+		.and_then(|mcp| mcp.protocol.as_ref())
 		.is_some_and(RequestProtocol::is_modern)
 }
 

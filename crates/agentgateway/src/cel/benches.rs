@@ -33,7 +33,7 @@ fn test_cases() -> Vec<TestCase> {
 			name: "simple_access",
 			expression: r#"request.method"#,
 			request_builder: || {
-				::http::Request::builder()
+				crate::http::Request::builder()
 					.method(Method::GET)
 					.uri("http://example.com")
 					.body(Body::empty())
@@ -45,7 +45,7 @@ fn test_cases() -> Vec<TestCase> {
 			name: "header",
 			expression: r#"request.headers["x-custom"]"#,
 			request_builder: || {
-				::http::Request::builder()
+				crate::http::Request::builder()
 					.method(Method::GET)
 					.uri("http://example.com")
 					.header("x-custom", "test-value")
@@ -59,7 +59,7 @@ fn test_cases() -> Vec<TestCase> {
 			// expression: r#"jsonField(request.body, "model")"#,
 			expression: r#"json(request.body).model"#,
 			request_builder: || {
-				::http::Request::builder()
+				crate::http::Request::builder()
 					.method(Method::POST)
 					.uri("http://example.com")
 					.header("content-type", "application/json")
@@ -75,7 +75,7 @@ fn test_cases() -> Vec<TestCase> {
 			expression: r#"json(request.body).with(b,
 				toJson(b.merge({"max_tokens": has(b.max_tokens) ? min(b.max_tokens, 128000) : 128000})))"#,
 			request_builder: || {
-				::http::Request::builder()
+				crate::http::Request::builder()
 					.method(Method::POST)
 					.uri("http://example.com")
 					.header("content-type", "application/json")
@@ -97,7 +97,7 @@ fn test_cases() -> Vec<TestCase> {
 			name: "cidr",
 			expression: r#"cidr("127.0.0.1/8").containsIP(request.headers['x-forwarded-for'])"#,
 			request_builder: || {
-				::http::Request::builder()
+				crate::http::Request::builder()
 					.method(Method::POST)
 					.uri("http://example.com")
 					.header("content-type", "application/json")
@@ -111,7 +111,7 @@ fn test_cases() -> Vec<TestCase> {
 			name: "jwt",
 			expression: r#"jwt.sub"#,
 			request_builder: || {
-				let mut req = ::http::Request::builder()
+				let mut req = crate::http::Request::builder()
 					.method(Method::GET)
 					.uri("http://example.com")
 					.body(Body::empty())
@@ -135,10 +135,10 @@ fn test_cases() -> Vec<TestCase> {
 				}) else {
 					unreachable!()
 				};
-				req.extensions_mut().insert(jwt::Claims {
+				req.ctx.jwt = Some(Box::new(jwt::Claims {
 					inner: claims,
 					jwt: Default::default(),
-				});
+				}));
 				req
 			},
 			expected: json!("test-user"),
@@ -147,7 +147,7 @@ fn test_cases() -> Vec<TestCase> {
 			name: "regex",
 			expression: r#"request.path.matches('^/user/([^/]+)/view$')"#,
 			request_builder: || {
-				::http::Request::builder()
+				crate::http::Request::builder()
 					.method(Method::POST)
 					.uri("http://example.com/user/1234/view")
 					.body(Body::empty())
@@ -204,7 +204,7 @@ fn test_benchmark_cases_snapshot() {
 		let expr = Expression::new_strict(tc.expression)
 			.unwrap_or_else(|e| panic!("Failed to compile expression '{}': {}", tc.expression, e));
 		let mut req = (tc.request_builder)();
-		let ss = crate::cel::snapshot_request(&mut req, true);
+		let ss = req.snapshot(true);
 		let exec = crate::cel::Executor::new_logger(Some(&ss), None, None, None, None, None, None);
 		let result = exec
 			.eval(&expr)
@@ -239,7 +239,7 @@ fn bench_execute_snapshot(b: Bencher, case_name: &str) {
 	// Pre-compile and build context
 	let expr = Expression::new_strict(tc.expression).unwrap();
 	let mut req = (tc.request_builder)();
-	let ss = crate::cel::snapshot_request(&mut req, true);
+	let ss = req.snapshot(true);
 	let exec = crate::cel::Executor::new_logger(Some(&ss), None, None, None, None, None, None);
 
 	b.bench(|| {
@@ -274,7 +274,7 @@ mod lookup {
 
 	#[divan::bench]
 	fn bench_native(b: Bencher) {
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.method(Method::GET)
 			.header("x-example", "value")
 			.body(http_body_util::Empty::<Bytes>::new())
@@ -318,7 +318,7 @@ mod lookup {
 	#[divan::bench]
 	fn bench_lookup(b: Bencher) {
 		let expr = Arc::new(Expression::new_strict(r#"request.method"#).unwrap());
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.method(Method::GET)
 			.header("x-example", "value")
 			.body(Body::empty())

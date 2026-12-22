@@ -279,7 +279,7 @@ fn backend_info() -> crate::http::auth::BackendInfo {
 }
 
 fn incoming_request() -> crate::http::Request {
-	::http::Request::builder()
+	crate::http::Request::builder()
 		.method(::http::Method::GET)
 		.uri("http://upstream/")
 		.header(::http::header::AUTHORIZATION, "Bearer subj")
@@ -290,7 +290,7 @@ fn incoming_request() -> crate::http::Request {
 #[test]
 fn missing_subject_token_is_invalid_request() {
 	let auth = auth(Arc::new(SimpleBackendReference::Invalid));
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("http://upstream/")
 		.body(Body::empty())
 		.unwrap();
@@ -2273,7 +2273,7 @@ async fn cross_app_access_sends_additional_params_on_each_leg() {
 	);
 	assert_eq!(backend_auth.cel_expressions().count(), 2);
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(::http::Method::GET)
 		.uri("http://upstream/")
 		.header(::http::header::AUTHORIZATION, "Bearer id-token")
@@ -2696,7 +2696,7 @@ fn evaluates_additional_params() {
 		additional_params: BTreeMap::from([("p".to_string(), Arc::new(expr))]),
 		..base_auth(Arc::new(SimpleBackendReference::Invalid))
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::GET)
 		.uri("http://example/")
 		.body(Body::empty())
@@ -3240,16 +3240,17 @@ fn actor_token_with_header(enforce_may_act: bool) -> ActorTokenSpec {
 fn actor_token_does_not_fallback_to_subject_claims() {
 	let subject = "subject-token";
 	let mut req = incoming_request();
-	req
-		.extensions_mut()
-		.insert(claims_with_may_act(subject, json!({"sub": "actor-a"})));
+	req.ctx.jwt = Some(Box::new(claims_with_may_act(
+		subject,
+		json!({"sub": "actor-a"}),
+	)));
 
 	let err = actor_token_from_request(&actor_token_with_header(false), &req, subject).unwrap_err();
 	assert!(matches!(err, ProxyError::InvalidRequest));
 }
 
 fn request_with_actor_header(subject: &str, actor: &str) -> crate::http::Request {
-	::http::Request::builder()
+	crate::http::Request::builder()
 		.method(::http::Method::GET)
 		.uri("http://upstream/")
 		.header(::http::header::AUTHORIZATION, format!("Bearer {subject}"))
@@ -3306,9 +3307,7 @@ async fn enforce_may_act_checks_validated_subject_claims(
 	let subject = jwt_with_claims(&json!({"sub": "subject-a"}));
 	let actor = jwt_with_claims(&json!({"sub": actor_sub}));
 	let mut req = request_with_actor_header(&subject, &actor);
-	req
-		.extensions_mut()
-		.insert(claims_with_may_act(&subject, may_act));
+	req.ctx.jwt = Some(Box::new(claims_with_may_act(&subject, may_act)));
 
 	let result =
 		crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req).await;
@@ -3331,10 +3330,10 @@ async fn enforce_may_act_ignores_validated_claims_for_a_different_subject_token(
 	let subject = jwt_with_claims(&json!({"may_act": {"sub": "actor-a"}}));
 	let actor = jwt_with_claims(&json!({"sub": "actor-b"}));
 	let mut req = request_with_actor_header(&subject, &actor);
-	req.extensions_mut().insert(claims_with_may_act(
+	req.ctx.jwt = Some(Box::new(claims_with_may_act(
 		"some-other-subject",
 		json!({"sub": "actor-b"}),
-	));
+	)));
 
 	let err = crate::http::auth::apply_backend_auth(&backend_info(), &backend_auth, &mut req)
 		.await
@@ -3458,10 +3457,7 @@ async fn dispatch_inserts_default_bearer_and_marks_explicit() {
 		.to_str()
 		.unwrap();
 	assert_eq!(hv, "Bearer upstream-token");
-	let applied = req
-		.extensions()
-		.get::<crate::http::auth::AppliedBackendAuthLocation>()
-		.unwrap();
+	let applied = req.ctx.backend_auth.as_ref().unwrap();
 	assert!(applied.explicit, "oauth output must be marked explicit");
 }
 
@@ -3491,10 +3487,7 @@ async fn dispatch_uses_configured_output_location_and_marks_explicit() {
 		.to_str()
 		.unwrap();
 	assert_eq!(hv, "upstream-token");
-	let applied = req
-		.extensions()
-		.get::<crate::http::auth::AppliedBackendAuthLocation>()
-		.unwrap();
+	let applied = req.ctx.backend_auth.as_ref().unwrap();
 	assert!(
 		applied.explicit,
 		"configured location must be marked explicit"
@@ -3564,10 +3557,7 @@ async fn dispatch_supports_query_parameter_output_location() {
 
 	assert!(req.headers().get(::http::header::AUTHORIZATION).is_none());
 	assert_eq!(req.uri().query(), Some("access_token=upstream-token"));
-	let applied = req
-		.extensions()
-		.get::<crate::http::auth::AppliedBackendAuthLocation>()
-		.unwrap();
+	let applied = req.ctx.backend_auth.as_ref().unwrap();
 	assert!(applied.explicit, "query output must be marked explicit");
 }
 
@@ -3592,7 +3582,7 @@ async fn dispatch_removes_input_token_locations_before_inserting_output() {
 	let backend_auth = crate::http::auth::BackendAuth::new(
 		crate::http::auth::BackendAuthKind::OAuthTokenExchange(Box::new(a)),
 	);
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(::http::Method::GET)
 		.uri("http://upstream/")
 		.header(::http::header::AUTHORIZATION, "Bearer subj")
@@ -3708,7 +3698,7 @@ async fn client_credentials_fetches_caches_and_attaches_token() {
 	assert_eq!(backend_auth.cel_expressions().count(), 1);
 
 	for _ in 0..2 {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.method(::http::Method::GET)
 			.uri("http://upstream/")
 			.header("x-tenant", "acme")
@@ -3751,7 +3741,7 @@ async fn client_credentials_400_maps_to_backend_auth_failed() {
 	let backend_auth = crate::http::auth::BackendAuth::new(
 		crate::http::auth::BackendAuthKind::OAuthClientCredentials(Box::new(cc)),
 	);
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(::http::Method::GET)
 		.uri("http://upstream/")
 		.body(Body::empty())

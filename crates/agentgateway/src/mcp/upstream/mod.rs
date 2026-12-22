@@ -30,7 +30,7 @@ use crate::mcp::streamablehttp::StreamableHttpPostResponse;
 use crate::mcp::{FailureMode, mergestream, upstream};
 use crate::proxy::httpproxy::PolicyClient;
 use crate::proxy::{ProxyError, ProxyResponseReason};
-use crate::telemetry::log::{SpanWriteOnDrop, SpanWriter};
+use crate::telemetry::log::SpanWriteOnDrop;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallLabels, OutboundCallSubtype};
 use crate::types::agent::{McpPrefixMode, McpServerOverrides, McpTargetSpec};
 use crate::*;
@@ -47,18 +47,18 @@ pub struct IncomingRequestContext {
 	/// Incoming HTTP body exposed as CEL request.body and request.bodyPrefix after
 	/// parsing. Kept separate from the MCP message, which may be rewritten for upstreams.
 	/// None means this context was created from headers alone (e.g. session cleanup).
-	pub(super) request: ::http::Request<Option<bytes::Bytes>>,
+	pub(super) request: crate::http::Request<Option<bytes::Bytes>>,
 	authority: Option<::http::uri::Authority>,
 }
 
 impl IncomingRequestContext {
 	#[cfg(test)]
 	pub fn empty() -> Self {
-		Self::new(&::http::Request::new(()).into_parts().0)
+		Self::new(&crate::http::Request::new(()).into_parts().0)
 	}
-	pub fn new(parts: &::http::request::Parts) -> Self {
+	pub fn new(parts: &crate::http::Parts) -> Self {
 		Self {
-			request: ::http::Request::from_parts(parts.clone(), None),
+			request: crate::http::Request::from_parts(parts.clone(), None),
 			authority: parts.uri.authority().cloned(),
 		}
 	}
@@ -66,37 +66,30 @@ impl IncomingRequestContext {
 		self.request.headers_mut()
 	}
 	pub fn with_mcp_target(mut self, target_name: &str) -> Self {
-		let mut mcp = self
-			.extensions()
-			.get::<crate::mcp::MCPInfo>()
-			.cloned()
-			.unwrap_or_default();
+		let mcp = self.request.ctx.mcp().info.get_or_insert_default();
 		mcp.target = Some(crate::mcp::MCPTarget {
 			name: target_name.to_string(),
 		});
-		self.extensions_mut().insert(mcp);
 		self
 	}
-	pub fn extensions(&self) -> &::http::Extensions {
-		self.request.extensions()
-	}
-	pub fn extensions_mut(&mut self) -> &mut ::http::Extensions {
-		self.request.extensions_mut()
-	}
+	#[allow(
+		clippy::disallowed_methods,
+		reason = "carries over extensions set outside the gateway"
+	)]
 	pub fn apply(&self, req: &mut http::Request) -> anyhow::Result<()> {
 		req
 			.extensions_mut()
 			.extend(self.request.extensions().clone());
+		req.ctx.clone_from(&self.request.ctx);
 		let explicit_auto_hostname = req
-			.extensions()
-			.get::<crate::http::filters::AutoHostname>()
+			.ctx
+			.auto_hostname
+			.as_ref()
 			.is_some_and(|auto| auto.explicit);
 		if explicit_auto_hostname {
 			let authority = req.uri().authority().map(|a| strng::new(a.as_str()));
 			if let Some(authority) = authority
-				&& let Some(auto) = req
-					.extensions_mut()
-					.get_mut::<crate::http::filters::AutoHostname>()
+				&& let Some(auto) = req.ctx.auto_hostname.as_mut()
 				&& auto.target.is_none()
 			{
 				auto.target = Some(authority);
@@ -147,7 +140,7 @@ impl IncomingRequestContext {
 		method: Option<&str>,
 		tool_name: Option<&str>,
 	) -> Option<SpanWriteOnDrop> {
-		let mut span = self.extensions().get::<SpanWriter>().and_then(|writer| {
+		let mut span = self.request.ctx.span_writer.as_ref().and_then(|writer| {
 			writer.is_enabled().then(|| {
 				writer.start_outbound(OutboundCallLabels {
 					kind: OutboundCallKind::Primary,
@@ -164,7 +157,7 @@ impl IncomingRequestContext {
 			span.add_attribute(KeyValue::new("gen_ai.tool.name", tool_name.to_owned()));
 		}
 		span.inject_headers(self.headers_mut());
-		self.extensions_mut().insert(span.span_writer());
+		self.request.ctx.span_writer = Some(span.span_writer());
 		Some(span)
 	}
 	/// Borrow the detached HTTP policy inputs, including the original body snapshot.
@@ -380,8 +373,10 @@ impl Upstream {
 				Upstream::McpStdio(c) => {
 					// Match the HTTP upstreams: honor the backend request timeout, defaulting to 10s.
 					let timeout = ctx
-						.extensions()
-						.get::<http::filters::BackendRequestTimeout>()
+						.request
+						.ctx
+						.backend_timeout
+						.as_ref()
 						.map_or(Duration::from_secs(10), |t| t.0);
 					let call = Box::pin(
 						c.send_message(request, &ctx)
@@ -922,14 +917,14 @@ mod tests {
 
 	#[test]
 	fn incoming_request_context_applies_original_authority() {
-		let parts = ::http::Request::builder()
+		let parts = crate::http::Request::builder()
 			.uri("http://original.example/mcp")
 			.body(())
 			.unwrap()
 			.into_parts()
 			.0;
 		let ctx = IncomingRequestContext::new(&parts);
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://svc.default.svc.cluster.local:80/mcp")
 			.body(crate::http::Body::empty())
 			.unwrap();
@@ -945,7 +940,7 @@ mod tests {
 	}
 
 	fn ctx_with_headers(headers: &[(&str, &str)]) -> IncomingRequestContext {
-		let mut builder = ::http::Request::builder()
+		let mut builder = crate::http::Request::builder()
 			.uri("http://example/")
 			.method("GET");
 		for (k, v) in headers {
@@ -956,7 +951,7 @@ mod tests {
 	}
 
 	fn empty_upstream_req() -> http::Request {
-		::http::Request::builder()
+		crate::http::Request::builder()
 			.uri("http://upstream/")
 			.body(http::Body::empty())
 			.unwrap()

@@ -97,7 +97,7 @@ impl Client {
 	) -> Result<StreamableHttpPostResponse, ClientError> {
 		let body = serde_json::to_vec(&message).map_err(ClientError::new)?;
 
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri(&self.uri)
 			.method(http::Method::POST)
 			.header(CONTENT_TYPE, "application/json")
@@ -167,7 +167,7 @@ impl Client {
 
 		ctx: &IncomingRequestContext,
 	) -> Result<StreamableHttpPostResponse, ClientError> {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri(&self.uri)
 			.method(http::Method::DELETE)
 			.body(crate::http::Body::empty())
@@ -188,7 +188,7 @@ impl Client {
 		&self,
 		ctx: &IncomingRequestContext,
 	) -> Result<StreamableHttpPostResponse, ClientError> {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri(&self.uri)
 			.method(http::Method::GET)
 			.header(ACCEPT, EVENT_STREAM_MIME_TYPE)

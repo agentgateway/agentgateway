@@ -221,24 +221,16 @@ pub(super) async fn handle_response_for_request_mutation(
 }
 
 fn merge_dynamic_metadata(
-	extensions: &mut ::http::Extensions,
+	mut dynamic_metadata: ExtProcDynamicMetadata,
 	metadata: &prost_wkt_types::Struct,
-) -> Result<(), Error> {
-	let mut dynamic_metadata = extensions
-		.remove::<ExtProcDynamicMetadata>()
-		.unwrap_or_default();
-
+) -> Result<Option<ExtProcDynamicMetadata>, Error> {
 	for (key, value) in &metadata.fields {
 		let json_val = envoy_proto_common::prost_value_to_json(value)
 			.map_err(|e| Error::MetadataConversion(format!("failed to convert key '{}': {}", key, e)))?;
 		dynamic_metadata.0.insert(key.clone(), json_val);
 	}
 
-	if !dynamic_metadata.0.is_empty() {
-		extensions.insert(dynamic_metadata);
-	}
-
-	Ok(())
+	Ok((!dynamic_metadata.0.is_empty()).then_some(dynamic_metadata))
 }
 
 // handle_response_for_response_mutation handles a single ext_proc response. If it returns 'true' we are done processing.
@@ -369,12 +361,18 @@ pub(crate) fn extract_dynamic_metadata(
 	req: &mut http::Request,
 	metadata: &prost_wkt_types::Struct,
 ) -> Result<(), Error> {
-	merge_dynamic_metadata(req.extensions_mut(), metadata)
+	let previous = req.ctx.extproc.take().unwrap_or_default();
+	req.ctx.extproc = merge_dynamic_metadata(*previous, metadata)?.map(Box::new);
+	Ok(())
 }
 
 fn extract_dynamic_metadata_response(
 	resp: &mut http::Response,
 	metadata: &prost_wkt_types::Struct,
 ) -> Result<(), Error> {
-	merge_dynamic_metadata(resp.extensions_mut(), metadata)
+	let previous = resp.extensions_mut().remove().unwrap_or_default();
+	if let Some(merged) = merge_dynamic_metadata(previous, metadata)? {
+		resp.extensions_mut().insert(merged);
+	}
+	Ok(())
 }

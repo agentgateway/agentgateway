@@ -7,7 +7,7 @@ use crate::http::Request;
 use crate::proxy::ProxyError;
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
-use crate::transport::stream::{Extension, TCPConnectionInfo, TLSConnectionInfo};
+use crate::transport::stream::Extension;
 use crate::types::agent::SimpleBackendReferenceWithPolicies;
 use crate::*;
 
@@ -30,8 +30,9 @@ pub struct EgressActorResolution {
 impl EgressActorResolution {
 	fn identity(req: &Request) -> Result<ActorRef, ProxyError> {
 		let certificate = req
-			.extensions()
-			.get::<TLSConnectionInfo>()
+			.ctx
+			.tls
+			.as_deref()
 			.and_then(|tls| tls.src_identity.as_ref())
 			.and_then(|identity| identity.certificate.as_deref())
 			.ok_or_else(|| {
@@ -89,10 +90,7 @@ impl EgressActorResolution {
 		connection: &Extension,
 		req: &mut Request,
 	) -> Result<ActorIdentity, ProxyError> {
-		connection
-			.copy::<TCPConnectionInfo>(req.extensions_mut())
-			.expect("tcp connection must be set");
-		connection.copy::<TLSConnectionInfo>(req.extensions_mut());
+		req.copy_connection_info(connection);
 		let actor = Self::identity(req)?;
 		self
 			.authorize(&PolicyClient::new(inputs.clone()).with_parent(req), &actor)
@@ -175,13 +173,13 @@ mod tests {
 			.unwrap()
 			.pem();
 		let mut req = Request::new(Body::empty());
-		req.extensions_mut().insert(TLSConnectionInfo {
+		req.ctx.tls = Some(Box::new(crate::transport::stream::TLSConnectionInfo {
 			src_identity: Some(TlsInfo {
 				certificate: Some(certificate.into()),
 				..Default::default()
 			}),
 			..Default::default()
-		});
+		}));
 		req
 	}
 
@@ -279,7 +277,7 @@ mod tests {
 				.unwrap(),
 		);
 		assert!(EgressActorResolution::identity(&req).is_err());
-		req.extensions_mut().insert(TLSConnectionInfo::default());
+		req.ctx.tls = Some(Box::default());
 		assert!(EgressActorResolution::identity(&req).is_err());
 	}
 }

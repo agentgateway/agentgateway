@@ -53,7 +53,7 @@ use crate::telemetry::metrics::{OutboundCallKind, OutboundCallLabels, OutboundCa
 use crate::telemetry::semconv::OtelAttributeNames;
 use crate::telemetry::trc::TraceParent;
 use crate::telemetry::{log, semconv};
-use crate::transport::stream::{Extension, Socket, TCPConnectionInfo, TLSConnectionInfo};
+use crate::transport::stream::{Extension, Socket};
 use crate::types::local::InternalBackend;
 use crate::types::{backend, frontend};
 use crate::{ProxyInputs, store, *};
@@ -121,7 +121,7 @@ fn classify_request_protocol(req: &mut Request, backend: &Backend) -> RequestPro
 	match backend {
 		Backend::MCP(_, _) => {
 			if mcp::auth::is_well_known_endpoint(req.uri().path()) {
-				req.extensions_mut().insert(mcp::auth::ReservedOAuthPath);
+				req.ctx.reserved_oauth_path = true;
 				RequestProtocol::Http
 			} else if req.method() == ::http::Method::POST && !crate::http::is_grpc_request(req) {
 				RequestProtocol::Mcp
@@ -160,7 +160,9 @@ async fn set_protocol_cel_context(
 
 async fn set_mcp_cel_context(req: &mut Request, backend: &McpBackend) {
 	// Clear first so a failed parse below leaves no MCP context rather than a stale one.
-	req.extensions_mut().remove::<mcp::MCPInfo>();
+	if let Some(mcp) = req.ctx.mcp.as_mut() {
+		mcp.info = None;
+	}
 	// CachedRequest is cleared when the body is replaced, so a hit means the body is unchanged.
 	let message = match req.body().extension::<mcp::CachedRequest>() {
 		Some(cached) => cached.0.clone(),
@@ -178,7 +180,7 @@ async fn set_mcp_cel_context(req: &mut Request, backend: &McpBackend) {
 		},
 	};
 	let info = mcp::MCPInfo::from_request(req.headers(), &message, backend);
-	req.extensions_mut().insert(info);
+	req.ctx.mcp().info = Some(info);
 }
 
 fn select_route_chain(
@@ -270,7 +272,7 @@ async fn apply_request_policies(
 	// a unified timeout guard that applies during policy evalutation
 	rp.timeout = pol.timeout.select("timeout", req).as_deref().cloned();
 	if let Some(timeout) = rp.timeout.as_ref().and_then(|t| t.request_timeout) {
-		req.extensions_mut().insert(http::filters::RequestDeadline(
+		req.ctx.deadline = Some(http::filters::RequestDeadline(
 			l.start.as_instant() + timeout,
 		));
 	}
@@ -323,7 +325,13 @@ async fn apply_request_policies(
 		.substrate_egress
 		.apply_selected("substrate egress", c, l, req, rp.headers())
 		.await?;
-	if req.extensions().get::<ActorIdentity>().is_some() && egress.is_none() {
+	if req
+		.ctx
+		.substrate
+		.as_ref()
+		.is_some_and(|substrate| substrate.actor.is_some())
+		&& egress.is_none()
+	{
 		return Err(ProxyError::SubstrateEgressDenied(
 			"missing substrate egress request policy".to_owned(),
 		));
@@ -418,7 +426,7 @@ async fn apply_request_policies(
 		.unwrap_or(HostRedirectOverride::Auto)
 		== HostRedirectOverride::Auto
 	{
-		req.extensions_mut().insert(AutoHostname {
+		req.ctx.auto_hostname = Some(AutoHostname {
 			explicit: hostname_rewrite.is_some(),
 			target: None,
 		});
@@ -716,11 +724,6 @@ async fn apply_llm_request_policies(
 	})
 }
 
-/// Marks a request received on a listener that terminated HTTPS. Outer TLS (CONNECT, HBONE) carried
-/// onto an inner plaintext connection does not count.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct HttpsListener;
-
 #[derive(Clone)]
 pub struct HTTPProxy {
 	pub(super) bind_name: BindKey,
@@ -779,39 +782,42 @@ impl HTTPProxy {
 			.is_some_and(|l| l.protocol.is_https())
 	}
 
-	pub async fn proxy(&self, connection: Arc<Extension>, req: &mut Request) -> Response {
+	pub async fn proxy(&self, connection: Arc<Extension>, slot: &mut Option<Request>) -> Response {
 		let start = agent_core::Timestamp::now();
+		let req = slot.as_mut().expect("request must be set");
 
 		dtrace::trace(|f| f.request_started());
 		// Copy connection level attributes into request level attributes
-		let tcp = connection
-			.copy::<TCPConnectionInfo>(req.extensions_mut())
-			.expect("tcp connection must be set")
-			.clone();
-		connection.copy::<TLSConnectionInfo>(req.extensions_mut());
+		let tcp = req.copy_connection_info(&connection);
 		let is_https = self.is_https();
 		if is_https {
-			req.extensions_mut().insert(HttpsListener);
+			req.ctx.https_listener = true;
 		}
-		if connection
-			.copy::<ActorIdentity>(req.extensions_mut())
-			.is_some()
-		{
+		if let Some(actor) = connection.get::<ActorIdentity>() {
 			// Outer CONNECT TLS authenticates the actor but does not make inner HTTP HTTPS.
 			let protocol = if is_https {
 				EgressRequestProtocol::Https
 			} else {
 				EgressRequestProtocol::Http
 			};
-			req.extensions_mut().insert(protocol);
+			let substrate = req.ctx.substrate();
+			substrate.actor = Some(actor.clone());
+			substrate.egress_protocol = Some(protocol);
 		}
-		connection.copy::<cel::SourceContext>(req.extensions_mut());
-		connection.copy::<crate::transport::stream::ConnectAuthority>(req.extensions_mut());
-		connection.copy::<cel::DestinationContext>(req.extensions_mut());
-		connection.copy::<WaypointService>(req.extensions_mut());
-		req
-			.extensions_mut()
-			.insert(RequestTime(start.as_datetime()));
+		req.ctx.source = connection
+			.get::<cel::SourceContext>()
+			.cloned()
+			.map(Box::new);
+		req.ctx.connect_authority = connection
+			.get::<crate::transport::stream::ConnectAuthority>()
+			.cloned()
+			.map(Box::new);
+		req.ctx.destination = connection
+			.get::<cel::DestinationContext>()
+			.cloned()
+			.map(Box::new);
+		req.ctx.waypoint = connection.get::<WaypointService>().cloned();
+		req.ctx.request_time = Some(RequestTime(start.as_datetime()));
 		let log = RequestLog::new(
 			log::CelLogging::new(
 				self.inputs.cfg.logging.clone(),
@@ -829,7 +835,7 @@ impl HTTPProxy {
 		let mut response_policies = ResponsePolicies::default();
 		let is_grpc_request = http::is_grpc_request(req);
 		let ret = self
-			.proxy_internal(req, log.as_mut().unwrap(), &mut response_policies)
+			.proxy_internal(slot, log.as_mut().unwrap(), &mut response_policies)
 			.await
 			.map_err(|e| e.0);
 		let (mut resp, mut reason) = resolve_response(ret, log.as_mut().unwrap(), is_grpc_request);
@@ -890,9 +896,14 @@ impl HTTPProxy {
 		req: &mut Request,
 		log: &mut RequestLog,
 	) -> Result<BindSnapshot, ProxyError> {
-		log.tls_info = req.extensions().get::<TLSConnectionInfo>().cloned();
+		log.tls_info = req.ctx.tls.as_deref().cloned();
 		log.backend_protocol = Some(cel::BackendProtocol::http);
-		if let Some(actor) = req.extensions().get::<ActorIdentity>() {
+		if let Some(actor) = req
+			.ctx
+			.substrate
+			.as_ref()
+			.and_then(|substrate| substrate.actor.as_ref())
+		{
 			log.ate_actor_name = Some(actor.actor_name.clone());
 			log.ate_actor_uid = actor.actor_uid.clone();
 			log.ate_atespace = Some(actor.atespace.clone());
@@ -914,7 +925,7 @@ impl HTTPProxy {
 		crate::http::mark_sensitive_headers(req, &self.inputs.cfg.sensitive_headers);
 		normalize_uri(self.is_https(), req)?;
 		let original_url = http::filters::OriginalUrl(req.uri().clone());
-		req.extensions_mut().insert(original_url);
+		req.ctx.original_url = Some(original_url);
 		set_destination_hostname(req);
 		Ok(bind)
 	}
@@ -933,13 +944,15 @@ impl HTTPProxy {
 		let inputs = self.inputs.clone();
 		let bind_name = self.bind_name.clone();
 		let connect_upgrade = if req.method() == ::http::Method::CONNECT {
-			req.extensions_mut().remove::<OnUpgrade>()
+			req.take_upgrade()
 		} else {
 			None
 		};
 		let substrate_upgrade = req
-			.extensions()
-			.get::<ActorIdentity>()
+			.ctx
+			.substrate
+			.as_ref()
+			.and_then(|substrate| substrate.actor.as_ref())
 			.map(|_| crate::http::substrate::reject_upgrade(req));
 		let req_upgrade = hop_by_hop_headers(req);
 
@@ -986,8 +999,9 @@ impl HTTPProxy {
 					&l.name,
 					Some(bind.address.port()),
 					req
-						.extensions()
-						.get::<WaypointService>()
+						.ctx
+						.waypoint
+						.as_ref()
 						.map(WaypointService::as_policy_ref),
 				);
 
@@ -1094,7 +1108,7 @@ impl HTTPProxy {
 				rule: selected_route.name.rule_name.clone(),
 			});
 		});
-		req.extensions_mut().insert(path_match);
+		req.ctx.path_match = Some(path_match);
 
 		debug!(bind=%bind_name, listener=%selected_listener.key, route=%selected_route.key, "selected route");
 
@@ -1119,7 +1133,8 @@ impl HTTPProxy {
 			.unwrap_or(RequestProtocol::Http);
 		if request_protocol == RequestProtocol::AI {
 			req
-				.extensions_mut()
+				.ctx
+				.buffer_limit
 				.get_or_insert_with(|| crate::transport::BufferLimit::new(llm::DEFAULT_BUFFER_LIMIT));
 		}
 		log
@@ -1131,7 +1146,7 @@ impl HTTPProxy {
 		if let Ok(Some(selected_backend)) = selected_backend.as_ref() {
 			let backend = &selected_backend.backend.backend;
 			let info = backend.backend_info();
-			req.extensions_mut().insert(BackendContext {
+			req.ctx.backend = Some(BackendContext {
 				name: info.backend_name,
 				endpoint: None,
 				backend_type: info.backend_type,
@@ -1160,9 +1175,10 @@ impl HTTPProxy {
 		// With no explicit retry policy, Substrate only retries stale actor assignments.
 		let substrate_default_retry = !explicit_route_retry
 			&& req
-				.extensions()
-				.get::<http::substrate::SubstrateRequestState>()
-				.is_some();
+				.ctx
+				.substrate
+				.as_ref()
+				.is_some_and(|substrate| substrate.ingress.is_some());
 
 		// No policy terminated the request, so forwarding now requires a valid backend.
 		let selected_backend = selected_backend
@@ -1251,10 +1267,11 @@ impl HTTPProxy {
 	#[allow(clippy::result_large_err)]
 	async fn proxy_internal(
 		&self,
-		req: &mut Request,
+		slot: &mut Option<Request>,
 		log: &mut RequestLog,
 		response_policies: &mut ResponsePolicies,
 	) -> Result<Response, SnapshottedProxyError> {
+		let req = slot.as_mut().expect("request must be set");
 		// Boxed so that the policies and other state are freed before waiting for the backend.
 		let mut upstream = match Box::pin(self.select_upstream(req, log, response_policies)).await? {
 			ControlFlow::Continue(upstream) => upstream,
@@ -1262,10 +1279,10 @@ impl HTTPProxy {
 		};
 
 		// Bodies up to the request buffer limit can be retried; `precondition` can opt out sooner.
-		let max_buffered_bytes = http::buffer_limit(req);
-		// We have exclusive access to the request and only borrow it to keep the future small.
-		// The caller discards it when we return, so we can take ownership here.
-		let (head, body) = std::mem::take(req).into_parts();
+		let max_buffered_bytes = req.buffer_limit();
+		// The request is only borrowed to keep the future small. Take it out of the caller's slot so
+		// that it is freed once it is sent, rather than when we return.
+		let (head, body) = slot.take().expect("request must be set").into_parts();
 		let max_retries = if upstream.substrate_default_retry {
 			2
 		} else {
@@ -1329,7 +1346,7 @@ impl HTTPProxy {
 		log: &mut RequestLog,
 		mut upstream: SelectedUpstream,
 		response_policies: &mut ResponsePolicies,
-		head: ::http::request::Parts,
+		head: http::Parts,
 		body: http::retry::ReplayBody,
 		replay_state: agent_http::ReplayBodyState,
 		max_retries: u8,
@@ -1365,7 +1382,7 @@ impl HTTPProxy {
 			}
 			let mut head = head.clone();
 			if let Some(state) = substrate_state.as_ref() {
-				head.extensions.insert((**state).clone());
+				head.ctx.substrate().ingress = Some(state.clone());
 			}
 			if n > 0 {
 				log.retry_attempt = Some(n);
@@ -1511,8 +1528,9 @@ impl HTTPProxy {
 			&self.inputs,
 			&backend_call,
 			req
-				.extensions()
-				.get::<WaypointService>()
+				.ctx
+				.waypoint
+				.as_ref()
 				.is_some()
 				.then_some(HboneSourceRole::Waypoint),
 			None,
@@ -1639,7 +1657,7 @@ impl HTTPProxy {
 			ns.insert_header(req);
 			log.outgoing_span = Some(ns);
 		}
-		log.insert_span_writer(req.extensions_mut());
+		log.insert_span_writer(&mut req.ctx);
 		normalized
 	}
 
@@ -1655,7 +1673,12 @@ impl HTTPProxy {
 			return Ok(());
 		}
 		// Substrate checks each HTTP authority independently of the ClientHello SNI.
-		if req.extensions().get::<ActorIdentity>().is_some() {
+		if req
+			.ctx
+			.substrate
+			.as_ref()
+			.is_some_and(|substrate| substrate.actor.is_some())
+		{
 			return Ok(());
 		}
 
@@ -1723,9 +1746,7 @@ impl HTTPProxy {
 			.as_ref()
 			.and_then(|t| t.backend_request_timeout)
 		{
-			snapshot
-				.extensions_mut()
-				.insert(BackendRequestTimeout(backend_timeout));
+			snapshot.ctx.backend_timeout = Some(BackendRequestTimeout(backend_timeout));
 		}
 		let upgrade_req_headers = req_upgrade.is_some().then(|| snapshot.headers().clone());
 		let timeout = response_policies
@@ -1795,7 +1816,7 @@ impl HTTPProxy {
 			{
 				let policy_client = self
 					.policy_client()
-					.with_parent_extensions(resp.extensions());
+					.with_parent_state(resp.extensions().get(), resp.extensions().get());
 				resp.extensions_mut().insert(RealtimeGuardContext {
 					prompt_guard,
 					policy_client,
@@ -2320,13 +2341,13 @@ impl<'a> MustSnapshot<'a> {
 	pub fn new(req: &'a mut Option<Request>) -> Self {
 		Self(req)
 	}
-	pub fn take_and_snapshot_clearing_extensions(
+	pub fn take_and_snapshot_moving_attributes(
 		self,
 		log: Option<&mut &mut RequestLog>,
 	) -> Result<Request, ProxyError> {
 		self.take_and_snapshot(log, true)
 	}
-	pub fn take_and_snapshot_without_clearing_extensions(
+	pub fn take_and_snapshot_preserving_context(
 		self,
 		log: Option<&mut &mut RequestLog>,
 	) -> Result<Request, ProxyError> {
@@ -2339,7 +2360,6 @@ impl<'a> MustSnapshot<'a> {
 	) -> Result<Request, ProxyError> {
 		if let Some(mut req) = self.0.take() {
 			if let Some(l) = log.take() {
-				// Do not clear extensions
 				l.request_snapshot = l
 					.cel
 					.cel_context
@@ -2440,12 +2460,10 @@ fn resolve_tunnel_backend_call(
 		crate::proxy::tcpproxy::get_backend_policies(inputs, &backend, &tunnel.policies, None);
 	if let Backend::Dynamic(_, expr) = &backend.backend {
 		let executor = crate::cel::Executor::new_request(req);
-		let target = resolve_dynamic_backend_target(
-			req.extensions().get::<DynamicBackendOverride>(),
-			&executor,
-			expr,
-			|| target_from_request(req),
-		)?;
+		let target =
+			resolve_dynamic_backend_target(req.ctx.backend_override.as_deref(), &executor, expr, || {
+				target_from_request(req)
+			})?;
 		let mut call = BackendCall::new(target, policies);
 		call.dynamic_backend = true;
 		return Ok(call);
@@ -2462,9 +2480,11 @@ fn configure_tunnel_backend_call(
 		return Ok(());
 	};
 	if let Some(state) = req
-		.extensions()
-		.get::<http::substrate::SubstrateRequestState>()
-		&& req.extensions().get::<DynamicBackendOverride>().is_some()
+		.ctx
+		.substrate
+		.as_ref()
+		.and_then(|substrate| substrate.ingress.as_ref())
+		&& req.ctx.backend_override.is_some()
 	{
 		backend_call.target =
 			Target::try_from(state.connect_authority().as_str()).map_err(|error| {
@@ -2472,8 +2492,10 @@ fn configure_tunnel_backend_call(
 			})?;
 	}
 	if let Some(state) = req
-		.extensions()
-		.get::<http::substrate::SubstrateRequestState>()
+		.ctx
+		.substrate
+		.as_ref()
+		.and_then(|substrate| substrate.ingress.as_ref())
 	{
 		backend_call.connect_headers = vec![(
 			HeaderName::from_static("ate-target-actor"),
@@ -2557,7 +2579,7 @@ async fn build_simple_backend_call(
 		SimpleBackend::Service(svc, port) => {
 			// If user explicitly set auto hostname, we support it for Service.
 			// Otherwise, the implicit default only applies to AgentgatewayBackend.
-			if let Some(auto) = req.extensions_mut().get_mut::<AutoHostname>()
+			if let Some(auto) = req.ctx.auto_hostname.as_mut()
 				&& auto.explicit
 			{
 				auto.target = Some(svc.hostname.clone());
@@ -2584,15 +2606,13 @@ async fn build_simple_backend_call(
 			})
 			.map_err(ProxyError::Processing)?;
 
-			req.extensions_mut().insert(llm::bedrock::AwsRegion {
+			req.ctx.aws_region = Some(Box::new(llm::bedrock::AwsRegion {
 				region: config.region().to_string(),
-			});
+			}));
 
-			req
-				.extensions_mut()
-				.insert(auth::aws::DefaultAwsServiceName(
-					config.service_name().to_string(),
-				));
+			req.ctx.aws_service = Some(Box::new(auth::aws::DefaultAwsServiceName(
+				config.service_name().to_string(),
+			)));
 
 			let default_policies = BackendPolicies {
 				backend_tls: Some(http::backendtls::SYSTEM_TRUST.clone()),
@@ -2767,7 +2787,7 @@ async fn make_backend_call(
 	response_policies: &mut ResponsePolicies,
 	substrate_state: &mut Option<Box<http::substrate::SubstrateRequestState>>,
 ) -> Result<Response, ProxyError> {
-	let callout = req.extensions_mut().remove::<Callout>().is_some();
+	let callout = std::mem::take(&mut req.ctx.callout);
 	let resolved_backend;
 	let mut model_route_type = None;
 	let backend = if let Backend::LLMRouter(_, router) = backend {
@@ -2778,7 +2798,12 @@ async fn make_backend_call(
 		let resolved = router
 			.resolve(&mut req, &inputs.model_catalog, &client)
 			.await;
-		if let Some(original_model) = req.extensions().get::<model_router::OriginalModel>() {
+		if let Some(original_model) = req
+			.ctx
+			.llm
+			.as_ref()
+			.and_then(|llm| llm.original_model.as_ref())
+		{
 			log.add(|log| log.original_model = Some(original_model.0.clone()));
 		}
 		let resolved = match resolved {
@@ -2810,8 +2835,9 @@ async fn make_backend_call(
 
 	let policy_client = PolicyClient::new(inputs.clone()).with_parent(&req);
 	let hbone_source = req
-		.extensions()
-		.get::<WaypointService>()
+		.ctx
+		.waypoint
+		.as_ref()
 		.map(|_| HboneSourceRole::Waypoint)
 		.or(Some(HboneSourceRole::Gateway));
 
@@ -2844,10 +2870,12 @@ async fn make_backend_call(
 	};
 	let substrate_selection = Box::pin(handle_substrate_backend_selection(&mut req, backend)).await;
 	if let Some(state) = req
-		.extensions()
-		.get::<http::substrate::SubstrateRequestState>()
+		.ctx
+		.substrate
+		.as_ref()
+		.and_then(|substrate| substrate.ingress.as_ref())
 	{
-		*substrate_state = Some(Box::new(state.clone()));
+		*substrate_state = Some(state.clone());
 		let resume = state.resume();
 		let actor_uid = state.actor_uid();
 		let route_duration = state.route_duration();
@@ -3045,15 +3073,15 @@ async fn make_backend_call(
 		Backend::Dynamic(_, expr) => {
 			let executor = crate::cel::Executor::new_request(&req);
 			let target = resolve_dynamic_backend_target(
-				req.extensions().get::<DynamicBackendOverride>(),
+				req.ctx.backend_override.as_deref(),
 				&executor,
 				expr,
 				|| target_from_request(&req),
 			)?;
 			let mut policies = policies;
-			if req.extensions().get::<ActorIdentity>().is_some()
-				&& req.extensions().get::<EgressRequestProtocol>() == Some(&EgressRequestProtocol::Https)
-				&& policies.backend_tls.is_none()
+			if req.ctx.substrate.as_ref().is_some_and(|substrate| {
+				substrate.actor.is_some() && substrate.egress_protocol == Some(EgressRequestProtocol::Https)
+			}) && policies.backend_tls.is_none()
 			{
 				// Originate TLS when the actor used HTTPS.
 				// Explicit settings can supply
@@ -3175,12 +3203,10 @@ async fn send_backend_call(
 	// endpoint routing) to take effect on the actual upstream connection target.
 	if let Backend::Dynamic(_, expr) = backend {
 		let executor = crate::cel::Executor::new_request(&req);
-		backend_call.target = resolve_dynamic_backend_target(
-			req.extensions().get::<DynamicBackendOverride>(),
-			&executor,
-			expr,
-			|| target_from_request(&req),
-		)?;
+		backend_call.target =
+			resolve_dynamic_backend_target(req.ctx.backend_override.as_deref(), &executor, expr, || {
+				target_from_request(&req)
+			})?;
 	}
 	configure_tunnel_backend_call(&inputs, &mut req, &mut backend_call)?;
 
@@ -3199,8 +3225,8 @@ async fn send_backend_call(
 
 	let (mut req, llm_response_policies, llm_request) =
 		if let Some(llm) = &backend_call.backend_policies.llm_provider {
-			// LLM requires CEL execution after the snapshot so we do not clear extensions
-			let mut req = req.take_and_snapshot_without_clearing_extensions(log.as_mut())?;
+			// LLM processing still needs the CEL attributes after snapshotting.
+			let mut req = req.take_and_snapshot_preserving_context(log.as_mut())?;
 			let route_type = resolve_llm_route_type(
 				llm_request_policies.llm.as_deref(),
 				model_route_type,
@@ -3247,7 +3273,7 @@ async fn send_backend_call(
 				| RouteType::Decisions
 				| RouteType::SystemOne
 				| RouteType::Detect => {
-					let request_body_limit = crate::http::buffer_limit(&req);
+					let request_body_limit = req.buffer_limit();
 					let req = req.map(|b| {
 						dtrace::TracingBody::maybe_wrap("llm request before translation", b, request_body_limit)
 					});
@@ -3384,7 +3410,7 @@ async fn send_backend_call(
 		} else {
 			// Late backend auth (AWS signing) runs before the snapshot: the snapshot
 			// should capture the final (signed) headers, and AWS session tag
-			// expressions need the extensions (JWT claims, etc.) the snapshot clears.
+			// expressions need the claims that move into the snapshot.
 			apply_auto_hostname(&mut req, &backend_call.target)?;
 			auth::apply_late_backend_auth(
 				&inputs.upstream,
@@ -3396,9 +3422,9 @@ async fn send_backend_call(
 			(
 				// Internal handlers consume request attributes such as validated JWT claims.
 				if matches!(backend, Backend::Internal(_, _)) {
-					req.take_and_snapshot_without_clearing_extensions(log.as_mut())?
+					req.take_and_snapshot_preserving_context(log.as_mut())?
 				} else {
-					req.take_and_snapshot_clearing_extensions(log.as_mut())?
+					req.take_and_snapshot_moving_attributes(log.as_mut())?
 				},
 				LLMResponsePolicies::default(),
 				None,
@@ -3422,7 +3448,12 @@ async fn send_backend_call(
 	}
 	if let Backend::Internal(_, internal) = backend {
 		apply_internal_path(&mut req, internal).map_err(ProxyError::Processing)?;
+		let mut req = req.into_axum();
 		if let InternalBackend::Ui { base_path } = internal {
+			#[allow(
+				clippy::disallowed_methods,
+				reason = "axum handlers read state from extensions"
+			)]
 			req
 				.extensions_mut()
 				.insert(crate::ui::UiBasePath(base_path.clone()));
@@ -3452,8 +3483,10 @@ async fn send_backend_call(
 		return Ok(resp);
 	}
 	let client_certificate = req
-		.extensions()
-		.get::<http::backendtls::ClientCertificate>();
+		.ctx
+		.substrate
+		.as_ref()
+		.and_then(|substrate| substrate.client_certificate.as_ref());
 	let mut transport =
 		build_backend_transport(&inputs, &backend_call, hbone_source, client_certificate).await?;
 	if callout && !matches!(backend, Backend::Service(..)) {
@@ -3462,7 +3495,7 @@ async fn send_backend_call(
 			.callout_transport(transport, &backend_call.target);
 	}
 	dtrace::snapshot!(Request, "final request", &req);
-	let request_body_limit = crate::http::buffer_limit(&req);
+	let request_body_limit = req.buffer_limit();
 	let req = req.map(|b| dtrace::TracingBody::maybe_wrap("final request", b, request_body_limit));
 	let mut call = client::Call {
 		req,
@@ -3504,7 +3537,7 @@ async fn send_backend_call(
 	if let Some(log) = log.as_ref() {
 		log
 			.span_writer()
-			.record_outbound(call.req.extensions_mut(), outbound_labels);
+			.record_outbound(&mut call.req.ctx, outbound_labels);
 	}
 	let mut span = log.as_ref().and_then(|log| {
 		let writer = log.span_writer();
@@ -3645,8 +3678,10 @@ async fn handle_substrate_backend_selection(
 	backend: &Backend,
 ) -> Result<(), ProxyError> {
 	if let Some(state) = req
-		.extensions_mut()
-		.get_mut::<http::substrate::SubstrateRequestState>()
+		.ctx
+		.substrate
+		.as_mut()
+		.and_then(|substrate| substrate.ingress.as_mut())
 	{
 		if !matches!(backend, Backend::Dynamic(_, _)) {
 			return Err(ProxyError::ProcessingString(
@@ -3654,13 +3689,9 @@ async fn handle_substrate_backend_selection(
 			));
 		}
 		let resolved_target = Box::pin(state.resolve_target()).await?;
-		req
-			.extensions_mut()
-			.insert(DynamicBackendOverride(resolved_target));
+		req.ctx.backend_override = Some(Box::new(DynamicBackendOverride(resolved_target)));
 		Ok(())
-	} else if req.extensions().get::<DynamicBackendOverride>().is_some()
-		&& !matches!(backend, Backend::Dynamic(_, _))
-	{
+	} else if req.ctx.backend_override.is_some() && !matches!(backend, Backend::Dynamic(_, _)) {
 		Err(ProxyError::ProcessingString(
 			"substrateIngress requires a dynamic route backend".to_owned(),
 		))
@@ -3678,7 +3709,7 @@ fn set_backend_cel_context(
 		&& let Some(bp) = l.backend_protocol
 		&& let Some(bi) = &l.backend_info
 	{
-		req.extensions_mut().insert(BackendContext {
+		req.ctx.backend = Some(BackendContext {
 			name: bi.backend_name.clone(),
 			endpoint: endpoint.cloned(),
 			backend_type: bi.backend_type,
@@ -3728,7 +3759,7 @@ fn build_connect_backend_call(
 			// for CONNECT as it does for ordinary HTTP requests.
 			let executor = crate::cel::Executor::new_request(req);
 			let target = resolve_dynamic_backend_target(
-				req.extensions().get::<DynamicBackendOverride>(),
+				req.ctx.backend_override.as_deref(),
 				&executor,
 				expr,
 				|| connect_authority_target(req),
@@ -4236,7 +4267,7 @@ mod tests {
 
 	#[test]
 	fn dynamic_backend_target_expression_rejects_unix_socket() {
-		let request = ::http::Request::builder()
+		let request = crate::http::Request::builder()
 			.uri("http://example.com")
 			.body(http::Body::empty())
 			.unwrap();
@@ -4315,7 +4346,7 @@ mod tests {
 
 	#[test]
 	fn configured_request_headers_are_marked_sensitive_at_ingress() {
-		let mut request = ::http::Request::builder()
+		let mut request = crate::http::Request::builder()
 			.uri("https://example.com")
 			.header("authorization", "Bearer built-in-secret")
 			.header("my-mcp-token", "configured-secret")
@@ -4387,7 +4418,7 @@ mod tests {
 			llm: Some(Arc::new(policy)),
 			..Default::default()
 		};
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.body(http::Body::empty())
 			.unwrap();
 		let mut response_headers = ::http::HeaderMap::new();
@@ -4467,11 +4498,11 @@ mod tests {
 
 	#[test]
 	fn apply_auto_hostname_rewrites_authority_when_enabled() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://original.example.com/")
 			.body(http::Body::empty())
 			.unwrap();
-		req.extensions_mut().insert(AutoHostname {
+		req.ctx.auto_hostname = Some(AutoHostname {
 			explicit: false,
 			target: None,
 		});
@@ -4490,7 +4521,7 @@ mod tests {
 
 	#[test]
 	fn apply_auto_hostname_preserves_authority_when_disabled() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://original.example.com/")
 			.body(http::Body::empty())
 			.unwrap();
@@ -4620,7 +4651,7 @@ mod tests {
 
 	#[test]
 	fn hop_by_hop_headers_removes_connection_nominated_headers() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://app/")
 			.header("connection", "x-internal-auth, x-original-url")
 			.header("x-internal-auth", "1")
@@ -4636,7 +4667,7 @@ mod tests {
 
 	#[test]
 	fn hop_by_hop_headers_preserves_upgrade_and_trailers_after_stripping() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://app/")
 			.header("connection", "keep-alive, upgrade, x-original-url")
 			.header("upgrade", "websocket")
@@ -4666,7 +4697,7 @@ mod tests {
 
 	#[test]
 	fn hop_by_hop_headers_strips_http2_upgrades() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://app/")
 			.header("connection", "upgrade")
 			.header("upgrade", "H2C, HTTP/2.0")
@@ -4678,7 +4709,7 @@ mod tests {
 		assert!(!req.headers().contains_key("upgrade"));
 		assert!(!req.headers().contains_key("http2-settings"));
 
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://app/")
 			.header("connection", "upgrade")
 			.header("upgrade", "websocket")
@@ -4945,7 +4976,12 @@ fn spawn_mirrors(
 		*mirror_req.uri_mut() = req.uri().clone();
 		*mirror_req.version_mut() = req.version();
 		*mirror_req.headers_mut() = req.headers().clone();
-		*mirror_req.extensions_mut() = req.extensions().clone();
+		#[allow(
+			clippy::disallowed_methods,
+			reason = "carries over extensions set outside the gateway"
+		)]
+		mirror_req.extensions_mut().extend(req.extensions().clone());
+		mirror_req.ctx.clone_from(&req.ctx);
 		let inputs = inputs.clone();
 		let client = client.clone();
 		let mirror = mirror.clone();
@@ -5054,7 +5090,7 @@ fn hop_by_hop_headers(req: &mut Request) -> Option<RequestUpgrade> {
 			.typed_insert(headers::Connection::upgrade());
 		req.headers_mut().insert(header::UPGRADE, upgrade_type);
 	}
-	let on_upgrade = req.extensions_mut().remove::<OnUpgrade>();
+	let on_upgrade = req.take_upgrade();
 	if let Some(t) = upgrade_type
 		&& let Some(u) = on_upgrade
 	{
@@ -5154,7 +5190,7 @@ fn set_destination_hostname(req: &mut Request) {
 		.authority()
 		.map(|authority| authority.host())
 		.and_then(normalize_hostname);
-	if let Some(destination) = req.extensions_mut().get_mut::<cel::DestinationContext>() {
+	if let Some(destination) = req.ctx.destination.as_deref_mut() {
 		destination.hostname = hostname;
 	}
 }
@@ -5176,17 +5212,17 @@ mod destination_context_tests {
 
 	#[test]
 	fn http_host_populates_normalized_destination_hostname() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.version(::http::Version::HTTP_11)
 			.uri("/v1/models")
 			.header(::http::header::HOST, "API.Example.com.:8443")
 			.body(http::Body::empty())
 			.unwrap();
-		req.extensions_mut().insert(cel::DestinationContext {
+		req.ctx.destination = Some(Box::new(cel::DestinationContext {
 			address: "192.0.2.1".parse().unwrap(),
 			port: 443,
 			hostname: None,
-		});
+		}));
 
 		normalize_uri(false, &mut req).unwrap();
 		set_destination_hostname(&mut req);
@@ -5197,8 +5233,9 @@ mod destination_context_tests {
 		);
 		assert_eq!(
 			req
-				.extensions()
-				.get::<cel::DestinationContext>()
+				.ctx
+				.destination
+				.as_deref()
 				.and_then(|destination| destination.hostname.as_deref()),
 			Some("api.example.com")
 		);
@@ -5209,7 +5246,7 @@ mod destination_context_tests {
 		for (is_https, expected_scheme, expected_port) in
 			[(false, Scheme::HTTP, 80), (true, Scheme::HTTPS, 443)]
 		{
-			let mut req = ::http::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.version(::http::Version::HTTP_11)
 				.uri("/plain")
 				.header(::http::header::HOST, "example.internal")
@@ -5226,7 +5263,7 @@ mod destination_context_tests {
 }
 
 fn apply_auto_hostname(req: &mut Request, target: &Target) -> Result<(), ProxyError> {
-	let Some(auto) = req.extensions().get::<filters::AutoHostname>() else {
+	let Some(auto) = req.ctx.auto_hostname.as_ref() else {
 		return Ok(());
 	};
 	let ext_host = auto.target.as_ref().cloned();
@@ -5471,10 +5508,6 @@ impl ResponsePolicies {
 	}
 }
 
-/// Marks a request sent by the gateway on its own behalf, which uses the callout proxy.
-#[derive(Clone, Copy)]
-struct Callout;
-
 #[derive(Debug, Clone)]
 pub struct PolicyClient {
 	pub inputs: Arc<ProxyInputs>,
@@ -5498,12 +5531,17 @@ impl PolicyClient {
 	}
 
 	pub fn with_parent(&self, req: &http::Request) -> PolicyClient {
-		self.with_parent_extensions(req.extensions())
+		self.with_parent_context(&req.ctx)
 	}
 
-	pub(crate) fn with_parent_extensions(&self, extensions: &::http::Extensions) -> PolicyClient {
-		let span_writer = extensions.get::<SpanWriter>();
-		let buffer_limit = extensions.get::<http::BufferLimit>();
+	pub(crate) fn with_parent_context(&self, ctx: &http::RequestContext) -> PolicyClient {
+		self.with_parent_state(ctx.span_writer.as_ref(), ctx.buffer_limit.as_ref())
+	}
+	fn with_parent_state(
+		&self,
+		span_writer: Option<&SpanWriter>,
+		buffer_limit: Option<&http::BufferLimit>,
+	) -> PolicyClient {
 		let context = self.context.as_deref();
 		if span_writer.is_none() && buffer_limit.is_none() {
 			return self.clone();
@@ -5522,9 +5560,9 @@ impl PolicyClient {
 		}
 	}
 
-	pub(crate) fn copy_parent_buffer_limit<B>(&self, req: &mut ::http::Request<B>) {
+	pub(crate) fn copy_parent_buffer_limit<B>(&self, req: &mut crate::http::Request<B>) {
 		if let Some(limit) = self.context.as_ref().and_then(|c| c.buffer_limit.clone()) {
-			req.extensions_mut().insert(limit);
+			req.ctx.buffer_limit = Some(limit);
 		}
 	}
 
@@ -5601,20 +5639,20 @@ impl PolicyClient {
 		let Some(labels) = self.outbound() else {
 			return;
 		};
-		let writer = req.extensions().get::<SpanWriter>().cloned().or_else(|| {
+		let writer = req.ctx.span_writer.clone().or_else(|| {
 			self
 				.context
 				.as_ref()
 				.map(|context| context.span_writer.clone())
 		});
 		if let Some(writer) = writer {
-			writer.record_outbound(req.extensions_mut(), labels);
+			writer.record_outbound(&mut req.ctx, labels);
 		}
 	}
 
 	fn start_outbound_span(&self, req: &mut Request) -> Option<Box<SpanWriteOnDrop>> {
 		let labels = self.outbound()?;
-		let writer = req.extensions().get::<SpanWriter>().cloned().or_else(|| {
+		let writer = req.ctx.span_writer.clone().or_else(|| {
 			self
 				.context
 				.as_ref()
@@ -5646,12 +5684,7 @@ impl PolicyClient {
 		path: &'static str,
 	) -> Option<Box<SpanWriteOnDrop>> {
 		let labels = self.outbound()?;
-		let writer = req.extensions().get::<SpanWriter>().cloned().or_else(|| {
-			self
-				.context
-				.as_ref()
-				.map(|context| context.span_writer.clone())
-		})?;
+		let writer = &self.context.as_ref()?.span_writer;
 		if !writer.is_enabled() {
 			return None;
 		}
@@ -5828,7 +5861,8 @@ impl PolicyClient {
 	) -> Pin<Box<dyn Future<Output = Result<Response, ProxyError>> + Send + '_>> {
 		// Preserve caller timeouts; backend policies can override this fallback.
 		req
-			.extensions_mut()
+			.ctx
+			.backend_timeout
 			.get_or_insert(BackendRequestTimeout(Duration::from_secs(10)));
 		self.record_outbound(&mut req);
 		if !matches!(
@@ -5838,7 +5872,7 @@ impl PolicyClient {
 				..
 			})
 		) {
-			req.extensions_mut().insert(Callout);
+			req.ctx.callout = true;
 		}
 		let mut req = Some(req);
 		Box::pin(async move {
@@ -5869,7 +5903,8 @@ impl PolicyClient {
 		mut req: Request,
 	) -> Pin<Box<dyn Future<Output = Result<Response, ProxyError>> + Send + '_>> {
 		req
-			.extensions_mut()
+			.ctx
+			.backend_timeout
 			.get_or_insert(BackendRequestTimeout(Duration::from_secs(10)));
 		self.record_outbound(&mut req);
 		Box::pin(async move {
@@ -5895,12 +5930,12 @@ impl agent_policy::BackendReferenceClient<SimpleBackendReference, BackendTraffic
 
 	async fn call_reference_with_policies(
 		&self,
-		req: Request,
+		req: agent_http::Request,
 		backend_ref: &SimpleBackendReference,
 		policies: &[BackendTrafficPolicy],
 	) -> Result<Response, Self::Error> {
 		self
-			.call_reference_with_policies(req, backend_ref, policies)
+			.call_reference_with_policies(Request::from_http(req), backend_ref, policies)
 			.await
 	}
 }
@@ -5982,7 +6017,7 @@ mod route_chain_tests {
 	}
 
 	fn request(path: &str) -> Request {
-		::http::Request::builder()
+		crate::http::Request::builder()
 			.uri(format!("http://example.com{path}"))
 			.header(header::HOST, "example.com")
 			.body(http::Body::empty())

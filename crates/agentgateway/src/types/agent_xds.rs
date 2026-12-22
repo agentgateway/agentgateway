@@ -5966,7 +5966,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
 			mcp.jwt_validator.as_ref(),
 			legacy.jwt_validator.as_ref(),
 		] {
-			let mut request = ::http::Request::new(crate::http::Body::empty());
+			let mut request = crate::http::Request::new(crate::http::Body::empty());
 			assert!(matches!(
 				validator.apply(None, &mut request).await,
 				Err(TokenError::Missing)

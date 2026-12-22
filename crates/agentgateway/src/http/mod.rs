@@ -1,3 +1,5 @@
+mod request;
+pub use request::{Builder, Parts, Request, RequestContext};
 pub mod filters;
 pub mod health;
 pub mod timeout;
@@ -40,8 +42,8 @@ pub mod transformation_cel;
 
 pub use agent_http::{
 	Body, BodyContent, BodyInspection, BufferLimit, Error, PolicyResponse, RawBody, RecordedBody,
-	RecordedBodyHandle, Request, RequestBodyExt, Response, ResponseBodyExt, SyncResponse,
-	buffer_limit, merge_in_headers, read_body_with_limit, response_buffer_limit, x_headers,
+	RecordedBodyHandle, Response, ResponseBodyExt, SyncResponse, merge_in_headers,
+	read_body_with_limit, response_buffer_limit, x_headers,
 };
 pub use agent_policy_cors as cors;
 
@@ -242,7 +244,6 @@ impl RequestOrResponse<'_> {
 }
 
 use std::borrow::Cow;
-use std::fmt::{Debug, Formatter};
 use std::str::FromStr;
 
 pub use ::http::uri::{Authority, Scheme};
@@ -256,11 +257,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tower_serve_static::private::mime;
 use url::{Url, form_urlencoded};
 
-use crate::cel::{BackendContext, DestinationContext, LLMContext, RequestTime, SourceContext};
-use crate::client::PoolKey;
 use crate::proxy::ProxyError;
-use crate::transport::stream::TCPConnectionInfo;
-use crate::types::agent::{HeaderValueMatch, PathMatch};
+use crate::types::agent::HeaderValueMatch;
 use crate::types::frontend::PathNormalization;
 
 /// Represents either an HTTP header or an HTTP/2 pseudo-header
@@ -537,17 +535,6 @@ pub fn get_request_pseudo_headers<B>(req: &::http::Request<B>) -> Vec<(HeaderOrP
 		out.push((HeaderOrPseudo::Path, v));
 	}
 	out
-}
-
-pub fn modify_req(
-	req: &mut Request,
-	f: impl FnOnce(&mut ::http::request::Parts) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
-	let nreq = std::mem::take(req);
-	let (mut head, body) = nreq.into_parts();
-	f(&mut head)?;
-	*req = Request::from_parts(head, body);
-	Ok(())
 }
 
 pub fn modify_req_uri(
@@ -998,7 +985,7 @@ pub fn get_host(req: &Request) -> Result<&str, ProxyError> {
 
 /// Read with the request's size limit and remaining body deadline.
 pub async fn read_req_body(req: Request) -> Result<Bytes, axum_core::Error> {
-	let lim = buffer_limit(&req);
+	let lim = req.buffer_limit();
 	read_body_with_limit(req.into_body(), lim).await
 }
 
@@ -1019,7 +1006,7 @@ pub async fn read_response_body(
 
 /// Inspect within the remaining body deadline.
 pub async fn inspect_body(req: &mut Request) -> anyhow::Result<BodyInspection> {
-	let lim = buffer_limit(req);
+	let lim = req.buffer_limit();
 	req.body_mut().inspect(lim).await
 }
 
@@ -1027,84 +1014,6 @@ pub async fn inspect_body(req: &mut Request) -> anyhow::Result<BodyInspection> {
 pub async fn inspect_response_body(resp: &mut Response) -> anyhow::Result<BodyInspection> {
 	let lim = response_buffer_limit(resp);
 	resp.body_mut().inspect(lim).await
-}
-
-// DebugExtensions is a wrapper that logs a requests known-extensions in the Debug implementation.
-// Note: there is no compile time guarantees we did not miss a given extension.
-pub struct DebugExtensions<'a>(pub &'a Request);
-
-impl Debug for DebugExtensions<'_> {
-	fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-		let mut d = f.debug_struct("Extensions");
-		let ext = self.0.extensions();
-		if let Some(e) = ext.get::<jwt::Claims>() {
-			d.field("jwt::Claims", e);
-		}
-		if let Some(e) = ext.get::<apikey::Claims>() {
-			d.field("apikey::Claims", e);
-		}
-		if let Some(e) = ext.get::<basicauth::Claims>() {
-			d.field("basicauth::Claims", e);
-		}
-		if let Some(e) = ext.get::<crate::http::filters::BackendRequestTimeout>() {
-			d.field("BackendRequestTimeout", e);
-		}
-		if let Some(e) = ext.get::<crate::http::filters::OriginalUrl>() {
-			d.field("OriginalUrl", e);
-		}
-		if let Some(e) = ext.get::<crate::http::filters::AutoHostname>() {
-			d.field("AutoHostname", e);
-		}
-		if let Some(e) = ext.get::<crate::llm::bedrock::AwsRegion>() {
-			d.field("AwsRegion", e);
-		}
-		if let Some(e) = ext.get::<crate::client::ResolvedDestination>() {
-			d.field("ResolvedDestination", e);
-		}
-		if let Some(e) = ext.get::<crate::http::ext_authz::ExtAuthzDynamicMetadata>() {
-			d.field("ExtAuthzDynamicMetadata", e);
-		}
-		if let Some(e) = ext.get::<PathMatch>() {
-			d.field("PathMatch", e);
-		}
-		if let Some(e) = ext.get::<crate::telemetry::trc::TraceParent>() {
-			d.field("TraceParent", e);
-		}
-		if let Some(e) = ext.get::<crate::transport::stream::TLSConnectionInfo>() {
-			d.field("TLSConnectionInfo", e);
-		}
-		if let Some(e) = ext.get::<TCPConnectionInfo>() {
-			d.field("TCPConnectionInfo", e);
-		}
-		if let Some(e) = ext.get::<crate::transport::stream::HBONEConnectionInfo>() {
-			d.field("HBONEConnectionInfo", e);
-		}
-		if let Some(e) = ext.get::<BufferLimit>() {
-			d.field("BufferLimit", e);
-		}
-		if let Some(e) = ext.get::<PoolKey>() {
-			d.field("PoolKey", e);
-		}
-		if let Some(e) = ext.get::<LLMContext>() {
-			d.field("LLMContext", e);
-		}
-		if let Some(e) = ext.get::<BackendContext>() {
-			d.field("BackendContext", e);
-		}
-		if let Some(e) = ext.get::<SourceContext>() {
-			d.field("SourceContext", e);
-		}
-		if let Some(e) = ext.get::<DestinationContext>() {
-			d.field("DestinationContext", e);
-		}
-		if let Some(e) = ext.get::<RequestTime>() {
-			d.field("RequestTime", e);
-		}
-		if let Some(e) = ext.get::<transformation_cel::TransformationMetadata>() {
-			d.field("TransformationMetadata", e);
-		}
-		d.finish()
-	}
 }
 
 #[cfg(test)]
@@ -1161,7 +1070,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn modify_req_uri_preserves_request_on_invalid_uri() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.method(::http::Method::POST)
 			.uri("/request")
 			.header("x-test", "value")
@@ -1183,8 +1092,8 @@ mod tests {
 
 	#[tokio::test]
 	async fn replace_body_bytes_preserves_buffer_limit() {
-		let mut req = ::http::Request::new(Body::empty());
-		req.extensions_mut().insert(BufferLimit::new(4));
+		let mut req = crate::http::Request::new(Body::empty());
+		req.ctx.buffer_limit = Some(BufferLimit::new(4));
 		req
 			.body_mut()
 			.replace_bytes(Bytes::from_static(b"too large"));
@@ -1201,7 +1110,7 @@ mod tests {
 			"application/grpc+proto",
 			"application/grpc; charset=utf-8",
 		] {
-			let req = ::http::Request::builder()
+			let req = crate::http::Request::builder()
 				.uri("/svc.Method/Call")
 				.header(header::CONTENT_TYPE, content_type)
 				.body(Body::empty())
@@ -1214,7 +1123,7 @@ mod tests {
 	#[test]
 	fn rejects_non_grpc_request_content_types() {
 		for content_type in ["application/json", "application/grpc-web"] {
-			let req = ::http::Request::builder()
+			let req = crate::http::Request::builder()
 				.uri("/svc.Method/Call")
 				.header(header::CONTENT_TYPE, content_type)
 				.body(Body::empty())

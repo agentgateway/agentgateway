@@ -861,7 +861,7 @@ impl Handler {
 
 		let uri = format!("{base_url}{query_string}");
 
-		let mut rb = http::Request::builder()
+		let mut rb = crate::http::Request::builder()
 			.method(method)
 			.uri(uri)
 			.header(ACCEPT, HeaderValue::from_static("application/json"));

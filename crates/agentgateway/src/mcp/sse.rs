@@ -9,7 +9,7 @@ use futures_util::StreamExt;
 use rmcp::model::{ClientJsonRpcMessage, ClientRequest};
 use tokio_stream::wrappers::ReceiverStream;
 
-use crate::http::{Request, Response, filters};
+use crate::http::{Request, Response};
 use crate::mcp::handler::RelayInputs;
 use crate::mcp::session;
 use crate::mcp::session::SessionManager;
@@ -56,7 +56,7 @@ impl LegacySSEService {
 		else {
 			return mcp::Error::InvalidSessionIdQuery.into();
 		};
-		let limit = http::buffer_limit(&request);
+		let limit = request.buffer_limit();
 		let (part, body) = request.into_parts();
 		let bytes = body.into_bytes(limit).await.map_err(|e| {
 			if agent_http::is_length_limit_error(&e) {
@@ -115,8 +115,9 @@ impl LegacySSEService {
 			.session_manager
 			.create_legacy_session(backend_id, relay, idle_ttl, &ctx);
 		let mut base_url = parts
-			.extensions
-			.get::<filters::OriginalUrl>()
+			.ctx
+			.original_url
+			.as_ref()
 			.map(|u| u.0.clone())
 			.unwrap_or_else(|| parts.uri.clone());
 		if let Err(e) = http::modify_url(&mut base_url, |url| {

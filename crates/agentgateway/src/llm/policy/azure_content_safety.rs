@@ -218,17 +218,13 @@ async fn send_content_safety_request<Req: Serialize, Resp: serde::de::Deserializ
 
 	let pols = build_policies(root);
 
-	let mut rb = ::http::Request::builder()
+	let rb = crate::http::Request::builder()
 		.uri(&uri)
 		.method(::http::Method::POST)
 		.header(::http::header::CONTENT_TYPE, "application/json");
 
-	if let Some(claims) = claims {
-		rb = rb.extension(claims);
-	}
-
-	let req = rb.body(Bytes::from(serde_json::to_vec(body)?))?;
-
+	let mut req = rb.body(Bytes::from(serde_json::to_vec(body)?))?;
+	req.ctx.jwt = claims.map(Box::new);
 	let mock_be = Backend::Dynamic(
 		ResourceName::new(
 			strng::literal!("_azure-content-safety"),

@@ -785,22 +785,22 @@ impl Gateway {
 				let substrate_egress_actor_resolution =
 					Self::frontend_policies_for_bind(&bind_name, &inputs).substrate_egress_actor_resolution;
 				async move {
-					let mut req = req.map(crate::http::Body::new);
+					let mut req = crate::http::Request::from_http(req.map(crate::http::Body::new));
 					if let Some(buffer) = buffer {
-						req.extensions_mut().insert(BufferLimit::new(buffer));
+						req.ctx.buffer_limit = Some(BufferLimit::new(buffer));
 					}
 					if req.method() != ::http::Method::CONNECT {
 						return Ok::<_, Infallible>(
 							ProxyError::MethodNotAllowed.into_response_with_grpc(false),
 						);
 					}
-					let Some(upgrade) = req.extensions_mut().remove::<hyper::upgrade::OnUpgrade>() else {
+					let Some(upgrade) = req.take_upgrade() else {
 						return Ok(ProxyError::InvalidRequest.into_response_with_grpc(false));
 					};
 					// Snapshot the CONNECT request headers so they can be surfaced to CEL
 					// policies on the tunneled request via `source.connectHeaders`. Mark
 					// configured and well-known sensitive headers so their values are redacted in debug logs
-					// (SourceContext derives Debug and is printed via DebugExtensions) and by
+					// (SourceContext derives Debug and is printed by authorization) and by
 					// the CEL `source.connectHeaders.redacted()` accessor.
 					crate::http::mark_sensitive_headers(&mut req, &inputs.cfg.sensitive_headers);
 					let connect_headers = req.headers().clone();
@@ -1059,7 +1059,7 @@ impl Gateway {
 
 		let serve = server.serve_connection_with_upgrades(
 			TokioIo::new(LingeringClose::new(stream, body_pending)),
-			hyper::service::service_fn(move |mut req| {
+			hyper::service::service_fn(move |req| {
 				let proxy = proxy.clone();
 				let connection = connection.clone();
 				let drain_observer = drain_observer.clone();
@@ -1083,18 +1083,19 @@ impl Gateway {
 					return Either::Left(future::ready(Ok::<_, Infallible>(response)));
 				};
 
+				let mut req = crate::http::Request::from_http(req);
 				if let Some(buffer) = buffer {
-					req.extensions_mut().insert(BufferLimit::new(buffer));
+					req.ctx.buffer_limit = Some(BufferLimit::new(buffer));
 				}
-				let mut req = if pending {
+				let mut req = Some(if pending {
 					let body_pending = service_body_pending.clone();
 					req.map(|b| crate::http::Body::new(TrackBodyEof::new(b, body_pending)))
 				} else {
 					req.map(crate::http::Body::new)
-				};
+				});
 
 				let request = async move {
-					let tracer = dtrace::DebugTracer::for_request(&req);
+					let tracer = dtrace::DebugTracer::for_request(req.as_ref().expect("request must be set"));
 					let mut response =
 						telemetry::request_scope(dtrace::DebugTracer::maybe_scope(tracer, || {
 							proxy.proxy(connection, &mut req)

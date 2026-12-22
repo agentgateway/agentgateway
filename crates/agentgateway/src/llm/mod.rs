@@ -1,7 +1,6 @@
 use std::str::FromStr;
 use std::sync::{Arc, LazyLock};
 
-use ::http::request::Parts;
 use ::http::uri::{Authority, PathAndQuery};
 use ::http::{HeaderMap, HeaderName, HeaderValue, header};
 use agent_core::prelude::Strng;
@@ -19,11 +18,8 @@ use headers::{ContentEncoding, HeaderMapExt};
 pub use policy::Policy;
 use serde::de::DeserializeOwned;
 
-use crate::http::auth::{
-	AppliedBackendAuthLocation, AwsAuth, AzureAuth, BackendAuth, BackendAuthKind, GcpAuth,
-};
-use crate::http::jwt::Claims;
-use crate::http::{Body, Request, Response};
+use crate::http::auth::{AwsAuth, AzureAuth, BackendAuth, BackendAuthKind, GcpAuth};
+use crate::http::{Body, Parts, Request, Response};
 use crate::proxy::httpproxy::PolicyClient;
 use crate::store::{BackendPolicies, LLMResponsePolicies};
 use crate::telemetry::log::{AsyncLog, GuardrailLog, RequestLog};
@@ -1520,7 +1516,7 @@ impl AIProvider {
 				return http::modify_req_uri(req, |uri| Self::set_path_and_query(uri, path));
 			}
 			if let Some(prefix) = path_prefix {
-				http::modify_req(req, |req| {
+				req.modify_parts(|req, _| {
 					http::modify_uri(req, |uri| {
 						let current = uri
 							.path_and_query
@@ -1592,7 +1588,7 @@ impl AIProvider {
 		}
 
 		match self {
-			AIProvider::OpenAI(_) => http::modify_req(req, |req| {
+			AIProvider::OpenAI(_) => req.modify_parts(|req, _| {
 				http::modify_uri(req, |uri| {
 					let path = format!(
 						"{}{}",
@@ -1606,7 +1602,7 @@ impl AIProvider {
 				})?;
 				Ok(())
 			}),
-			AIProvider::Copilot(_) => http::modify_req(req, |req| {
+			AIProvider::Copilot(_) => req.modify_parts(|req, _| {
 				http::modify_uri(req, |uri| {
 					let path = format!(
 						"{}{}",
@@ -1618,7 +1614,7 @@ impl AIProvider {
 				})?;
 				Ok(())
 			}),
-			AIProvider::Anthropic(_) => http::modify_req(req, |req| {
+			AIProvider::Anthropic(_) => req.modify_parts(|req, _| {
 				http::modify_uri(req, |uri| {
 					let path = format!(
 						"{}{}",
@@ -1644,7 +1640,7 @@ impl AIProvider {
 							)
 					})
 					.map(|l| gemini::native_gemini_path(route_type, l.request_model.as_str(), l.streaming));
-				http::modify_req(req, |req| {
+				req.modify_parts(|req, _| {
 					http::modify_uri(req, |uri| {
 						let path = native.as_deref().unwrap_or(gemini::path(route_type));
 						let path = Self::with_path_prefix(path, path_prefix);
@@ -1664,7 +1660,7 @@ impl AIProvider {
 					.provider_state
 					.as_ref()
 					.is_some_and(|s| matches!(s, ProviderState::GeminiGenerateContent { .. }));
-				http::modify_req(req, |req| {
+				req.modify_parts(|req, _| {
 					http::modify_uri(req, |uri| {
 						let path = if matches!(
 							llm_request.provider_state,
@@ -1681,7 +1677,7 @@ impl AIProvider {
 					Ok(())
 				})
 			},
-			AIProvider::Bedrock(provider) => http::modify_req(req, |req| {
+			AIProvider::Bedrock(provider) => req.modify_parts(|req, _| {
 				http::modify_uri(req, |uri| {
 					if let Some(l) = llm_request {
 						let endpoint = bedrock_endpoint.expect("setup_request resolves the Bedrock endpoint");
@@ -1699,7 +1695,7 @@ impl AIProvider {
 				})?;
 				Ok(())
 			}),
-			AIProvider::Azure(provider) => http::modify_req(req, |req| {
+			AIProvider::Azure(provider) => req.modify_parts(|req, _| {
 				http::modify_uri(req, |uri| {
 					if let Some(l) = llm_request {
 						let path = provider.get_path_for_model(route_type, l.request_model.as_str());
@@ -1710,7 +1706,7 @@ impl AIProvider {
 				})?;
 				Ok(())
 			}),
-			AIProvider::Databricks(provider) => http::modify_req(req, |req| {
+			AIProvider::Databricks(provider) => req.modify_parts(|req, _| {
 				http::modify_uri(req, |uri| {
 					if let Some(l) = llm_request {
 						let path = provider.path_for_route(route_type, l.request_model.as_str(), l.streaming);
@@ -1734,7 +1730,7 @@ impl AIProvider {
 						)
 					})
 					.map(|l| gemini::native_gemini_path(route_type, l.request_model.as_str(), l.streaming));
-				http::modify_req(req, |req| {
+				req.modify_parts(|req, _| {
 					http::modify_uri(req, |uri| {
 						if let Some(path) = provider.path_for_route(route_type) {
 							Self::set_path_and_query(uri, path)?;
@@ -1793,7 +1789,7 @@ impl AIProvider {
 				if let Some(Target::Hostname(target_host, _)) = connection_target {
 					*target_host = host.clone();
 				}
-				return http::modify_req(req, |req| {
+				return req.modify_parts(|req, _| {
 					http::modify_uri(req, |uri| {
 						uri.authority = Some(Authority::from_str(&host)?);
 						Ok(())
@@ -1802,7 +1798,7 @@ impl AIProvider {
 				});
 			},
 		};
-		http::modify_req(req, |req| {
+		req.modify_parts(|req, _| {
 			http::modify_uri(req, |uri| {
 				uri.authority = Some(authority);
 				Ok(())
@@ -1824,15 +1820,13 @@ impl AIProvider {
 				Ok(())
 			},
 			AIProvider::Anthropic(_) => {
-				http::modify_req(req, |req| {
+				req.modify_parts(|req, ctx| {
 					if let Some(authz) = req.headers.typed_get::<headers::Authorization<Bearer>>() {
 						// Check whether the backend auth location was explicitly configured by the user.
 						// When explicit, we must not rewrite it
 						// (e.g. Databricks Anthropic Messages API requires Authorization: Bearer <jwt>).
-						let explicit_authorization = req
-							.extensions
-							.get::<AppliedBackendAuthLocation>()
-							.is_some_and(|auth| auth.explicit);
+						let explicit_authorization =
+							ctx.backend_auth.as_ref().is_some_and(|auth| auth.explicit);
 
 						if authz.token().starts_with(anthropic::OAUTH_TOKEN_PREFIX) || explicit_authorization {
 							// OAuth tokens ("sk-ant-oat*") keep Authorization: Bearer; drop any x-api-key.
@@ -1860,7 +1854,7 @@ impl AIProvider {
 						route_type,
 						RouteType::Messages | RouteType::AnthropicTokenCount
 					) {
-					http::modify_req(req, |req| {
+					req.modify_parts(|req, _| {
 						anthropic::set_version_header(&mut req.headers);
 						Ok(())
 					})
@@ -1881,7 +1875,7 @@ impl AIProvider {
 						)
 					}) =>
 			{
-				http::modify_req(req, |req| {
+				req.modify_parts(|req, ctx| {
 					if let Some(authz) = req.headers.typed_get::<headers::Authorization<Bearer>>() {
 						// Native Gemini prefers query API keys over the bound Bearer credential.
 						// Removing parameters from an already-valid URI cannot fail.
@@ -1890,10 +1884,8 @@ impl AIProvider {
 							std::iter::empty::<(&str, &str)>(),
 							["key", "$key"],
 						);
-						let explicit_authorization = req
-							.extensions
-							.get::<AppliedBackendAuthLocation>()
-							.is_some_and(|auth| auth.explicit);
+						let explicit_authorization =
+							ctx.backend_auth.as_ref().is_some_and(|auth| auth.explicit);
 
 						// The native endpoints authenticate API keys via x-goog-api-key;
 						// `Authorization: Bearer` is reserved for OAuth access tokens there.
@@ -1914,20 +1906,18 @@ impl AIProvider {
 					Ok(())
 				})
 			},
-			AIProvider::Bedrock(provider) => http::modify_req(req, |req| {
+			AIProvider::Bedrock(provider) => req.modify_parts(|req, ctx| {
 				// AWS signing needs the region on every Bedrock request, host override or not.
-				req.extensions.insert(bedrock::AwsRegion {
+				ctx.aws_region = Some(Box::new(bedrock::AwsRegion {
 					region: provider.region.as_str().to_string(),
-				});
+				}));
 				// Mantle signs under a different service name; set it here so it survives a host override.
 				if let Some(service) =
 					bedrock_endpoint.and_then(|endpoint| provider.signing_service_name(endpoint))
 				{
-					req
-						.extensions
-						.insert(crate::http::auth::aws::DefaultAwsServiceName(
-							service.to_string(),
-						));
+					ctx.aws_service = Some(Box::new(crate::http::auth::aws::DefaultAwsServiceName(
+						service.to_string(),
+					)));
 				}
 				// Native chat serves Messages via the Anthropic-native API; Mantle also serves count-tokens.
 				let anthropic_native = match (route_type, bedrock_endpoint) {
@@ -1969,7 +1959,7 @@ impl AIProvider {
 					RouteType::Messages | RouteType::AnthropicTokenCount
 				) =>
 			{
-				http::modify_req(req, |req| {
+				req.modify_parts(|req, _| {
 					vertex::filter_anthropic_beta_header(&mut req.headers)?;
 					Ok(())
 				})
@@ -2420,7 +2410,7 @@ impl AIProvider {
 		if model == original.as_str() {
 			return Ok(true);
 		}
-		model_router::OriginalModel::record(&mut parts.extensions, original.to_string());
+		model_router::OriginalModel::record(&mut parts.ctx, original.to_string());
 		if !agent_llm::model_path::is_safe_resource_name(model) {
 			return Err(AIError::UnsupportedModel);
 		}
@@ -2442,7 +2432,7 @@ impl AIProvider {
 		// We don't use read_body_and_default_model here because we need a lot of special logic
 		// Unfortunately we buffer just due to how our interface works. Ideally we could not when
 		// it is not even JSON
-		let buffer = http::buffer_limit(&hreq);
+		let buffer = hreq.buffer_limit();
 		let multipart_boundary = model_router::multipart_boundary(&hreq);
 		let operation = model_router::classify_operation(hreq.uri().path());
 		let (mut parts, mut managed_body) = hreq.into_parts();
@@ -2470,7 +2460,7 @@ impl AIProvider {
 				// first. A path model takes precedence over the body's and was recorded by
 				// mutate_path_model.
 				if !path_model && let Some(model) = value.get("model").and_then(serde_json::Value::as_str) {
-					model_router::OriginalModel::record(&mut parts.extensions, model.to_string());
+					model_router::OriginalModel::record(&mut parts.ctx, model.to_string());
 				}
 				// Replace only a model the client sent, and before body mutations so they still win.
 				if let Some(provider_model) = self.override_model()
@@ -2499,7 +2489,7 @@ impl AIProvider {
 				&& let Some(original) = &model
 			{
 				if !path_model {
-					model_router::OriginalModel::record(&mut parts.extensions, original.clone());
+					model_router::OriginalModel::record(&mut parts.ctx, original.clone());
 				}
 				let mutated =
 					p.apply_request_body_mutations(serde_json::json!({ "model": original }), log)?;
@@ -2668,10 +2658,9 @@ impl AIProvider {
 			p.apply_prompt_enrichment(req);
 
 			if original_format.supports_prompt_guard() {
-				let client =
-					PolicyClient::new(backend_info.inputs.clone()).with_parent_extensions(&parts.extensions);
+				let client = PolicyClient::new(backend_info.inputs.clone()).with_parent_context(&parts.ctx);
 				let http_headers = &parts.headers;
-				let claims = parts.extensions.get::<Claims>().cloned();
+				let claims = parts.ctx.jwt.as_deref().cloned();
 				let original = log.as_ref().and_then(|l| l.request_snapshot.clone());
 				let guardrail_log = log.as_ref().map(|l| l.guardrails.clone());
 				if let Some((response, guardrail)) = p
@@ -2696,8 +2685,10 @@ impl AIProvider {
 		let mut llm_info =
 			req.to_llm_request(self.provider(), tokenize && guardrail_rejection.is_none())?;
 		llm_info.original_model = parts
-			.extensions
-			.get::<model_router::OriginalModel>()
+			.ctx
+			.llm
+			.as_ref()
+			.and_then(|llm| llm.original_model.as_ref())
 			.map(|m| strng::new(&m.0))
 			.filter(|m| *m != llm_info.request_model);
 		if let Some(log) = log
@@ -3683,7 +3674,7 @@ impl AIProvider {
 		hreq: Request,
 		log: &mut Option<&mut RequestLog>,
 	) -> Result<(Parts, Body, T), AIError> {
-		let buffer = http::buffer_limit(&hreq);
+		let buffer = hreq.buffer_limit();
 		let (mut parts, mut managed_body) = hreq.into_parts();
 		let cached = managed_body.remove_extension::<json::ParsedJson>();
 		// Decode Content-Encoding (gzip/deflate/br/zstd) before parsing the body as
@@ -3723,7 +3714,7 @@ impl AIProvider {
 			let Some(model) = req.model() else {
 				return Err(AIError::MissingField("model not specified".into()));
 			};
-			model_router::OriginalModel::record(&mut parts.extensions, model.clone());
+			model_router::OriginalModel::record(&mut parts.ctx, model.clone());
 			return Ok((parts, managed_body, req));
 		}
 
@@ -3756,7 +3747,7 @@ impl AIProvider {
 		let path_model = types::detect::extract_model_from_path(parts.uri.path());
 		let body_model = obj.get("model").and_then(serde_json::Value::as_str);
 		if let Some(client_model) = path_model.as_deref().or(body_model) {
-			model_router::OriginalModel::record(&mut parts.extensions, client_model.to_string());
+			model_router::OriginalModel::record(&mut parts.ctx, client_model.to_string());
 		}
 		if let Some(provider_model) = &self.override_model() {
 			obj.insert(

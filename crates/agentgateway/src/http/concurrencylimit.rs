@@ -208,7 +208,7 @@ mod tests {
 	}
 
 	fn request(user: &str) -> crate::http::Request {
-		::http::Request::builder()
+		crate::http::Request::builder()
 			.uri("http://localhost/v1/chat/completions")
 			.header("x-user", user)
 			.body(crate::http::Body::empty())
@@ -259,7 +259,7 @@ mod tests {
 	#[test]
 	fn missing_or_empty_keys_share_one_counter() {
 		let limit = keyed(1, r#"request.headers["x-user"]"#);
-		let missing = ::http::Request::builder()
+		let missing = crate::http::Request::builder()
 			.uri("http://localhost/")
 			.body(crate::http::Body::empty())
 			.unwrap();
@@ -285,7 +285,7 @@ mod tests {
 		let limit = keyed(1, "llm.requestModel");
 		let with_model = |model: &str| {
 			let mut req = request("alice");
-			req.extensions_mut().insert(crate::cel::RequestModel {
+			req.ctx.llm().request_model = Some(crate::cel::RequestModel {
 				request_model: model.into(),
 				original_model: model.into(),
 			});

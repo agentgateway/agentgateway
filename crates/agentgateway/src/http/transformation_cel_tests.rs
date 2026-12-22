@@ -11,7 +11,7 @@ fn build<const N: usize>(items: [(&str, &str); N]) -> Transformation {
 
 #[test]
 fn test_transformation() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("GET")
 		.uri("https://www.rust-lang.org/")
 		.header("X-Custom-Foo", "Bar")
@@ -24,7 +24,7 @@ fn test_transformation() {
 
 #[tokio::test]
 async fn test_transformation_body() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("GET")
 		.uri("https://www.rust-lang.org/")
 		.body(crate::http::Body::empty())
@@ -41,7 +41,7 @@ async fn test_transformation_body() {
 		.status(200)
 		.body(crate::http::Body::empty())
 		.unwrap();
-	let snap = cel::snapshot_request(&mut req, true);
+	let snap = req.snapshot(true);
 	xfm.apply_response(&mut resp, Some(&snap)).unwrap();
 	let b = http::read_body_with_limit(resp.into_body(), 1000)
 		.await
@@ -51,7 +51,7 @@ async fn test_transformation_body() {
 
 #[tokio::test]
 async fn test_transformation_response_body_null_leaves_upstream() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("POST")
 		.uri("https://gateway.example.com/v1/messages")
 		.body(crate::http::Body::empty())
@@ -70,7 +70,7 @@ async fn test_transformation_response_body_null_leaves_upstream() {
 		.header("x-amzn-requestid", "abc")
 		.body(crate::http::Body::from("upstream-body"))
 		.unwrap();
-	let snap = cel::snapshot_request(&mut req, true);
+	let snap = req.snapshot(true);
 	xfm.apply_response(&mut resp, Some(&snap)).unwrap();
 	assert_eq!(resp.headers().get("content-length").unwrap(), "14");
 	assert_eq!(resp.headers().get("x-amzn-requestid").unwrap(), "abc");
@@ -82,7 +82,7 @@ async fn test_transformation_response_body_null_leaves_upstream() {
 
 #[tokio::test]
 async fn test_transformation_response_body_match_replaces() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("POST")
 		.uri("https://gateway.example.com/v1/messages")
 		.body(crate::http::Body::empty())
@@ -100,7 +100,7 @@ async fn test_transformation_response_body_match_replaces() {
 		.header("content-length", "0")
 		.body(crate::http::Body::empty())
 		.unwrap();
-	let snap = cel::snapshot_request(&mut req, true);
+	let snap = req.snapshot(true);
 	xfm.apply_response(&mut resp, Some(&snap)).unwrap();
 	assert!(resp.headers().get("content-length").is_none());
 	let body = http::read_body_with_limit(resp.into_body(), 1000)
@@ -111,7 +111,7 @@ async fn test_transformation_response_body_match_replaces() {
 
 #[tokio::test]
 async fn test_transformation_response_body_error_fails() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("POST")
 		.uri("https://gateway.example.com/v1/messages")
 		.body(crate::http::Body::empty())
@@ -128,7 +128,7 @@ async fn test_transformation_response_body_error_fails() {
 		.header("content-length", "14")
 		.body(crate::http::Body::from("upstream-body"))
 		.unwrap();
-	let snap = cel::snapshot_request(&mut req, true);
+	let snap = req.snapshot(true);
 	let err = xfm.apply_response(&mut resp, Some(&snap)).unwrap_err();
 	assert!(
 		err
@@ -146,7 +146,7 @@ async fn test_transformation_response_body_error_fails() {
 
 #[tokio::test]
 async fn test_transformation_form_urlencoded_body_merge() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("POST")
 		.uri("https://gateway.example.com/oauth/devicecode")
 		.header("content-type", "application/x-www-form-urlencoded")
@@ -187,7 +187,7 @@ request.body
 		"openid profile api://app-id/access_as_user"
 	);
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("POST")
 		.uri("https://gateway.example.com/oauth/token")
 		.header("content-type", "application/x-www-form-urlencoded")
@@ -217,7 +217,7 @@ request.body
 
 #[tokio::test]
 async fn test_transformation_response_json_body_rewrite() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("POST")
 		.uri("https://gateway.example.com/oauth/devicecode")
 		.body(crate::http::Body::empty())
@@ -244,7 +244,7 @@ json(response.body).with(body,
 		))
 		.unwrap();
 
-	let snap = cel::snapshot_request(&mut req, true);
+	let snap = req.snapshot(true);
 	xfm.apply_response(&mut resp, Some(&snap)).unwrap();
 	let body = crate::http::read_body_with_limit(resp.into_body(), 1000)
 		.await
@@ -262,7 +262,7 @@ json(response.body).with(body,
 
 #[test]
 fn test_transformation_pseudoheader() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("GET")
 		.uri("https://www.rust-lang.org/")
 		.header("X-Custom-Foo", "Bar")
@@ -283,7 +283,7 @@ fn test_transformation_pseudoheader() {
 
 #[test]
 fn test_transformation_host_header_lifts_to_authority() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("GET")
 		.uri("https://www.rust-lang.org/")
 		.body(crate::http::Body::empty())
@@ -296,7 +296,7 @@ fn test_transformation_host_header_lifts_to_authority() {
 
 #[test]
 fn test_transformation_replace_headers() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("GET")
 		.uri("https://www.rust-lang.org/")
 		.header("x-remove-me", "gone")
@@ -319,7 +319,7 @@ fn test_transformation_replace_headers() {
 
 #[test]
 fn test_transformation_replace_then_set_overrides() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("GET")
 		.uri("https://www.rust-lang.org/")
 		.header("x-old", "1")
@@ -342,7 +342,7 @@ fn test_transformation_replace_then_set_overrides() {
 
 #[test]
 fn test_transformation_replace_repeated_header() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("GET")
 		.uri("https://www.rust-lang.org/")
 		.body(crate::http::Body::empty())
@@ -366,7 +366,7 @@ fn test_transformation_replace_repeated_header() {
 
 #[test]
 fn test_transformation_replace_ignores_pseudo_headers() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("GET")
 		.uri("https://www.rust-lang.org/")
 		.body(crate::http::Body::empty())
@@ -387,7 +387,7 @@ fn test_transformation_replace_ignores_pseudo_headers() {
 
 #[test]
 fn test_transformation_replace_non_map_leaves_headers() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("GET")
 		.uri("https://www.rust-lang.org/")
 		.header("x-orig", "keep")
@@ -407,7 +407,7 @@ fn test_transformation_replace_non_map_leaves_headers() {
 
 #[test]
 fn test_transformation_metadata() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("GET")
 		.uri("https://www.rust-lang.org/example")
 		.body(crate::http::Body::empty())
@@ -424,8 +424,9 @@ fn test_transformation_metadata() {
 	.unwrap();
 	xfm.apply_request(&mut req).unwrap();
 	let md = req
-		.extensions()
-		.get::<TransformationMetadata>()
+		.ctx
+		.metadata
+		.as_deref()
 		.expect("metadata extension should be present");
 	assert_eq!(
 		md.0.get("originalPath").unwrap(),
@@ -436,7 +437,7 @@ fn test_transformation_metadata() {
 
 #[test]
 fn test_response_transformation_metadata_available_to_headers() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method("GET")
 		.uri("https://www.rust-lang.org/example")
 		.body(crate::http::Body::empty())
@@ -468,7 +469,7 @@ fn test_response_transformation_metadata_available_to_headers() {
 	}))
 	.unwrap();
 	xfm.apply_request(&mut req).unwrap();
-	let snap = cel::snapshot_request(&mut req, true);
+	let snap = req.snapshot(true);
 
 	xfm.apply_response(&mut resp, Some(&snap)).unwrap();
 

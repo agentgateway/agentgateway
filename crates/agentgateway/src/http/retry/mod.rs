@@ -102,7 +102,7 @@ fn default_attempts() -> u8 {
 /// bytes. Each attempt has its own request timeout. Retries nest with any route retry: a retried
 /// route request re-runs its callouts, and each callout retries on its own.
 pub(crate) async fn retry_callout<F, Fut>(
-	req: ::http::Request<Bytes>,
+	req: crate::http::Request<Bytes>,
 	pol: Option<&Policy>,
 	mut attempt: F,
 ) -> Result<Response, ProxyError>
@@ -117,10 +117,7 @@ where
 	};
 	let (head, _) = req.into_parts();
 	let request = || Request::from_parts(head.clone(), Body::from(body.clone()));
-	let snapshot = pol
-		.condition
-		.as_ref()
-		.map(|_| cel::snapshot_request(&mut request(), false));
+	let snapshot = pol.condition.as_ref().map(|_| request().snapshot(false));
 	let inspect_body = pol
 		.condition
 		.as_ref()
@@ -235,8 +232,8 @@ mod callout_tests {
 		}
 	}
 
-	fn request() -> ::http::Request<Bytes> {
-		::http::Request::builder()
+	fn request() -> crate::http::Request<Bytes> {
+		crate::http::Request::builder()
 			.method("POST")
 			.uri("http://callout.example/check")
 			.body(Bytes::from_static(b"payload"))
@@ -319,6 +316,33 @@ mod callout_tests {
 				"every attempt resends the body"
 			);
 		}
+	}
+
+	#[tokio::test]
+	#[allow(
+		clippy::disallowed_methods,
+		reason = "checks that external extensions are preserved"
+	)]
+	async fn retries_restore_the_original_context_after_an_attempt_consumes_it() {
+		let mut req = request();
+		req.ctx.basic_auth = Some(Box::new(crate::http::basicauth::Claims {
+			username: "alice".into(),
+		}));
+		req.extensions_mut().insert(42u32);
+		let policy = policy(1, &[], Some("basicAuth.username == 'alice'"));
+		let mut attempts = 0;
+		retry_callout(req, Some(&policy), |mut req| {
+			attempts += 1;
+			assert_eq!(
+				req.ctx.basic_auth.take().unwrap().username.as_str(),
+				"alice"
+			);
+			assert_eq!(req.extensions_mut().remove::<u32>(), Some(42));
+			std::future::ready(status(200))
+		})
+		.await
+		.unwrap();
+		assert_eq!(attempts, 2);
 	}
 
 	#[tokio::test]

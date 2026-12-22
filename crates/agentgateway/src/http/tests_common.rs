@@ -8,7 +8,7 @@ pub fn request_for_uri(uri: &str) -> Request {
 }
 
 pub fn request(uri: &str, method: http::Method, headers: &[(&str, &str)]) -> Request {
-	let mut rb = ::http::Request::builder()
+	let mut rb = crate::http::Request::builder()
 		.uri(uri.parse::<Uri>().unwrap())
 		.method(method);
 	for (name, value) in headers {

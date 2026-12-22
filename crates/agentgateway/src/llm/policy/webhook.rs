@@ -171,7 +171,7 @@ fn build_request_for_request(
 	context: EvaluationContext<'_>,
 	http_headers: &HeaderMap,
 	messages: Vec<Message>,
-) -> anyhow::Result<::http::Request<Bytes>> {
+) -> anyhow::Result<crate::http::Request<Bytes>> {
 	let body = GuardrailsPromptRequest {
 		body: PromptMessages { messages },
 	};
@@ -183,7 +183,7 @@ fn build_request_for_response(
 	context: EvaluationContext<'_>,
 	http_headers: &HeaderMap,
 	choices: Vec<ResponseChoice>,
-) -> anyhow::Result<::http::Request<Bytes>> {
+) -> anyhow::Result<crate::http::Request<Bytes>> {
 	let body = GuardrailsResponseRequest {
 		body: ResponseChoices { choices },
 	};
@@ -196,9 +196,9 @@ fn build_request<T: serde::Serialize>(
 	webhook: &Webhook,
 	context: EvaluationContext<'_>,
 	http_headers: &HeaderMap,
-) -> anyhow::Result<::http::Request<Bytes>> {
+) -> anyhow::Result<crate::http::Request<Bytes>> {
 	let body_bytes = serde_json::to_vec(body)?;
-	let mut rb = ::http::Request::builder()
+	let mut rb = crate::http::Request::builder()
 		.uri(format!("/{path}"))
 		.method(http::Method::POST);
 	for (k, v) in http_headers {
@@ -331,29 +331,29 @@ mod tests {
 	/// Snapshot of an original client request: POST /v1/chat/completions with an
 	/// x-tenant header and (optionally) JWT claims.
 	fn original(claims: Option<Claims>) -> RequestSnapshot {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.method(http::Method::POST)
 			.uri("http://example.com/v1/chat/completions")
 			.header("x-tenant", "acme")
 			.body(crate::http::Body::empty())
 			.unwrap();
 		if let Some(claims) = claims {
-			req.extensions_mut().insert(claims);
+			req.ctx.jwt = Some(Box::new(claims));
 		}
-		cel::snapshot_request(&mut req, false)
+		req.snapshot(false)
 	}
 
 	#[test]
 	fn response_webhook_headers_prefer_processed_model() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://example.com/v1/chat/completions")
 			.body(crate::http::Body::empty())
 			.unwrap();
-		req.extensions_mut().insert(cel::RequestModel {
+		req.ctx.llm().request_model = Some(cel::RequestModel {
 			request_model: "general".into(),
 			original_model: "general".into(),
 		});
-		let snap = cel::snapshot_request(&mut req, false);
+		let snap = req.snapshot(false);
 		let llm = cel::LLMContext::from(agent_llm::LLMRequest {
 			request_model: "specialized".into(),
 			original_model: Some("general".into()),
@@ -496,7 +496,7 @@ mod tests {
 		// Claims are only exposed to CEL evaluation; leaking them onto the request
 		// would hand the raw JWT to the webhook backend's policy chain (e.g.
 		// backendAuth passthrough).
-		assert!(req.extensions().get::<Claims>().is_none());
+		assert!(req.ctx.jwt.is_none());
 	}
 
 	#[test]

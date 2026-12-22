@@ -68,7 +68,7 @@ async fn test_classify_request_extracts_method_and_preserves_body() {
 		"params": { "id": "task-123" },
 	});
 	let body = serde_json::to_vec(&payload).unwrap();
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::POST)
 		.uri("https://example.com/")
 		.header(header::CONTENT_TYPE, "application/json")
@@ -89,14 +89,12 @@ async fn test_classify_request_uses_original_url_for_agent_card() {
 	let original: Uri = "https://example.com/api/.well-known/agent-card.json"
 		.parse()
 		.unwrap();
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::GET)
 		.uri("http://backend.internal/.well-known/agent-card.json")
 		.body(http::Body::empty())
 		.unwrap();
-	req
-		.extensions_mut()
-		.insert(crate::http::filters::OriginalUrl(original.clone()));
+	req.ctx.original_url = Some(crate::http::filters::OriginalUrl(original.clone()));
 
 	let ty = classify_request(&mut req).await;
 
@@ -111,14 +109,12 @@ async fn test_classify_request_uses_original_url_for_agent_card_with_subpath() {
 	let original: Uri = "https://example.com/api/.well-known/agent-card.json"
 		.parse()
 		.unwrap();
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::GET)
 		.uri("http://backend.internal/sub/path/.well-known/agent-card.json")
 		.body(http::Body::empty())
 		.unwrap();
-	req
-		.extensions_mut()
-		.insert(crate::http::filters::OriginalUrl(original.clone()));
+	req.ctx.original_url = Some(crate::http::filters::OriginalUrl(original.clone()));
 
 	let ty = classify_request(&mut req).await;
 
@@ -133,15 +129,13 @@ async fn test_classify_request_uses_x_forwarded_proto_for_agent_card() {
 	let original: Uri = "http://example.com/api/.well-known/agent-card.json"
 		.parse()
 		.unwrap();
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::GET)
 		.uri("http://backend.internal/.well-known/agent-card.json")
 		.header("x-forwarded-proto", "https")
 		.body(http::Body::empty())
 		.unwrap();
-	req
-		.extensions_mut()
-		.insert(crate::http::filters::OriginalUrl(original));
+	req.ctx.original_url = Some(crate::http::filters::OriginalUrl(original));
 
 	let ty = classify_request(&mut req).await;
 
@@ -160,7 +154,7 @@ async fn test_classify_request_uses_x_forwarded_proto_for_agent_card() {
 
 #[tokio::test]
 async fn test_classify_request_returns_unknown_method_on_invalid_json() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::POST)
 		.uri("https://example.com/")
 		.header(header::CONTENT_TYPE, "application/json")

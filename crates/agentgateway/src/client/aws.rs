@@ -38,16 +38,18 @@ impl HttpConnector for Connector {
 		let connect_timeout = self.connect_timeout;
 		let read_timeout = self.read_timeout;
 		HttpConnectorFuture::new(async move {
-			let mut req = request
-				.try_into_http1x()
-				.map_err(|e| ConnectorError::other(e.into(), None))?
-				.map(crate::http::Body::new);
+			let mut req = crate::http::Request::from_http(
+				request
+					.try_into_http1x()
+					.map_err(|e| ConnectorError::other(e.into(), None))?
+					.map(crate::http::Body::new),
+			);
 			if let Some(t) = connect_timeout {
-				req.extensions_mut().insert(ConnectTimeout(t));
+				req.ctx.connect_timeout = Some(ConnectTimeout(t));
 			}
 			// This bounds the entire request rather than each read; but credential responses are small so it is close enough.
 			if let Some(t) = read_timeout {
-				req.extensions_mut().insert(BackendRequestTimeout(t));
+				req.ctx.backend_timeout = Some(BackendRequestTimeout(t));
 			}
 			let rsp = client
 				.simple_call(req)

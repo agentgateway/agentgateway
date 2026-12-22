@@ -133,7 +133,7 @@ impl StreamableHttpService {
 			return mcp::Error::InvalidContentType.into();
 		}
 
-		let limit = http::buffer_limit(&request);
+		let limit = request.buffer_limit();
 		let (mut part, mut body) = request.into_parts();
 		let cached = body.remove_extension::<mcp::CachedRequest>();
 		let bytes = match http::read_body_with_limit(body, limit).await {
@@ -159,7 +159,7 @@ impl StreamableHttpService {
 		let request_id = request_id(&message);
 		let protocol = validate_request_protocol(&part.headers, &message, request_id.clone())?;
 		validate_standard_headers(&part.headers, &message, &protocol)?;
-		part.extensions.insert(protocol.clone());
+		part.ctx.mcp().protocol = Some(protocol.clone());
 		// Keep the original HTTP bytes for detached authorization and guardrail CEL.
 		// They must not be reconstructed from the subsequently rewritten MCP message.
 		let mut ctx = crate::mcp::upstream::IncomingRequestContext::new(&part);

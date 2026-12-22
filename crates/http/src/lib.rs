@@ -41,18 +41,6 @@ impl ResponseBodyExt for Response {
 	}
 }
 
-pub trait RequestBodyExt {
-	/// Replace content and discard the old length.
-	fn replace_body_bytes(&mut self, bytes: bytes::Bytes);
-}
-
-impl RequestBodyExt for Request {
-	fn replace_body_bytes(&mut self, bytes: bytes::Bytes) {
-		self.body_mut().replace_bytes(bytes);
-		self.headers_mut().remove(http::header::CONTENT_LENGTH);
-	}
-}
-
 pub const DEFAULT_BUFFER_LIMIT: usize = 2_097_152;
 
 #[derive(Debug, Clone)]
@@ -79,14 +67,6 @@ impl BufferLimit {
 	pub fn new(limit: usize) -> Self {
 		BufferLimit(limit)
 	}
-}
-
-pub fn buffer_limit(req: &Request) -> usize {
-	req
-		.extensions()
-		.get::<BufferLimit>()
-		.map(|b| b.0)
-		.unwrap_or(DEFAULT_BUFFER_LIMIT)
 }
 
 pub fn response_buffer_limit(resp: &Response) -> usize {

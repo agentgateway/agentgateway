@@ -256,21 +256,17 @@ pub async fn send(
 	let pols = guardrails.build_request_policies();
 
 	// AWS requires both Content-Type and Accept headers
-	let mut rb = ::http::Request::builder()
+	let rb = crate::http::Request::builder()
 		.uri(&uri)
 		.method(::http::Method::POST)
 		.header(::http::header::CONTENT_TYPE, "application/json")
-		.header(::http::header::ACCEPT, "application/json")
-		.extension(AwsRegion {
-			region: guardrails.region.to_string(),
-		});
+		.header(::http::header::ACCEPT, "application/json");
 
-	if let Some(claims) = claims {
-		rb = rb.extension(claims);
-	}
-
-	let req = rb.body(Bytes::from(serde_json::to_vec(&request_body)?))?;
-
+	let mut req = rb.body(Bytes::from(serde_json::to_vec(&request_body)?))?;
+	req.ctx.aws_region = Some(Box::new(AwsRegion {
+		region: guardrails.region.to_string(),
+	}));
+	req.ctx.jwt = claims.map(Box::new);
 	let mock_be = Backend::Dynamic(
 		ResourceName::new(strng::literal!("_bedrock-guardrails"), strng::literal!("")),
 		None,

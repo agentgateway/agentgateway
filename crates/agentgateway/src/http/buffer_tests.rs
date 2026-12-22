@@ -9,7 +9,7 @@ use crate::http::{Request, Response};
 use crate::transport::BufferLimit;
 
 fn request_with_body(body: crate::http::Body) -> Request {
-	::http::Request::builder()
+	crate::http::Request::builder()
 		.uri("http://example.com/")
 		.body(body)
 		.expect("request builds")
@@ -255,7 +255,7 @@ async fn apply_to_request_replaces_body_with_in_memory_copy() {
 #[tokio::test]
 async fn apply_to_request_skips_upgrade_requests() {
 	let policy = enabled_request(64);
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com/")
 		.header(::http::header::UPGRADE, "websocket")
 		.body(crate::http::Body::from("payload"))
@@ -383,7 +383,7 @@ async fn apply_to_request_continue_streaming_preserves_trailers() {
 async fn apply_to_request_uses_explicit_max_bytes_over_extension_limit() {
 	let policy = enabled_request(64);
 	let mut req = request_with_body(crate::http::Body::from("payload"));
-	req.extensions_mut().insert(BufferLimit(4));
+	req.ctx.buffer_limit = Some(BufferLimit(4));
 
 	policy
 		.apply_to_request(&mut req)
@@ -394,7 +394,7 @@ async fn apply_to_request_uses_explicit_max_bytes_over_extension_limit() {
 		read_request_body_bytes(&mut req).await,
 		Bytes::from_static(b"payload")
 	);
-	assert_eq!(crate::http::buffer_limit(&req), 64);
+	assert_eq!(req.buffer_limit(), 64);
 }
 
 #[tokio::test]
@@ -407,7 +407,7 @@ async fn apply_to_request_falls_back_to_extension_limit_when_max_bytes_missing()
 		response: None,
 	};
 	let mut req = request_with_body(crate::http::Body::from("payload"));
-	req.extensions_mut().insert(BufferLimit(4));
+	req.ctx.buffer_limit = Some(BufferLimit(4));
 
 	let err = policy
 		.apply_to_request(&mut req)

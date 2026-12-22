@@ -151,8 +151,8 @@ impl App {
 		// Store an empty value, we will populate each field async
 		let logy = log.mcp_status.clone();
 		logy.store(Some(MCPInfo::default()));
-		req.extensions_mut().insert(logy);
-		req.extensions_mut().insert(log.mcp_guardrails.clone());
+		req.ctx.mcp().log = Some(logy);
+		req.ctx.mcp().guardrails_log = Some(log.mcp_guardrails.clone());
 
 		if backend.dns_rebinding_protection
 			&& let Some(resp) = mcp::dns_rebinding::reject_non_localhost(&req)
@@ -173,16 +173,14 @@ impl App {
 		// Take a request snapshot before authentication can mutate or partially consume the
 		// request. If authentication lets the request continue, the snapshot below
 		// replaces this with the post-authentication request state.
-		// MCP requires CEL execution after the snapshot so we do not clear extensions
-		let mut req = req.take_and_snapshot_without_clearing_extensions(Some(&mut log))?;
+		// Keep the request context available for CEL after the snapshot.
+		let mut req = req.take_and_snapshot_preserving_context(Some(&mut log))?;
 		if let Some(auth) = authn.as_ref()
 			&& let Some(resp) = auth::enforce_authentication(&mut req, auth, &request_client).await?
 		{
 			return Ok(resp);
 		}
-		if auth::is_well_known_endpoint(req.uri().path())
-			|| req.extensions().get::<auth::ReservedOAuthPath>().is_some()
-		{
+		if auth::is_well_known_endpoint(req.uri().path()) || req.ctx.reserved_oauth_path {
 			return Err(ProxyError::RouteNotFound);
 		}
 		log.request_snapshot = log

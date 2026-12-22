@@ -158,9 +158,10 @@ impl RequestPolicyTrait for SubstrateEgress {
 		req: &mut Request,
 	) -> Result<PolicyResponse, ProxyError> {
 		let identity = req
-			.extensions()
-			.get::<ActorIdentity>()
-			.cloned()
+			.ctx
+			.substrate
+			.as_ref()
+			.and_then(|substrate| substrate.actor.clone())
 			.ok_or_else(|| {
 				ProxyError::SubstrateEgressDenied("missing CONNECT-authorized actor identity".to_owned())
 			})?;
@@ -195,15 +196,12 @@ impl RequestPolicyTrait for SubstrateEgress {
 /// server. Such a backend stands in for the authority the actor called, and the gateway reaches
 /// the upstreams of that backend under its own configuration.
 fn served_by_gateway(req: &Request) -> bool {
-	req
-		.extensions()
-		.get::<cel::BackendContext>()
-		.is_some_and(|backend| {
-			matches!(
-				backend.backend_type,
-				cel::BackendType::AI | cel::BackendType::MCP
-			)
-		})
+	req.ctx.backend.as_ref().is_some_and(|backend| {
+		matches!(
+			backend.backend_type,
+			cel::BackendType::AI | cel::BackendType::MCP
+		)
+	})
 }
 
 pub(crate) fn reject_upgrade(req: &Request) -> Result<(), ProxyError> {
@@ -258,8 +256,9 @@ impl SubstrateEgress {
 	) -> Result<Option<[u8; 32]>, ProxyError> {
 		// A port in the HTTP authority must not change the dial target.
 		let destination = req
-			.extensions()
-			.get::<cel::DestinationContext>()
+			.ctx
+			.destination
+			.as_deref()
 			.expect("validated destination");
 		let hostname = destination.hostname.as_deref().expect("validated hostname");
 		let hostname = hostname
@@ -267,7 +266,7 @@ impl SubstrateEgress {
 			.and_then(|host| host.strip_suffix(']'))
 			.unwrap_or(hostname);
 		let target = Target::from((hostname, destination.port));
-		req.extensions_mut().insert(DynamicBackendOverride(target));
+		req.ctx.backend_override = Some(Box::new(DynamicBackendOverride(target)));
 		let source = rule
 			.https
 			.as_ref()
@@ -278,7 +277,7 @@ impl SubstrateEgress {
 		};
 		let certificate = self.client_certificate(client, identity, source).await?;
 		let thumbprint = certificate.leaf_sha256();
-		req.extensions_mut().insert(certificate);
+		req.ctx.substrate().client_certificate = Some(certificate);
 		Ok(Some(thumbprint))
 	}
 
@@ -1053,15 +1052,14 @@ fn matching_rule<'a>(
 	policy: &'a protos::ateapi::EgressPolicy,
 	req: &Request,
 ) -> Result<&'a protos::ateapi::EgressRule, ProxyError> {
-	let destination = req
-		.extensions()
-		.get::<cel::DestinationContext>()
-		.ok_or_else(|| {
-			ProxyError::SubstrateEgressDenied("missing egress destination context".to_owned())
-		})?;
+	let destination = req.ctx.destination.as_deref().ok_or_else(|| {
+		ProxyError::SubstrateEgressDenied("missing egress destination context".to_owned())
+	})?;
 	let protocol = req
-		.extensions()
-		.get::<EgressRequestProtocol>()
+		.ctx
+		.substrate
+		.as_ref()
+		.and_then(|substrate| substrate.egress_protocol.as_ref())
 		.ok_or_else(|| {
 			ProxyError::SubstrateEgressDenied("missing egress protocol context".to_owned())
 		})?;
@@ -1621,12 +1619,12 @@ mod tests {
 
 	fn request(protocol: EgressRequestProtocol, hostname: &str, port: u16) -> Request {
 		let mut request = Request::new(crate::http::Body::empty());
-		request.extensions_mut().insert(cel::DestinationContext {
+		request.ctx.destination = Some(Box::new(crate::cel::DestinationContext {
 			address: "192.0.2.1".parse::<IpAddr>().unwrap(),
 			port,
 			hostname: Some(hostname.into()),
-		});
-		request.extensions_mut().insert(protocol);
+		}));
+		request.ctx.substrate().egress_protocol = Some(protocol);
 		request
 	}
 
@@ -1761,7 +1759,9 @@ mod tests {
 			(::http::Method::GET, Some("upgrade"), Some("h2c"), false),
 			(::http::Method::CONNECT, None, None, false),
 		] {
-			let mut builder = ::http::Request::builder().method(method).uri("http://app/");
+			let mut builder = crate::http::Request::builder()
+				.method(method)
+				.uri("http://app/");
 			if let Some(connection) = connection {
 				builder = builder.header(::http::header::CONNECTION, connection);
 			}
@@ -1914,10 +1914,10 @@ mod tests {
 			..Default::default()
 		};
 		let mut req = request(EgressRequestProtocol::Http, "api.example.com", 80);
-		req.extensions_mut().remove::<EgressRequestProtocol>();
+		req.ctx.substrate().egress_protocol = None;
 		assert!(matching_rule(&policy, &req).is_err());
-		req.extensions_mut().insert(EgressRequestProtocol::Http);
-		req.extensions_mut().remove::<cel::DestinationContext>();
+		req.ctx.substrate().egress_protocol = Some(EgressRequestProtocol::Http);
+		req.ctx.destination = None;
 		assert!(matching_rule(&policy, &req).is_err());
 	}
 

@@ -8,7 +8,7 @@ use crate::http::Body;
 #[tokio::test]
 async fn policy_snapshots_ignore_recording_but_logs_use_completed_output() {
 	use http_body_util::BodyExt;
-	let mut req = ::http::Request::new(Body::from_stream(futures_util::stream::iter([Ok::<
+	let mut req = crate::http::Request::new(Body::from_stream(futures_util::stream::iter([Ok::<
 		_,
 		std::io::Error,
 	>(
@@ -16,7 +16,7 @@ async fn policy_snapshots_ignore_recording_but_logs_use_completed_output() {
 	)])));
 	let _ = req.body_mut().inspect(2).await.unwrap();
 	req.body_mut().record(100);
-	let snapshot = snapshot_request(&mut req, false);
+	let snapshot = req.snapshot(false);
 	while req.body_mut().frame().await.is_some() {}
 	let policy = Executor::new_request_snapshot(Some(&snapshot));
 	assert!(policy.request.as_ref().unwrap().body.bytes().is_none());
@@ -51,7 +51,7 @@ async fn policy_snapshots_ignore_recording_but_logs_use_completed_output() {
 
 /// Helper to build a test request with various fields populated
 fn build_test_request() -> crate::http::Request {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(Method::POST)
 		.uri("http://example.com/api/test")
 		.header("x-custom-header", "test-value")
@@ -68,7 +68,7 @@ fn build_test_request() -> crate::http::Request {
 		]),
 		jwt: secrecy::SecretString::new("fake.jwt.token".into()),
 	};
-	req.extensions_mut().insert(claims);
+	req.ctx.jwt = Some(Box::new(claims));
 
 	// Add source context
 	let source = SourceContext {
@@ -81,7 +81,7 @@ fn build_test_request() -> crate::http::Request {
 		unverified_workload: None,
 		connect_headers: http::HeaderMap::new(),
 	};
-	req.extensions_mut().insert(source);
+	req.ctx.source = Some(Box::new(source));
 
 	// Add backend context
 	let backend = BackendContext {
@@ -90,8 +90,8 @@ fn build_test_request() -> crate::http::Request {
 		backend_type: BackendType::Service,
 		protocol: BackendProtocol::http,
 	};
-	req.extensions_mut().insert(backend);
-	req.extensions_mut().insert(ProxyContext {
+	req.ctx.backend = Some(backend);
+	req.ctx.proxy = Some(Box::new(ProxyContext {
 		error: None,
 		bind: Some("bind".into()),
 		gateway: Some(ProxyGatewayContext {
@@ -110,8 +110,8 @@ fn build_test_request() -> crate::http::Request {
 		request_processing_duration: None,
 		upstream_duration: None,
 		response_processing_duration: None,
-	});
-	req.extensions_mut().insert(RequestTime(
+	}));
+	req.ctx.request_time = Some(RequestTime(
 		chrono::DateTime::parse_from_rfc3339("2000-01-01T12:00:00Z").unwrap(),
 	));
 
@@ -154,7 +154,7 @@ fn build_test_request() -> crate::http::Request {
 		cost_status: None,
 		model: None,
 	};
-	req.extensions_mut().insert(llm);
+	req.ctx.llm().info = Some(llm);
 
 	req
 }
@@ -178,7 +178,7 @@ fn llm_context_with_usage(
 #[test]
 fn test_snapshot_matches_ref() {
 	let mut req = build_test_request();
-	let snapshot = snapshot_request(&mut req, true);
+	let snapshot = req.snapshot(true);
 	let req = build_test_request();
 	let snapshot_exec = Executor::new_logger(
 		Some(&snapshot),
@@ -340,7 +340,7 @@ fn llm_cost_is_exposed_to_cel_as_floats() {
 
 	let mut req = build_test_request();
 	// The exact Decimal breakdown is projected to f64 lazily, per field, on CEL access.
-	req.extensions_mut().get_mut::<LLMContext>().unwrap().cost = Some(llm::catalog::Breakdown {
+	req.ctx.llm().info.as_mut().unwrap().cost = Some(llm::catalog::Breakdown {
 		input: dec("0.5"),
 		output: dec("0.025"),
 		cache_read: dec("0"),
@@ -354,11 +354,7 @@ fn llm_cost_is_exposed_to_cel_as_floats() {
 		audio_duration: dec("0"),
 	});
 	// Cost per page
-	req
-		.extensions_mut()
-		.get_mut::<LLMContext>()
-		.unwrap()
-		.cost_rates = Some(llm::catalog::CostRates {
+	req.ctx.llm().info.as_mut().unwrap().cost_rates = Some(llm::catalog::CostRates {
 		input: Some(3.0),
 		per_page: Some(0.005),
 		cache_write_details: llm::catalog::CacheWriteRates {
@@ -391,11 +387,8 @@ fn llm_cost_status_is_exposed_to_cel() {
 	assert!(
 		Executor::new_request(&req).eval_bool(&Expression::new_strict("!has(llm.costStatus)").unwrap())
 	);
-	req
-		.extensions_mut()
-		.get_mut::<LLMContext>()
-		.unwrap()
-		.cost_status = Some(llm::catalog::CostLookupStatus::NoCatalog);
+	req.ctx.llm().info.as_mut().unwrap().cost_status =
+		Some(llm::catalog::CostLookupStatus::NoCatalog);
 	let executor = Executor::new_request(&req);
 
 	assert!(executor.eval_bool(&Expression::new_strict("llm.costStatus == \"noCatalog\"").unwrap()));
@@ -446,7 +439,7 @@ fn test_proxy_timing_is_native_duration() {
 #[test]
 fn test_executor_snapshot_round_trip() {
 	let mut req = build_test_request();
-	let req_snapshot = snapshot_request(&mut req, true);
+	let req_snapshot = req.snapshot(true);
 
 	// Create executor from snapshot
 	let executor1 = Executor::new_logger(Some(&req_snapshot), None, None, None, None, None, None);
@@ -665,32 +658,6 @@ fn test_buffered_body_serialization() {
 }
 
 #[test]
-fn test_extension_or_direct_serialization() {
-	// Test Direct with Some
-	let value = SourceContext {
-		address: "192.168.1.1".parse().unwrap(),
-		port: 8080,
-		raw_address: "192.168.1.1".parse().unwrap(),
-		raw_port: 8080,
-		tls_info: None,
-		tls_handshake: None,
-		unverified_workload: None,
-		connect_headers: http::HeaderMap::new(),
-	};
-	let ext_or_direct: ExtensionOrDirect<SourceContext> = ExtensionOrDirect::Direct(Some(&value));
-	let json = serde_json::to_value(&ext_or_direct).expect("failed to serialize");
-	assert_eq!(json["address"], "192.168.1.1");
-	assert_eq!(json["port"], 8080);
-	assert_eq!(json["rawAddress"], "192.168.1.1");
-	assert_eq!(json["rawPort"], 8080);
-
-	// Test Direct with None
-	let ext_or_direct_none: ExtensionOrDirect<SourceContext> = ExtensionOrDirect::Direct(None);
-	let json_none = serde_json::to_value(&ext_or_direct_none).expect("failed to serialize");
-	assert!(json_none.is_null());
-}
-
-#[test]
 fn test_source_connect_headers() {
 	// Populated map: `source.connectHeaders["x-custom-header"]` resolves to the value,
 	// and multi-value headers are preserved (HeaderMap fidelity).
@@ -755,8 +722,8 @@ fn test_source_connect_headers() {
 #[test]
 fn test_source_connect_headers_sensitive_redacted_in_debug() {
 	// Sensitive-marked connect headers (as done at capture for authorization/cookie
-	// etc.) must not leak their value via SourceContext's Debug, which is what
-	// `DebugExtensions` prints into debug logs.
+	// etc.) must not leak their value via SourceContext's Debug, since
+	// authorization debug logs print it.
 	let mut headers = http::HeaderMap::new();
 	let mut secret = http::HeaderValue::from_static("Bearer super-secret-token");
 	secret.set_sensitive(true);

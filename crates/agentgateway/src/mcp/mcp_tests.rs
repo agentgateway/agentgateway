@@ -1098,7 +1098,7 @@ async fn stateless_multiplex_delete_session_skips_uninitialized_targets() {
 	let session_manager =
 		super::session::SessionManager::new(http::sessionpersistence::Encoder::base64());
 	let mut session = session_manager.create_stateless_session(relay);
-	let parts = ::http::Request::<()>::builder()
+	let parts = crate::http::Request::builder()
 		.method(http::Method::POST)
 		.uri("http://localhost/mcp")
 		.body(())

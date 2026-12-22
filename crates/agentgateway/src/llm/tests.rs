@@ -6,7 +6,6 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::http::RequestBodyExt;
 use crate::http::x_headers::TRACEPARENT;
 
 #[tokio::test]
@@ -26,7 +25,7 @@ async fn retry_replays_input_and_records_each_rendered_llm_attempt() {
 		let body = state.wrap(http::RawBody::new(replay));
 		assert_eq!(body.known_bytes(), Some(&original));
 		let recording = body.recorded().unwrap().clone();
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri("/v1/chat/completions")
 			.header(::http::header::CONTENT_TYPE, "application/json")
 			.body(body)
@@ -250,7 +249,7 @@ async fn bedrock_chat_cache_convention_follows_upstream_format() {
 		} else {
 			json!({"model": model, "max_tokens": 64, "messages": [{"role": "user", "content": "hello"}]})
 		};
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.body(Body::from(serde_json::to_vec(&body).unwrap()))
 			.unwrap();
 		let result = match input {
@@ -768,7 +767,7 @@ async fn custom_provider_completions_inbound_renders_native_gemini() {
 	// too: OpenAI-compat input converts to the native request, and the conversion must not
 	// assume a Vertex provider.
 	let provider = custom_provider(custom::ProviderFormat::GenerateContent);
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/chat/completions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -1011,7 +1010,7 @@ fn streaming_amend_on_drop_updates_local_rate_limit() {
 	);
 	amend.report_usage();
 
-	let plain = ::http::Request::builder()
+	let plain = crate::http::Request::builder()
 		.body(crate::http::Body::empty())
 		.unwrap();
 	let exec = cel::Executor::new_request(&plain);
@@ -1055,7 +1054,7 @@ fn streaming_amend_on_drop_uses_cache_inclusive_input_tokens() {
 	);
 	amend.report_usage();
 
-	let plain = ::http::Request::builder()
+	let plain = crate::http::Request::builder()
 		.body(crate::http::Body::empty())
 		.unwrap();
 	let exec = cel::Executor::new_request(&plain);
@@ -1172,7 +1171,7 @@ async fn openai_inline_moderation_injected_for_completions() {
 		moderation: Some(openai_inline_moderation_param()),
 	});
 	let backend_info = openai_test_backend_info();
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/chat/completions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -1196,7 +1195,7 @@ async fn openai_inline_moderation_injected_for_completions() {
 		panic!("expected forwarded request");
 	};
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 
@@ -1214,7 +1213,7 @@ async fn openai_inline_moderation_overrides_client_value_for_completions() {
 		moderation: Some(openai_inline_moderation_param()),
 	});
 	let backend_info = openai_test_backend_info();
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/chat/completions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -1243,7 +1242,7 @@ async fn openai_inline_moderation_overrides_client_value_for_completions() {
 		panic!("expected forwarded request");
 	};
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 
@@ -1260,7 +1259,7 @@ async fn openai_client_moderation_passthrough_without_config() {
 		moderation: None,
 	});
 	let backend_info = openai_test_backend_info();
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/chat/completions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -1293,7 +1292,7 @@ async fn openai_client_moderation_passthrough_without_config() {
 		panic!("expected forwarded request");
 	};
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 
@@ -1323,7 +1322,7 @@ async fn openai_inline_moderation_injected_for_responses() {
 		moderation: Some(openai_inline_moderation_param()),
 	});
 	let backend_info = openai_test_backend_info();
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/responses")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -1347,7 +1346,7 @@ async fn openai_inline_moderation_injected_for_responses() {
 		panic!("expected forwarded request");
 	};
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 
@@ -1579,7 +1578,7 @@ async fn openai_provider_normalizes_max_tokens_before_forwarding() {
 		call_target: Target::from(("api.openai.com", 443)),
 		inputs,
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/chat/completions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -1604,7 +1603,7 @@ async fn openai_provider_normalizes_max_tokens_before_forwarding() {
 		panic!("expected forwarded request");
 	};
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 
@@ -1637,7 +1636,7 @@ async fn openai_provider_normalizes_max_tokens_after_model_alias() {
 		)]),
 		..Default::default()
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/chat/completions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -1662,7 +1661,7 @@ async fn openai_provider_normalizes_max_tokens_after_model_alias() {
 		panic!("expected forwarded request");
 	};
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 
@@ -1689,7 +1688,7 @@ async fn openai_provider_preserves_max_tokens_for_non_gpt_models() {
 		call_target: Target::from(("localhost", 11434)),
 		inputs,
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/chat/completions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -1714,7 +1713,7 @@ async fn openai_provider_preserves_max_tokens_for_non_gpt_models() {
 		panic!("expected forwarded request");
 	};
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 
@@ -1746,7 +1745,7 @@ async fn count_tokens_resolves_model_alias_once_for_upstream_request() {
 		]),
 		..Default::default()
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/messages/count_tokens")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -1770,7 +1769,7 @@ async fn count_tokens_resolves_model_alias_once_for_upstream_request() {
 		panic!("expected forwarded request");
 	};
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 
@@ -1803,7 +1802,7 @@ async fn count_tokens_uses_native_endpoint_after_model_alias() {
 		)]),
 		..Default::default()
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/messages/count_tokens")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -1828,7 +1827,7 @@ async fn count_tokens_uses_native_endpoint_after_model_alias() {
 		panic!("expected forwarded request");
 	};
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 
@@ -1837,8 +1836,8 @@ async fn count_tokens_uses_native_endpoint_after_model_alias() {
 	assert_eq!(llm_request.request_model, "claude-3-5-sonnet");
 }
 
-fn gemini_generate_content_request(uri: &str) -> ::http::Request<Body> {
-	::http::Request::builder()
+fn gemini_generate_content_request(uri: &str) -> crate::http::Request<Body> {
+	crate::http::Request::builder()
 		.uri(uri)
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -1886,7 +1885,7 @@ async fn gemini_generate_content_forwards_unknown_top_level_fields() {
 	assert_eq!(llm_request.request_model, "gemini-2.5-flash");
 	assert!(!llm_request.streaming);
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 	assert_eq!(forwarded_json["someNewTopLevelField"], json!({"a": true}));
@@ -1937,8 +1936,8 @@ async fn gemini_stream_without_alt_sse_is_a_json_stream() {
 	}
 }
 
-fn gemini_count_tokens_request(uri: &str) -> ::http::Request<Body> {
-	::http::Request::builder()
+fn gemini_count_tokens_request(uri: &str) -> crate::http::Request<Body> {
+	crate::http::Request::builder()
 		.uri(uri)
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -1989,7 +1988,7 @@ async fn gemini_count_tokens_passes_body_through_on_vertex() {
 	assert_eq!(llm_request.request_model, "gemini-2.5-flash");
 	assert!(!llm_request.streaming);
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 	assert_eq!(forwarded_json["someNewField"], json!({"a": true}));
@@ -2175,7 +2174,7 @@ async fn bedrock_count_tokens(
 		call_target: Target::from(("bedrock-runtime.us-east-1.amazonaws.com", 443)),
 		inputs: setup_proxy_test("{}").unwrap().pi,
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/messages/count_tokens")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(bytes::Bytes::from_static(
@@ -2223,8 +2222,9 @@ async fn bedrock_mantle_count_tokens_forwards_native_request() {
 		llm_request.request_model,
 		"global.anthropic.claude-opus-5-5"
 	);
-	let body: Value = serde_json::from_slice(&request.collect().await.unwrap().to_bytes())
-		.expect("forwarded body should be JSON");
+	let body: Value =
+		serde_json::from_slice(&request.into_body().collect().await.unwrap().to_bytes())
+			.expect("forwarded body should be JSON");
 	assert_eq!(
 		body,
 		serde_json::from_slice::<Value>(BEDROCK_COUNT_TOKENS_BODY).unwrap()
@@ -2248,7 +2248,7 @@ async fn vertex_anthropic_messages_prepares_vertex_body() {
 		call_target: Target::from(("us-central1-aiplatform.googleapis.com", 443)),
 		inputs,
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/messages")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -2273,7 +2273,7 @@ async fn vertex_anthropic_messages_prepares_vertex_body() {
 		panic!("expected forwarded request");
 	};
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 
@@ -2301,7 +2301,7 @@ async fn vertex_anthropic_fast_mode_keeps_speed_without_unsupported_beta() {
 		call_target: Target::from(("us-central1-aiplatform.googleapis.com", 443)),
 		inputs: setup_proxy_test("{}").unwrap().pi,
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("http://localhost/v1/messages")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.header("anthropic-beta", "claude-code-20250219")
@@ -2377,7 +2377,7 @@ async fn completions_to_anthropic_adds_fast_mode_beta_for_service_tier(
 		"service_tier": service_tier,
 		"messages": [{"role": "user", "content": "say hi"}]
 	});
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/chat/completions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.header("anthropic-beta", "claude-code-20250219")
@@ -2464,7 +2464,7 @@ async fn provider_model_is_set_before_llm_transformations() {
 		),
 		..Default::default()
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/chat/completions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -2488,7 +2488,7 @@ async fn provider_model_is_set_before_llm_transformations() {
 		panic!("expected forwarded request");
 	};
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 
@@ -2503,7 +2503,7 @@ async fn messages_to_completions_final_transformation() {
 	async fn create_llm_request(vec_body: Vec<u8>, policy: Option<&Policy>) -> (Request, RouteType) {
 		let provider = custom_provider(custom::ProviderFormat::Completions);
 		let backend_info = openai_test_backend_info();
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri("/v1/messages")
 			.header(::http::header::CONTENT_TYPE, "application/json")
 			.body(Body::from(vec_body))
@@ -2559,7 +2559,7 @@ async fn messages_to_completions_final_transformation() {
 		.to_vec();
 
 	let (forwarded, upstream_route_type) = create_llm_request(vec_body.clone(), Some(&policy)).await;
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 
@@ -2577,7 +2577,7 @@ async fn messages_to_completions_final_transformation() {
 	);
 
 	let (forwarded, upstream_route_type) = create_llm_request(vec_body, None).await;
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 	assert_eq!(upstream_route_type, RouteType::Completions);
@@ -2604,7 +2604,7 @@ async fn detect_final_transformations_skip_opaque_bodies() {
 			moderation: None,
 		});
 		let backend_info = openai_test_backend_info();
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri("/v1/passthrough")
 			.header(::http::header::CONTENT_TYPE, content_type)
 			.body(Body::from(body.to_vec()))
@@ -2639,7 +2639,7 @@ async fn detect_final_transformations_skip_opaque_bodies() {
 	// A non-JSON content type is passed through opaquely even when the body happens to parse as
 	// JSON, so final transformations must not rewrite (or re-serialize) it.
 	let (forwarded, route_type) = create_detect_request("text/plain", json_body, Some(&policy)).await;
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	assert_eq!(route_type, RouteType::Detect);
 	assert_eq!(
 		forwarded_body.as_ref(),
@@ -2651,7 +2651,7 @@ async fn detect_final_transformations_skip_opaque_bodies() {
 	let raw_body = b"\x00\x01not json at all";
 	let (forwarded, route_type) =
 		create_detect_request("application/octet-stream", raw_body, Some(&policy)).await;
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	assert_eq!(route_type, RouteType::Detect);
 	assert_eq!(forwarded_body.as_ref(), raw_body.as_slice());
 
@@ -2659,14 +2659,14 @@ async fn detect_final_transformations_skip_opaque_bodies() {
 	let bad_json = br#"{"model": "gpt-4o", "#;
 	let (forwarded, route_type) =
 		create_detect_request("application/json", bad_json, Some(&policy)).await;
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	assert_eq!(route_type, RouteType::Detect);
 	assert_eq!(forwarded_body.as_ref(), bad_json.as_slice());
 
 	// A genuine JSON detect body is still transformed: this is the behavior the guard preserves.
 	let (forwarded, route_type) =
 		create_detect_request("application/json", json_body, Some(&policy)).await;
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 	assert_eq!(route_type, RouteType::Detect);
@@ -2675,7 +2675,7 @@ async fn detect_final_transformations_skip_opaque_bodies() {
 
 	// Without a policy the JSON body is unchanged apart from the parse/serialize round trip.
 	let (forwarded, _) = create_detect_request("application/json", json_body, None).await;
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 	assert_eq!(forwarded_json["max_tokens"], json!(64));
@@ -2719,7 +2719,7 @@ async fn bedrock_transformed_provider_model_is_used_for_upstream_path() {
 	};
 	let expected_model = "amazon.nova-pro-v1:0";
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("https://gateway.example.com/v1/chat/completions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -2783,7 +2783,7 @@ async fn bedrock_provider_model_overrides_client_model() {
 		call_target: Target::from(("bedrock-runtime.us-east-1.amazonaws.com", 443)),
 		inputs,
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("https://gateway.example.com/v1/chat/completions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -2854,7 +2854,7 @@ async fn llm_transformations_can_set_missing_model() {
 		),
 		..Default::default()
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/chat/completions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -2877,7 +2877,7 @@ async fn llm_transformations_can_set_missing_model() {
 		panic!("expected forwarded request");
 	};
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 
@@ -2892,7 +2892,7 @@ fn copilot_required_fields() {
 	});
 	let mut authorization = HeaderValue::from_static("Bearer configured-token");
 	authorization.set_sensitive(true);
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.header(header::AUTHORIZATION, authorization)
 		.header("editor-version", "custom-editor")
 		.header("x-initiator", "incoming")
@@ -2932,7 +2932,7 @@ async fn copilot_anthropic_model_uses_messages_route() {
 		call_target: Target::from(("api.githubcopilot.com", 443)),
 		inputs,
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/messages")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -2979,7 +2979,7 @@ async fn copilot_anthropic_model_uses_messages_route() {
 		.expect("setup_request should succeed");
 	assert_eq!(setup_req.uri().path(), "/v1/messages");
 
-	let forwarded_body = forwarded.collect().await.unwrap().to_bytes();
+	let forwarded_body = forwarded.into_body().collect().await.unwrap().to_bytes();
 	let forwarded_json: Value =
 		serde_json::from_slice(&forwarded_body).expect("forwarded request should be JSON");
 	assert_eq!(forwarded_json["model"], json!("claude-sonnet-4"));
@@ -4428,8 +4428,9 @@ fn setup_request_bedrock_sets_signing_region_with_host_override() {
 	);
 	assert_eq!(
 		req
-			.extensions()
-			.get::<bedrock::AwsRegion>()
+			.ctx
+			.aws_region
+			.as_deref()
 			.map(|region| region.region.as_str()),
 		Some("ca-central-1")
 	);
@@ -4472,7 +4473,7 @@ async fn azure_foundry_uses_systemone_with_deployment_alias() {
 	});
 
 	// Decisions translates the body to SystemOne and applies the deployment alias.
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/decisions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -4500,13 +4501,14 @@ async fn azure_foundry_uses_systemone_with_deployment_alias() {
 		llm_request.provider_state,
 		Some(ProviderState::SystemOneDecisions(_))
 	));
-	let body: Value = serde_json::from_slice(&request.collect().await.unwrap().to_bytes()).unwrap();
+	let body: Value =
+		serde_json::from_slice(&request.into_body().collect().await.unwrap().to_bytes()).unwrap();
 	assert_eq!(body["model"], "deployment-alias");
 
 	// Native SystemOne preserves the body while applying the same deployment alias.
 	let mut native_body = body.clone();
 	native_body["model"] = json!("foundry-decision");
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/systemone")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(serde_json::to_vec(&native_body).unwrap()))
@@ -4525,7 +4527,7 @@ async fn azure_foundry_uses_systemone_with_deployment_alias() {
 	assert_eq!(upstream_route_type, RouteType::SystemOne);
 	assert!(llm_request.provider_state.is_none());
 	let native_body: Value =
-		serde_json::from_slice(&request.collect().await.unwrap().to_bytes()).unwrap();
+		serde_json::from_slice(&request.into_body().collect().await.unwrap().to_bytes()).unwrap();
 	assert_eq!(native_body, body);
 }
 
@@ -4647,7 +4649,7 @@ async fn copilot_uses_systemone_with_model_override() {
 		model_override: Some(strng::new("microsoft-decision-1")),
 	});
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/decisions")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(
@@ -4675,12 +4677,13 @@ async fn copilot_uses_systemone_with_model_override() {
 		llm_request.provider_state,
 		Some(ProviderState::SystemOneDecisions(_))
 	));
-	let body: Value = serde_json::from_slice(&request.collect().await.unwrap().to_bytes()).unwrap();
+	let body: Value =
+		serde_json::from_slice(&request.into_body().collect().await.unwrap().to_bytes()).unwrap();
 	assert_eq!(body["model"], "microsoft-decision-1");
 
 	let mut native_body = body.clone();
 	native_body["model"] = json!("decision-alias");
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/systemone")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(serde_json::to_vec(&native_body).unwrap()))
@@ -4699,7 +4702,7 @@ async fn copilot_uses_systemone_with_model_override() {
 	assert_eq!(upstream_route_type, RouteType::SystemOne);
 	assert!(llm_request.provider_state.is_none());
 	let native_body: Value =
-		serde_json::from_slice(&request.collect().await.unwrap().to_bytes()).unwrap();
+		serde_json::from_slice(&request.into_body().collect().await.unwrap().to_bytes()).unwrap();
 	assert_eq!(native_body, body);
 }
 
@@ -5404,7 +5407,7 @@ async fn read_body_decodes_gzip_request_before_json_parse() {
 	// content-encoding decoding rather than the buffer-size path.
 	assert_eq!(&gz[..2], &[0x1f, 0x8b]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/v1/messages")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.header(::http::header::CONTENT_ENCODING, "gzip")
@@ -5434,7 +5437,7 @@ async fn read_body_path_model_outranks_body_model() {
 		json!({"model": "claude-opus-4-6", "max_tokens": 8, "messages": []}),
 		json!({"max_tokens": 8, "messages": []}),
 	] {
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri(
 				"/v1/projects/p/locations/us-east5/publishers/anthropic/models/claude-haiku-4-5:rawPredict",
 			)
@@ -5448,8 +5451,10 @@ async fn read_body_path_model_outranks_body_model() {
 		assert_eq!(parsed.model.as_deref(), Some("claude-haiku-4-5"), "{body}");
 		assert_eq!(
 			parts
-				.extensions
-				.get::<model_router::OriginalModel>()
+				.ctx
+				.llm
+				.as_ref()
+				.and_then(|llm| llm.original_model.as_ref())
 				.map(|m| m.0.as_str()),
 			Some("claude-haiku-4-5")
 		);
@@ -5472,7 +5477,7 @@ async fn read_body_cached_json_respects_mutations_and_limits() {
 		"limit",
 		"encoding",
 	] {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("/v1/messages")
 			.header(::http::header::CONTENT_TYPE, "application/json")
 			.body(Body::from(serde_json::to_vec(&original).unwrap()))
@@ -5496,7 +5501,7 @@ async fn read_body_cached_json_respects_mutations_and_limits() {
 				req.replace_body_bytes(serde_json::to_vec(&replacement).unwrap().into());
 			},
 			"limit" => {
-				req.extensions_mut().insert(http::BufferLimit(1));
+				req.ctx.buffer_limit = Some(http::BufferLimit(1));
 			},
 			"encoding" => {
 				req

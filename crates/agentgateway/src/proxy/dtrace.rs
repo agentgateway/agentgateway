@@ -870,7 +870,7 @@ mod tests {
 		let mut trace_rx = track_expression(Some(
 			Expression::new_strict(format!("request.path == '{PATH}'")).expect("filter compiles"),
 		));
-		let req = http::Request::builder()
+		let req = Request::builder()
 			.uri(format!("http://example.com{PATH}"))
 			.body(Body::empty())
 			.expect("request should build");
@@ -904,7 +904,7 @@ mod tests {
 			Expression::new_strict(format!("request.path == '{PATH}'")).unwrap(),
 		));
 		for _ in 0..2 {
-			let req = http::Request::builder()
+			let req = Request::builder()
 				.uri(format!("http://example.com{PATH}"))
 				.body(Body::empty())
 				.unwrap();
@@ -927,7 +927,7 @@ mod tests {
 			start: Instant::now(),
 			scope_state: Arc::new(Mutex::new(ScopeState { stack: Vec::new() })),
 		};
-		let req = http::Request::builder()
+		let req = Request::builder()
 			.uri("http://example.com/deferred")
 			.body(Body::empty())
 			.expect("request should build");

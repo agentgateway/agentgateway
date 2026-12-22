@@ -370,17 +370,13 @@ async fn send_model_armor_request<T: Serialize>(
 
 	let pols = model_armor.build_request_policies();
 
-	let mut rb = ::http::Request::builder()
+	let rb = crate::http::Request::builder()
 		.uri(&uri)
 		.method(::http::Method::POST)
 		.header(::http::header::CONTENT_TYPE, "application/json");
 
-	if let Some(claims) = claims {
-		rb = rb.extension(claims);
-	}
-
-	let req = rb.body(Bytes::from(serde_json::to_vec(request_body)?))?;
-
+	let mut req = rb.body(Bytes::from(serde_json::to_vec(request_body)?))?;
+	req.ctx.jwt = claims.map(Box::new);
 	let mock_be = Backend::Dynamic(
 		ResourceName::new(strng::literal!("_google-model-armor"), strng::literal!("")),
 		None,

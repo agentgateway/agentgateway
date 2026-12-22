@@ -948,7 +948,7 @@ mod tests {
 
 	#[test]
 	fn should_export_span_keep_filter_cases() {
-		use crate::cel::{Executor, Expression, snapshot_request, snapshot_response};
+		use crate::cel::{Executor, Expression, snapshot_response};
 
 		// Keep-semantics: the expression returns `true` for spans we want to export.
 		// Here we export everything except the noisy probe/SSE-connection spans.
@@ -958,7 +958,7 @@ mod tests {
 		.unwrap();
 
 		fn req(method: ::http::Method) -> crate::http::Request {
-			::http::Request::builder()
+			crate::http::Request::builder()
 				.method(method)
 				.uri("http://example.com/")
 				.body(crate::http::Body::empty())
@@ -978,7 +978,7 @@ mod tests {
 
 		// GET + 405, no mcp => drop (should_export == false)
 		{
-			let req_snap = snapshot_request(&mut req(::http::Method::GET), true);
+			let req_snap = req(::http::Method::GET).snapshot(true);
 			let resp_snap = snapshot_response(&mut resp(405));
 			let exec = Executor::new_logger(
 				Some(&req_snap),
@@ -994,7 +994,7 @@ mod tests {
 
 		// GET + 200, mcp present => drop (false)
 		{
-			let req_snap = snapshot_request(&mut req(::http::Method::GET), true);
+			let req_snap = req(::http::Method::GET).snapshot(true);
 			let resp_snap = snapshot_response(&mut resp(200));
 			let exec = Executor::new_logger(
 				Some(&req_snap),
@@ -1010,7 +1010,7 @@ mod tests {
 
 		// POST + 200, mcp present (tool call) => keep (true)
 		{
-			let req_snap = snapshot_request(&mut req(::http::Method::POST), true);
+			let req_snap = req(::http::Method::POST).snapshot(true);
 			let resp_snap = snapshot_response(&mut resp(200));
 			let exec = Executor::new_logger(
 				Some(&req_snap),
@@ -1026,7 +1026,7 @@ mod tests {
 
 		// GET + 200, no mcp => keep (true)
 		{
-			let req_snap = snapshot_request(&mut req(::http::Method::GET), true);
+			let req_snap = req(::http::Method::GET).snapshot(true);
 			let resp_snap = snapshot_response(&mut resp(200));
 			let exec = Executor::new_logger(
 				Some(&req_snap),
@@ -1043,7 +1043,7 @@ mod tests {
 		// GET + no response snapshot (unknown status) => expression errors => drop (false).
 		// Under keep-semantics, eval errors fail closed (the span is dropped).
 		{
-			let req_snap = snapshot_request(&mut req(::http::Method::GET), true);
+			let req_snap = req(::http::Method::GET).snapshot(true);
 			let exec = Executor::new_logger(Some(&req_snap), None, None, None, None, None, None);
 			assert!(!should_export_span(Some(&keep_expr), &exec));
 		}

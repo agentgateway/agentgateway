@@ -1280,11 +1280,11 @@ impl RequestLog {
 			upstream_calls,
 		}
 	}
-	pub fn insert_span_writer(&self, extensions: &mut ::http::Extensions) {
+	pub fn insert_span_writer(&self, ctx: &mut crate::http::RequestContext) {
 		// Inserted without tracing too, since it carries the `upstreamCalls` recorder.
 		let writer = self.span_writer();
 		if writer.is_enabled() || writer.upstream_calls.is_some() {
-			extensions.insert(writer);
+			ctx.span_writer = Some(writer);
 		}
 	}
 	fn span_writer_inner(&self) -> Option<SpanWriterInner> {
@@ -2788,12 +2788,6 @@ pub struct SpanWriter {
 	inner: Option<Arc<SpanWriterInner>>,
 }
 
-pub fn copy_span_writer(source: &::http::Extensions, target: &mut ::http::Extensions) {
-	if let Some(writer) = source.get::<SpanWriter>() {
-		target.insert(writer.clone());
-	}
-}
-
 impl SpanWriter {
 	pub(crate) fn is_enabled(&self) -> bool {
 		self.inner.is_some()
@@ -2802,16 +2796,16 @@ impl SpanWriter {
 	/// Marks an outbound request to be recorded in `upstreamCalls` when it is sent.
 	pub(crate) fn record_outbound(
 		&self,
-		extensions: &mut ::http::Extensions,
+		ctx: &mut crate::http::RequestContext,
 		labels: OutboundCallLabels,
 	) {
 		// Mirrors run detached and can finish after the request is logged, so they aren't recorded.
 		if matches!(labels.kind, OutboundCallKind::Mirror) {
-			extensions.remove::<crate::telemetry::upstream::OutboundRequest>();
+			ctx.outbound = None;
 			return;
 		}
 		if let Some(calls) = &self.upstream_calls {
-			extensions.insert(crate::telemetry::upstream::OutboundRequest {
+			ctx.outbound = Some(crate::telemetry::upstream::OutboundRequest {
 				calls: calls.clone(),
 				labels,
 			});
@@ -3219,7 +3213,7 @@ mod tests {
 	}
 
 	fn sampler_request() -> crate::http::Request {
-		::http::Request::builder()
+		crate::http::Request::builder()
 			.method(::http::Method::GET)
 			.uri("http://example.com/trace")
 			.body(crate::http::Body::empty())
@@ -3959,7 +3953,7 @@ mod tests {
 		outgoing.flags = 1;
 		request.outgoing_span = Some(outgoing.clone());
 
-		let mut outbound_request = ::http::Request::new(crate::http::Body::empty());
+		let mut outbound_request = crate::http::Request::new(crate::http::Body::empty());
 		{
 			let mut span = request.span_writer().start_outbound(OutboundCallLabels {
 				kind: OutboundCallKind::Policy,

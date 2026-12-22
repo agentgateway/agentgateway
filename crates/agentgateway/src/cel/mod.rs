@@ -130,7 +130,7 @@ impl ContextBuilder {
 			|| self.any_has(Attributes::Metadata)
 		{
 			// TODO: support partial snapshots based on what is requested
-			Some(types::snapshot_request(res, clear))
+			Some(res.snapshot(clear))
 		} else {
 			None
 		}
@@ -145,7 +145,7 @@ impl ContextBuilder {
 				return Err(crate::proxy::ProxyError::RequestBodyReadFailed(e));
 			}
 		} else if self.log_only_has(Attributes::RequestBody) {
-			let limit = crate::http::buffer_limit(req);
+			let limit = req.buffer_limit();
 			req.body_mut().record(limit);
 		}
 		Ok(())

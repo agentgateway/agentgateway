@@ -65,7 +65,6 @@ enum ErrorKind {
 	Connect,
 	ConnectTimeout,
 	SendRequest,
-	NoPoolKey,
 	WaitCanceled,
 }
 
@@ -143,44 +142,21 @@ where
 	C: Connect + Clone + Send + Sync + 'static,
 	PK: pool::Key,
 {
-	/// Send a constructed `Request` using this `Client`.
-	///
-	/// # Example
-	///
-	/// ```ignore
-	/// # #[cfg(feature = "tokio")]
-	/// # fn run () {
-	/// use hyper::{Method, Request};
-	/// use hyper_util::client::legacy::Client;
-	/// use http_body_util::Full;
-	/// use hyper_util::rt::TokioExecutor;
-	/// use bytes::Bytes;
-	///
-	/// let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
-	///
-	/// let req: Request<Full<Bytes>> = Request::builder()
-	///     .method(Method::POST)
-	///     .uri("http://httpbin.org/post")
-	///     .body(Full::from("Hallo!"))
-	///     .expect("request builder");
-	///
-	/// let future = client.request(req);
-	/// # }
-	/// # fn main() {}
-	/// ```
-	pub fn request(&self, req: Request<axum_core::body::Body>) -> ResponseFuture {
-		ResponseFuture::new(self.clone().send_request(req.map(RequestBody::new)))
+	/// Send a request, retaining the same pool key across connection retries.
+	pub fn request(&self, key: PK, req: Request<axum_core::body::Body>) -> ResponseFuture {
+		ResponseFuture::new(self.clone().send_request(key, req.map(RequestBody::new)))
 	}
 
 	async fn send_request(
 		self,
+		key: PK,
 		mut req: Request<RequestBody>,
 	) -> Result<Response<axum_core::body::Body>, Error> {
 		// We may change URI so clone it to keep the original
 		let uri = req.uri().clone();
 
 		loop {
-			req = match self.try_send_request(req).await {
+			req = match self.try_send_request(&key, req).await {
 				Ok(resp) => return Ok(resp),
 				Err(TrySendError::Nope(err)) => return Err(err),
 				Err(TrySendError::Retryable {
@@ -208,17 +184,15 @@ where
 	#[allow(clippy::result_large_err)]
 	async fn try_send_request(
 		&self,
-		req: Request<RequestBody>,
+		key: &PK,
+		mut req: Request<RequestBody>,
 	) -> Result<Response<axum_core::body::Body>, TrySendError<RequestBody>> {
-		let (parts, body) = req.into_parts();
-
 		let mut pooled = self
-			.connection_for(&parts)
+			.connection_for(key, req.version())
 			.await
 			// `connection_for` already retries checkout errors, so if
 			// it returns an error, there's not much else to retry
 			.map_err(TrySendError::Nope)?;
-		let mut req = Request::from_parts(parts, body);
 
 		if pooled.is_http1() {
 			if req.version() == Version::HTTP_2 {
@@ -345,9 +319,13 @@ where
 		Ok(res)
 	}
 
-	async fn connection_for(&self, dst: &http::request::Parts) -> Result<pool::Pooled<PK>, Error> {
+	async fn connection_for(
+		&self,
+		pool_key: &PK,
+		version: Version,
+	) -> Result<pool::Pooled<PK>, Error> {
 		loop {
-			match self.one_connection_for(dst).await {
+			match self.one_connection_for(pool_key, version).await {
 				Ok(pooled) => return Ok(pooled),
 				Err(ClientConnectError::Normal(err)) => return Err(err),
 				Err(ClientConnectError::CheckoutIsClosed(reason)) => {
@@ -363,13 +341,9 @@ where
 
 	async fn one_connection_for(
 		&self,
-		dst: &http::request::Parts,
+		pool_key: &PK,
+		version: Version,
 	) -> Result<pool::Pooled<PK>, ClientConnectError> {
-		// Return a single connection if pooling is not enabled
-		let Some(pool_key) = dst.extensions.get::<PK>() else {
-			return Err(ClientConnectError::Normal(e!(NoPoolKey)));
-		};
-
 		let checkout_result = self.pool.checkout_or_register_waker(pool_key.clone());
 		match checkout_result {
 			CheckoutResult::Checkout(pooled) => {
@@ -384,10 +358,9 @@ where
 				if let Some(sc) = wait.should_connect {
 					trace!(result = "connect", "pooled request");
 					let client = self.clone();
-					let ver = dst.version;
 					let pk = pool_key.clone();
 					self.exec.execute(async move {
-						let res = client.connect_to(ver, pk).await;
+						let res = client.connect_to(version, pk).await;
 						match res {
 							Ok(hc) => client.pool.insert_new_connection(sc, hc),
 							Err(err) => {
@@ -1071,7 +1044,6 @@ impl Builder {
 	}
 
 	/// Combine the configuration of this builder with a connector to create a `Client`, with a custom pooling key.
-	/// A function to extract the pool key from the request is required.
 	pub fn build<C, PK>(&self, connector: C) -> Client<C, PK>
 	where
 		C: Connect + Clone,

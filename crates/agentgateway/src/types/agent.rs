@@ -1842,6 +1842,8 @@ where
 impl SimpleBackendReferenceWithPolicies {
 	pub fn grpc_channel(&self, client: PolicyClient) -> GrpcReferenceChannel {
 		GrpcReferenceChannel {
+			timeout: None,
+			span_writer: None,
 			target: self.target.clone(),
 			client,
 			policies: Arc::new(self.policies.clone()),
@@ -1893,7 +1895,7 @@ impl RetryableBackendPolicies {
 		&'a self,
 		client: &'a PolicyClient,
 		backend: Backend,
-		req: ::http::Request<bytes::Bytes>,
+		req: crate::http::Request<bytes::Bytes>,
 	) -> CalloutFuture<'a> {
 		let policies = &self.policies;
 		Box::pin(crate::http::retry::retry_callout(
@@ -1965,7 +1967,7 @@ impl RetryableBackend {
 	pub fn call<'a>(
 		&'a self,
 		client: &'a PolicyClient,
-		req: ::http::Request<bytes::Bytes>,
+		req: crate::http::Request<bytes::Bytes>,
 	) -> CalloutFuture<'a> {
 		let target = &*self.target;
 		let policies = &self.policies.policies;
@@ -1980,6 +1982,8 @@ impl RetryableBackend {
 	/// configured retry when loading the config.
 	pub fn grpc_channel(&self, client: PolicyClient) -> GrpcReferenceChannel {
 		GrpcReferenceChannel {
+			timeout: None,
+			span_writer: None,
 			target: self.target.clone(),
 			client,
 			policies: Arc::new(self.policies.policies.clone()),

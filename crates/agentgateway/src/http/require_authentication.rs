@@ -1,4 +1,4 @@
-use crate::http::{PolicyResponse, Request, apikey, basicauth, jwt, oidc};
+use crate::http::{PolicyResponse, Request, apikey, jwt, oidc};
 use crate::proxy::ProxyError;
 use crate::*;
 
@@ -18,14 +18,12 @@ pub enum AuthCredential {
 
 impl AuthCredential {
 	fn present(self, req: &Request) -> bool {
-		let ext = req.extensions();
+		let ctx = &req.ctx;
 		match self {
-			AuthCredential::Oidc => ext.get::<oidc::Authenticated>().is_some(),
-			AuthCredential::JwtAuth => {
-				ext.get::<jwt::Claims>().is_some() && ext.get::<oidc::Authenticated>().is_none()
-			},
-			AuthCredential::ApiKey => ext.get::<apikey::Claims>().is_some(),
-			AuthCredential::BasicAuth => ext.get::<basicauth::Claims>().is_some(),
+			AuthCredential::Oidc => ctx.oidc_authenticated,
+			AuthCredential::JwtAuth => ctx.jwt.is_some() && !ctx.oidc_authenticated,
+			AuthCredential::ApiKey => ctx.api_key.is_some(),
+			AuthCredential::BasicAuth => ctx.basic_auth.is_some(),
 		}
 	}
 }
@@ -57,8 +55,8 @@ impl crate::store::RequestPolicyTrait for RequireAuthentication {
 		let Some(login) = &self.login_page else {
 			match self.accepts.as_slice() {
 				[AuthCredential::BasicAuth] => {
-					if let Some(challenge) = req.extensions_mut().remove::<basicauth::Error>() {
-						return Err(ProxyError::BasicAuthenticationFailure(challenge));
+					if let Some(challenge) = req.ctx.basic_auth_challenge.take() {
+						return Err(ProxyError::BasicAuthenticationFailure(*challenge));
 					}
 				},
 				[AuthCredential::ApiKey] => {

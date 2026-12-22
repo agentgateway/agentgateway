@@ -44,7 +44,7 @@ async fn shared_api_keys_are_reused_and_reject_local_conflicts() {
 	.unwrap();
 	assert!(Arc::ptr_eq(&auth.globals, &globals.users));
 	for (key, name) in [("shared", "global"), ("local", "last")] {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.header("authorization", format!("Bearer {key}"))
 			.body(crate::http::Body::empty())
 			.unwrap();
@@ -212,7 +212,7 @@ async fn test_apikey_query_parameter_extracts_and_strips() {
 		},
 	);
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com/data?api_key=test-api-key&keep=yes")
 		.body(crate::http::Body::empty())
 		.unwrap();
@@ -222,7 +222,7 @@ async fn test_apikey_query_parameter_extracts_and_strips() {
 		.expect("api key should validate");
 
 	assert_eq!(req.uri().to_string(), "http://example.com/data?keep=yes");
-	assert!(req.extensions().get::<Claims>().is_some());
+	assert!(req.ctx.api_key.is_some());
 }
 
 #[tokio::test]
@@ -235,7 +235,7 @@ async fn test_apikey_cookie_extracts_and_strips() {
 		},
 	);
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com/data")
 		.header("cookie", "keep=yes; api_key=test-api-key")
 		.body(crate::http::Body::empty())
@@ -249,7 +249,7 @@ async fn test_apikey_cookie_extracts_and_strips() {
 		req.headers().get("cookie").unwrap().to_str().unwrap(),
 		"keep=yes"
 	);
-	assert!(req.extensions().get::<Claims>().is_some());
+	assert!(req.ctx.api_key.is_some());
 }
 
 #[tokio::test]
@@ -270,7 +270,7 @@ async fn test_apikey_sha256_extracts_and_strips() {
 	.expect("mixed API key config should deserialize");
 	let auth = local.into();
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.header(crate::http::header::AUTHORIZATION, "Bearer test-api-key")
 		.body(crate::http::Body::empty())
 		.unwrap();
@@ -280,8 +280,9 @@ async fn test_apikey_sha256_extracts_and_strips() {
 		.expect("hashed API key should validate");
 
 	let claims = req
-		.extensions()
-		.get::<Claims>()
+		.ctx
+		.api_key
+		.as_deref()
 		.expect("claims should be inserted");
 	assert_eq!(claims.metadata["group"], "eng");
 	let expr = crate::cel::Expression::new_strict("apiKey.key.unredacted()").unwrap();
@@ -300,7 +301,7 @@ async fn test_apikey_sha256_extracts_and_strips() {
 			.is_none()
 	);
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.header(
 			crate::http::header::AUTHORIZATION,
 			"Bearer plaintext-api-key",
@@ -313,8 +314,9 @@ async fn test_apikey_sha256_extracts_and_strips() {
 		.expect("plaintext API key should validate");
 
 	let claims = req
-		.extensions()
-		.get::<Claims>()
+		.ctx
+		.api_key
+		.as_deref()
 		.expect("claims should be inserted");
 	assert_eq!(claims.metadata["group"], "sales");
 	let expr = crate::cel::Expression::new_strict("apiKey.key.unredacted()").unwrap();
@@ -358,7 +360,7 @@ async fn test_apikey_sha256_rejects_invalid_key() {
 	.expect("sha256 API key config should deserialize");
 	let auth = local.into();
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.header(crate::http::header::AUTHORIZATION, "Bearer invalid-api-key")
 		.body(crate::http::Body::empty())
 		.unwrap();
@@ -387,7 +389,7 @@ async fn test_apikey_permissive_no_key_ok() {
 		.await
 		.expect("missing API key should be allowed in permissive mode");
 
-	assert!(req.extensions().get::<Claims>().is_none());
+	assert!(req.ctx.api_key.is_none());
 }
 
 #[tokio::test]
@@ -398,7 +400,7 @@ async fn test_apikey_permissive_invalid_key_ok_and_keeps_header() {
 		AuthorizationLocation::bearer_header(),
 	);
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.header(crate::http::header::AUTHORIZATION, "Bearer invalid-api-key")
 		.body(crate::http::Body::empty())
 		.unwrap();
@@ -413,7 +415,7 @@ async fn test_apikey_permissive_invalid_key_ok_and_keeps_header() {
 			.get(crate::http::header::AUTHORIZATION)
 			.is_some()
 	);
-	assert!(req.extensions().get::<Claims>().is_none());
+	assert!(req.ctx.api_key.is_none());
 }
 
 #[tokio::test]
@@ -424,7 +426,7 @@ async fn test_apikey_permissive_valid_key_inserts_claims_and_removes_header() {
 		AuthorizationLocation::bearer_header(),
 	);
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.header(crate::http::header::AUTHORIZATION, "Bearer test-api-key")
 		.body(crate::http::Body::empty())
 		.unwrap();
@@ -439,5 +441,5 @@ async fn test_apikey_permissive_valid_key_inserts_claims_and_removes_header() {
 			.get(crate::http::header::AUTHORIZATION)
 			.is_none()
 	);
-	assert!(req.extensions().get::<Claims>().is_some());
+	assert!(req.ctx.api_key.is_some());
 }

@@ -135,10 +135,11 @@ impl PendingCall {
 	}
 
 	pub fn from_request(req: &crate::http::Request, target: impl ToString) -> Option<Self> {
-		let outbound = req.extensions().get::<OutboundRequest>()?;
+		let outbound = req.ctx.outbound.as_ref()?;
 		let target = req
-			.extensions()
-			.get::<UpstreamTarget>()
+			.ctx
+			.upstream_target
+			.as_deref()
 			.map(|t| t.0.clone())
 			.unwrap_or_else(|| target.to_string());
 		Some(Self::new(
@@ -207,18 +208,18 @@ mod tests {
 	fn mirrors_do_not_inherit_parent_recording() {
 		let mut writer = SpanWriter::default();
 		writer.upstream_calls = Some(UpstreamCalls::default());
-		let mut parent = http::Request::new(Body::empty());
+		let mut parent = crate::http::Request::new(Body::empty());
 		writer.record_outbound(
-			parent.extensions_mut(),
+			&mut parent.ctx,
 			OutboundCallLabels {
 				kind: OutboundCallKind::Primary,
 				subtype: OutboundCallSubtype::Mcp,
 			},
 		);
-		let mut mirror = http::Request::new(Body::empty());
-		*mirror.extensions_mut() = parent.extensions().clone();
+		let mut mirror = crate::http::Request::new(Body::empty());
+		mirror.ctx.clone_from(&parent.ctx);
 		writer.record_outbound(
-			mirror.extensions_mut(),
+			&mut mirror.ctx,
 			OutboundCallLabels {
 				kind: OutboundCallKind::Mirror,
 				subtype: OutboundCallSubtype::Http,
@@ -243,13 +244,13 @@ mod tests {
 		let calls = UpstreamCalls::default();
 		let mut writer = SpanWriter::default();
 		writer.upstream_calls = Some(calls.clone());
-		let mut req = http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://127.0.0.1:12345/resource")
 			.header("authorization", "Bearer backend-secret")
 			.body(Body::empty())
 			.unwrap();
 		writer.record_outbound(
-			req.extensions_mut(),
+			&mut req.ctx,
 			OutboundCallLabels {
 				kind: OutboundCallKind::Policy,
 				subtype: OutboundCallSubtype::Oidc,
@@ -303,16 +304,16 @@ mod tests {
 		let calls = UpstreamCalls::default();
 		let mut writer = SpanWriter::default();
 		writer.upstream_calls = Some(calls.clone());
-		let mut parent = http::Request::new(Body::empty());
+		let mut parent = crate::http::Request::new(Body::empty());
 		parent
 			.headers_mut()
 			.insert("authorization", "Bearer inbound".parse().unwrap());
-		parent.extensions_mut().insert(writer);
+		parent.ctx.span_writer = Some(writer);
 		let client = PolicyClient::new(setup_proxy_test("{}").unwrap().pi)
 			.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Oidc)
 			.with_parent(&parent);
 		let send = || {
-			let req = http::Request::builder()
+			let req = crate::http::Request::builder()
 				.uri(server.uri())
 				.header("authorization", "Bearer outbound")
 				.body(Body::empty())

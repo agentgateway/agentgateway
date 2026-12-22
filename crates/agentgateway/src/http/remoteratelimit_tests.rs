@@ -50,7 +50,7 @@ fn build_request_all_descriptors_evaluate_returns_some() {
 	);
 	let rl = make_rate_limit(vec![entry]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -80,7 +80,7 @@ fn build_request_header_descriptor_evaluates() {
 	);
 	let rl = make_rate_limit(vec![entry]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.header("x-client-id", "my-client")
@@ -104,7 +104,7 @@ fn build_request_missing_header_returns_none() {
 	let rl = make_rate_limit(vec![entry]);
 
 	// Request without the expected header
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::DELETE)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -129,7 +129,7 @@ fn build_request_second_descriptor_fails_sends_successful_only() {
 	);
 	let rl = make_rate_limit(vec![good_entry, bad_entry]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -162,7 +162,7 @@ fn build_request_first_descriptor_fails_sends_successful_only() {
 	let good_entry = make_descriptor_entry(vec![("user", r#""test-user""#)], RateLimitType::Requests);
 	let rl = make_rate_limit(vec![bad_entry, good_entry]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -192,7 +192,7 @@ fn build_request_no_matching_type_returns_none() {
 	let entry = make_descriptor_entry(vec![("user", r#""test-user""#)], RateLimitType::Tokens);
 	let rl = make_rate_limit(vec![entry]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -212,7 +212,7 @@ fn build_request_cost_propagated_to_hits_addend() {
 	let entry = make_descriptor_entry(vec![("user", r#""test-user""#)], RateLimitType::Tokens);
 	let rl = make_rate_limit(vec![entry]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -273,7 +273,7 @@ fn build_request_limit_override_evaluates() {
 	));
 	let rl = make_rate_limit(vec![entry]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -305,7 +305,7 @@ fn build_request_delete_disconnect_skips_ratelimit() {
 	let rl = make_rate_limit(vec![entry]);
 
 	// DELETE request with no custom headers (typical session disconnect)
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::DELETE)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -327,7 +327,7 @@ fn build_request_multiple_entries_all_succeed() {
 	let entry3 = make_descriptor_entry(vec![("env", r#""prod""#)], RateLimitType::Requests);
 	let rl = make_rate_limit(vec![entry1, entry2, entry3]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -352,7 +352,7 @@ fn build_request_tokens_type_missing_header_returns_none() {
 	);
 	let rl = make_rate_limit(vec![entry]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -371,7 +371,7 @@ fn build_request_tokens_type_all_succeed() {
 	let entry = make_descriptor_entry(vec![("user", r#""test-user""#)], RateLimitType::Tokens);
 	let rl = make_rate_limit(vec![entry]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -399,7 +399,7 @@ fn build_request_all_descriptors_fail_returns_none() {
 	);
 	let rl = make_rate_limit(vec![bad_entry1, bad_entry2]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -451,7 +451,7 @@ fn build_request_two_descriptors_multi_entry_all_succeed() {
 	);
 	let rl = make_rate_limit(vec![desc1, desc2]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.header("x-forwarded-for", "10.0.0.1")
@@ -498,7 +498,7 @@ fn build_request_two_descriptors_first_partially_fails_sends_second() {
 	let rl = make_rate_limit(vec![desc1, desc2]);
 
 	// Request WITHOUT x-forwarded-for → first descriptor fails
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -542,7 +542,7 @@ fn build_request_two_descriptors_both_partially_fail_returns_none() {
 	let rl = make_rate_limit(vec![desc1, desc2]);
 
 	// Request without either header → both descriptors fail
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -564,7 +564,7 @@ fn build_request_non_string_cel_result_returns_none() {
 	let entry = make_descriptor_entry(vec![("data", r#"{"a": "b"}"#)], RateLimitType::Requests);
 	let rl = make_rate_limit(vec![entry]);
 
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -931,7 +931,7 @@ fn build_request_jwt_sub_descriptor_evaluates_with_materialization() {
 	let entry = make_descriptor_entry(vec![("user", "jwt.sub")], RateLimitType::Requests);
 	let rl = make_rate_limit(vec![entry]);
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri("http://example.com/mcp")
 		.body(crate::http::Body::empty())
@@ -943,10 +943,10 @@ fn build_request_jwt_sub_descriptor_evaluates_with_materialization() {
 	}) else {
 		unreachable!()
 	};
-	req.extensions_mut().insert(jwt::Claims {
+	req.ctx.jwt = Some(Box::new(jwt::Claims {
 		inner: claims,
 		jwt: Default::default(),
-	});
+	}));
 
 	let result = rl.build_request(&req, RateLimitType::Requests, None);
 	assert!(

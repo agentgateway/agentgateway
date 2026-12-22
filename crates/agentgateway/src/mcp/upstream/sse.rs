@@ -71,8 +71,11 @@ impl crate::mcp::upstream::stdio::MCPTransport for SseClient {
 		let uri = self.uri.clone();
 		Box::pin(async move {
 			let http_client = ctx
-				.extensions()
-				.get::<super::McpHttpClient>()
+				.request
+				.ctx
+				.mcp
+				.as_ref()
+				.and_then(|mcp| mcp.client.as_deref())
 				.cloned()
 				.ok_or(UpstreamError::Send)?;
 			let client = ClientCore { http_client, uri };
@@ -92,7 +95,7 @@ impl ClientCore {
 	) -> Result<(), ClientError> {
 		let body = serde_json::to_vec(&message).map_err(ClientError::new)?;
 
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri(&self.uri)
 			.method(http::Method::POST)
 			.header(CONTENT_TYPE, "application/json")
@@ -115,7 +118,7 @@ impl ClientCore {
 		&self,
 		ctx: &IncomingRequestContext,
 	) -> Result<StreamableHttpPostResponse, ClientError> {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri(&self.uri)
 			.method(http::Method::GET)
 			.header(ACCEPT, EVENT_STREAM_MIME_TYPE)
@@ -172,7 +175,7 @@ impl Client {
 	/// sends it.
 	fn with_client(&self, ctx: &IncomingRequestContext) -> IncomingRequestContext {
 		let mut ctx = ctx.clone();
-		ctx.extensions_mut().insert(self.client.http_client.clone());
+		ctx.request.ctx.mcp().client = Some(Box::new(self.client.http_client.clone()));
 		ctx
 	}
 

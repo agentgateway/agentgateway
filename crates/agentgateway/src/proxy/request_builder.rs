@@ -21,6 +21,7 @@ pub struct Request {
 	body: Option<Body>,
 	version: Version,
 	extensions: Extensions,
+	ctx: Box<crate::http::RequestContext>,
 	path_match: Option<String>,
 }
 
@@ -43,6 +44,7 @@ impl Request {
 			body: None,
 			version: Version::default(),
 			extensions: Extensions::new(),
+			ctx: Box::default(),
 			path_match: None,
 		}
 	}
@@ -314,8 +316,7 @@ impl RequestBuilder {
 	}
 
 	pub fn build(self) -> Result<crate::http::Request, crate::http::Error> {
-		let req = crate::http::Request::try_from(self.request?)?;
-		Ok(req)
+		crate::http::Request::try_from(self.request?)
 	}
 
 	pub async fn send<C>(
@@ -328,7 +329,7 @@ impl RequestBuilder {
 		let req = crate::http::Request::try_from(self.request?)?;
 		Ok(
 			client
-				.request(req)
+				.request(req.into_http())
 				.await
 				.map_err(crate::http::Error::new)?
 				.map(Body::new),
@@ -364,6 +365,10 @@ fn fmt_request_fields<'a, 'b>(
 impl TryFrom<crate::http::Request> for Request {
 	type Error = crate::http::Error;
 
+	#[allow(
+		clippy::disallowed_fields,
+		reason = "carries over extensions set outside the gateway"
+	)]
 	fn try_from(req: crate::http::Request) -> Result<Self, crate::http::Error> {
 		let (parts, body) = req.into_parts();
 		let Parts {
@@ -373,7 +378,7 @@ impl TryFrom<crate::http::Request> for Request {
 			version,
 			extensions,
 			..
-		} = parts;
+		} = parts.inner;
 		let url = Url::parse(&uri.to_string()).map_err(crate::http::Error::new)?;
 		Ok(Request {
 			method,
@@ -382,6 +387,7 @@ impl TryFrom<crate::http::Request> for Request {
 			body: Some(body),
 			version,
 			extensions,
+			ctx: parts.ctx,
 			path_match: None,
 		})
 	}
@@ -390,6 +396,10 @@ impl TryFrom<crate::http::Request> for Request {
 impl TryFrom<Request> for crate::http::Request {
 	type Error = crate::http::Error;
 
+	#[allow(
+		clippy::disallowed_methods,
+		reason = "carries over extensions set outside the gateway"
+	)]
 	fn try_from(req: Request) -> Result<Self, crate::http::Error> {
 		let Request {
 			method,
@@ -398,6 +408,7 @@ impl TryFrom<Request> for crate::http::Request {
 			body,
 			version,
 			extensions,
+			ctx,
 			..
 		} = req;
 
@@ -410,7 +421,7 @@ impl TryFrom<Request> for crate::http::Request {
 
 		*req.headers_mut() = headers;
 		*req.extensions_mut() = extensions;
-		Ok(req)
+		Ok(crate::http::Request { inner: req, ctx })
 	}
 }
 

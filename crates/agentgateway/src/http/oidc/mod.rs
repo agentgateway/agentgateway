@@ -129,10 +129,6 @@ impl<'de> Deserialize<'de> for ProviderEndpoint {
 	}
 }
 
-/// Marks a request whose `jwt::Claims` came from this policy, via a browser session or bearer JWT.
-#[derive(Debug, Clone, Copy)]
-pub struct Authenticated;
-
 /// Capabilities of the validated browser session attached to this request.
 #[derive(Debug, Clone)]
 pub struct AuthenticatedSession {
@@ -293,8 +289,8 @@ impl OidcPolicy {
 					if let Some(Value::String(sub)) = claims.inner.get("sub") {
 						log.jwt_sub = Some(sub.clone());
 					}
-					req.extensions_mut().insert(claims);
-					req.extensions_mut().insert(Authenticated);
+					req.ctx.jwt = Some(Box::new(claims));
+					req.ctx.oidc_authenticated = true;
 					bearer.remove(req).map_err(|e| Error::Http(e.into()))?;
 					return Ok(OidcResponse::default());
 				},
@@ -336,11 +332,11 @@ impl OidcPolicy {
 								)?),
 							);
 						}
-						req.extensions_mut().insert(AuthenticatedSession {
+						req.ctx.authenticated_session = Some(AuthenticatedSession {
 							can_logout: self.logout.is_some(),
 						});
-						req.extensions_mut().insert(claims);
-						req.extensions_mut().insert(Authenticated);
+						req.ctx.jwt = Some(Box::new(claims));
+						req.ctx.oidc_authenticated = true;
 						return Ok(OidcResponse::default());
 					} else {
 						match self
@@ -361,11 +357,11 @@ impl OidcPolicy {
 										&[],
 									)?));
 								}
-								req.extensions_mut().insert(AuthenticatedSession {
+								req.ctx.authenticated_session = Some(AuthenticatedSession {
 									can_logout: self.logout.is_some(),
 								});
-								req.extensions_mut().insert(claims);
-								req.extensions_mut().insert(Authenticated);
+								req.ctx.jwt = Some(Box::new(claims));
+								req.ctx.oidc_authenticated = true;
 								return Ok(response);
 							},
 							Ok(None) => {},

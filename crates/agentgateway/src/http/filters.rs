@@ -167,11 +167,11 @@ pub struct RequestRedirect {
 impl RequestRedirect {
 	pub fn apply(&self, req: &mut Request) -> Result<Response, Error> {
 		const DEFAULT_PATH: &PathMatch = &PathMatch::PathPrefix(strng::literal!("/"));
-		let path_match = req.extensions().get::<PathMatch>().unwrap_or(DEFAULT_PATH);
+		let path_match = req.ctx.path_match.as_ref().unwrap_or(DEFAULT_PATH);
 		// The path and authority follow the routed request, but the query is the client's own so values
 		// injected for the upstream are not reflected.
 		let mut parts = req.uri().clone().into_parts();
-		if let Some(OriginalUrl(original)) = req.extensions().get::<OriginalUrl>() {
+		if let Some(OriginalUrl(original)) = req.ctx.original_url.as_ref() {
 			parts.path_and_query = original.path_and_query().cloned();
 			http::set_path_keep_query(&mut parts, req.uri().path().to_string())
 				.map_err(|_| Error::InvalidURI)?;
@@ -239,7 +239,7 @@ pub struct UrlRewrite {
 	pub path: Option<PathRedirect>,
 }
 
-/// OriginalUrl is an HTTP Extension holding the normalized URI as received from the client, before
+/// The normalized URI as received from the client, before
 /// any policy mutates it. Client-visible URLs are derived from it so that values injected for the
 /// upstream (such as backend credentials) are never reflected to the client.
 #[derive(Debug, Clone)]
@@ -252,7 +252,7 @@ pub struct AppliedUrlRewrite {
 	pub path_match: PathMatch,
 }
 
-/// AutoHostname is an HTTP Extension that signals that auto-hostname rewrite should be used.
+/// Settings for automatic hostname rewriting.
 #[derive(Debug, Clone)]
 pub struct AutoHostname {
 	/// True when auto-hostname rewrite was explicitly configured, rather than only applied as the
@@ -262,33 +262,29 @@ pub struct AutoHostname {
 	pub target: Option<Strng>,
 }
 
-/// BackendRequestTimeout is an HTTP Extension that signals the backend request timeout to use for backend calls.
+/// Timeout for a backend request.
 #[derive(Debug, Clone)]
 pub struct BackendRequestTimeout(pub Duration);
 
-/// RequestDeadline is an HTTP Extension that signals the deadline of the route's request timeout.
+/// Deadline for the route's request timeout.
 #[derive(Debug, Clone, Copy)]
 pub struct RequestDeadline(pub std::time::Instant);
 
 impl UrlRewrite {
 	pub fn apply(&self, req: &mut Request) -> Result<(), Error> {
 		const DEFAULT_PATH: &PathMatch = &PathMatch::PathPrefix(strng::literal!("/"));
-		let path_match = req
-			.extensions()
-			.get::<PathMatch>()
-			.unwrap_or(DEFAULT_PATH)
-			.clone();
+		let path_match = req.ctx.path_match.as_ref().unwrap_or(DEFAULT_PATH).clone();
 		let UrlRewrite { authority, path } = self;
-		req.extensions_mut().insert(AppliedUrlRewrite {
+		req.ctx.url_rewrite = Some(Box::new(AppliedUrlRewrite {
 			path: path.clone(),
 			path_match: path_match.clone(),
-		});
+		}));
 		let scheme = req.uri().scheme().cloned().unwrap_or(Scheme::HTTP);
 
 		let new_authority = rewrite_host(authority, req.uri(), Some(&scheme), &scheme)?;
 		// AutoHostname is the default, so if they explicitly set something (other than Auto), disable it.
 		if !matches!(authority, Some(HostRedirect::Auto) | None) {
-			req.extensions_mut().remove::<AutoHostname>();
+			req.ctx.auto_hostname = None;
 		}
 		let path_and_query = rewrite_path(path, &path_match, req.uri())?;
 		let new = Uri::builder()

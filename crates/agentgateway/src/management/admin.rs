@@ -179,7 +179,7 @@ impl Service {
 					"Host and Origin must be localhost, 127.0.0.1, or [::1]\n".to_string(),
 				));
 			}
-			Ok(service.handle(req.map(agent_http::Body::new)).await)
+			Ok(service.handle(req.map(RawBody::new)).await)
 		})
 	}
 }
@@ -191,11 +191,11 @@ impl fmt::Debug for AdminService {
 }
 
 impl AdminService {
-	pub async fn handle(&self, req: agent_http::Request) -> agent_http::Response {
+	pub async fn handle(&self, req: Request) -> agent_http::Response {
 		self
 			.router
 			.clone()
-			.oneshot(req.map(Body::into_boxed))
+			.oneshot(req)
 			.await
 			.unwrap_or_else(|never| match never {})
 			.map(Body::new)

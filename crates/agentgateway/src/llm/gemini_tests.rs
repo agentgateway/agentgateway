@@ -65,7 +65,7 @@ fn backend_info(host: &str) -> crate::http::auth::BackendInfo {
 }
 
 fn gemini_request(uri: &str, body: &str) -> crate::http::Request {
-	::http::Request::builder()
+	crate::http::Request::builder()
 		.uri(uri)
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(body.as_bytes().to_vec()))
@@ -255,9 +255,7 @@ fn set_required_fields_keeps_api_keys_on_the_compat_shim_and_explicit_locations(
 		::http::Method::POST,
 		&[("authorization", &authorization)],
 	);
-	req
-		.extensions_mut()
-		.insert(crate::http::auth::AppliedBackendAuthLocation { explicit: true });
+	req.ctx.backend_auth = Some(crate::http::auth::AppliedBackendAuthLocation { explicit: true });
 	provider
 		.set_required_fields(
 			&mut req,
@@ -1179,7 +1177,7 @@ async fn gemini_inbound_requires_a_gemini_upstream() {
 #[tokio::test]
 async fn gemini_count_tokens_requires_a_gemini_upstream() {
 	let provider = vertex_provider(None, Some("claude-sonnet-4-5"));
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("https://example.com/v1beta/models/gemini-2.5-flash:countTokens")
 		.header(::http::header::CONTENT_TYPE, "application/json")
 		.body(Body::from(

@@ -13,7 +13,7 @@ use cel::objects::{BytesValue, ListValue, MapValue, StringValue};
 use cel::types::dynamic::{DynamicType, DynamicValue};
 use cel::{ExecutionError, FunctionContext, Value};
 use chrono::{DateTime, FixedOffset};
-use http::{Extensions, HeaderMap, Method, Uri, Version};
+use http::{HeaderMap, Method, Uri, Version};
 use once_cell::sync::Lazy;
 use prometheus_client::encoding::EncodeLabelValue;
 #[cfg(feature = "schema")]
@@ -45,21 +45,21 @@ pub struct Executor<'a> {
 
 	pub response: Option<ResponseRef<'a>>,
 
-	pub proxy: ExtensionOrDirect<'a, ProxyContext>,
+	pub proxy: Option<&'a ProxyContext>,
 
 	pub env: &'a EnvContext,
 
-	pub source: ExtensionOrDirect<'a, SourceContext>,
+	pub source: Option<&'a SourceContext>,
 
-	pub destination: ExtensionOrDirect<'a, DestinationContext>,
+	pub destination: Option<&'a DestinationContext>,
 
-	pub jwt: ExtensionOrDirect<'a, jwt::Claims>,
+	pub jwt: Option<&'a jwt::Claims>,
 
 	#[dynamic(rename = "apiKey")]
-	pub api_key: ExtensionOrDirect<'a, apikey::Claims>,
+	pub api_key: Option<&'a apikey::Claims>,
 
 	#[dynamic(rename = "basicAuth")]
-	pub basic_auth: ExtensionOrDirect<'a, basicauth::Claims>,
+	pub basic_auth: Option<&'a basicauth::Claims>,
 
 	pub llm: LLMView<'a>,
 
@@ -71,20 +71,20 @@ pub struct Executor<'a> {
 
 	pub mcp: Option<MCPView<'a>>,
 
-	pub backend: ExtensionOrDirect<'a, BackendContext>,
+	pub backend: Option<&'a BackendContext>,
 
-	pub extauthz: ExtensionOrDirect<'a, ExtAuthzDynamicMetadata>,
+	pub extauthz: Option<&'a ExtAuthzDynamicMetadata>,
 
-	pub extproc: ExtensionOrDirect<'a, ExtProcDynamicMetadata>,
+	pub extproc: Option<&'a ExtProcDynamicMetadata>,
 
 	#[dynamic(rename = "mcpGuardrails")]
-	pub mcp_guardrails: ExtensionOrDirect<'a, McpGuardrailsDynamicMetadata>,
+	pub mcp_guardrails: Option<&'a McpGuardrailsDynamicMetadata>,
 
 	pub guardrails: Option<&'a Vec<GuardrailInfo>>,
 
 	pub upstream_calls: Option<&'a Vec<crate::telemetry::upstream::UpstreamCall>>,
 
-	pub metadata: ExtensionOrDirect<'a, TransformationMetadata>,
+	pub metadata: Option<&'a TransformationMetadata>,
 }
 
 #[apply(schema!)]
@@ -131,14 +131,8 @@ pub struct ProxyContext {
 }
 
 impl ProxyContext {
-	pub fn mutate<B>(req: &mut ::http::Request<B>, f: impl FnOnce(&mut Self)) {
-		if req.extensions().get::<Self>().is_none() {
-			req.extensions_mut().insert(Self::default());
-		}
-		f(req
-			.extensions_mut()
-			.get_mut::<Self>()
-			.expect("proxy context must be present"));
+	pub fn mutate<B>(req: &mut crate::http::Request<B>, f: impl FnOnce(&mut Self)) {
+		f(req.ctx.proxy.get_or_insert_default());
 	}
 
 	pub fn from_std_durations(
@@ -253,10 +247,6 @@ impl DynamicType for CelDuration {
 	fn materialize(&self) -> Value<'_> {
 		Value::Duration(self.0)
 	}
-}
-
-fn is_extension_or_direct_none<T: Send + Sync + 'static>(e: &ExtensionOrDirect<T>) -> bool {
-	e.deref().is_none()
 }
 
 fn is_body_view_none(e: &BodyView) -> bool {
@@ -595,62 +585,76 @@ impl<'a> VariableResolver<'a> for ExecutorResolver<'a> {
 }
 
 impl<'a> Executor<'a> {
-	fn set_request(&mut self, req: &'a crate::http::Request) {
-		self.request = Some(req.into());
-		self.llm_request = req
+	pub(crate) fn from_http(
+		req: &'a agent_http::Request,
+		ctx: &'a crate::http::RequestContext,
+	) -> Self {
+		let mut this = Self::new_empty();
+		this.request = Some(RequestRef::from_request(
+			req,
+			ctx,
+			BodyView::managed(req.body()),
+		));
+		this.llm_request = req
 			.body()
 			.extension::<crate::json::ParsedJson>()
 			.map(|body| &body.0);
-		self.set_request_extensions(req.extensions());
+		this.set_request_context(ctx);
+		this
 	}
-	fn set_request_extensions(&mut self, ext: &'a Extensions) {
-		self.api_key = ExtensionOrDirect::Extension(ext);
-		self.jwt = ExtensionOrDirect::Extension(ext);
-		self.llm = LLMView::new(ext.get::<LLMContext>(), ext.get::<RequestModel>());
-		self.mcp = ext.get::<MCPInfo>().map(MCPView::new);
-		self.basic_auth = ExtensionOrDirect::Extension(ext);
-		self.extauthz = ExtensionOrDirect::Extension(ext);
-		self.extproc = ExtensionOrDirect::Extension(ext);
-		self.mcp_guardrails = ExtensionOrDirect::Extension(ext);
-		self.metadata = ExtensionOrDirect::Extension(ext);
-		self.backend = ExtensionOrDirect::Extension(ext);
-		self.proxy = ExtensionOrDirect::Extension(ext);
-		self.source = ExtensionOrDirect::Extension(ext);
-		self.destination = ExtensionOrDirect::Extension(ext);
+	fn set_request_context(&mut self, ctx: &'a crate::http::RequestContext) {
+		self.api_key = ctx.api_key.as_deref();
+		self.jwt = ctx.jwt.as_deref();
+		let llm = ctx.llm.as_deref();
+		self.llm = LLMView::new(
+			llm.and_then(|llm| llm.info.as_ref()),
+			llm.and_then(|llm| llm.request_model.as_ref()),
+		);
+		let mcp = ctx.mcp.as_deref();
+		self.mcp = mcp.and_then(|mcp| mcp.info.as_ref()).map(MCPView::new);
+		self.basic_auth = ctx.basic_auth.as_deref();
+		self.extauthz = ctx.extauthz.as_deref();
+		self.extproc = ctx.extproc.as_deref();
+		self.mcp_guardrails = mcp.and_then(|mcp| mcp.guardrails.as_ref());
+		self.metadata = ctx.metadata.as_deref();
+		self.backend = ctx.backend.as_ref();
+		self.proxy = ctx.proxy.as_deref();
+		self.source = ctx.source.as_deref();
+		self.destination = ctx.destination.as_deref();
 	}
 	fn set_request_snapshot(&mut self, req: &'a RequestSnapshot) {
 		self.request = Some(req.into());
-		self.api_key = ExtensionOrDirect::Direct(req.api_key.as_ref());
-		self.jwt = ExtensionOrDirect::Direct(req.jwt.as_ref());
+		self.api_key = req.api_key.as_ref();
+		self.jwt = req.jwt.as_ref();
 		self.llm = LLMView::new(req.llm.as_ref(), req.request_model.as_ref());
-		self.basic_auth = ExtensionOrDirect::Direct(req.basic_auth.as_ref());
-		self.extauthz = ExtensionOrDirect::Direct(req.extauthz.as_ref());
-		self.extproc = ExtensionOrDirect::Direct(req.extproc.as_ref());
-		self.mcp_guardrails = ExtensionOrDirect::Direct(req.mcp_guardrails.as_ref());
-		self.metadata = ExtensionOrDirect::Direct(req.metadata.as_ref());
-		self.backend = ExtensionOrDirect::Direct(req.backend.as_ref());
-		self.proxy = ExtensionOrDirect::Direct(req.proxy.as_ref());
-		self.source = ExtensionOrDirect::Direct(req.source.as_ref());
-		self.destination = ExtensionOrDirect::Direct(req.destination.as_ref());
+		self.basic_auth = req.basic_auth.as_ref();
+		self.extauthz = req.extauthz.as_ref();
+		self.extproc = req.extproc.as_ref();
+		self.mcp_guardrails = req.mcp_guardrails.as_ref();
+		self.metadata = req.metadata.as_ref();
+		self.backend = req.backend.as_ref();
+		self.proxy = req.proxy.as_ref();
+		self.source = req.source.as_ref();
+		self.destination = req.destination.as_ref();
 	}
 	fn set_response(&mut self, resp: &'a crate::http::Response) {
 		self.response = Some(resp.into());
-		self.proxy = ExtensionOrDirect::Extension(resp.extensions());
+		self.proxy = resp.extensions().get();
 		if let Some(llm) = resp.extensions().get::<LLMContext>() {
 			self.llm = LLMView::Context(llm);
 		}
 		if let Some(extproc) = resp.extensions().get::<ExtProcDynamicMetadata>() {
-			self.extproc = ExtensionOrDirect::Direct(Some(extproc));
+			self.extproc = Some(extproc);
 		}
 		if let Some(metadata) = resp.extensions().get::<TransformationMetadata>() {
-			self.metadata = ExtensionOrDirect::Direct(Some(metadata));
+			self.metadata = Some(metadata);
 		}
 	}
 	fn set_response_snapshot(&mut self, resp: &'a ResponseSnapshot) {
 		self.response = Some(resp.into());
-		self.proxy = ExtensionOrDirect::Direct(resp.proxy.as_ref());
+		self.proxy = resp.proxy.as_ref();
 		if let Some(metadata) = resp.metadata.as_ref() {
-			self.metadata = ExtensionOrDirect::Direct(Some(metadata));
+			self.metadata = Some(metadata);
 		}
 	}
 	pub fn new_empty() -> Self {
@@ -664,10 +668,10 @@ impl<'a> Executor<'a> {
 		this.mcp = Some(MCPView::new(mcp));
 		this
 	}
-	pub fn new_buffered_request(req: &'a ::http::Request<Option<Bytes>>) -> Self {
+	pub fn new_buffered_request(req: &'a crate::http::Request<Option<Bytes>>) -> Self {
 		let mut this = Self::new_empty();
 		this.request = Some(req.into());
-		this.set_request_extensions(req.extensions());
+		this.set_request_context(&req.ctx);
 		this
 	}
 	pub fn new_llm(req: Option<&'a RequestSnapshot>, llm_body: &'a serde_json::Value) -> Self {
@@ -704,7 +708,7 @@ impl<'a> Executor<'a> {
 		this.mcp = mcp.map(MCPView::new);
 		this.guardrails = guardrails;
 		if let Some(proxy) = proxy {
-			this.proxy = ExtensionOrDirect::Direct(Some(proxy));
+			this.proxy = Some(proxy);
 		}
 		if let Some(f) = this.request.as_mut() {
 			f.end_time = end_time;
@@ -728,7 +732,7 @@ impl<'a> Executor<'a> {
 	) -> Self {
 		let mut this = Self::new_empty();
 		// For TCP connections, set the source context directly
-		this.source = ExtensionOrDirect::Direct(source_context);
+		this.source = source_context;
 		if let Some(f) = this.request.as_mut() {
 			f.end_time = Some(end_time);
 		}
@@ -739,26 +743,23 @@ impl<'a> Executor<'a> {
 		destination_context: &'a DestinationContext,
 	) -> Self {
 		let mut this = Self::new_empty();
-		this.source = ExtensionOrDirect::Direct(source_context);
-		this.destination = ExtensionOrDirect::Direct(Some(destination_context));
+		this.source = source_context;
+		this.destination = Some(destination_context);
 		this
 	}
 	pub fn new_source(source_context: &'a SourceContext) -> Self {
 		let mut this = Self::new_empty();
-		this.source = ExtensionOrDirect::Direct(Some(source_context));
+		this.source = Some(source_context);
 		this
 	}
 	pub fn new_request(req: &'a crate::http::Request) -> Self {
-		let mut this = Self::new_empty();
-		this.set_request(req);
-		this
+		Self::from_http(req, &req.ctx)
 	}
 	pub fn new_request_and_response(
 		req: &'a crate::http::Request,
 		resp: &'a crate::http::Response,
 	) -> Self {
-		let mut this = Self::new_empty();
-		this.set_request(req);
+		let mut this = Self::new_request(req);
 		this.set_response(resp);
 		this
 	}
@@ -868,42 +869,54 @@ impl<'a> Executor<'a> {
 	}
 }
 
-fn ext<T: Clone + Send + Sync + 'static>(req: &mut crate::http::Request, clear: bool) -> Option<T> {
-	if clear {
-		req.extensions_mut().remove()
-	} else {
-		req.extensions_mut().get().cloned()
-	}
-}
+impl crate::http::Request {
+	/// Capture CEL attributes. On the last use, move just the snapshotted fields.
+	pub fn snapshot(&mut self, clear: bool) -> RequestSnapshot {
+		fn capture<T: Clone>(value: &mut Option<T>, clear: bool) -> Option<T> {
+			if clear { value.take() } else { value.clone() }
+		}
+		fn capture_boxed<T: Clone>(value: &mut Option<Box<T>>, clear: bool) -> Option<T> {
+			if clear {
+				value.take().map(|v| *v)
+			} else {
+				value.as_deref().cloned()
+			}
+		}
+		let (llm, request_model) = match self.ctx.llm.as_deref_mut() {
+			Some(llm) => (
+				capture(&mut llm.info, clear),
+				capture(&mut llm.request_model, clear),
+			),
+			None => (None, None),
+		};
+		let mcp = self.ctx.mcp.as_deref_mut();
+		let mcp_guardrails = mcp.and_then(|mcp| capture(&mut mcp.guardrails, clear));
+		RequestSnapshot {
+			method: self.method().clone(),
+			path: self.uri().clone(),
+			host: self.uri().authority().cloned(),
+			scheme: self.uri().scheme().cloned(),
+			version: self.version(),
+			headers: self.headers().clone(),
+			body: self.body().inspection().map(BufferedBody::from),
+			recorded_body: self.body().recorded().cloned(),
 
-/// snapshot_request takes a request and returns a snapshot of its attributes.
-/// Conditionally, EXTENSIONS ARE CLEARED. Do not use this if you still need the extensions later.
-pub fn snapshot_request(req: &mut crate::http::Request, clear: bool) -> RequestSnapshot {
-	RequestSnapshot {
-		method: req.method().clone(),
-		path: req.uri().clone(),
-		host: req.uri().authority().cloned(),
-		scheme: req.uri().scheme().cloned(),
-		version: req.version(),
-		headers: req.headers().clone(),
-		body: req.body().inspection().map(BufferedBody::from),
-		recorded_body: req.body().recorded().cloned(),
-
-		jwt: ext::<jwt::Claims>(req, clear),
-		api_key: ext::<apikey::Claims>(req, clear),
-		basic_auth: ext::<basicauth::Claims>(req, clear),
-		backend: ext::<BackendContext>(req, clear),
-		proxy: ext::<ProxyContext>(req, clear),
-		source: ext::<SourceContext>(req, clear),
-		destination: ext::<DestinationContext>(req, clear),
-		extauthz: ext::<ExtAuthzDynamicMetadata>(req, clear),
-		extproc: ext::<ExtProcDynamicMetadata>(req, clear),
-		mcp_guardrails: ext::<McpGuardrailsDynamicMetadata>(req, clear),
-		metadata: ext::<TransformationMetadata>(req, clear),
-		llm: ext::<LLMContext>(req, clear),
-		request_model: ext::<RequestModel>(req, clear),
-		agent: ext::<AgentContext>(req, clear),
-		start_time: ext::<RequestTime>(req, clear),
+			jwt: capture_boxed(&mut self.ctx.jwt, clear),
+			api_key: capture_boxed(&mut self.ctx.api_key, clear),
+			basic_auth: capture_boxed(&mut self.ctx.basic_auth, clear),
+			backend: capture(&mut self.ctx.backend, clear),
+			proxy: capture_boxed(&mut self.ctx.proxy, clear),
+			source: capture_boxed(&mut self.ctx.source, clear),
+			destination: capture_boxed(&mut self.ctx.destination, clear),
+			extauthz: capture_boxed(&mut self.ctx.extauthz, clear),
+			extproc: capture_boxed(&mut self.ctx.extproc, clear),
+			mcp_guardrails,
+			metadata: capture_boxed(&mut self.ctx.metadata, clear),
+			llm,
+			request_model,
+			agent: capture(&mut self.ctx.agent, clear),
+			start_time: capture(&mut self.ctx.request_time, clear),
+		}
 	}
 }
 
@@ -1007,14 +1020,14 @@ pub struct RequestRef<'a> {
 	#[serde(skip_serializing_if = "BodyPrefix::is_none")]
 	pub body_prefix: BodyPrefix<'a>,
 
-	#[serde(skip_serializing_if = "is_extension_or_direct_none")]
-	pub start_time: ExtensionOrDirect<'a, RequestTime>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub start_time: Option<&'a RequestTime>,
 
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub end_time: Option<&'a RequestTime>,
 
-	#[serde(skip_serializing_if = "is_extension_or_direct_none")]
-	pub agent: ExtensionOrDirect<'a, AgentContext>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub agent: Option<&'a AgentContext>,
 }
 
 /// The agent harness that sent the request, such as Claude Code or Codex.
@@ -1203,15 +1216,19 @@ impl<'a> From<&'a RequestSnapshot> for RequestRef<'a> {
 				inspection: value.body.as_ref().map(|body| body.0.clone()),
 				recorded: None,
 			}),
-			start_time: value.start_time.as_ref().into(),
+			start_time: value.start_time.as_ref(),
 			end_time: None,
-			agent: value.agent.as_ref().into(),
+			agent: value.agent.as_ref(),
 		}
 	}
 }
 
 impl<'a> RequestRef<'a> {
-	fn from_request<B>(req: &'a ::http::Request<B>, body: BodyView<'a>) -> Self {
+	fn from_request<B>(
+		req: &'a ::http::Request<B>,
+		ctx: &'a crate::http::RequestContext,
+		body: BodyView<'a>,
+	) -> Self {
 		Self {
 			method: req.method(),
 			uri: query::QueryAccessor::uri_from_uri(req.uri()),
@@ -1223,27 +1240,27 @@ impl<'a> RequestRef<'a> {
 			headers: Headers::new(req.headers()),
 			body_prefix: BodyPrefix(body.clone()),
 			body,
-			start_time: req.extensions().into(),
+			start_time: ctx.request_time.as_ref(),
 			// Only known in snapshot phase...
 			end_time: None,
-			agent: req.extensions().into(),
+			agent: ctx.agent.as_ref(),
 		}
 	}
 }
 
 impl<'a> From<&'a crate::http::Request> for RequestRef<'a> {
 	fn from(req: &'a crate::http::Request) -> Self {
-		Self::from_request(req, BodyView::managed(req.body()))
+		Self::from_request(req, &req.ctx, BodyView::managed(req.body()))
 	}
 }
 
-impl<'a> From<&'a ::http::Request<Option<Bytes>>> for RequestRef<'a> {
-	fn from(req: &'a ::http::Request<Option<Bytes>>) -> Self {
+impl<'a> From<&'a crate::http::Request<Option<Bytes>>> for RequestRef<'a> {
+	fn from(req: &'a crate::http::Request<Option<Bytes>>) -> Self {
 		let body = BodyView {
 			inspection: req.body().clone().map(BodyInspection::Complete),
 			recorded: None,
 		};
-		Self::from_request(req, body)
+		Self::from_request(req, &req.ctx, body)
 	}
 }
 
@@ -2215,91 +2232,6 @@ impl DynamicType for Headers<'_> {
 	}
 }
 
-/// Wrapper for values that can come from HTTP Extensions or direct references.
-///
-/// This enum is used in `Executor` to support two patterns:
-/// - **Extension**: Value is looked up from `http::Extensions` at access time
-/// - **Direct**: Value is a direct optional reference (used when building from snapshots)
-///
-/// # Serialization
-///
-/// When serialized, this type dereferences to the underlying value:
-/// - If present: serializes the value of type `T`
-/// - If absent: serializes as `null`
-///
-/// # Deserialization
-///
-/// This type does **not** support deserialization. Use `ExecutorSerde` with `Option<T>`
-/// fields for deserialization, then convert to `Executor` using `as_executor()`.
-#[derive(Debug, Clone)]
-pub enum ExtensionOrDirect<'a, T> {
-	Extension(&'a http::Extensions),
-	Direct(Option<&'a T>),
-}
-
-impl<'a, T: Serialize + Send + Sync + 'static> Serialize for ExtensionOrDirect<'a, T> {
-	fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-	where
-		S: Serializer,
-	{
-		match self.deref() {
-			Some(v) => v.serialize(serializer),
-			None => serializer.serialize_none(),
-		}
-	}
-}
-
-impl<'a, T> From<&'a http::Extensions> for ExtensionOrDirect<'a, T> {
-	fn from(value: &'a Extensions) -> Self {
-		Self::Extension(value)
-	}
-}
-impl<'a, T> From<Option<&'a T>> for ExtensionOrDirect<'a, T> {
-	fn from(value: Option<&'a T>) -> Self {
-		Self::Direct(value)
-	}
-}
-
-impl<T> Default for ExtensionOrDirect<'_, T> {
-	fn default() -> Self {
-		Self::Direct(None)
-	}
-}
-
-impl<'a, T: Send + Sync + 'static> ExtensionOrDirect<'a, T> {
-	fn deref(&self) -> Option<&'a T> {
-		match self {
-			ExtensionOrDirect::Extension(e) => e.get::<T>(),
-			ExtensionOrDirect::Direct(t) => *t,
-		}
-	}
-}
-
-impl<'a, T> DynamicType for ExtensionOrDirect<'a, T>
-where
-	T: DynamicType + Debug + Send + Sync + 'static,
-{
-	fn auto_materialize(&self) -> bool {
-		match self.deref() {
-			Some(v) => v.auto_materialize(),
-			None => true, // Null should auto-materialize
-		}
-	}
-	fn materialize(&self) -> Value<'_> {
-		match self.deref() {
-			Some(t) => t.materialize(),
-			None => Value::Null,
-		}
-	}
-
-	fn field(&self, field: &str) -> Option<Value<'_>> {
-		match self.deref() {
-			Some(t) => t.field(field),
-			None => None,
-		}
-	}
-}
-
 /// Owned version of Executor for JSON serialization/deserialization.
 ///
 /// `ExecutorSerde` is a fully-owned representation that can be deserialized from JSON,
@@ -2462,9 +2394,9 @@ impl ExecutorSerde {
 						.map(|body| body.0.clone()),
 					recorded: None,
 				}),
-				start_time: ExtensionOrDirect::Direct(req.start_time.as_ref()),
+				start_time: req.start_time.as_ref(),
 				end_time: req.end_time.as_ref(),
-				agent: ExtensionOrDirect::Direct(req.agent.as_ref()),
+				agent: req.agent.as_ref(),
 			});
 		}
 
@@ -2488,23 +2420,22 @@ impl ExecutorSerde {
 				}),
 			});
 		}
-		exec.proxy = ExtensionOrDirect::Direct(self.proxy.as_ref());
+		exec.proxy = self.proxy.as_ref();
 		exec.llm_request = self.llm_request.as_ref();
 
-		// Set all the ExtensionOrDirect fields
-		exec.source = ExtensionOrDirect::Direct(self.source.as_ref());
-		exec.destination = ExtensionOrDirect::Direct(self.destination.as_ref());
-		exec.jwt = ExtensionOrDirect::Direct(self.jwt.as_ref());
-		exec.api_key = ExtensionOrDirect::Direct(self.api_key.as_ref());
-		exec.basic_auth = ExtensionOrDirect::Direct(self.basic_auth.as_ref());
+		exec.source = self.source.as_ref();
+		exec.destination = self.destination.as_ref();
+		exec.jwt = self.jwt.as_ref();
+		exec.api_key = self.api_key.as_ref();
+		exec.basic_auth = self.basic_auth.as_ref();
 		exec.llm = self.llm.as_ref().into();
-		exec.backend = ExtensionOrDirect::Direct(self.backend.as_ref());
-		exec.extauthz = ExtensionOrDirect::Direct(self.extauthz.as_ref());
-		exec.extproc = ExtensionOrDirect::Direct(self.extproc.as_ref());
-		exec.mcp_guardrails = ExtensionOrDirect::Direct(self.mcp_guardrails.as_ref());
+		exec.backend = self.backend.as_ref();
+		exec.extauthz = self.extauthz.as_ref();
+		exec.extproc = self.extproc.as_ref();
+		exec.mcp_guardrails = self.mcp_guardrails.as_ref();
 		exec.guardrails = self.guardrails.as_ref();
 		exec.upstream_calls = self.upstream_calls.as_ref();
-		exec.metadata = ExtensionOrDirect::Direct(self.metadata.as_ref());
+		exec.metadata = self.metadata.as_ref();
 		exec.mcp = self.mcp.as_ref().map(MCPView::new);
 
 		exec

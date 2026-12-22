@@ -19,7 +19,7 @@ impl azure_core::http::HttpClient for Client {
 	) -> azure_core::Result<AsyncRawResponse> {
 		let url = request.url().clone();
 		let method = request.method();
-		let mut req = ::http::Request::builder();
+		let mut req = crate::http::Request::builder();
 		req = req.method(from_method(method)?).uri(url.as_str());
 		for (name, value) in request.headers().iter() {
 			req = req.header(name.as_str(), value.as_str());

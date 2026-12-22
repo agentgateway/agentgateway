@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ::http::{Method, Request as HttpRequest, header};
+use ::http::{Method, header};
 use base64::Engine as _;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
@@ -197,7 +197,7 @@ fn signed_token(aud: &str, nonce: &str, typ: &str) -> String {
 }
 
 fn request(method: Method, uri: &str, accept: Option<&str>) -> crate::http::Request {
-	let mut builder = HttpRequest::builder().method(method).uri(uri);
+	let mut builder = crate::http::Request::builder().method(method).uri(uri);
 	if let Some(accept) = accept {
 		builder = builder.header(header::ACCEPT, accept);
 	}
@@ -479,17 +479,8 @@ async fn apply_derives_claims_from_stored_id_token() {
 	let _ = test_helpers::test_policy(&policy, &mut req)
 		.await
 		.expect("browser policy apply");
-	assert!(
-		!req
-			.extensions()
-			.get::<super::AuthenticatedSession>()
-			.unwrap()
-			.can_logout
-	);
-	let claims = req
-		.extensions()
-		.get::<jwt::Claims>()
-		.expect("claims extension");
+	assert!(!req.ctx.authenticated_session.as_ref().unwrap().can_logout);
+	let claims = req.ctx.jwt.as_deref().expect("claims extension");
 	assert_eq!(claims.inner.get("sub"), Some(&json!("user-1")));
 	assert_eq!(claims.jwt.expose_secret(), id_token);
 }
@@ -569,8 +560,8 @@ async fn apply_refreshes_expired_browser_session() {
 			let response = test_helpers::test_policy(&policy, &mut req)
 				.await
 				.expect("refresh browser session");
-			assert!(req.extensions().get::<AuthenticatedSession>().is_some());
-			let claims = req.extensions().get::<jwt::Claims>().expect("claims");
+			assert!(req.ctx.authenticated_session.is_some());
+			let claims = req.ctx.jwt.as_deref().expect("claims");
 			assert_eq!(claims.jwt.expose_secret(), refreshed_id_token);
 			response
 		}
@@ -936,7 +927,7 @@ fn assert_outcome(
 	match expected {
 		Outcome::Authenticated => {
 			let _ = result.expect(name);
-			let claims = req.extensions().get::<jwt::Claims>().expect(name);
+			let claims = req.ctx.jwt.as_deref().expect(name);
 			assert_eq!(claims.inner.get("sub"), Some(&json!("user-1")), "{name}");
 		},
 		Outcome::Rejected => {
@@ -953,15 +944,12 @@ fn assert_outcome(
 				redirect_location(&response).starts_with("https://issuer.example.com/authorize?"),
 				"{name}"
 			);
-			assert!(req.extensions().get::<jwt::Claims>().is_none(), "{name}");
+			assert!(req.ctx.jwt.is_none(), "{name}");
 		},
 		Outcome::Continue => {
 			let _ = result.expect(name);
-			assert!(req.extensions().get::<jwt::Claims>().is_none(), "{name}");
-			assert!(
-				req.extensions().get::<AuthenticatedSession>().is_none(),
-				"{name}"
-			);
+			assert!(req.ctx.jwt.is_none(), "{name}");
+			assert!(req.ctx.authenticated_session.is_none(), "{name}");
 		},
 	}
 }
@@ -1154,7 +1142,7 @@ async fn apply_session_with_bearer() {
 		assert_outcome(name, result, &req, expected);
 		if expected == Outcome::Authenticated {
 			assert_eq!(
-				req.extensions().get::<AuthenticatedSession>().is_some(),
+				req.ctx.authenticated_session.is_some(),
 				bearer != Some(id_token.as_str()),
 				"{name}: only a session authentication marks the request as a session"
 			);
@@ -1177,7 +1165,7 @@ async fn route_jwt_replaces_passive_oidc_session_claims() {
 	);
 
 	let _ = test_helpers::test_policy(&policy, &mut req).await.unwrap();
-	assert!(req.extensions().get::<Authenticated>().is_some());
+	assert!(req.ctx.oidc_authenticated);
 
 	let require_jwt = RequireAuthentication {
 		accepts: vec![AuthCredential::JwtAuth],
@@ -1508,7 +1496,7 @@ async fn apply_permissive_continue_still_clears_refresh_cookie() {
 	let response = test_helpers::test_policy(&policy, &mut req)
 		.await
 		.expect("non-browser request continues");
-	assert!(req.extensions().get::<jwt::Claims>().is_none());
+	assert!(req.ctx.jwt.is_none());
 	let cleared = response
 		.response_headers
 		.expect("response headers")
@@ -1540,7 +1528,7 @@ async fn apply_bypasses_cors_preflight_requests() {
 		.expect("preflight should bypass oidc");
 
 	assert!(response.response_headers.is_none());
-	assert!(req.extensions().get::<jwt::Claims>().is_none());
+	assert!(req.ctx.jwt.is_none());
 }
 
 #[tokio::test]

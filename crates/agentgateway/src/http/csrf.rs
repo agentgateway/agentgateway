@@ -167,7 +167,7 @@ mod tests {
 			("POST", None, None, true),
 		];
 		for (method, fetch_site, origin, want) in cases {
-			let mut req = ::http::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.method(method)
 				.uri("https://app.example/");
 			if let Some(fetch_site) = fetch_site {

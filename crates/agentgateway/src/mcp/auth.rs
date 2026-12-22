@@ -6,7 +6,6 @@ use http::uri::PathAndQuery;
 use secrecy::ExposeSecret;
 use tracing::{debug, warn};
 
-use crate::http::jwt::Claims;
 use crate::http::oauth::{
 	authorization_server_metadata_url, entra_endpoints, openid_configuration_metadata_url,
 };
@@ -17,10 +16,6 @@ use crate::proxy::httpproxy::PolicyClient;
 use crate::proxy::{ProxyError, dtrace};
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
 use crate::types::agent::{McpAuthentication, McpIDP};
-
-/// Marks a request whose path was reserved for OAuth before route policies ran.
-#[derive(Clone, Copy)]
-pub(crate) struct ReservedOAuthPath;
 
 pub(crate) fn is_well_known_endpoint(path: &str) -> bool {
 	path == "/.well-known/oauth-protected-resource"
@@ -38,7 +33,7 @@ pub(super) async fn apply_token_validation(
 		return Ok(());
 	}
 	// If a previous JWT policy stripped the token, we cannot validate MCP-specific auth requirements.
-	if req.extensions().get::<Claims>().is_some() && !auth.jwt_validator.has_token(req) {
+	if req.ctx.jwt.is_some() && !auth.jwt_validator.has_token(req) {
 		if auth.mode == crate::types::agent::McpAuthenticationMode::Permissive {
 			dtrace::pol_result!(
 				"jwt",
@@ -162,7 +157,7 @@ pub(crate) async fn handle_mcp_request(
 		_ => {
 			// Backend requests may use a different URI; retain the client's discovery URL.
 			let challenge = McpResourceChallenge::new(req, auth);
-			req.extensions_mut().insert(challenge);
+			req.ctx.mcp().challenge = Some(challenge);
 			Ok(None)
 		},
 	}
@@ -211,7 +206,7 @@ impl McpResourceChallenge {
 	}
 
 	pub fn wrap(req: &Request, error: ProxyError) -> ProxyError {
-		match req.extensions().get::<Self>() {
+		match req.ctx.mcp.as_ref().and_then(|mcp| mcp.challenge.as_ref()) {
 			Some(challenge) => ProxyError::McpAuthenticationFailure(Box::new(error), challenge.clone()),
 			None => error,
 		}
@@ -330,11 +325,7 @@ fn issuer_path_from_metadata_path<'a>(path: &'a str, prefix: &str) -> Option<&'a
 }
 
 fn request_uri_for_oauth_metadata(req: &Request) -> Uri {
-	let uri = req
-		.extensions()
-		.get::<filters::OriginalUrl>()
-		.map(|u| u.0.clone())
-		.unwrap_or_else(|| req.uri().clone());
+	let uri = req.original_uri().clone();
 
 	crate::http::x_headers::apply_forwarded_scheme(uri, req.headers())
 }
@@ -364,14 +355,14 @@ pub(super) async fn authorization_server_metadata(
 		},
 		_ => authorization_server_metadata_url(&auth.issuer),
 	};
-	let ureq = ::http::Request::builder()
+	let ureq = crate::http::Request::builder()
 		.uri(metadata_uri)
 		.body(crate::http::Body::empty())?;
 	let client = client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Oidc);
 	let mut upstream = client.simple_call(ureq).await?;
 	// Without an adapter the gateway cannot know whether the IdP only serves OIDC Discovery.
 	if !upstream.status().is_success() && matches!(auth.provider, None | Some(McpIDP::Auth0 {})) {
-		let ureq = ::http::Request::builder()
+		let ureq = crate::http::Request::builder()
 			.uri(openid_configuration_metadata_url(&auth.issuer))
 			.body(crate::http::Body::empty())?;
 		upstream = client.simple_call(ureq).await?;
@@ -622,7 +613,7 @@ pub(super) async fn client_registration(
 		// Keycloak and default
 		_ => format!("{issuer}/clients-registrations/openid-connect"),
 	};
-	let ureq = ::http::Request::builder()
+	let ureq = crate::http::Request::builder()
 		.uri(registration_uri)
 		.method(Method::POST)
 		.body(std::mem::take(req.body_mut()))?;
@@ -707,7 +698,7 @@ pub(super) async fn entra_token(
 	// Clients using client_secret_basic carry their credentials in the Authorization header;
 	// forward it and don't inject a second credential.
 	let authorization = req.headers().get(::http::header::AUTHORIZATION).cloned();
-	let limit = crate::http::buffer_limit(req);
+	let limit = req.buffer_limit();
 	let body = std::mem::take(req.body_mut());
 	let bytes = crate::http::read_body_with_limit(body, limit)
 		.await
@@ -730,7 +721,7 @@ pub(super) async fn entra_token(
 			.finish();
 	}
 
-	let mut builder = ::http::Request::builder()
+	let mut builder = crate::http::Request::builder()
 		.uri(endpoints.token_endpoint)
 		.method(Method::POST)
 		.header(
@@ -800,7 +791,7 @@ async fn build_mock_dcr_response(
 	req: &mut Request,
 	client_id: &str,
 ) -> Result<Response, ProxyError> {
-	let limit = crate::http::buffer_limit(req);
+	let limit = req.buffer_limit();
 	let body = std::mem::take(req.body_mut());
 	let bytes = crate::http::read_body_with_limit(body, limit)
 		.await
@@ -841,7 +832,7 @@ mod tests {
 
 	#[test]
 	fn request_uri_for_oauth_metadata_uses_x_forwarded_proto() {
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri("http://example.com/.well-known/oauth-protected-resource/mcp")
 			.header("x-forwarded-proto", "https")
 			.body(Body::empty())
@@ -874,7 +865,7 @@ mod tests {
 		#[case] metadata_uri: &'static str,
 		#[case] expected: &str,
 	) {
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri(metadata_uri)
 			.body(Body::empty())
 			.expect("request should build");
@@ -888,7 +879,7 @@ mod tests {
 
 	#[test]
 	fn authorization_server_issuer_uses_forwarded_scheme() {
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri("http://gateway.example.com/.well-known/oauth-authorization-server/example/mcp")
 			.header("x-forwarded-proto", "https")
 			.body(Body::empty())
@@ -903,7 +894,7 @@ mod tests {
 
 	#[test]
 	fn authorization_server_issuer_ignores_unexpected_path() {
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri("https://gateway.example.com/example/mcp")
 			.body(Body::empty())
 			.expect("request should build");
@@ -919,11 +910,11 @@ mod tests {
 		"https://gateway.example.com/mcp/.well-known/oauth-authorization-server/"
 	)]
 	fn authorization_server_issuer_supports_legacy_suffix_form(#[case] original_url: &str) {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://backend.internal/.well-known/oauth-authorization-server")
 			.body(Body::empty())
 			.expect("request should build");
-		req.extensions_mut().insert(filters::OriginalUrl(
+		req.ctx.original_url = Some(filters::OriginalUrl(
 			original_url.parse().expect("original URL should parse"),
 		));
 
@@ -938,7 +929,7 @@ mod tests {
 	fn authorization_server_metadata_replaces_or_inserts_issuer() {
 		let mut auth = default_auth();
 		auth.provider = Some(McpIDP::Entra {});
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri("https://gateway.example.com/.well-known/oauth-authorization-server/example/mcp")
 			.body(Body::empty())
 			.expect("request should build");
@@ -959,7 +950,7 @@ mod tests {
 
 	#[test]
 	fn authorization_server_metadata_preserves_issuer_without_provider() {
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri("https://gateway.example.com/.well-known/oauth-authorization-server/example/mcp")
 			.body(Body::empty())
 			.expect("request should build");
@@ -974,7 +965,7 @@ mod tests {
 	fn authorization_server_metadata_rejects_non_object() {
 		let mut auth = default_auth();
 		auth.provider = Some(McpIDP::Entra {});
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri("https://gateway.example.com/.well-known/oauth-authorization-server/example/mcp")
 			.body(Body::empty())
 			.expect("request should build");
@@ -1004,8 +995,8 @@ mod tests {
 		})
 	}
 
-	fn internal_metadata_request() -> ::http::request::Builder {
-		::http::Request::builder()
+	fn internal_metadata_request() -> crate::http::Builder {
+		crate::http::Request::builder()
 			.uri("http://internal.example.com/.well-known/oauth-authorization-server/mcp")
 			.header("host", "internal.example.com")
 			.header("x-forwarded-proto", "https")
@@ -1046,7 +1037,7 @@ mod tests {
 			);
 		}
 
-		let mut resource_req = ::http::Request::builder()
+		let mut resource_req = crate::http::Request::builder()
 			.uri("http://internal.example.com/.well-known/oauth-protected-resource/mcp")
 			.body(Body::empty())
 			.unwrap();
@@ -1181,7 +1172,7 @@ mod tests {
 				serde_json::json!([configured]),
 			);
 		}
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://internal.example.com/.well-known/oauth-protected-resource/mcp")
 			.body(Body::empty())
 			.unwrap();
@@ -1235,7 +1226,7 @@ mod tests {
 	async fn protected_resource_authorization_server_drops_trailing_slash() {
 		let mut auth = default_auth();
 		auth.provider = Some(McpIDP::Keycloak {});
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.uri("http://internal.example.com/.well-known/oauth-protected-resource/mcp/")
 			.body(Body::empty())
 			.unwrap();
@@ -1253,7 +1244,7 @@ mod tests {
 	fn registration_endpoint_ignores_metadata_request_query() {
 		let mut auth = default_auth();
 		auth.client_id = Some("pre-registered".to_string());
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri("https://gateway.example.com/.well-known/oauth-authorization-server/mcp?v=1")
 			.body(Body::empty())
 			.unwrap();
@@ -1306,64 +1297,60 @@ mod tests {
 
 	#[test]
 	fn www_authenticate_resource_metadata_preserves_authority_for_root_path() {
-		let req = auth_request("https://example.com/", default_auth());
+		let req = auth_request("https://example.com/");
 
 		assert_eq!(
-			www_authenticate_resource_metadata(&req),
+			www_authenticate_resource_metadata(&req, &default_auth()),
 			"Bearer resource_metadata=\"https://example.com/.well-known/oauth-protected-resource/\""
 		);
 	}
 
 	#[test]
 	fn www_authenticate_resource_metadata_preserves_authority_when_path_matches_host_prefix() {
-		let req = auth_request("https://example.com/example.com", default_auth());
+		let req = auth_request("https://example.com/example.com");
 
 		assert_eq!(
-			www_authenticate_resource_metadata(&req),
+			www_authenticate_resource_metadata(&req, &default_auth()),
 			"Bearer resource_metadata=\"https://example.com/.well-known/oauth-protected-resource/example.com\""
 		);
 	}
 
 	#[test]
 	fn www_authenticate_resource_metadata_preserves_authority_for_non_matching_path() {
-		let req = auth_request("https://example.com/sse", default_auth());
+		let req = auth_request("https://example.com/sse");
 
 		assert_eq!(
-			www_authenticate_resource_metadata(&req),
+			www_authenticate_resource_metadata(&req, &default_auth()),
 			"Bearer resource_metadata=\"https://example.com/.well-known/oauth-protected-resource/sse\""
 		);
 	}
 
 	#[test]
 	fn auth_required_response_accepts_configured_resource_with_path() {
-		let req = auth_request(
-			"http://backend.internal/mcp",
-			McpAuthentication {
-				issuer: "https://idp.example.com".to_string(),
-				audiences: Vec::new(),
-				provider: None,
-				resource_metadata: crate::types::agent::ResourceMetadata {
-					extra: std::collections::BTreeMap::from([(
-						"resource".to_string(),
-						serde_json::Value::String(
-							"https://gateway.example.com/base/path?debug=true".to_string(),
-						),
-					)]),
-				},
-				jwt_validator: Arc::new(crate::http::jwt::Jwt::from_providers(
-					Vec::new(),
-					crate::http::jwt::Mode::Strict,
-					crate::http::auth::AuthorizationLocation::default(),
-					false,
-				)),
-				mode: crate::types::agent::McpAuthenticationMode::Strict,
-				client_id: None,
-				client_secret: None,
+		let req = auth_request("http://backend.internal/mcp");
+		let auth = McpAuthentication {
+			issuer: "https://idp.example.com".to_string(),
+			audiences: Vec::new(),
+			provider: None,
+			resource_metadata: crate::types::agent::ResourceMetadata {
+				extra: std::collections::BTreeMap::from([(
+					"resource".to_string(),
+					serde_json::Value::String("https://gateway.example.com/base/path?debug=true".to_string()),
+				)]),
 			},
-		);
+			jwt_validator: Arc::new(crate::http::jwt::Jwt::from_providers(
+				Vec::new(),
+				crate::http::jwt::Mode::Strict,
+				crate::http::auth::AuthorizationLocation::default(),
+				false,
+			)),
+			mode: crate::types::agent::McpAuthenticationMode::Strict,
+			client_id: None,
+			client_secret: None,
+		};
 
 		assert_eq!(
-			www_authenticate_resource_metadata(&req),
+			www_authenticate_resource_metadata(&req, &auth),
 			"Bearer resource_metadata=\"https://gateway.example.com/.well-known/oauth-protected-resource/mcp\""
 		);
 	}
@@ -1371,7 +1358,7 @@ mod tests {
 	#[test]
 	fn credential_removal_failure_is_not_an_mcp_challenge() {
 		let auth = default_auth();
-		let req = auth_request("https://example.com/mcp", auth.clone());
+		let req = auth_request("https://example.com/mcp");
 		let response = create_auth_required_response(
 			ProxyError::JwtAuthenticationFailure(crate::http::jwt::TokenError::CredentialRemoval(
 				"failed to update URI".into(),
@@ -1391,7 +1378,7 @@ mod tests {
 	#[tokio::test]
 	async fn invalid_token_response_preserves_metadata_and_challenge() {
 		let auth = default_auth();
-		let req = auth_request("https://example.com/mcp", auth.clone());
+		let req = auth_request("https://example.com/mcp");
 		for error in [
 			crate::http::jwt::TokenError::Invalid(
 				jsonwebtoken::errors::ErrorKind::ExpiredSignature.into(),
@@ -1445,13 +1432,11 @@ mod tests {
 		assert!(!challenge.contains("resource_metadata="));
 	}
 
-	fn auth_request(uri: &'static str, auth: McpAuthentication) -> Request {
-		let mut req = ::http::Request::builder()
+	fn auth_request(uri: &'static str) -> Request {
+		Request::builder()
 			.uri(uri)
 			.body(Body::empty())
-			.expect("request should build");
-		req.extensions_mut().insert(auth);
-		req
+			.expect("request should build")
 	}
 
 	fn default_auth() -> McpAuthentication {
@@ -1474,14 +1459,11 @@ mod tests {
 		}
 	}
 
-	fn www_authenticate_resource_metadata(req: &Request) -> String {
+	fn www_authenticate_resource_metadata(req: &Request, auth: &McpAuthentication) -> String {
 		let resp = create_auth_required_response(
 			ProxyError::ProcessingString("test auth failure".to_string()),
 			req,
-			req
-				.extensions()
-				.get::<McpAuthentication>()
-				.expect("auth should be set"),
+			auth,
 		)
 		.into_response_with_grpc(false);
 		resp.headers()[WWW_AUTHENTICATE]
@@ -1498,7 +1480,7 @@ mod tests {
 	}
 
 	fn dcr_request(body: &'static str) -> Request {
-		::http::Request::builder()
+		crate::http::Request::builder()
 			.method(Method::POST)
 			.uri("https://gateway.example.com/client-registration")
 			.header(::http::header::CONTENT_TYPE, "application/json")
@@ -1554,7 +1536,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn mock_dcr_handles_empty_body() {
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.method(Method::POST)
 			.uri("https://gateway.example.com/client-registration")
 			.body(Body::empty())
@@ -1621,7 +1603,7 @@ mod tests {
 	#[test]
 	fn entra_authorize_strips_resource_param() {
 		// Entra rejects RFC 8707 `resource` with AADSTS9010010; everything else must be preserved.
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri("https://gateway.example.com/.well-known/oauth-authorization-server/mcp/authorize?client_id=abc&resource=https%3A%2F%2Fgateway.example.com%2Fmcp&state=xyz&code_challenge=ccc&code_challenge_method=S256")
 			.body(Body::empty())
 			.expect("request should build");
@@ -1661,7 +1643,7 @@ mod tests {
 
 	#[test]
 	fn entra_authorize_without_query_redirects_to_bare_endpoint() {
-		let req = ::http::Request::builder()
+		let req = crate::http::Request::builder()
 			.uri("https://gateway.example.com/.well-known/oauth-authorization-server/mcp/authorize")
 			.body(Body::empty())
 			.expect("request should build");
@@ -1681,7 +1663,7 @@ mod tests {
 	#[tokio::test]
 	async fn entra_token_rejects_non_post_methods() {
 		let client = crate::test_helpers::policy_client();
-		let mut req = ::http::Request::builder()
+		let mut req = crate::http::Request::builder()
 			.method(Method::GET)
 			.uri("https://gateway.example.com/.well-known/oauth-authorization-server/mcp/token")
 			.body(Body::empty())

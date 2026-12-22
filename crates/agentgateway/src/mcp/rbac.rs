@@ -140,7 +140,7 @@ mod tests {
 	use crate::http::authorization::PolicySet;
 	use crate::mcp::guardrails::methods::{TOOLS_CALL, TOOLS_LIST};
 
-	fn cel_context(req: ::http::Request<bytes::Bytes>) -> CelExecWrapper {
+	fn cel_context(req: crate::http::Request<bytes::Bytes>) -> CelExecWrapper {
 		let (parts, body) = req.into_parts();
 		let mut ctx = crate::mcp::upstream::IncomingRequestContext::new(&parts);
 		*ctx.request.body_mut() = Some(body);
@@ -151,8 +151,8 @@ mod tests {
 		ResourceType::Tool(ResourceId::new(target.to_string(), name.to_string()))
 	}
 
-	fn req_with_claims(claims: serde_json::Value) -> ::http::Request<bytes::Bytes> {
-		let mut req = ::http::Request::builder()
+	fn req_with_claims(claims: serde_json::Value) -> crate::http::Request<bytes::Bytes> {
+		let mut req = crate::http::Request::builder()
 			.method(::http::Method::POST)
 			.uri("http://example.com/mcp")
 			.body(bytes::Bytes::new())
@@ -160,15 +160,15 @@ mod tests {
 		let serde_json::Value::Object(claims) = claims else {
 			panic!("claims must be a JSON object");
 		};
-		req.extensions_mut().insert(crate::http::jwt::Claims {
+		req.ctx.jwt = Some(Box::new(crate::http::jwt::Claims {
 			inner: claims,
 			jwt: Default::default(),
-		});
+		}));
 		req
 	}
 
-	fn req_without_claims() -> ::http::Request<bytes::Bytes> {
-		::http::Request::builder()
+	fn req_without_claims() -> crate::http::Request<bytes::Bytes> {
+		crate::http::Request::builder()
 			.method(::http::Method::POST)
 			.uri("http://example.com/mcp")
 			.body(bytes::Bytes::new())

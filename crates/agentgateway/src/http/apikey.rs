@@ -426,9 +426,8 @@ impl crate::store::RequestPolicyTrait for APIKeyAuthentication {
 		let res = self.verify(req).await?;
 		if let Some(authenticated) = res {
 			self.location.remove(req)?;
-			// Insert the claims into extensions so we can reference it later
-			req.extensions_mut().insert(authenticated.claims);
-			req.extensions_mut().insert(authenticated.model_access);
+			req.ctx.api_key = Some(Box::new(authenticated.claims));
+			req.ctx.model_access = Some(Box::new(authenticated.model_access));
 			log.pending_budgets.extend(authenticated.budgets);
 		}
 		Ok(crate::http::PolicyResponse::default())

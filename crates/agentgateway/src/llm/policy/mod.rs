@@ -20,12 +20,10 @@ use crate::*;
 
 fn prepare_guardrail_request<B>(
 	client: &PolicyClient,
-	mut req: ::http::Request<B>,
-) -> ::http::Request<B> {
+	mut req: crate::http::Request<B>,
+) -> crate::http::Request<B> {
 	client.copy_parent_buffer_limit(&mut req);
-	req
-		.extensions_mut()
-		.insert(BackendRequestTimeout(Duration::from_secs(10)));
+	req.ctx.backend_timeout = Some(BackendRequestTimeout(Duration::from_secs(10)));
 	req
 }
 

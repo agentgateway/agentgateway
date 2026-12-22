@@ -17,8 +17,6 @@ use ipnet::IpNet;
 use tracing::event;
 
 use crate::http::backendtls::VersionedBackendTLS;
-use crate::http::filters;
-use crate::http::filters::BackendRequestTimeout;
 use crate::proxy::ProxyError;
 use crate::transport::stream::{LoggingMode, Socket};
 use crate::transport::{hbone, stream};
@@ -42,9 +40,6 @@ impl Debug for Client {
 /// Overrides the connect timeout of a `Client::simple_call` request.
 #[derive(Debug, Clone, Copy)]
 pub struct ConnectTimeout(pub Duration);
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct DynamicBackendAddressValidation;
 
 pub struct Call {
 	pub req: http::Request,
@@ -668,10 +663,7 @@ impl Client {
 	}
 
 	pub async fn simple_call(&self, req: http::Request) -> Result<http::Response, ProxyError> {
-		let dynamic_backend = req
-			.extensions()
-			.get::<DynamicBackendAddressValidation>()
-			.is_some();
+		let dynamic_backend = req.ctx.validate_address;
 		let host = req
 			.uri()
 			.host()
@@ -693,8 +685,9 @@ impl Client {
 		let target = Target::from((host.trim_start_matches('[').trim_end_matches(']'), port));
 		let transport = self.callout_transport(Transport::Plain(app), &target);
 		let tcp = req
-			.extensions()
-			.get::<ConnectTimeout>()
+			.ctx
+			.connect_timeout
+			.as_ref()
 			.map(|t| types::backend::TCP {
 				connect_timeout: Some(t.0),
 				..Default::default()
@@ -888,7 +881,7 @@ impl Client {
 				Ok(())
 			})
 			.map_err(ProxyError::Processing)?;
-			if req.extensions().get::<filters::AutoHostname>().is_some() {
+			if req.ctx.auto_hostname.is_some() {
 				req.headers_mut().remove(::http::header::HOST);
 			}
 			let version = req.version();
@@ -922,7 +915,6 @@ impl Client {
 				});
 			let key = PoolKey(target.clone(), dest, connection, version);
 			trace!(?req, ?key, "sending request");
-			req.extensions_mut().insert(key);
 			let method = req.method().clone();
 			let uri = req.uri().clone();
 			let path = uri.path();
@@ -933,14 +925,14 @@ impl Client {
 				tracing::Level::TRACE,
 
 				request =? req,
-				extensions =? crate::http::DebugExtensions(&req)
+				pool_key = ?key
 			);
-			let buffer_limit = http::buffer_limit(&req);
-			let to = req.extensions().get::<BackendRequestTimeout>().cloned();
+			let buffer_limit = req.buffer_limit();
+			let to = req.ctx.backend_timeout.clone();
 			let deadline = to.map(|to| tokio::time::Instant::now() + to.0);
 
 			// We are leaving agentgateway code so no longer need our specialized body; Boxing is fine here.
-			let call = client.request(req.map(http::Body::into_boxed));
+			let call = client.request(key, req.into_http().map(http::Body::into_boxed));
 
 			let map_error = |err: agent_pool::Error| {
 				if connect_tunnel::is_stale_assignment(&err) {

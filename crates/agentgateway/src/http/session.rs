@@ -39,7 +39,7 @@ pub fn apply(expression: Option<&Expression>, req: &mut http::Request) {
 		},
 	};
 	if let Some(session) = session.filter(|s| !s.is_empty()) {
-		req.extensions_mut().insert(AgentContext {
+		req.ctx.agent = Some(AgentContext {
 			session: Some(session),
 		});
 	}

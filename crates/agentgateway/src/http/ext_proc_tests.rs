@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ::http::{Method, Request};
+use ::http::Method;
 use http_body::Frame;
 use http_body_util::BodyExt;
 use hyper_util::client::legacy::Client;
@@ -24,7 +24,7 @@ use crate::http::ext_proc::proto::{
 	ProcessingResponse, body_mutation,
 };
 use crate::http::ext_proc::{ExtProcDynamicMetadata, proto};
-use crate::http::{Body, ext_proc};
+use crate::http::{Body, Request, ext_proc};
 use crate::llm::custom;
 use crate::test_helpers::extprocmock::{
 	ExtProcMock, Handler, immediate_response, request_body_response, request_header_response,
@@ -4604,7 +4604,7 @@ mod dynamic_metadata_extraction {
 				)]
 				.into(),
 			};
-			let mut req = ::http::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.uri("http://test.com")
 				.body(Body::empty())
 				.unwrap();
@@ -4612,9 +4612,10 @@ mod dynamic_metadata_extraction {
 			extract_dynamic_metadata(&mut req, &metadata).unwrap();
 
 			let extracted = req
-				.extensions()
-				.get::<ExtProcDynamicMetadata>()
-				.expect("metadata should be in extensions");
+				.ctx
+				.extproc
+				.as_deref()
+				.expect("metadata should be in the request context");
 			assert_eq!(
 				extracted.0.get("user_id"),
 				Some(&serde_json::json!("12345"))
@@ -4623,7 +4624,7 @@ mod dynamic_metadata_extraction {
 
 		#[test]
 		fn test_extract_merges_with_existing() {
-			let mut req = ::http::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.uri("http://test.com")
 				.body(Body::empty())
 				.unwrap();
@@ -4633,7 +4634,7 @@ mod dynamic_metadata_extraction {
 					.into_iter()
 					.collect(),
 			);
-			req.extensions_mut().insert(existing);
+			req.ctx.extproc = Some(Box::new(existing));
 
 			let metadata = Struct {
 				fields: [(
@@ -4646,7 +4647,7 @@ mod dynamic_metadata_extraction {
 			};
 			extract_dynamic_metadata(&mut req, &metadata).unwrap();
 
-			let extracted = req.extensions().get::<ExtProcDynamicMetadata>().unwrap();
+			let extracted = req.ctx.extproc.as_deref().unwrap();
 			assert_eq!(extracted.0.len(), 2);
 			assert_eq!(
 				extracted.0.get("existing"),
@@ -4660,7 +4661,7 @@ mod dynamic_metadata_extraction {
 
 		#[test]
 		fn test_extract_overwrites_existing_keys() {
-			let mut req = ::http::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.uri("http://test.com")
 				.body(Body::empty())
 				.unwrap();
@@ -4670,7 +4671,7 @@ mod dynamic_metadata_extraction {
 					.into_iter()
 					.collect(),
 			);
-			req.extensions_mut().insert(existing);
+			req.ctx.extproc = Some(Box::new(existing));
 
 			let metadata = Struct {
 				fields: [(
@@ -4683,7 +4684,7 @@ mod dynamic_metadata_extraction {
 			};
 			extract_dynamic_metadata(&mut req, &metadata).unwrap();
 
-			let extracted = req.extensions().get::<ExtProcDynamicMetadata>().unwrap();
+			let extracted = req.ctx.extproc.as_deref().unwrap();
 			assert_eq!(extracted.0.len(), 1);
 			assert_eq!(
 				extracted.0.get("key"),
@@ -4696,14 +4697,14 @@ mod dynamic_metadata_extraction {
 			let metadata = Struct {
 				fields: HashMap::new(),
 			};
-			let mut req = ::http::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.uri("http://test.com")
 				.body(Body::empty())
 				.unwrap();
 
 			extract_dynamic_metadata(&mut req, &metadata).unwrap();
 
-			assert!(req.extensions().get::<ExtProcDynamicMetadata>().is_none());
+			assert!(req.ctx.extproc.is_none());
 		}
 
 		#[test]
@@ -4732,14 +4733,14 @@ mod dynamic_metadata_extraction {
 				.into(),
 			};
 
-			let mut req = ::http::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.uri("http://test.com")
 				.body(Body::empty())
 				.unwrap();
 
 			extract_dynamic_metadata(&mut req, &metadata).unwrap();
 
-			let extracted = req.extensions().get::<ExtProcDynamicMetadata>().unwrap();
+			let extracted = req.ctx.extproc.as_deref().unwrap();
 
 			assert_eq!(extracted.0.len(), 3);
 			assert_eq!(
@@ -4755,7 +4756,7 @@ mod dynamic_metadata_extraction {
 
 		#[test]
 		fn test_extract_multiple_calls_accumulate() {
-			let mut req = ::http::Request::builder()
+			let mut req = crate::http::Request::builder()
 				.uri("http://test.com")
 				.body(Body::empty())
 				.unwrap();
@@ -4782,7 +4783,7 @@ mod dynamic_metadata_extraction {
 			};
 			extract_dynamic_metadata(&mut req, &metadata2).unwrap();
 
-			let extracted = req.extensions().get::<ExtProcDynamicMetadata>().unwrap();
+			let extracted = req.ctx.extproc.as_deref().unwrap();
 			assert_eq!(extracted.0.len(), 2);
 			assert_eq!(extracted.0.get("key1"), Some(&serde_json::json!("value1")));
 			assert_eq!(extracted.0.get("key2"), Some(&serde_json::json!(true)));
@@ -5437,7 +5438,7 @@ mod body_streaming_and_trailers {
 					.await
 					.unwrap();
 			let connection = tokio::spawn(connection);
-			let received = client.send_request(req).await.unwrap();
+			let received = client.send_request(req.into_http()).await.unwrap();
 			assert_eq!(
 				received.headers()[http::header::CONTENT_LENGTH],
 				bytes.len().to_string()
@@ -6314,14 +6315,12 @@ mod metadata_context_and_attributes {
 			start: std::time::Instant::now(),
 			raw_peer_addr: None,
 		};
-		req
-			.extensions_mut()
-			.insert(crate::cel::SourceContext::from_tcp_connection(
-				&tcp, None, None,
-			));
-		req
-			.extensions_mut()
-			.insert(crate::cel::DestinationContext::from_tcp_connection(&tcp));
+		req.ctx.source = Some(Box::new(crate::cel::SourceContext::from_tcp_connection(
+			&tcp, None, None,
+		)));
+		req.ctx.destination = Some(Box::new(
+			crate::cel::DestinationContext::from_tcp_connection(&tcp),
+		));
 
 		let exec = crate::cel::Executor::new_request(&req);
 		let attrs = HashMap::from([

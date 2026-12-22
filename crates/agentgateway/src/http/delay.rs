@@ -46,7 +46,7 @@ impl crate::store::RequestPolicyTrait for Policy {
 			return Ok(Default::default());
 		};
 		let sleep = tokio::time::sleep(duration);
-		match req.extensions().get::<RequestDeadline>() {
+		match req.ctx.deadline.as_ref() {
 			// delay is counted against request timeout, mimics real latency
 			Some(RequestDeadline(deadline)) => {
 				tokio::time::timeout_at(tokio::time::Instant::from_std(*deadline), sleep)

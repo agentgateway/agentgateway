@@ -23,7 +23,7 @@ impl HTTPAuthorizationSet {
 		self.0.expressions()
 	}
 	pub fn apply(&self, req: &http::Request) -> anyhow::Result<()> {
-		tracing::debug!(info=?http::DebugExtensions(req), "Checking HTTP request");
+		tracing::debug!(jwt=?req.ctx.jwt, api_key=?req.ctx.api_key, basic_auth=?req.ctx.basic_auth, source=?req.ctx.source, "Checking HTTP request");
 		let exec = cel::Executor::new_request(req);
 		let allowed = self.0.validate(&exec);
 		if !allowed {

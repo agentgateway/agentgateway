@@ -701,8 +701,9 @@ impl RequestPolicyTrait for SubstrateIngress {
 		req: &mut Request,
 	) -> Result<PolicyResponse, ProxyError> {
 		let connect_authority = req
-			.extensions()
-			.get::<crate::transport::stream::ConnectAuthority>()
+			.ctx
+			.connect_authority
+			.as_deref()
 			.map(|authority| authority.0.as_str());
 		let from_connect_tunnel = connect_authority.is_some();
 		// The application request authority is forwarded unchanged. Its port only
@@ -728,8 +729,9 @@ impl RequestPolicyTrait for SubstrateIngress {
 		let actor_port = actor_port(&authority, from_connect_tunnel);
 		let connect_authority = format!("{}:{actor_port}", authority.host());
 		let target_actor_headers = if let Some(source) = req
-			.extensions()
-			.get::<crate::cel::SourceContext>()
+			.ctx
+			.source
+			.as_deref()
 			.filter(|source| source.connect_headers.contains_key(TARGET_ACTOR_HEADER))
 		{
 			&source.connect_headers
@@ -764,7 +766,7 @@ impl RequestPolicyTrait for SubstrateIngress {
 				::http::HeaderValue::from(actor_port),
 			);
 		}
-		req.extensions_mut().insert(SubstrateRequestState {
+		req.ctx.substrate().ingress = Some(Box::new(SubstrateRequestState {
 			actor,
 			connect_authority,
 			ingress: self.clone(),
@@ -773,7 +775,7 @@ impl RequestPolicyTrait for SubstrateIngress {
 			resume: ResumeDisposition::None,
 			route_duration: Duration::ZERO,
 			route_outcome: None,
-		});
+		}));
 		Ok(PolicyResponse::default())
 	}
 }

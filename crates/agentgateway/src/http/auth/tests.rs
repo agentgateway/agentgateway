@@ -328,7 +328,7 @@ fn test_aws_auth_assume_role_defaults_session_name_and_tags() {
 
 #[test]
 fn test_authorization_location_expression_extracts_from_cel() {
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("http://example.com/")
 		.header("x-token", "from-cel")
 		.body(crate::http::Body::empty())
@@ -377,10 +377,10 @@ async fn test_backend_auth_passthrough_happy_path() {
 
 	let mut req = crate::http::Request::new(crate::http::Body::empty());
 	// Insert claims with a JWT that Passthrough should forward as Authorization
-	req.extensions_mut().insert(Claims {
+	req.ctx.jwt = Some(Box::new(Claims {
 		inner: Map::new(),
 		jwt: SecretString::new("header.payload.signature".into()),
-	});
+	}));
 	// Ensure there is no pre-existing Authorization
 	assert!(req.headers().get(http::header::AUTHORIZATION).is_none());
 
@@ -407,7 +407,7 @@ async fn test_backend_auth_passthrough_happy_path() {
 	assert_eq!(auth.to_str().unwrap(), "Bearer header.payload.signature");
 	assert!(auth.is_sensitive());
 	// Claims remain
-	assert!(req.extensions().get::<Claims>().is_some());
+	assert!(req.ctx.jwt.is_some());
 }
 
 #[tokio::test]
@@ -479,8 +479,8 @@ async fn test_backend_auth_key_query_parameter() {
 }
 
 #[tokio::test]
-async fn test_backend_auth_key_default_sets_non_explicit_extension() {
-	// When location is None (defaulted), the extension must have explicit=false.
+async fn test_backend_auth_key_default_is_implicit() {
+	// When location is None (defaulted), the backend auth location must have explicit=false.
 	let mut req = crate::http::Request::new(crate::http::Body::empty());
 	let t = setup_proxy_test("{}").expect("setup proxy inputs");
 	let inputs = t.inputs();
@@ -505,8 +505,9 @@ async fn test_backend_auth_key_default_sets_non_explicit_extension() {
 		.expect("apply backend auth");
 
 	let ext = req
-		.extensions()
-		.get::<AppliedBackendAuthLocation>()
+		.ctx
+		.backend_auth
+		.as_ref()
 		.expect("extension must be set");
 	assert!(
 		!ext.explicit,
@@ -515,8 +516,8 @@ async fn test_backend_auth_key_default_sets_non_explicit_extension() {
 }
 
 #[tokio::test]
-async fn test_backend_auth_key_explicit_location_sets_explicit_extension() {
-	// When location is Some(...), the extension must have explicit=true.
+async fn test_backend_auth_key_tracks_explicit_location() {
+	// When location is Some(...), the backend auth location must have explicit=true.
 	let mut req = crate::http::Request::new(crate::http::Body::empty());
 	let t = setup_proxy_test("{}").expect("setup proxy inputs");
 	let inputs = t.inputs();
@@ -541,8 +542,9 @@ async fn test_backend_auth_key_explicit_location_sets_explicit_extension() {
 		.expect("apply backend auth");
 
 	let ext = req
-		.extensions()
-		.get::<AppliedBackendAuthLocation>()
+		.ctx
+		.backend_auth
+		.as_ref()
 		.expect("extension must be set");
 	assert!(ext.explicit, "explicit location must be marked explicit");
 }
@@ -564,7 +566,7 @@ async fn test_aws_sign_request_explicit_region() {
 		service_name: None,
 	};
 
-	// No default region in request extensions.
+	// No default region in the request context.
 
 	// Should use the explicit region and attempt signing
 	// Will fail on credentials but should not fail on region
@@ -594,10 +596,10 @@ async fn test_aws_sign_request_explicit_region() {
 		.unwrap();
 	*req.method_mut() = http::Method::POST;
 
-	// Insert default AwsRegion into request extensions
-	req.extensions_mut().insert(AwsRegion {
+	// Insert default AwsRegion into the request context
+	req.ctx.aws_region = Some(Box::new(AwsRegion {
 		region: "eu-central-1".to_string(),
-	});
+	}));
 
 	// Should use the explicit region and attempt signing
 	// Will fail on credentials but should not fail on region
@@ -640,20 +642,20 @@ async fn test_aws_sign_requestallback() {
 		service_name: None,
 	};
 
-	// Insert default AwsRegion into request extensions
-	req.extensions_mut().insert(AwsRegion {
+	// Insert default AwsRegion into the request context
+	req.ctx.aws_region = Some(Box::new(AwsRegion {
 		region: "eu-west-1".to_string(),
-	});
+	}));
 
-	// Should use the default region in the extension
+	// Should use the default region in the request context
 	aws::sign_request(&crate::test_helpers::test_client(), &mut req, &aws_auth)
 		.await
 		.expect("signing failed");
 }
 
 #[tokio::test]
-async fn test_aws_sign_request_implicit_with_extension() {
-	// Test AWS signing with implicit auth uses region from request extensions
+async fn test_aws_sign_request_implicit_with_backend_region() {
+	// Test AWS signing with implicit auth uses region from the request context
 	// Set temporary AWS credentials in environment for test consistency
 	let _env_guard = crate::config::lock_env_for_tests_async().await;
 	unsafe {
@@ -670,10 +672,10 @@ async fn test_aws_sign_request_implicit_with_extension() {
 		.unwrap();
 	*req.method_mut() = http::Method::POST;
 
-	// Insert AwsRegion into request extensions
-	req.extensions_mut().insert(AwsRegion {
+	// Insert AwsRegion into the request context
+	req.ctx.aws_region = Some(Box::new(AwsRegion {
 		region: "ap-southeast-1".to_string(),
-	});
+	}));
 
 	let aws_auth = AwsAuth::Implicit {
 		service_name: None,
@@ -683,7 +685,7 @@ async fn test_aws_sign_request_implicit_with_extension() {
 		assume_role_cache: Default::default(),
 	};
 
-	// Should use region from request extensions
+	// Should use region from the request context
 	let result = aws::sign_request(&crate::test_helpers::test_client(), &mut req, &aws_auth).await;
 
 	// Clean up environment variables
@@ -697,8 +699,8 @@ async fn test_aws_sign_request_implicit_with_extension() {
 
 #[tokio::test]
 async fn test_aws_sign_request_implicit_configured_region_wins() {
-	// A region configured on the auth policy beats the typed-backend region
-	// extension (and thus also the ambient AWS region it falls back to).
+	// A region configured on the auth policy beats the backend region
+	// (and thus also the ambient AWS region it falls back to).
 	// AWS_REGION is deliberately not set here: the ambient SDK config is
 	// process-global and cached, so setting it would leak into other tests.
 	let _env_guard = crate::config::lock_env_for_tests_async().await;
@@ -715,9 +717,9 @@ async fn test_aws_sign_request_implicit_configured_region_wins() {
 		.parse()
 		.unwrap();
 	*req.method_mut() = http::Method::POST;
-	req.extensions_mut().insert(AwsRegion {
+	req.ctx.aws_region = Some(Box::new(AwsRegion {
 		region: "us-east-2".to_string(),
-	});
+	}));
 
 	let aws_auth = AwsAuth::Implicit {
 		service_name: Some("bedrock-agentcore".to_string()),
@@ -749,14 +751,14 @@ async fn test_aws_sign_request_implicit_configured_region_wins() {
 
 #[test]
 fn subject_token_ignores_claims() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example/")
 		.body(crate::http::Body::empty())
 		.unwrap();
-	req.extensions_mut().insert(Claims {
+	req.ctx.jwt = Some(Box::new(Claims {
 		inner: Map::new(),
 		jwt: SecretString::from("claims-jwt"),
-	});
+	}));
 
 	let token = oauth::extract_subject_token(&AuthorizationLocation::default(), &req);
 	assert_eq!(token, None);
@@ -764,14 +766,14 @@ fn subject_token_ignores_claims() {
 
 #[test]
 fn subject_token_expression_reads_validated_claims() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example/")
 		.body(crate::http::Body::empty())
 		.unwrap();
-	req.extensions_mut().insert(Claims {
+	req.ctx.jwt = Some(Box::new(Claims {
 		inner: Map::new(),
 		jwt: SecretString::from("validated-jwt"),
-	});
+	}));
 	let source = AuthorizationLocation::Expression(std::sync::Arc::new(
 		crate::cel::Expression::new_strict("jwt.rawToken.unredacted()").unwrap(),
 	));
@@ -782,7 +784,7 @@ fn subject_token_expression_reads_validated_claims() {
 
 #[test]
 fn extract_subject_token_uses_authorization_header_without_claims() {
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("http://example/")
 		.header(::http::header::AUTHORIZATION, "Bearer header-tok")
 		.body(crate::http::Body::empty())
@@ -794,7 +796,7 @@ fn extract_subject_token_uses_authorization_header_without_claims() {
 
 #[test]
 fn extract_subject_token_empty_authorization_header_is_missing() {
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("http://example/")
 		.header(::http::header::AUTHORIZATION, "Bearer ")
 		.body(crate::http::Body::empty())
@@ -806,15 +808,15 @@ fn extract_subject_token_empty_authorization_header_is_missing() {
 
 #[test]
 fn extract_subject_token_prefers_authorization_header_over_claims() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example/")
 		.header(::http::header::AUTHORIZATION, "Bearer header-tok")
 		.body(crate::http::Body::empty())
 		.unwrap();
-	req.extensions_mut().insert(Claims {
+	req.ctx.jwt = Some(Box::new(Claims {
 		inner: Map::new(),
 		jwt: SecretString::from("claims-jwt"),
-	});
+	}));
 
 	let token = oauth::extract_subject_token(&AuthorizationLocation::default(), &req);
 	assert_eq!(token.as_deref(), Some("header-tok"));
@@ -822,15 +824,15 @@ fn extract_subject_token_prefers_authorization_header_over_claims() {
 
 #[test]
 fn extract_subject_token_custom_source_prefers_configured_location_over_claims() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example/")
 		.header("x-subject", "custom-tok")
 		.body(crate::http::Body::empty())
 		.unwrap();
-	req.extensions_mut().insert(Claims {
+	req.ctx.jwt = Some(Box::new(Claims {
 		inner: Map::new(),
 		jwt: SecretString::from("claims-jwt"),
-	});
+	}));
 	let source = AuthorizationLocation::Header {
 		name: ::http::HeaderName::from_static("x-subject"),
 		prefix: None,
@@ -861,14 +863,14 @@ fn extract_subject_token_custom_source_prefers_configured_location_over_claims()
 fn extract_subject_token_custom_sources_do_not_fall_back_to_claims(
 	#[case] source: AuthorizationLocation,
 ) {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example/")
 		.body(crate::http::Body::empty())
 		.unwrap();
-	req.extensions_mut().insert(Claims {
+	req.ctx.jwt = Some(Box::new(Claims {
 		inner: Map::new(),
 		jwt: SecretString::from("claims-jwt"),
-	});
+	}));
 
 	let token = oauth::extract_subject_token(&source, &req);
 	assert_eq!(token, None);
@@ -1079,10 +1081,10 @@ async fn test_backend_auth_gcp_credential_alongside_passthrough() {
 	});
 
 	let mut req = crate::http::Request::new(crate::http::Body::empty());
-	req.extensions_mut().insert(Claims {
+	req.ctx.jwt = Some(Box::new(Claims {
 		inner: Map::new(),
 		jwt: SecretString::new("header.payload.signature".into()),
-	});
+	}));
 	let t = setup_proxy_test("{}").expect("setup proxy inputs");
 	let backend_info = BackendInfo {
 		call_target: Target::Address("0.0.0.0:80".parse().unwrap()),
@@ -1203,7 +1205,7 @@ async fn test_backend_auth_credentials_invalid_value_is_local() {
 
 #[tokio::test]
 async fn test_invalid_backend_auth_rejects_without_changing_request() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.header(http::header::AUTHORIZATION, "Bearer subj")
 		.body(crate::http::Body::empty())
 		.unwrap();
@@ -1325,8 +1327,9 @@ async fn test_backend_auth_credential_authorization_marks_explicit() {
 		.expect("apply backend auth");
 
 	let applied = req
-		.extensions()
-		.get::<AppliedBackendAuthLocation>()
+		.ctx
+		.backend_auth
+		.as_ref()
 		.expect("Authorization credential must set the applied-location marker");
 	assert!(applied.explicit);
 }
@@ -1360,8 +1363,9 @@ async fn test_backend_auth_credential_other_header_keeps_primary_marker() {
 		.expect("apply backend auth");
 
 	let applied = req
-		.extensions()
-		.get::<AppliedBackendAuthLocation>()
+		.ctx
+		.backend_auth
+		.as_ref()
 		.expect("primary auth must set the applied-location marker");
 	assert!(
 		!applied.explicit,
@@ -1497,8 +1501,9 @@ async fn test_backend_auth_jwt_sign() {
 	);
 
 	let ext = req
-		.extensions()
-		.get::<AppliedBackendAuthLocation>()
+		.ctx
+		.backend_auth
+		.as_ref()
 		.expect("extension must be set");
 	assert!(
 		!ext.explicit,
@@ -1561,8 +1566,9 @@ async fn test_backend_auth_jwt_sign_explicit_location() {
 	);
 
 	let ext = req
-		.extensions()
-		.get::<AppliedBackendAuthLocation>()
+		.ctx
+		.backend_auth
+		.as_ref()
 		.expect("extension must be set");
 	assert!(ext.explicit, "explicit location must be marked explicit");
 }

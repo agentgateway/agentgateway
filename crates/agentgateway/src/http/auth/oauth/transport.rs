@@ -13,7 +13,6 @@ use super::{
 	ExchangeRequest, GrantRedemption, OAuthClientAuth, OAuthClientCredentialsAuth, OAuthGrantType,
 	OAuthTokenExchangeAuth, OAuthTokenType,
 };
-use crate::client::DynamicBackendAddressValidation;
 use crate::http::auth::BackendAuthError;
 use crate::http::filters::BackendRequestTimeout;
 use crate::http::oauth::{
@@ -418,8 +417,8 @@ pub(super) async fn request_token_at_uri(
 	response_limit: usize,
 ) -> Result<BackendAccessToken, FetchError> {
 	let mut req = build_token_request(spec, req)?;
-	req.extensions_mut().insert(BackendRequestTimeout(timeout));
-	req.extensions_mut().insert(DynamicBackendAddressValidation);
+	req.ctx.backend_timeout = Some(BackendRequestTimeout(timeout));
+	req.ctx.validate_address = true;
 	let resp = client
 		.simple_call(req)
 		.await
@@ -435,9 +434,7 @@ async fn send_via_backend(
 	req: &ExchangeRequest,
 ) -> Result<TokenResponse, FetchError> {
 	let mut req = build_token_request(&endpoint.request, req)?;
-	req
-		.extensions_mut()
-		.insert(BackendRequestTimeout(DEFAULT_TOKEN_ENDPOINT_TIMEOUT));
+	req.ctx.backend_timeout = Some(BackendRequestTimeout(DEFAULT_TOKEN_ENDPOINT_TIMEOUT));
 
 	let resp = client
 		.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Oidc)
@@ -510,10 +507,10 @@ fn classify_token_endpoint_error(status: StatusCode, body: &[u8]) -> FetchError 
 fn build_token_request(
 	spec: &TokenRequestSpec<'_>,
 	req: &ExchangeRequest,
-) -> Result<::http::Request<Body>, FetchError> {
+) -> Result<crate::http::Request<Body>, FetchError> {
 	let form = build_token_request_form(spec, req)?;
 
-	let builder = ::http::Request::builder()
+	let builder = crate::http::Request::builder()
 		.method(::http::Method::POST)
 		.uri(spec.uri)
 		.header(CONTENT_TYPE, "application/x-www-form-urlencoded")

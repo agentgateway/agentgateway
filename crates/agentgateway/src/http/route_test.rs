@@ -70,7 +70,7 @@ fn attach_waypoint_service(req: &mut Request, stores: &Stores, service_key: &Nam
 		.services
 		.get_by_namespaced_host(service_key)
 		.expect("test service must exist in discovery store");
-	req.extensions_mut().insert(proxy::WaypointService(svc));
+	req.ctx.waypoint = Some(proxy::WaypointService(svc));
 }
 
 #[test]

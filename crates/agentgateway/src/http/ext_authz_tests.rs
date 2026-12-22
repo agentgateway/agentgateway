@@ -68,7 +68,7 @@ fn ext_authz_url_host_rejects_unknown_scheme_with_explicit_port() {
 
 #[test]
 fn test_process_headers_with_allowlist() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com")
 		.body(http::Body::empty())
 		.unwrap();
@@ -158,7 +158,7 @@ fn test_process_headers() {
 
 #[test]
 fn test_process_headers_request_append_action() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com")
 		.body(http::Body::empty())
 		.unwrap();
@@ -226,7 +226,7 @@ fn test_ext_authz_cache_key_evaluates_cel_values_in_order() {
 		}),
 		..Default::default()
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("http://example.com/admin?debug=true")
 		.header("authorization", "Bearer token")
 		.body(http::Body::empty())
@@ -290,7 +290,7 @@ fn test_ext_authz_cache_ttl_evaluates_duration() {
 		ttl: Arc::new(cel::Expression::new_strict(r#"duration("42s")"#).unwrap()),
 		max_entries: super::default_cache_entries(),
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("http://example.com/admin")
 		.body(http::Body::empty())
 		.unwrap();
@@ -312,7 +312,7 @@ fn test_ext_authz_cache_ttl_evaluates_unix_epoch_number() {
 		ttl: Arc::new(cel::Expression::new_strict(expires_at.to_string()).unwrap()),
 		max_entries: super::default_cache_entries(),
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("http://example.com/admin")
 		.body(http::Body::empty())
 		.unwrap();
@@ -333,7 +333,7 @@ fn test_ext_authz_cache_ttl_skips_past_unix_epoch_number() {
 		ttl: Arc::new(cel::Expression::new_strict("1").unwrap()),
 		max_entries: super::default_cache_entries(),
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("http://example.com/admin")
 		.body(http::Body::empty())
 		.unwrap();
@@ -353,7 +353,7 @@ fn test_ext_authz_cache_ttl_evaluates_after_response_is_applied() {
 		),
 		max_entries: super::default_cache_entries(),
 	};
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com/admin")
 		.body(http::Body::empty())
 		.unwrap();
@@ -392,7 +392,7 @@ fn test_ext_authz_cache_ttl_skips_invalid_type() {
 		ttl: Arc::new(cel::Expression::new_strict("request.path").unwrap()),
 		max_entries: super::default_cache_entries(),
 	};
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("http://example.com/admin")
 		.body(http::Body::empty())
 		.unwrap();
@@ -402,7 +402,7 @@ fn test_ext_authz_cache_ttl_skips_invalid_type() {
 
 #[test]
 fn test_cached_grpc_allow_replays_request_and_response_mutations() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com/admin?old=true")
 		.header("x-remove", "remove-me")
 		.body(http::Body::empty())
@@ -451,8 +451,9 @@ fn test_cached_grpc_allow_replays_request_and_response_mutations() {
 	);
 	assert_eq!(
 		req
-			.extensions()
-			.get::<ExtAuthzDynamicMetadata>()
+			.ctx
+			.extauthz
+			.as_deref()
 			.unwrap()
 			.0
 			.get("subject")
@@ -463,7 +464,7 @@ fn test_cached_grpc_allow_replays_request_and_response_mutations() {
 
 #[test]
 fn test_cached_http_allow_replays_request_headers_and_metadata() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com/admin")
 		.body(http::Body::empty())
 		.unwrap();
@@ -484,8 +485,9 @@ fn test_cached_http_allow_replays_request_headers_and_metadata() {
 	assert_eq!(req.headers().get("x-authz-user").unwrap(), "alice");
 	assert_eq!(
 		req
-			.extensions()
-			.get::<ExtAuthzDynamicMetadata>()
+			.ctx
+			.extauthz
+			.as_deref()
 			.unwrap()
 			.0
 			.get("subject")
@@ -496,7 +498,7 @@ fn test_cached_http_allow_replays_request_headers_and_metadata() {
 
 #[tokio::test]
 async fn test_cached_http_direct_response_replays_status_headers_and_body() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com/admin")
 		.body(http::Body::empty())
 		.unwrap();
@@ -548,7 +550,7 @@ fn test_body_truncation() {
 
 #[tokio::test]
 async fn test_buffer_request_body_rejects_oversized_body_when_partial_disabled() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.header("content-length", "11")
 		.body(http::Body::from("hello world"))
 		.unwrap();
@@ -572,7 +574,7 @@ async fn test_buffer_request_body_rejects_oversized_body_when_partial_disabled()
 
 #[tokio::test]
 async fn test_buffer_request_body_allows_partial_when_enabled() {
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.header("content-length", "11")
 		.body(http::Body::from("hello world"))
 		.unwrap();
@@ -598,7 +600,7 @@ async fn test_buffer_request_body_allows_partial_when_enabled() {
 
 #[test]
 fn test_multi_value_headers() {
-	use ::http::Request;
+	use crate::http::Request;
 
 	let req = Request::builder()
 		.header("cookie", "session=abc")
@@ -700,7 +702,7 @@ fn test_pseudo_header_value_extraction() {
 
 #[test]
 fn grpc_ext_authz_scheme_uses_forwarded_proto_when_uri_has_no_scheme() {
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("/api/test")
 		.header("x-forwarded-proto", "https")
 		.body(http::Body::empty())
@@ -711,7 +713,7 @@ fn grpc_ext_authz_scheme_uses_forwarded_proto_when_uri_has_no_scheme() {
 
 #[test]
 fn grpc_ext_authz_scheme_prefers_uri_scheme_over_forwarded_proto() {
-	let req = ::http::Request::builder()
+	let req = crate::http::Request::builder()
 		.uri("http://example.com/api/test")
 		.header("x-forwarded-proto", "https")
 		.body(http::Body::empty())
@@ -806,7 +808,7 @@ fn test_mixed_regular_and_pseudo_headers() {
 
 #[test]
 fn test_include_request_headers_empty_includes_all() {
-	use ::http::Request;
+	use crate::http::Request;
 
 	let req = Request::builder()
 		.header("content-type", "application/json")
@@ -843,7 +845,7 @@ fn test_include_request_headers_empty_includes_all() {
 
 #[test]
 fn test_get_header_values_sanitizes_non_utf8_values() {
-	use ::http::{HeaderName, HeaderValue, Request};
+	use crate::http::{HeaderName, HeaderValue, Request};
 
 	let mut req = Request::builder().body(http::Body::empty()).unwrap();
 	req.headers_mut().append(
@@ -1201,7 +1203,7 @@ fn test_append_action_multiple_set_cookie_headers() {
 
 #[test]
 fn test_apply_query_parameters_to_request() {
-	use ::http::Request;
+	use crate::http::Request;
 
 	let mut req = Request::builder()
 		.uri("https://example.com/resource?keep=1&set=old&set=older&remove=gone")
@@ -1232,7 +1234,7 @@ fn test_apply_query_parameters_to_request() {
 
 #[test]
 fn test_apply_query_parameters_to_request_is_case_sensitive() {
-	use ::http::Request;
+	use crate::http::Request;
 
 	let mut req = Request::builder()
 		.uri("https://example.com/resource?token=keep&Token=drop")
@@ -1249,7 +1251,7 @@ fn test_apply_query_parameters_to_request_is_case_sensitive() {
 
 #[test]
 fn test_apply_query_parameters_to_request_clears_query_when_empty() {
-	use ::http::Request;
+	use crate::http::Request;
 
 	let mut req = Request::builder()
 		.uri("https://example.com/resource?remove=1")

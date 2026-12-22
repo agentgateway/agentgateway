@@ -229,19 +229,13 @@ impl TestServer {
 	}
 }
 
-fn make_h2_request(
-	uri: &Uri,
-	key: &TestKey,
-	body: axum_core::body::Body,
-) -> Request<axum_core::body::Body> {
-	let mut req = Request::builder()
+fn make_h2_request(uri: &Uri, body: axum_core::body::Body) -> Request<axum_core::body::Body> {
+	Request::builder()
 		.method(http::Method::POST)
 		.version(Version::HTTP_2)
 		.uri(uri.clone())
 		.body(body)
-		.expect("request");
-	req.extensions_mut().insert(key.clone());
-	req
+		.expect("request")
 }
 
 fn build_client(server_addr: SocketAddr) -> Client<TestConnector, TestKey> {
@@ -267,22 +261,26 @@ async fn h2_stream_capacity_must_follow_request_body_lifetime() {
 
 	let response1 = tokio::time::timeout(
 		Duration::from_secs(1),
-		client.request(make_h2_request(
-			&uri,
-			&key,
-			axum_core::body::Body::new(BlockingEosBody::new(release1_rx)),
-		)),
+		client.request(
+			key.clone(),
+			make_h2_request(
+				&uri,
+				axum_core::body::Body::new(BlockingEosBody::new(release1_rx)),
+			),
+		),
 	)
 	.await
 	.expect("request 1 timed out")
 	.expect("request 1 failed");
 	let response2 = tokio::time::timeout(
 		Duration::from_secs(1),
-		client.request(make_h2_request(
-			&uri,
-			&key,
-			axum_core::body::Body::new(BlockingEosBody::new(release2_rx)),
-		)),
+		client.request(
+			key.clone(),
+			make_h2_request(
+				&uri,
+				axum_core::body::Body::new(BlockingEosBody::new(release2_rx)),
+			),
+		),
 	)
 	.await
 	.expect("request 2 timed out")
@@ -298,11 +296,10 @@ async fn h2_stream_capacity_must_follow_request_body_lifetime() {
 		let key = key.clone();
 		async move {
 			client
-				.request(make_h2_request(
-					&uri,
-					&key,
-					axum_core::body::Body::new(Empty::<Bytes>::new()),
-				))
+				.request(
+					key.clone(),
+					make_h2_request(&uri, axum_core::body::Body::new(Empty::<Bytes>::new())),
+				)
 				.await
 		}
 	});
@@ -343,11 +340,10 @@ async fn h2_peer_max_concurrent_streams_below_expected_capacity() {
 	for i in 0..5 {
 		let response = tokio::time::timeout(
 			Duration::from_secs(1),
-			client.request(make_h2_request(
-				&hold_uri,
-				&key,
-				axum_core::body::Body::new(Empty::<Bytes>::new()),
-			)),
+			client.request(
+				key.clone(),
+				make_h2_request(&hold_uri, axum_core::body::Body::new(Empty::<Bytes>::new())),
+			),
 		)
 		.await
 		.unwrap_or_else(|_| panic!("request {i} timed out"))
@@ -359,11 +355,13 @@ async fn h2_peer_max_concurrent_streams_below_expected_capacity() {
 	// The next request must not queue behind the held streams.
 	let response = tokio::time::timeout(
 		Duration::from_secs(1),
-		client.request(make_h2_request(
-			&empty_uri,
-			&key,
-			axum_core::body::Body::new(Empty::<Bytes>::new()),
-		)),
+		client.request(
+			key.clone(),
+			make_h2_request(
+				&empty_uri,
+				axum_core::body::Body::new(Empty::<Bytes>::new()),
+			),
+		),
 	)
 	.await
 	.expect("request queued behind the server's stream limit")
@@ -389,11 +387,10 @@ async fn empty_request_and_response_reuse_single_h2_connection() {
 	for _ in 0..3 {
 		let response = tokio::time::timeout(
 			Duration::from_secs(1),
-			client.request(make_h2_request(
-				&uri,
-				&key,
-				axum_core::body::Body::new(Empty::<Bytes>::new()),
-			)),
+			client.request(
+				key.clone(),
+				make_h2_request(&uri, axum_core::body::Body::new(Empty::<Bytes>::new())),
+			),
 		)
 		.await
 		.expect("request timed out")
@@ -429,22 +426,20 @@ async fn h2_response_body_lifetime_must_hold_capacity() {
 
 	let response1 = tokio::time::timeout(
 		Duration::from_secs(1),
-		client.request(make_h2_request(
-			&hold_uri,
-			&key,
-			axum_core::body::Body::new(Empty::<Bytes>::new()),
-		)),
+		client.request(
+			key.clone(),
+			make_h2_request(&hold_uri, axum_core::body::Body::new(Empty::<Bytes>::new())),
+		),
 	)
 	.await
 	.expect("request 1 timed out")
 	.expect("request 1 failed");
 	let response2 = tokio::time::timeout(
 		Duration::from_secs(1),
-		client.request(make_h2_request(
-			&hold_uri,
-			&key,
-			axum_core::body::Body::new(Empty::<Bytes>::new()),
-		)),
+		client.request(
+			key.clone(),
+			make_h2_request(&hold_uri, axum_core::body::Body::new(Empty::<Bytes>::new())),
+		),
 	)
 	.await
 	.expect("request 2 timed out")
@@ -458,11 +453,13 @@ async fn h2_response_body_lifetime_must_hold_capacity() {
 		let key = key.clone();
 		async move {
 			client
-				.request(make_h2_request(
-					&empty_uri,
-					&key,
-					axum_core::body::Body::new(Empty::<Bytes>::new()),
-				))
+				.request(
+					key.clone(),
+					make_h2_request(
+						&empty_uri,
+						axum_core::body::Body::new(Empty::<Bytes>::new()),
+					),
+				)
 				.await
 		}
 	});
@@ -500,22 +497,20 @@ async fn released_response_bodies_allow_reuse_without_new_connection() {
 
 	let response1 = tokio::time::timeout(
 		Duration::from_secs(1),
-		client.request(make_h2_request(
-			&hold_uri,
-			&key,
-			axum_core::body::Body::new(Empty::<Bytes>::new()),
-		)),
+		client.request(
+			key.clone(),
+			make_h2_request(&hold_uri, axum_core::body::Body::new(Empty::<Bytes>::new())),
+		),
 	)
 	.await
 	.expect("request 1 timed out")
 	.expect("request 1 failed");
 	let response2 = tokio::time::timeout(
 		Duration::from_secs(1),
-		client.request(make_h2_request(
-			&hold_uri,
-			&key,
-			axum_core::body::Body::new(Empty::<Bytes>::new()),
-		)),
+		client.request(
+			key.clone(),
+			make_h2_request(&hold_uri, axum_core::body::Body::new(Empty::<Bytes>::new())),
+		),
 	)
 	.await
 	.expect("request 2 timed out")
@@ -532,11 +527,13 @@ async fn released_response_bodies_allow_reuse_without_new_connection() {
 
 	let response3 = tokio::time::timeout(
 		Duration::from_secs(1),
-		client.request(make_h2_request(
-			&empty_uri,
-			&key,
-			axum_core::body::Body::new(Empty::<Bytes>::new()),
-		)),
+		client.request(
+			key.clone(),
+			make_h2_request(
+				&empty_uri,
+				axum_core::body::Body::new(Empty::<Bytes>::new()),
+			),
+		),
 	)
 	.await
 	.expect("request 3 timed out")
@@ -573,11 +570,10 @@ async fn connection_timeout_releases_pool_capacity() {
 
 	let err = tokio::time::timeout(
 		Duration::from_secs(1),
-		client.request(make_h2_request(
-			&uri,
-			&key,
-			axum_core::body::Body::new(Empty::<Bytes>::new()),
-		)),
+		client.request(
+			key.clone(),
+			make_h2_request(&uri, axum_core::body::Body::new(Empty::<Bytes>::new())),
+		),
 	)
 	.await
 	.expect("connection timeout did not fire")
@@ -586,11 +582,10 @@ async fn connection_timeout_releases_pool_capacity() {
 
 	let response = tokio::time::timeout(
 		Duration::from_secs(1),
-		client.request(make_h2_request(
-			&uri,
-			&key,
-			axum_core::body::Body::new(Empty::<Bytes>::new()),
-		)),
+		client.request(
+			key.clone(),
+			make_h2_request(&uri, axum_core::body::Body::new(Empty::<Bytes>::new())),
+		),
 	)
 	.await
 	.expect("recovery request timed out")

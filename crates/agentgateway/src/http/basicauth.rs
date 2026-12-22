@@ -118,7 +118,7 @@ impl BasicAuthentication {
 				return Err(ProxyError::BasicAuthenticationFailure(missing));
 			}
 			// Preserve the challenge in case a later route requires Basic auth.
-			req.extensions_mut().insert(missing);
+			req.ctx.basic_auth_challenge = Some(Box::new(missing));
 			dtrace::pol_result!(
 				dtrace::Info,
 				Skip,
@@ -185,8 +185,7 @@ impl crate::store::RequestPolicyTrait for BasicAuthentication {
 		let res = self.verify(req).await?;
 		if let Some(claims) = res {
 			self.authorization_location.remove(req)?;
-			// Insert the claims into extensions so we can reference it later
-			req.extensions_mut().insert(claims);
+			req.ctx.basic_auth = Some(Box::new(claims));
 		}
 		Ok(crate::http::PolicyResponse::default())
 	}

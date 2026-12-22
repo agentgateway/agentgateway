@@ -2276,11 +2276,11 @@ config:
 		let mut inner = claims.as_object().unwrap().clone();
 		inner.insert("sub".into(), "id".into());
 		inner.insert("email".into(), "a@example.com".into());
-		let mut req = ::http::Request::new(crate::http::Body::empty());
-		req.extensions_mut().insert(crate::http::jwt::Claims {
+		let mut req = crate::http::Request::new(crate::http::Body::empty());
+		req.ctx.jwt = Some(Box::new(crate::http::jwt::Claims {
 			inner,
 			..Default::default()
-		});
+		}));
 		let user = cel::Expression::new_strict(DEFAULT_UI_USER_ATTRIBUTE).unwrap();
 		let executor = cel::Executor::new_request(&req);
 		assert_eq!(executor.eval(&user).unwrap().json().unwrap(), expected);

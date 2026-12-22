@@ -5,19 +5,19 @@ use std::time::Instant;
 use agent_policy::{PolicyOutcome, PolicyTrace, TraceSeverity};
 
 use crate::cel::{Executor, Expression};
-use crate::http::{Request, Response};
+use crate::http::{RequestContext, Response};
 use crate::proxy::dtrace::{self, PolicyResult, Severity};
 
 /// Evaluates policy CEL with the gateway's executor.
-pub struct GatewayCel;
+pub struct GatewayCel<'a>(pub &'a RequestContext);
 
-impl agent_policy::PolicyCel for GatewayCel {
+impl agent_policy::PolicyCel for GatewayCel<'_> {
 	fn eval_request<'a>(
 		&'a self,
 		expression: &'a Expression,
-		req: &'a Request,
+		req: &'a agent_http::Request,
 	) -> Result<cel::Value<'a>, agent_policy::Error> {
-		let executor = Executor::new_request(req);
+		let executor = Executor::from_http(req, self.0);
 		executor.eval(expression).map(|v| v.as_static())
 	}
 

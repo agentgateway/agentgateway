@@ -25,7 +25,6 @@ pub use oauth::{
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::http::Request;
-use crate::http::jwt::Claims;
 use crate::proxy::ProxyError;
 use crate::proxy::ProxyError::ProcessingString;
 use crate::types::agent::{BackendTarget, Target};
@@ -348,9 +347,7 @@ pub async fn apply_backend_auth(
 		// locations must not touch the marker set by the primary auth kind.
 		if matches!(&credential.location, AuthorizationLocation::Header { name, .. } if *name == http::header::AUTHORIZATION)
 		{
-			req
-				.extensions_mut()
-				.insert(AppliedBackendAuthLocation { explicit: true });
+			req.ctx.backend_auth = Some(AppliedBackendAuthLocation { explicit: true });
 		}
 	}
 	Ok(())
@@ -377,15 +374,14 @@ async fn apply_backend_auth_kind(
 			// They should have a JWT policy defined. That will strip the token. Here we add it back
 			// TODO: should we also support API key, etc?
 			if let Some(token) = req
-				.extensions()
-				.get::<Claims>()
+				.ctx
+				.jwt
+				.as_deref()
 				.map(|claim| claim.jwt.expose_secret().to_string())
 			{
 				insert_local_auth(resolved, req, &token)?;
 			}
-			req
-				.extensions_mut()
-				.insert(AppliedBackendAuthLocation { explicit });
+			req.ctx.backend_auth = Some(AppliedBackendAuthLocation { explicit });
 		},
 		BackendAuthKind::Key { value, location } => {
 			let explicit = location.is_some();
@@ -394,9 +390,7 @@ async fn apply_backend_auth_kind(
 				Some(value) => insert_local_auth(resolved, req, &value)?,
 				None => resolved.remove(req)?,
 			}
-			req
-				.extensions_mut()
-				.insert(AppliedBackendAuthLocation { explicit });
+			req.ctx.backend_auth = Some(AppliedBackendAuthLocation { explicit });
 		},
 		BackendAuthKind::Gcp(g) => {
 			gcp::insert_token(g, &backend_info.call_target, req.headers_mut()).await?;
@@ -423,9 +417,7 @@ async fn apply_backend_auth_kind(
 			let explicit = cfg.location().is_some();
 			let resolved = cfg.location().unwrap_or(&DEFAULT_AUTHORIZATION_LOCATION);
 			insert_local_auth(resolved, req, &token)?;
-			req
-				.extensions_mut()
-				.insert(AppliedBackendAuthLocation { explicit });
+			req.ctx.backend_auth = Some(AppliedBackendAuthLocation { explicit });
 		},
 		BackendAuthKind::OAuthTokenExchange(te_auth) => {
 			let explicit = Box::pin(oauth::apply_token_exchange(
@@ -434,9 +426,7 @@ async fn apply_backend_auth_kind(
 				req,
 			))
 			.await?;
-			req
-				.extensions_mut()
-				.insert(AppliedBackendAuthLocation { explicit });
+			req.ctx.backend_auth = Some(AppliedBackendAuthLocation { explicit });
 		},
 		BackendAuthKind::OAuthClientCredentials(cc_auth) => {
 			let explicit = Box::pin(oauth::apply_client_credentials(
@@ -445,9 +435,7 @@ async fn apply_backend_auth_kind(
 				req,
 			))
 			.await?;
-			req
-				.extensions_mut()
-				.insert(AppliedBackendAuthLocation { explicit });
+			req.ctx.backend_auth = Some(AppliedBackendAuthLocation { explicit });
 		},
 		BackendAuthKind::CrossAppAccess(auth) => {
 			let explicit = Box::pin(oauth::apply_authorization_grant(
@@ -456,9 +444,7 @@ async fn apply_backend_auth_kind(
 				req,
 			))
 			.await?;
-			req
-				.extensions_mut()
-				.insert(AppliedBackendAuthLocation { explicit });
+			req.ctx.backend_auth = Some(AppliedBackendAuthLocation { explicit });
 		},
 		BackendAuthKind::WorkloadAuthorizationGrant(auth) => {
 			let explicit = Box::pin(oauth::apply_authorization_grant(
@@ -467,9 +453,7 @@ async fn apply_backend_auth_kind(
 				req,
 			))
 			.await?;
-			req
-				.extensions_mut()
-				.insert(AppliedBackendAuthLocation { explicit });
+			req.ctx.backend_auth = Some(AppliedBackendAuthLocation { explicit });
 		},
 		BackendAuthKind::Invalid { kind, .. } => {
 			return Err(

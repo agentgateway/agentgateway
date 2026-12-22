@@ -18,7 +18,7 @@ async fn test_valid_credentials() {
 	);
 
 	// Create a mock request with valid credentials
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com")
 		.header(
 			"Authorization",
@@ -41,7 +41,7 @@ async fn test_invalid_credentials_strict_mode() {
 	);
 
 	// Create a mock request with invalid credentials
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com")
 		.header(
 			"Authorization",
@@ -64,7 +64,7 @@ async fn test_missing_credentials_strict_mode() {
 	);
 
 	// Create a mock request without credentials
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com")
 		.body(crate::http::Body::empty())
 		.unwrap();
@@ -85,7 +85,7 @@ async fn test_missing_credentials_optional_mode() {
 	);
 
 	// Create a mock request without credentials
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com")
 		.body(crate::http::Body::empty())
 		.unwrap();
@@ -124,7 +124,7 @@ async fn test_query_parameter_credentials() {
 		},
 	);
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com?auth=dGVzdHVzZXI6dGVzdDEyMw==&keep=yes")
 		.body(crate::http::Body::empty())
 		.unwrap();
@@ -133,7 +133,7 @@ async fn test_query_parameter_credentials() {
 		.await
 		.expect("basic auth should validate");
 	assert_eq!(req.uri().to_string(), "http://example.com/?keep=yes");
-	assert!(req.extensions().get::<Claims>().is_some());
+	assert!(req.ctx.basic_auth.is_some());
 }
 
 fn proxy_authorization_location() -> AuthorizationLocation {
@@ -154,7 +154,7 @@ async fn test_proxy_authorization_missing_returns_407() {
 		proxy_authorization_location(),
 	);
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(::http::Method::CONNECT)
 		.uri("example.com:443")
 		.body(crate::http::Body::empty())
@@ -190,7 +190,7 @@ async fn test_proxy_authorization_invalid_returns_407() {
 		proxy_authorization_location(),
 	);
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(::http::Method::CONNECT)
 		.uri("example.com:443")
 		// testuser:wrongpass
@@ -222,7 +222,7 @@ async fn test_proxy_authorization_valid_credentials() {
 		proxy_authorization_location(),
 	);
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.method(::http::Method::CONNECT)
 		.uri("example.com:443")
 		// testuser:test123
@@ -233,7 +233,7 @@ async fn test_proxy_authorization_valid_credentials() {
 	let _ = crate::test_helpers::test_policy(&auth, &mut req)
 		.await
 		.expect("basic auth should validate");
-	assert!(req.extensions().get::<Claims>().is_some());
+	assert!(req.ctx.basic_auth.is_some());
 	// The credential is consumed by the policy and must not survive into the upstream request.
 	assert!(
 		req
@@ -253,7 +253,7 @@ async fn test_ordinary_request_still_returns_401() {
 		super::default_authorization_location(),
 	);
 
-	let mut req = ::http::Request::builder()
+	let mut req = crate::http::Request::builder()
 		.uri("http://example.com")
 		.body(crate::http::Body::empty())
 		.unwrap();

@@ -97,7 +97,7 @@ mod tests {
 		let uri = authority
 			.map(|authority| format!("http://{authority}/mcp"))
 			.unwrap_or_else(|| "/mcp".to_string());
-		let mut b = ::http::Request::builder().method("POST").uri(uri);
+		let mut b = crate::http::Request::builder().method("POST").uri(uri);
 		if let Some(origin) = origin {
 			b = b.header(header::ORIGIN, origin);
 		}
@@ -163,7 +163,7 @@ mod tests {
 
 	#[test]
 	fn rejects_duplicate_origins() {
-		let request = ::http::Request::builder()
+		let request = crate::http::Request::builder()
 			.method("POST")
 			.uri("http://localhost/mcp")
 			.header(header::ORIGIN, "http://localhost")

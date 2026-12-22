@@ -5,7 +5,7 @@ use crate::llm::{AIProvider, RouteType, anthropic};
 // ── set_required_fields integration tests ───────────────────────────────────
 
 fn make_bearer_request(token: &str) -> crate::http::Request {
-	::http::Request::builder()
+	crate::http::Request::builder()
 		.method("POST")
 		.uri("https://api.anthropic.com/v1/messages")
 		.header(::http::header::AUTHORIZATION, format!("Bearer {token}"))
@@ -14,7 +14,7 @@ fn make_bearer_request(token: &str) -> crate::http::Request {
 }
 
 fn make_bearer_request_with_api_key(token: &str, api_key: &str) -> crate::http::Request {
-	::http::Request::builder()
+	crate::http::Request::builder()
 		.method("POST")
 		.uri("https://api.anthropic.com/v1/messages")
 		.header(::http::header::AUTHORIZATION, format!("Bearer {token}"))
@@ -25,9 +25,7 @@ fn make_bearer_request_with_api_key(token: &str, api_key: &str) -> crate::http::
 
 fn make_bearer_request_with_explicit_auth(token: &str) -> crate::http::Request {
 	let mut req = make_bearer_request(token);
-	req
-		.extensions_mut()
-		.insert(AppliedBackendAuthLocation { explicit: true });
+	req.ctx.backend_auth = Some(AppliedBackendAuthLocation { explicit: true });
 	req
 }
 
@@ -138,9 +136,7 @@ fn set_required_fields_default_auth_still_rewrites() {
 	let mut req = make_bearer_request("sk-ant-api01234567890abcdef");
 
 	// Simulate default (non-explicit) auth location
-	req
-		.extensions_mut()
-		.insert(AppliedBackendAuthLocation { explicit: false });
+	req.ctx.backend_auth = Some(AppliedBackendAuthLocation { explicit: false });
 
 	provider
 		.set_required_fields(&mut req, RouteType::Messages, None, None)
@@ -166,9 +162,7 @@ fn set_required_fields_explicit_non_authorization_location_preserved() {
 	});
 	let mut req = make_bearer_request("sk-ant-api01234567890abcdef");
 
-	req
-		.extensions_mut()
-		.insert(AppliedBackendAuthLocation { explicit: true });
+	req.ctx.backend_auth = Some(AppliedBackendAuthLocation { explicit: true });
 
 	provider
 		.set_required_fields(&mut req, RouteType::Messages, None, None)

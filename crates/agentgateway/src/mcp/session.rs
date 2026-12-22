@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use ::http::StatusCode;
 use ::http::header::CONTENT_TYPE;
-use ::http::request::Parts;
 use agent_core::prelude::AssertSize;
 use agent_core::strng::Strng;
 use agent_core::version::BuildInfo;
@@ -23,7 +22,7 @@ use rmcp::transport::common::http_header::{EVENT_STREAM_MIME_TYPE, JSON_MIME_TYP
 use sse_stream::{KeepAlive, Sse, SseBody, SseStream};
 use tokio::sync::mpsc::{Receiver, Sender};
 
-use crate::http::Response;
+use crate::http::{Parts, Response};
 use crate::mcp::handler::{Relay, RelayInputs, ResolveKind};
 use crate::mcp::mergestream::Messages;
 use crate::mcp::streamablehttp::{ServerSseMessage, StreamableHttpPostResponse};

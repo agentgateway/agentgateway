@@ -833,7 +833,7 @@ async fn fetch_direct(client: &Client, resource: &ResourceRef) -> anyhow::Result
 		ResourceRef::Http { url, kind } => {
 			let resp = client
 				.simple_call(
-					::http::Request::builder()
+					crate::http::Request::builder()
 						.uri(url)
 						.body(crate::http::Body::empty())
 						.expect("builder should succeed"),

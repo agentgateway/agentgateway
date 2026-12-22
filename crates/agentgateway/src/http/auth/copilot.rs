@@ -142,7 +142,7 @@ mod tests {
 
 	#[test]
 	fn supplied_token_sets_protocol_headers() {
-		let mut req = ::http::Request::new(crate::http::Body::empty());
+		let mut req = crate::http::Request::new(crate::http::Body::empty());
 		insert_headers_with_token(&mut req, "configured-token").unwrap();
 
 		for (name, value) in [

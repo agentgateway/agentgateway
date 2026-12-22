@@ -17,7 +17,6 @@ use tokio::sync::{Mutex, OnceCell};
 
 use super::BackendAuthError;
 use crate::http::expiring_cache::ExpiringCache;
-use crate::llm::bedrock::AwsRegion;
 use crate::util::ErrorContext;
 use crate::*;
 
@@ -581,8 +580,9 @@ fn signing_service_name<'a>(req: &'a http::Request, aws_auth: &'a AwsAuth) -> &'
 		.service_name()
 		.or_else(|| {
 			req
-				.extensions()
-				.get::<DefaultAwsServiceName>()
+				.ctx
+				.aws_service
+				.as_deref()
 				.map(|default| default.0.as_str())
 		})
 		.unwrap_or("bedrock")
@@ -594,7 +594,7 @@ pub(super) async fn sign_request(
 	aws_auth: &AwsAuth,
 ) -> Result<(), BackendAuthError> {
 	// Resolve any dynamic (CEL) session tags and session name first, while the
-	// request is intact. The CEL context reads headers and extensions (JWT
+	// request is intact. The CEL context reads headers and attributes (JWT
 	// claims, etc.), which the proxy keeps on the request until after late
 	// backend auth. Fails closed: an expression that cannot produce a valid
 	// value rejects the request.
@@ -613,7 +613,7 @@ pub(super) async fn sign_request(
 		},
 		_ => None,
 	};
-	let lim = crate::http::buffer_limit(req);
+	let lim = req.buffer_limit();
 	let body = match req
 		.body_mut()
 		.inspect(lim)
@@ -638,8 +638,8 @@ pub(super) async fn sign_request(
 			..
 		} => region.as_str(),
 		AwsAuth::ExplicitConfig { region: None, .. } | AwsAuth::Implicit { region: None, .. } => {
-			// Try to get region from request extensions first, then fall back to AWS config
-			if let Some(aws_region) = req.extensions().get::<AwsRegion>() {
+			// Prefer the request region over the AWS config.
+			if let Some(aws_region) = req.ctx.aws_region.as_deref() {
 				aws_region.region.as_str()
 			} else {
 				// Fall back to region from AWS config
@@ -648,7 +648,7 @@ pub(super) async fn sign_request(
 					.region()
 					.map(|r| r.as_ref())
 					.ok_or(anyhow::anyhow!(
-						"No region found in AWS config or request extensions"
+						"No region found in AWS config or request context"
 					))
 					.map_err(BackendAuthError::local)?
 			}
@@ -916,7 +916,7 @@ async fn resolve_sts_region(
 		.region()
 		.map(|r| r.as_ref().to_string())
 		.ok_or(anyhow::anyhow!(
-			"No region found in AWS config or request extensions"
+			"No region found in AWS config or request context"
 		))
 }
 
@@ -1135,16 +1135,16 @@ mod resolve_tags_tests {
 	}
 
 	fn request(headers: &[(&str, &str)], claims: Option<serde_json::Value>) -> http::Request {
-		let mut builder = ::http::Request::builder().uri("http://example.com/");
+		let mut builder = crate::http::Request::builder().uri("http://example.com/");
 		for (k, v) in headers {
 			builder = builder.header(*k, *v);
 		}
 		let mut req = builder.body(crate::http::Body::empty()).expect("request");
 		if let Some(serde_json::Value::Object(claims)) = claims {
-			req.extensions_mut().insert(Claims {
+			req.ctx.jwt = Some(Box::new(Claims {
 				inner: claims,
 				jwt: SecretString::new("header.payload.signature".into()),
-			});
+			}));
 		}
 		req
 	}
@@ -1302,16 +1302,16 @@ mod resolve_session_name_tests {
 	}
 
 	fn request(headers: &[(&str, &str)], claims: Option<serde_json::Value>) -> http::Request {
-		let mut builder = ::http::Request::builder().uri("http://example.com/");
+		let mut builder = crate::http::Request::builder().uri("http://example.com/");
 		for (k, v) in headers {
 			builder = builder.header(*k, *v);
 		}
 		let mut req = builder.body(crate::http::Body::empty()).expect("request");
 		if let Some(serde_json::Value::Object(claims)) = claims {
-			req.extensions_mut().insert(Claims {
+			req.ctx.jwt = Some(Box::new(Claims {
 				inner: claims,
 				jwt: SecretString::new("header.payload.signature".into()),
-			});
+			}));
 		}
 		req
 	}
