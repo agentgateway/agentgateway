@@ -558,9 +558,6 @@ impl UpstreamGroup {
 		prev: Option<&UpstreamGroup>,
 	) -> Result<Self, mcp::Error> {
 		let client = PolicyClient::new(client.inputs.clone());
-		let is_multiplexing = backend.targets.len() != 1;
-		let default_target_name = (!is_multiplexing && backend.prefix_mode != McpPrefixMode::Always)
-			.then(|| backend.targets[0].name.to_string());
 		let configured_targets = backend.targets.len();
 		let all_targets_conditioned_out = configured_targets > 0 && {
 			backend
@@ -568,6 +565,9 @@ impl UpstreamGroup {
 				.retain(|target| target_condition_passes(target, ctx));
 			backend.targets.is_empty()
 		};
+		let is_multiplexing = backend.targets.len() != 1;
+		let default_target_name = (!is_multiplexing && backend.prefix_mode != McpPrefixMode::Always)
+			.then(|| backend.targets[0].name.to_string());
 		let mut s = Self {
 			failure_mode: backend.failure_mode,
 			prefix_mode: backend.prefix_mode,
@@ -609,7 +609,11 @@ impl UpstreamGroup {
 			.iter()
 			.filter(|target| target.condition.is_some())
 			.all(|target| {
-				let in_session = self.backend.targets.iter().any(|t| t.name == target.name);
+				let in_session = self
+					.backend
+					.targets
+					.iter()
+					.any(|current| Arc::ptr_eq(current, target));
 				in_session == target_condition_passes(target, ctx)
 			})
 	}
