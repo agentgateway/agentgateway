@@ -61,22 +61,24 @@ pub fn tail_chars(s: &str, max_bytes: usize) -> &str {
 	&s[start..]
 }
 
-/// Run all evaluators against a window. Returns the rejection body if any evaluator blocked.
+/// Run all evaluators against a window. Returns the block if any evaluator blocked.
 pub async fn evaluate_window(
 	evaluators: &mut [Box<dyn StreamingEvaluator>],
 	window: &str,
-) -> Option<Bytes> {
+) -> Option<StreamingGuardrailOutcome> {
 	for ev in evaluators.iter_mut() {
 		match ev.evaluate(window).await {
-			Ok(Some(StreamingGuardrailOutcome::Blocked(body))) => {
+			Ok(Some(blocked)) => {
 				tracing::debug!("streaming guardrail blocked response window");
-				return Some(body);
+				return Some(blocked);
 			},
 			Ok(None) => {},
 			Err(e) => match ev.failure_mode() {
 				FailureMode::FailClosed => {
 					warn!("streaming guardrail error, failing closed: {e}");
-					return Some(Bytes::from_static(b"Content blocked by guardrail policy"));
+					return Some(StreamingGuardrailOutcome::Blocked(Bytes::from_static(
+						b"Content blocked by guardrail policy",
+					)));
 				},
 				FailureMode::FailOpen => {
 					warn!("streaming guardrail error, failing open: {e}");
@@ -91,7 +93,10 @@ pub async fn evaluate_window(
 async fn evaluate_windows(
 	mut evaluators: Vec<Box<dyn StreamingEvaluator>>,
 	windows: Vec<String>,
-) -> (Vec<Box<dyn StreamingEvaluator>>, Option<Bytes>) {
+) -> (
+	Vec<Box<dyn StreamingEvaluator>>,
+	Option<StreamingGuardrailOutcome>,
+) {
 	for window in windows {
 		if let Some(blocked) = evaluate_window(&mut evaluators, &window).await {
 			return (evaluators, Some(blocked));
@@ -204,20 +209,27 @@ impl StreamingEvaluator for ResponseGuardEvaluator {
 /// Synthetic SSE error event sent to the client when a guardrail blocks content.
 ///
 /// Encoded as a single `data: {...}\n\n` SSE frame.
-fn guardrail_blocked_sse_bytes(body: Bytes) -> Bytes {
-	let message = String::from_utf8_lossy(&body);
-	let event = serde_json::json!({
-		"error": {
-			"type": "guardrail_blocked",
-			"code": "guardrail_intervention",
-			"message": message,
-		}
-	});
-	Bytes::from(format!("data: {event}\n\n"))
+fn guardrail_blocked_sse_bytes(blocked: StreamingGuardrailOutcome) -> Bytes {
+	let event = serde_json::Value::Object(blocked.into_event());
+	let name = if event["type"] == "error" {
+		"event: error\n"
+	} else {
+		""
+	};
+	Bytes::from(format!("{name}data: {event}\n\n"))
 }
 
-type EvalFuture =
-	Pin<Box<dyn Future<Output = (Vec<Box<dyn StreamingEvaluator>>, Option<Bytes>)> + Send + 'static>>;
+type EvalFuture = Pin<
+	Box<
+		dyn Future<
+				Output = (
+					Vec<Box<dyn StreamingEvaluator>>,
+					Option<StreamingGuardrailOutcome>,
+				),
+			> + Send
+			+ 'static,
+	>,
+>;
 
 /// Internal state machine for `GuardedSseBody`.
 enum GuardedBodyState {
@@ -229,7 +241,7 @@ enum GuardedBodyState {
 	/// Yield held frames in order, then return to `Buffering` (or `Done` if `eof`).
 	Flushing { queue: VecDeque<Bytes>, eof: bool },
 	/// Send the synthetic error event then close.
-	Blocked(Bytes),
+	Blocked(StreamingGuardrailOutcome),
 	/// Done – no more frames.
 	Done,
 }
@@ -443,10 +455,13 @@ impl http_body::Body for GuardedSseBody {
 				// -----------------------------------------------------------------
 				// Blocked: yield synthetic error event, then done.
 				// -----------------------------------------------------------------
-				GuardedBodyState::Blocked(body) => {
-					let body = std::mem::take(body);
-					*this.state = GuardedBodyState::Done;
-					return Poll::Ready(Some(Ok(Frame::data(guardrail_blocked_sse_bytes(body)))));
+				GuardedBodyState::Blocked(_) => {
+					let GuardedBodyState::Blocked(blocked) =
+						std::mem::replace(this.state, GuardedBodyState::Done)
+					else {
+						unreachable!()
+					};
+					return Poll::Ready(Some(Ok(Frame::data(guardrail_blocked_sse_bytes(blocked)))));
 				},
 				// -----------------------------------------------------------------
 				// Done: stream exhausted.
@@ -659,6 +674,32 @@ mod tests {
 		) -> BoxFuture<'a, anyhow::Result<Option<StreamingGuardrailOutcome>>> {
 			Box::pin(async move { Err(anyhow::anyhow!("simulated evaluator error")) })
 		}
+	}
+
+	#[rstest::rstest]
+	#[case::anthropic(
+		r#"{"type":"error","error":{"message":"no"}}"#,
+		"event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"no\"}}\n\n"
+	)]
+	#[case::openai(
+		"{\n\"error\": {\"message\": \"no\"}\n}",
+		"data: {\"error\":{\"message\":\"no\"}}\n\n"
+	)]
+	#[case::responses(
+		r#"{"type":"error","code":"blocked","message":"no"}"#,
+		"event: error\ndata: {\"type\":\"error\",\"code\":\"blocked\",\"message\":\"no\"}\n\n"
+	)]
+	#[case::bare_error(
+		r#"{"type":"permission_error","message":"no"}"#,
+		"data: {\"error\":{\"type\":\"permission_error\",\"message\":\"no\"}}\n\n"
+	)]
+	#[case::plain_text(
+		"no",
+		"data: {\"error\":{\"type\":\"guardrail_blocked\",\"code\":\"guardrail_intervention\",\"message\":\"no\"}}\n\n"
+	)]
+	fn rejection_stream_event(#[case] body: &'static str, #[case] expected: &str) {
+		let event = guardrail_blocked_sse_bytes(StreamingGuardrailOutcome::Blocked(body.into()));
+		assert_eq!(event, expected);
 	}
 
 	fn sse_bytes(content: &str) -> Bytes {
@@ -1081,7 +1122,7 @@ mod tests {
 		let bytes = guarded.collect().await.unwrap().to_bytes();
 		let expected = [
 			fine,
-			guardrail_blocked_sse_bytes(Bytes::from_static(b"blocked")),
+			guardrail_blocked_sse_bytes(StreamingGuardrailOutcome::Blocked("blocked".into())),
 		]
 		.concat();
 		assert_eq!(bytes, expected);
@@ -1125,7 +1166,10 @@ mod tests {
 			mode: FailureMode::FailClosed,
 		})];
 		assert_eq!(
-			evaluate_window(&mut evs, "some text").await.as_deref(),
+			evaluate_window(&mut evs, "some text")
+				.await
+				.map(|StreamingGuardrailOutcome::Blocked(body)| body)
+				.as_deref(),
 			Some(&b"Content blocked by guardrail policy"[..])
 		);
 	}

@@ -6306,6 +6306,17 @@
           "$ref": "#/$defs/Bytes",
           "default": "The request was rejected due to inappropriate content"
         },
+        "bodyExpression": {
+          "description": "CEL expression that computes the response body. Mutually exclusive with `body`.\n`guardrails[0]` describes the guard that rejected.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "status": {
           "description": "HTTP status code returned when content is rejected.",
           "type": "integer",

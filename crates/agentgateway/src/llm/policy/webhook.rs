@@ -44,7 +44,7 @@ impl<'a> EvaluationContext<'a> {
 		}
 	}
 
-	fn executor(self) -> cel::Executor<'a> {
+	pub(super) fn executor(self) -> cel::Executor<'a> {
 		let mut executor = match self.llm_request {
 			Some(llm_request) => cel::Executor::new_llm(self.request, llm_request),
 			None => cel::Executor::new_request_snapshot(self.request),

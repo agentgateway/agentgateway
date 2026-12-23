@@ -1634,6 +1634,7 @@ message BackendPolicySpec {
       bytes body = 1;
       uint32 status = 2;
       HeaderModifier headers = 3;
+      string body_expression = 4;
     }
 
     // Configuration for guarding/processing LLM responses

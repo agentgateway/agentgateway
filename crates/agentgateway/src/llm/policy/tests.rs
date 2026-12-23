@@ -798,6 +798,7 @@ fn test_get_webhook_forward_headers() {
 #[test]
 fn test_rejection_with_json_headers() {
 	let rejection = RequestRejection {
+		body_expression: None,
 		body: Bytes::from(r#"{"error": {"message": "test", "type": "invalid_request_error"}}"#),
 		status: StatusCode::BAD_REQUEST,
 		headers: Some(HeaderModifier {
@@ -832,6 +833,7 @@ fn test_rejection_with_json_headers() {
 #[test]
 fn test_rejection_add_multiple_header_values() {
 	let rejection = RequestRejection {
+		body_expression: None,
 		body: Bytes::from("blocked"),
 		status: StatusCode::FORBIDDEN,
 		headers: Some(HeaderModifier {
@@ -865,6 +867,7 @@ fn test_rejection_add_multiple_header_values() {
 fn test_rejection_backwards_compatibility() {
 	// Simulate old config without headers field
 	let rejection = RequestRejection {
+		body_expression: None,
 		body: Bytes::from("error message"),
 		status: StatusCode::FORBIDDEN,
 		headers: None,
@@ -887,6 +890,7 @@ fn test_rejection_default() {
 #[test]
 fn test_rejection_set_and_remove_headers() {
 	let rejection = RequestRejection {
+		body_expression: None,
 		body: Bytes::from("test"),
 		status: StatusCode::BAD_REQUEST,
 		headers: Some(HeaderModifier {
@@ -5151,5 +5155,129 @@ mod webhook_mask {
 			let mutation = Policy::webhook_mask_mutation(&sent, reply.clone(), &mut req);
 			assert!(matches!(mutation, RequestGuardMutation::Messages(m) if m == reply));
 		}
+	}
+}
+
+mod rejection_body_expression {
+	use serde_json::{Value, json};
+	use wiremock::matchers::{method, path};
+	use wiremock::{Mock, MockServer, ResponseTemplate};
+
+	use super::*;
+	use crate::types::agent::{SimpleBackendReference, SimpleBackendReferenceWithPolicies, Target};
+
+	fn rejection(expression: &str) -> RequestRejection {
+		serde_json::from_value(json!({
+			"status": 403,
+			"headers": {"set": {"content-type": "application/json"}},
+			"bodyExpression": expression,
+		}))
+		.unwrap()
+	}
+
+	async fn reject(kind: RequestGuardKind, expression: &str) -> (StatusCode, HeaderMap, Bytes) {
+		let guard = RequestGuard {
+			rejection: rejection(expression),
+			scope: default_content_scope(),
+			kind,
+		};
+		let mut req: crate::llm::types::completions::Request = serde_json::from_value(json!({
+			"model": "gpt-4o",
+			"messages": [{"role": "user", "content": "my ssn is 123-45-6789"}]
+		}))
+		.unwrap();
+		let (action, response) = Policy::apply_single_request_guard(
+			&guard,
+			&mut req,
+			&HeaderMap::new(),
+			&crate::test_helpers::policy_client(),
+			None,
+			None,
+			None,
+		)
+		.await
+		.unwrap();
+		assert_eq!(action, GuardrailAction::Reject);
+		let (parts, body) = response.unwrap().into_parts();
+		let body = body.collect().await.unwrap().to_bytes();
+		(parts.status, parts.headers, body)
+	}
+
+	fn ssn_guard() -> RequestGuardKind {
+		RequestGuardKind::Regex(RegexRules {
+			action: Action::Reject,
+			rules: ssn_only().into(),
+		})
+	}
+
+	#[tokio::test]
+	async fn webhook_reason_in_body() {
+		let server = MockServer::start().await;
+		Mock::given(method("POST"))
+			.and(path("/request"))
+			.respond_with(ResponseTemplate::new(200).set_body_json(json!({"action": {
+				"body": "SSN detected",
+				"status_code": 422,
+				"reason": "pii",
+			}})))
+			.mount(&server)
+			.await;
+		let webhook = RequestGuardKind::Webhook(Webhook {
+			target: SimpleBackendReferenceWithPolicies {
+				target: Arc::new(SimpleBackendReference::InlineBackend(Target::Address(
+					*server.address(),
+				))),
+				policies: vec![],
+			}
+			.into(),
+			headers: Default::default(),
+			forward_header_matches: vec![],
+			failure_mode: FailureMode::FailClosed,
+			action: RejectAuditAction::Reject,
+		});
+
+		let (status, headers, body) = reject(
+			webhook.clone(),
+			r#"{"type": "error", "error": {
+				"type": "permission_error",
+				"reason": guardrails[0].actionReason,
+				"model": llmRequest.model}}"#,
+		)
+		.await;
+
+		assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+		assert_eq!(headers["content-type"], "application/json");
+		assert_eq!(
+			serde_json::from_slice::<Value>(&body).unwrap(),
+			json!({"type": "error", "error": {
+				"type": "permission_error",
+				"reason": "pii",
+				"model": "gpt-4o",
+			}})
+		);
+
+		let (status, _, body) = reject(webhook, "guardrails[0].missing").await;
+		assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+		assert_eq!(body, "SSN detected");
+	}
+
+	#[tokio::test]
+	async fn regex_guard_has_no_reason() {
+		let (_, _, body) = reject(
+			ssn_guard(),
+			r#"{"guard": guardrails[0].guard, "phase": guardrails[0].phase, "reason": has(guardrails[0].actionReason)}"#,
+		)
+		.await;
+		assert_eq!(
+			serde_json::from_slice::<Value>(&body).unwrap(),
+			json!({"guard": "regex", "phase": "request", "reason": false})
+		);
+	}
+
+	#[tokio::test]
+	async fn broken_expression_still_rejects() {
+		let (status, _, body) = reject(ssn_guard(), "guardrails[0].missing").await;
+		assert_eq!(status, StatusCode::FORBIDDEN);
+		assert_eq!(body, default_body());
 	}
 }
