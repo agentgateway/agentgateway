@@ -1623,7 +1623,7 @@ mod responses {
 	];
 	const VERTEX_GEMINI_STREAM_RESPONSES: &[&str] = &[
 		"stream_tool",
-		// Thought text, signed text, then two calls, one signed; CRLF event endings as Gemini sends.
+		// Thought text, signed text, then two calls, one signed.
 		"stream_thinking_tools",
 		"stream_max_tokens",
 		"stream_safety",
