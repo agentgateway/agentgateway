@@ -108,6 +108,13 @@
         }
       ]
     },
+    "apiKeys": {
+      "description": "apiKeys are accepted by every `apiKey` policy, in addition to the keys the policy lists.\nDefining keys alone does not enable authentication.\nEach key must be distinct from the keys listed in individual policies.\nWhen `ui.policies.apiKey` is enabled, these keys also authenticate to the UI and its config API.\nUse `ui.policies.authorization` to restrict access.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LocalAPIKey"
+      }
+    },
     "ui": {
       "description": "ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`\nand optionally applying policies to UI traffic.\nIt is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.",
       "anyOf": [
@@ -352,6 +359,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/RawSession"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oidc": {
+          "description": "Gateway-wide settings for browser OIDC authentication.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RawOidc"
             },
             {
               "type": "null"
@@ -1185,13 +1203,45 @@
       "type": "object",
       "properties": {
         "key": {
-          "description": "The AES-256-GCM session protection key to be used for session tokens.\nIf not set, a key is generated when the config file or database is writable.\nSet to `disabled` to leave sessions unencrypted.\nFor example, generated via `openssl rand -hex 32`.",
-          "type": "string"
+          "description": "The AES-256-GCM key used to protect session tokens, for example generated via\n`openssl rand -hex 32`. Set to `disabled` to leave sessions unencrypted.\nDefaults to the contents of `/var/run/secrets/agentgateway/session-key/key` if that file\nexists; otherwise a key is generated when the config file or database is writable.",
+          "$ref": "#/$defs/FileOrInline"
         }
       },
       "additionalProperties": false,
       "required": [
         "key"
+      ]
+    },
+    "FileOrInline": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "file": {
+              "description": "Path to a file on disk to load the value from.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "file"
+          ]
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "RawOidc": {
+      "type": "object",
+      "properties": {
+        "cookieSecret": {
+          "description": "The AES-256-GCM key used to protect browser OIDC session cookies, for example generated via\n`openssl rand -hex 32`. Required when an `oidc` policy is configured.\nDefaults to the contents of `/var/run/secrets/agentgateway/oidc-cookie-key/key` if that\nfile exists.",
+          "$ref": "#/$defs/FileOrInline"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cookieSecret"
       ]
     },
     "RawMcpConfig": {
@@ -2356,6 +2406,17 @@
               "type": "null"
             }
           ],
+          "default": null
+        },
+        "requireAuthentication": {
+          "description": "Credentials this traffic accepts, as established by authentication policies on the gateway or\nroute; at least one must be present, or the request is rejected with 401. An empty list allows\nunauthenticated requests.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/AuthCredential"
+          },
           "default": null
         },
         "mcpAuthentication": {
@@ -3853,25 +3914,6 @@
         },
         {
           "$ref": "#/$defs/BackendAuth"
-        }
-      ]
-    },
-    "FileOrInline": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "file": {
-              "description": "Path to a file on disk to load the value from.",
-              "type": "string"
-            }
-          },
-          "required": [
-            "file"
-          ]
-        },
-        {
-          "type": "string"
         }
       ]
     },
@@ -5762,6 +5804,31 @@
     },
     "Authorization": {
       "$ref": "#/$defs/RuleSet"
+    },
+    "AuthCredential": {
+      "description": "A credential type that a feature or route accepts, established by an authentication policy on the\ngateway or route.",
+      "oneOf": [
+        {
+          "description": "A browser session or ID token from an `oidc` policy.",
+          "type": "string",
+          "const": "oidc"
+        },
+        {
+          "description": "A JWT from a `jwtAuth` or `mcpAuthentication` policy.",
+          "type": "string",
+          "const": "jwtAuth"
+        },
+        {
+          "description": "An API key from an `apiKey` policy.",
+          "type": "string",
+          "const": "apiKey"
+        },
+        {
+          "description": "Basic Auth credentials from a `basicAuth` policy.",
+          "type": "string",
+          "const": "basicAuth"
+        }
+      ]
     },
     "LocalMcpAuthentication": {
       "type": "object",
@@ -7948,7 +8015,7 @@
           "default": null
         },
         "jwks": {
-          "description": "JWKS source used to validate returned ID tokens.",
+          "description": "JWKS source used to validate ID tokens and bearer JWTs.",
           "anyOf": [
             {
               "$ref": "#/$defs/FileInlineOrRemote"
@@ -8044,6 +8111,17 @@
             }
           ],
           "default": null
+        },
+        "bearer": {
+          "description": "Bearer token validation for `sessionOrBearer`, `permissive`, and `passive`.\nWhen omitted, bearer tokens must include `clientId` in their audience.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OidcBearer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -8173,7 +8251,7 @@
           "const": "session"
         },
         {
-          "description": "Browser sessions, or a JWT sent as `Authorization: Bearer <token>`.\nThis lets non-browser clients authenticate with a token obtained from the provider directly.\nAny token signed by the issuer whose `aud` includes this client is accepted, including access\ntokens. To accept fewer tokens, check claims in `authorization` rules, for example\n`!has(jwt.azp) || jwt.azp == \"<client-id>\"`.",
+          "description": "Browser sessions, or a JWT sent as `Authorization: Bearer <token>`.\nThis lets non-browser clients authenticate with a token obtained from the provider directly.\nBearer tokens must be signed by the issuer and have an `aud` matching one of\n`bearer.audiences` (default: `clientId`). To restrict claims, use `authorization`, for example\n`!has(jwt.azp) || jwt.azp == \"<client-id>\"`.",
           "type": "string",
           "const": "sessionOrBearer"
         },
@@ -8181,7 +8259,31 @@
           "description": "Like `sessionOrBearer`, but lets unauthenticated non-navigation requests continue to later\npolicies with their credentials intact. Browser navigations retain the normal login behavior.\n\n**Warning:** Pair this mode with `authorization` or another enforcement point.",
           "type": "string",
           "const": "permissive"
+        },
+        {
+          "description": "Identify requests from a browser session or bearer JWT when present, but never reject or\nredirect them. Login starts only at the configured `login.path`.\n\nUse this on a gateway, with features choosing accepted credentials through\n`requireAuthentication`.",
+          "type": "string",
+          "const": "passive"
         }
+      ]
+    },
+    "OidcBearer": {
+      "description": "Validation settings for JWTs sent in the Authorization header.",
+      "type": "object",
+      "properties": {
+        "audiences": {
+          "description": "Accepted bearer token audiences.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "audiences"
       ]
     },
     "LocalBasicAuth": {
@@ -8239,7 +8341,7 @@
       "type": "object",
       "properties": {
         "keys": {
-          "description": "API keys that are accepted by this policy.",
+          "description": "API keys that are accepted by this policy, in addition to the top-level `apiKeys`.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/LocalAPIKey"
@@ -8261,10 +8363,7 @@
           }
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "keys"
-      ]
+      "additionalProperties": false
     },
     "LocalAPIKey": {
       "anyOf": [
@@ -13507,6 +13606,17 @@
             }
           ]
         },
+        "frontendPolicies": {
+          "description": "frontendPolicies overrides the top-level `frontendPolicies` for connections to the port of\nthis gateway. A policy that is not set here is taken from the top level.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalFrontendPolicies"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "oidc": {
           "description": "Authenticate browser requests with OIDC authorization code flow.",
           "anyOf": [
@@ -14397,6 +14507,14 @@
           "description": "name is the name of the model we are matching from a users request. If params.model is set, that\nwill be used in the request to the LLM provider. If not, the incoming model is used.",
           "type": "string"
         },
+        "metadata": {
+          "description": "metadata holds arbitrary JSON fields returned by /v1/models.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "displayName": {
           "description": "displayName is an optional label shown in the UI in place of name. It does not affect matching.",
           "type": [
@@ -14658,6 +14776,14 @@
         "name": {
           "description": "name is the public model name clients request.",
           "type": "string"
+        },
+        "metadata": {
+          "description": "metadata holds arbitrary JSON fields returned by /v1/models.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "routing": {
           "description": "routing selects an existing LLM model backend for each request.",
@@ -15140,6 +15266,17 @@
             }
           ],
           "default": null
+        },
+        "requireAuthentication": {
+          "description": "Credentials the LLM routes accept; at least one must be present. An empty list allows\nunauthenticated requests.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/AuthCredential"
+          },
+          "default": null
         }
       },
       "additionalProperties": false
@@ -15323,6 +15460,17 @@
     "LocalUIConfig": {
       "type": "object",
       "properties": {
+        "clientSetup": {
+          "description": "Public defaults for Client Setup and the playgrounds, exposed through /api/runtime.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClientSetup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "gateways": {
           "description": "gateways attaches the UI and UI backend routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.\nWhen omitted and a gateway named `default` exists, the UI routes attach to it.",
           "$ref": "#/$defs/LocalGatewayRefs",
@@ -15341,6 +15489,115 @@
         },
         "basePath": {
           "description": "basePath is the prefix a reverse proxy in front of the gateway strips before forwarding (e.g. `/agentgateway`).\nIt is added to UI links, assets and login redirects.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ClientSetup": {
+      "type": "object",
+      "properties": {
+        "llm": {
+          "description": "LLM client and playground defaults.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LlmClientSetup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mcp": {
+          "description": "MCP client and playground defaults.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpClientSetup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "LlmClientSetup": {
+      "type": "object",
+      "properties": {
+        "baseUrl": {
+          "description": "External LLM gateway URL, including any proxy prefix but excluding the API path (/v1).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "oauth": {
+          "description": "Public OAuth client settings for generated snippets.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClientOAuth"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ClientOAuth": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "description": "Public client ID registered for native clients.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "issuer": {
+          "description": "OAuth issuer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scopes": {
+          "description": "Scopes requested by the client.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "authorizationUrl": {
+          "description": "Explicit authorization endpoint for clients that require it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokenUrl": {
+          "description": "Explicit token endpoint for clients that require it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "McpClientSetup": {
+      "type": "object",
+      "properties": {
+        "baseUrl": {
+          "description": "External MCP gateway URL, excluding the configured MCP endpoint path.",
           "type": [
             "string",
             "null"
@@ -15442,6 +15699,17 @@
             }
           ],
           "default": null
+        },
+        "requireAuthentication": {
+          "description": "Credentials the UI accepts; at least one must be present. Unauthenticated browsers are sent to\nthe UI login page. With `oidc`, the gateway's OIDC policy serves the UI login and logout\nendpoints.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/AuthCredential"
+          },
+          "default": null
         }
       },
       "additionalProperties": false
@@ -15531,7 +15799,6 @@
             }
           },
           "additionalProperties": false,
-          "required": [],
           "description": "Manage keys through llm.apiKey resources.",
           "title": "apiKey"
         },
@@ -15558,6 +15825,10 @@
         {
           "$ref": "#/$defs/LocalLLMPolicy/properties/retry",
           "title": "retry"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/requireAuthentication",
+          "title": "requireAuthentication"
         }
       ],
       "description": "`llm.policies.<id>`. Manage `apiKey.keys` through `llm.apiKey`. ID: Field name, such as `apiKey`."
@@ -15607,6 +15878,10 @@
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/authorization",
           "title": "authorization"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/requireAuthentication",
+          "title": "requireAuthentication"
         },
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/mcpAuthentication",
@@ -15859,6 +16134,17 @@
             }
           ]
         },
+        "frontendPolicies": {
+          "description": "frontendPolicies overrides the top-level `frontendPolicies` for connections to the port of\nthis gateway. A policy that is not set here is taken from the top level.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalFrontendPolicies"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "oidc": {
           "description": "Authenticate browser requests with OIDC authorization code flow.",
           "anyOf": [
@@ -15971,6 +16257,10 @@
         "name"
       ],
       "description": "`gateways.<id>` with a required `name` field. ID: `name`."
+    },
+    "identity.apiKey": {
+      "$ref": "#/$defs/LocalAPIKey",
+      "description": "An item of the top-level `apiKeys[]`, accepted by every `apiKey` policy. Metadata prefixed with `agentgateway.dev/` is managed by agentgateway. ID: Generated, and stored in `metadata` under `agentgateway.dev/id`."
     },
     "traffic.route": {
       "type": "object",
@@ -16139,9 +16429,31 @@
         {
           "$ref": "#/$defs/LocalUIPolicy/properties/csrf",
           "title": "csrf"
+        },
+        {
+          "$ref": "#/$defs/LocalUIPolicy/properties/requireAuthentication",
+          "title": "requireAuthentication"
         }
       ],
       "description": "`ui.policies.<id>`. ID: Field name."
+    },
+    "ui.settings": {
+      "type": "object",
+      "properties": {
+        "clientSetup": {
+          "description": "Public defaults for Client Setup and the playgrounds, exposed through /api/runtime.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClientSetup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "`ui.clientSetup`. ID: `default`."
     },
     "frontend.policy": {
       "anyOf": [

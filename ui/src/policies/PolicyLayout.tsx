@@ -126,25 +126,30 @@ export function AdvancedSettingPanel(props: {
 }
 
 export function PolicySteps(props: {
-	keepMounted?: boolean;
-	guided?: boolean;
 	active: number | null;
 	onChange: (index: number | null) => void;
-	steps: { title: string; summary?: string; content: ReactNode }[];
+	steps: {
+		title: string;
+		summary?: string;
+		content: ReactNode;
+		validate?: () => boolean;
+		// Pickers advance on selection and supply their own completion state.
+		selected?: boolean;
+	}[];
 }) {
 	const [completed, setCompleted] = useState<number[]>([]);
 	const headers = useRef<(HTMLButtonElement | null)[]>([]);
 	function advance(index: number) {
 		const next = index + 1 < props.steps.length ? index + 1 : null;
-		setCompleted(current => [...current.filter(n => n !== next && n !== index), index]);
+		setCompleted(current => [...current.filter(n => n < index), index]);
 		props.onChange(next);
 		requestAnimationFrame(() => headers.current[next ?? index]?.focus());
 	}
 	return (
 		<div className="policy-steps">
-			{props.steps.map(({ title, summary, content }, index) => {
+			{props.steps.map(({ title, summary, content, validate, selected }, index) => {
 				const open = props.active === index;
-				const done = completed.includes(index);
+				const done = !open && (selected ?? completed.includes(index));
 				return (
 					<section
 						key={title}
@@ -159,7 +164,7 @@ export function PolicySteps(props: {
 								headers.current[index] = el;
 							}}
 							onClick={() => {
-								if (done) setCompleted(current => current.filter(n => n !== index));
+								if (!open) setCompleted(current => current.filter(n => n < index));
 								props.onChange(open ? null : index);
 							}}
 						>
@@ -174,26 +179,27 @@ export function PolicySteps(props: {
 							{!open && summary && <span className="model-step-summary">{summary}</span>}
 							{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
 						</button>
-						{(open || props.keepMounted) && (
-							<div hidden={!open} className="model-step-body policy-form-section-body">
-								<RevealFields
-									onReveal={() => {
-										if (!open) props.onChange(index);
-									}}
-								>
-									{props.guided ? (
-										<StepFields
-											last={index === props.steps.length - 1}
-											onComplete={() => advance(index)}
-										>
-											{content}
-										</StepFields>
-									) : (
-										content
-									)}
-								</RevealFields>
-							</div>
-						)}
+
+						<div hidden={!open} className="model-step-body policy-form-section-body">
+							<RevealFields
+								onReveal={() => {
+									if (!open) props.onChange(index);
+								}}
+							>
+								{selected === undefined ? (
+									<StepFields
+										last={index === props.steps.length - 1}
+										onComplete={() => {
+											if (!validate || validate()) advance(index);
+										}}
+									>
+										{content}
+									</StepFields>
+								) : (
+									content
+								)}
+							</RevealFields>
+						</div>
 					</section>
 				);
 			})}

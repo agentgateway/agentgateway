@@ -94,20 +94,6 @@ spec:
         env:
         - name: RUST_BACKTRACE
           value: "1"
-        {{- with .Values.session.secretName }}
-        - name: SESSION_KEY
-          valueFrom:
-            secretKeyRef:
-              name: {{ . }}
-              key: key
-        {{- end }}
-        {{- if .Values.oidc.enabled }}
-        - name: OIDC_COOKIE_SECRET
-          valueFrom:
-            secretKeyRef:
-              name: {{ .Values.oidc.cookieSecretName | default (printf "%s-oidc" (include "agentgateway-standalone.fullname" .)) }}
-              key: OIDC_COOKIE_SECRET
-        {{- end }}
         {{- with .Values.extraEnv }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -122,6 +108,16 @@ spec:
           readOnly: true
         - name: tmp
           mountPath: /tmp
+        {{- if .Values.session.secretName }}
+        - name: session-key
+          mountPath: /var/run/secrets/agentgateway/session-key
+          readOnly: true
+        {{- end }}
+        {{- if .Values.oidc.enabled }}
+        - name: oidc-cookie-key
+          mountPath: /var/run/secrets/agentgateway/oidc-cookie-key
+          readOnly: true
+        {{- end }}
         {{- with .Values.extraVolumeMounts }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -136,6 +132,22 @@ spec:
           name: {{ include "agentgateway-standalone.fullname" . }}-config
       - name: tmp
         emptyDir: {}
+      {{- with .Values.session.secretName }}
+      - name: session-key
+        secret:
+          secretName: {{ . }}
+          items:
+          - key: key
+            path: key
+      {{- end }}
+      {{- if .Values.oidc.enabled }}
+      - name: oidc-cookie-key
+        secret:
+          secretName: {{ .Values.oidc.cookieSecretName | default (printf "%s-oidc" (include "agentgateway-standalone.fullname" .)) }}
+          items:
+          - key: OIDC_COOKIE_SECRET
+            path: key
+      {{- end }}
       {{- with .Values.extraVolumes }}
       {{- toYaml . | nindent 6 }}
       {{- end }}

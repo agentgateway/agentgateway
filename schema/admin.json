@@ -986,6 +986,13 @@
             "null"
           ]
         },
+        "metadata": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "name": {
           "type": "string"
         },
@@ -1145,6 +1152,13 @@
       "properties": {
         "name": {
           "type": "string"
+        },
+        "metadata": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
         },
         "created": {
           "type": "integer",

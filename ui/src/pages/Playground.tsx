@@ -11,11 +11,12 @@ import {
 	Loader2,
 	Send,
 	TextCursorInput,
-	User
+	User,
+	UserRound
 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
-import { sendChatCompletion, sendMcpJsonRpc } from '@/api/playgroundApi';
+import { type McpAuth, sendChatCompletion, sendMcpJsonRpc } from '@/api/playgroundApi';
 import { claudeSubscriptionWarning } from '@/claudeSubscription';
 import {
 	ButtonLink,
@@ -32,11 +33,11 @@ import { WildcardModelSelector } from '@/components/WildcardModelSelector';
 import { providerLabel } from '@/config';
 import { contentKeys } from '@/contentKeys';
 import { corsNeedsUpdate, currentOrigin, playgroundCorsPolicy, waitForLlmCors } from '@/cors';
-import { hasKeyValue, keyLabel } from '@/credentialDisplay';
-import { isSameOriginUrl, llmGatewayOrigin, mcpPlaygroundEndpoint } from '@/gatewayUrls';
+import { isSameOriginUrl, llmGatewayOrigin, mcpGatewayUrl } from '@/gatewayUrls';
 import {
 	useConfigResourcesByKind,
 	useLlmClientData,
+	useMcpClientAuth,
 	useMcpEndpoints,
 	useRuntimeInfo,
 	useStoredStringState,
@@ -124,7 +125,10 @@ export function PlaygroundPage() {
 		models,
 		virtualModels,
 		providers,
-		apiKeys,
+		apiKeys: savedKeys,
+		acceptsSession,
+		requiresCredential,
+		requiresBasicAuth,
 		modelsHidden,
 		isLoading: configDataLoading,
 		error: configDataError
@@ -157,17 +161,31 @@ export function PlaygroundPage() {
 		],
 		[models, providers, virtualModels]
 	);
-	const rawVirtualKeys = useMemo(() => apiKeys.filter(hasKeyValue), [apiKeys]);
+
 	const [storedModel, setStoredModel] = useStoredStringState(storageKeys.model, '');
 	const [model, setModel] = useState(() => queryModel() ?? storedModel);
-	const endpoints = runtime.data?.config?.endpoints;
-	const derivedLlmBaseUrl = llmGatewayOrigin(endpoints?.llm);
+	const derivedLlmBaseUrl = llmGatewayOrigin(runtime.data);
 	const [baseUrlOverride, setBaseUrlOverride] = useState('');
 	const [baseUrlTouched, setBaseUrlTouched] = useState(false);
 	const llmBaseUrl = (baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl).trim();
+	const configuredUrl = llmBaseUrl === derivedLlmBaseUrl;
+	const apiKeys = configuredUrl ? savedKeys : [];
 	const llmSameOrigin = isSameOriginUrl(llmBaseUrl);
 	const [specificModel, setSpecificModel] = useStoredStringState(storageKeys.specificModel, '');
-	const [apiKeyMode, setApiKeyMode] = useState<'saved' | 'raw'>(() => storedApiKeyMode());
+	useEffect(() => {
+		const requested = new URLSearchParams(window.location.search).get('specificModel');
+		if (requested) setSpecificModel(requested);
+	}, [setSpecificModel]);
+	const [authMode, setAuthMode] = useState(() => {
+		const stored = localStorage.getItem(storageKeys.apiKeyMode);
+		// Older versions persisted 'saved' even when no key was selected.
+		if (stored === 'saved' && localStorage.getItem(storageKeys.selectedKey)) return stored;
+		return stored === 'session' || stored === 'raw' ? stored : null;
+	});
+	const email = runtime.data?.user?.email?.trim();
+	const canUseSession = Boolean(
+		configuredUrl && runtime.data?.user && llmSameOrigin && acceptsSession
+	);
 	const [selectedKeyRef, setSelectedKeyRef] = useStoredStringState(storageKeys.selectedKey, '');
 	const [apiKey, setApiKey] = useState('');
 	const [system, setSystem] = useState('You are a concise assistant.');
@@ -179,8 +197,7 @@ export function PlaygroundPage() {
 	const [runSteps, setRunSteps] = useState<RunStep[]>([]);
 	// Tools come from the first MCP endpoint: the top-level targets when there are any.
 	const firstMcpEndpoint = mcp.endpoints[0];
-	const mcpEndpoint = mcpPlaygroundEndpoint(endpoints?.mcp, firstMcpEndpoint?.path);
-	const derivedMcpBaseUrl = mcpEndpoint.baseUrl;
+	const derivedMcpBaseUrl = mcpGatewayUrl(runtime.data, firstMcpEndpoint?.path);
 	const [mcpEnabled, setMcpEnabled] = useState(false);
 	const [mcpSessionId, setMcpSessionId] = useState('');
 	const [mcpTools, setMcpTools] = useState<PlaygroundTool[]>([]);
@@ -204,19 +221,39 @@ export function PlaygroundPage() {
 	const selectedCatalogProvider = selectedModelConfig
 		? catalogProviderName(selectedModelConfig.provider, providers)
 		: null;
-	const selectedKeyOptionRef = rawVirtualKeys.some(
-		(item, index) => virtualKeyStorageRef(item, index) === selectedKeyRef
-	)
-		? selectedKeyRef
-		: rawVirtualKeys[0]
-			? virtualKeyStorageRef(rawVirtualKeys[0], 0)
-			: '';
-	const savedKey =
-		rawVirtualKeys.find((item, index) => virtualKeyStorageRef(item, index) === selectedKeyOptionRef)
-			?.key ??
-		rawVirtualKeys[0]?.key ??
-		'';
-	const selectedKeyValue = apiKeyMode === 'saved' && rawVirtualKeys.length > 0 ? savedKey : apiKey;
+	const selectedKey = apiKeys.find(item => item.ref === selectedKeyRef) ?? apiKeys[0];
+	const usingSession =
+		canUseSession &&
+		(authMode === null || authMode === 'session' || (authMode === 'saved' && !selectedKey));
+	const usingSaved = !usingSession && (authMode === null || authMode === 'saved') && selectedKey;
+	const selectedKeyValue = usingSession ? '' : usingSaved ? selectedKey.key : apiKey;
+	const mcpAccess = useMcpClientAuth(firstMcpEndpoint);
+	const mcpToken =
+		!configuredUrl || (usingSaved && (selectedKey.kind === 'llm.apiKey' || !mcpAccess.acceptsKeys))
+			? ''
+			: selectedKeyValue;
+	const usingMcpSession = Boolean(
+		runtime.data?.user &&
+			isSameOriginUrl(derivedMcpBaseUrl) &&
+			mcpAccess.acceptsSession &&
+			(usingSession || (usingSaved && !mcpToken))
+	);
+	const mcpAuth: McpAuth = usingMcpSession
+		? 'session'
+		: mcpToken
+			? { bearerToken: mcpToken }
+			: 'none';
+	const [connection, setConnection] = useState({ derivedMcpBaseUrl, mcpToken, usingMcpSession });
+	if (
+		connection.derivedMcpBaseUrl !== derivedMcpBaseUrl ||
+		connection.mcpToken !== mcpToken ||
+		connection.usingMcpSession !== usingMcpSession
+	) {
+		setConnection({ derivedMcpBaseUrl, mcpToken, usingMcpSession });
+		setMcpSessionId('');
+		setMcpTools([]);
+	}
+
 	const llmCorsResource = llmPolicyQuery.data?.resources.find(policy => policy.id === 'cors');
 	const llmCors = llmCorsResource?.value as CorsPolicy | undefined;
 	const applyCors = useMutation({
@@ -232,24 +269,32 @@ export function PlaygroundPage() {
 	const fileCorsOwned = llmCorsResource?.source === 'file';
 	const mcpCors = mcp.corsFor(firstMcpEndpoint);
 	const needsCors =
-		applyCors.isPending ||
-		applyCors.isError ||
-		(llmPolicyQuery.data && !llmSameOrigin ? corsNeedsUpdate(llmCors, 'llm') : false);
+		configuredUrl &&
+		(applyCors.isPending ||
+			applyCors.isError ||
+			(llmPolicyQuery.data && !llmSameOrigin ? corsNeedsUpdate(llmCors, 'llm') : false));
 	const needsMcpCors =
-		mcpEnabled && mcpCors && !mcpEndpoint.sameOrigin
+		mcpEnabled && mcpCors && !isSameOriginUrl(derivedMcpBaseUrl)
 			? corsNeedsUpdate(mcpCors.policy, 'mcp')
 			: false;
 	const sendBlockers = sendReadinessBlockers({
 		loading,
 		displayRequestModel,
 		prompt,
-		modelOptionsCount: modelOptions.length,
-		selectedKeyValue,
-		apiKeyMode,
-		virtualKeysCount: rawVirtualKeys.length
+		modelOptionsCount: modelOptions.length
 	});
+	if (configuredUrl && requiresBasicAuth)
+		sendBlockers.push(
+			'This LLM endpoint requires Basic auth. Playground cannot send a username and password.'
+		);
+	else if (configuredUrl && requiresCredential && !usingSession && !selectedKeyValue.trim())
+		sendBlockers.push(
+			canUseSession
+				? 'Select a key or your signed-in session.'
+				: 'Select a key or enter a bearer token.'
+		);
 	if (!llmBaseUrl) sendBlockers.push('Enter a gateway base URL');
-	if (applyCors.isPending || applyCors.isError)
+	if (configuredUrl && (applyCors.isPending || applyCors.isError))
 		sendBlockers.push('Waiting for the LLM CORS policy.');
 	const corsSaving = upsertPolicy.isPending || applyCors.isPending;
 	const corsSaveError = applyCors.error?.message ?? upsertPolicy.error?.message ?? null;
@@ -276,34 +321,21 @@ export function PlaygroundPage() {
 	}, [model, setStoredModel]);
 
 	useEffect(() => {
-		if (
-			rawVirtualKeys[0]?.key &&
-			!rawVirtualKeys.some((item, index) => virtualKeyStorageRef(item, index) === selectedKeyRef)
-		) {
-			setSelectedKeyRef(virtualKeyStorageRef(rawVirtualKeys[0], 0));
-		}
-	}, [selectedKeyRef, setSelectedKeyRef, rawVirtualKeys]);
-
-	useEffect(() => {
-		localStorage.setItem(storageKeys.apiKeyMode, apiKeyMode);
-	}, [apiKeyMode]);
-
-	useEffect(() => {
 		if (mcpServerCount === 0 && mcpEnabled) setMcpEnabled(false);
 	}, [mcpEnabled, mcpServerCount]);
 
-	async function loadMcpTools(bearerToken: string) {
+	async function loadMcpTools() {
 		let sessionId = await initializeMcpSession(
 			derivedMcpBaseUrl,
 			'agentgateway-ui-llm-playground',
 			mcpSessionId,
-			bearerToken
+			mcpAuth
 		);
 		setMcpSessionId(sessionId);
 		const response = await sendMcpJsonRpc({
 			baseUrl: derivedMcpBaseUrl,
 			sessionId,
-			bearerToken,
+			auth: mcpAuth,
 			body: {
 				jsonrpc: '2.0',
 				id: nextRpcId(),
@@ -355,7 +387,7 @@ export function PlaygroundPage() {
 					{ label: 'Sending chat completion', state: 'pending' },
 					{ label: 'Waiting for model response', state: 'pending' }
 				]);
-				const loaded = await loadMcpTools(selectedKeyValue);
+				const loaded = await loadMcpTools();
 				availableMcpTools = loaded.tools;
 				activeMcpSessionId = loaded.sessionId;
 				if (availableMcpTools.length === 0) {
@@ -394,6 +426,7 @@ export function PlaygroundPage() {
 					baseUrl: llmBaseUrl,
 					model: requestModel,
 					apiKey: selectedKeyValue,
+					useSession: usingSession,
 					messages: toOpenAiMessages(conversationMessages),
 					tools,
 					headers: selectedModelConfig && modelMatchHeaders(selectedModelConfig)
@@ -435,7 +468,7 @@ export function PlaygroundPage() {
 					availableMcpTools,
 					derivedMcpBaseUrl,
 					activeMcpSessionId,
-					selectedKeyValue,
+					mcpAuth,
 					setMcpSessionId
 				);
 				activeMcpSessionId = executionResult.sessionId;
@@ -551,21 +584,6 @@ export function PlaygroundPage() {
 					</div>
 					<div className="playground-setup-bar">
 						<div className="playground-control-row">
-							<Field
-								label="Gateway base URL"
-								hint="Requests are sent to /v1/chat/completions under this URL."
-							>
-								<Input
-									value={baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl}
-									onChange={event => {
-										setBaseUrlTouched(true);
-										setBaseUrlOverride(event.target.value);
-									}}
-									placeholder={derivedLlmBaseUrl}
-								/>
-							</Field>
-						</div>
-						<div className="playground-control-row">
 							<FieldGroup label="Model">
 								<Dropdown
 									ariaLabel="Model"
@@ -607,18 +625,23 @@ export function PlaygroundPage() {
 							)}
 						</div>
 						<div className="playground-control-row">
-							<FieldGroup label="Virtual API key">
+							<FieldGroup label="Authentication">
 								<Dropdown
-									ariaLabel="Virtual API key"
-									value={
-										apiKeyMode === 'saved' && rawVirtualKeys.length > 0
-											? selectedKeyOptionRef
-											: '__raw__'
-									}
+									ariaLabel="Authentication"
+									value={usingSession ? '__session__' : usingSaved ? selectedKey.ref : '__raw__'}
 									options={[
-										...rawVirtualKeys.map((item, index) => ({
-											value: virtualKeyStorageRef(item, index),
-											label: keyLabel(item),
+										...(canUseSession
+											? [
+													{
+														value: '__session__',
+														label: email ? `Signed-in session (${email})` : 'Signed-in session',
+														icon: <UserRound size={16} />
+													}
+												]
+											: []),
+										...apiKeys.map(item => ({
+											value: item.ref,
+											label: item.label,
 											icon: <KeyRound size={16} />
 										})),
 										{
@@ -628,16 +651,15 @@ export function PlaygroundPage() {
 										}
 									]}
 									onChange={next => {
-										if (next === '__raw__') {
-											setApiKeyMode('raw');
-										} else {
-											setApiKeyMode('saved');
-											setSelectedKeyRef(next);
-										}
+										const mode =
+											next === '__session__' ? 'session' : next === '__raw__' ? 'raw' : 'saved';
+										setAuthMode(mode);
+										localStorage.setItem(storageKeys.apiKeyMode, mode);
+										if (mode === 'saved') setSelectedKeyRef(next);
 									}}
 								/>
 							</FieldGroup>
-							{apiKeyMode === 'raw' || rawVirtualKeys.length === 0 ? (
+							{!usingSession && !usingSaved ? (
 								<Field label="Raw API key">
 									<Input
 										value={apiKey}
@@ -677,7 +699,7 @@ export function PlaygroundPage() {
 						) : null}
 					</div>
 					<details
-						className="system-prompt-details"
+						className="playground-details"
 						open={systemOpen}
 						onToggle={event => setSystemOpen(event.currentTarget.open)}
 					>
@@ -691,6 +713,26 @@ export function PlaygroundPage() {
 								rows={4}
 								value={system}
 								onChange={event => setSystem(event.target.value)}
+							/>
+						</Field>
+					</details>
+					<details className="playground-details">
+						<summary>
+							<span>Advanced</span>
+							<ChevronDown size={16} />
+						</summary>
+						<Field
+							label="Gateway base URL"
+							hint="Requests are sent to /v1/chat/completions under this URL."
+						>
+							<Input
+								value={baseUrlTouched ? baseUrlOverride : derivedLlmBaseUrl}
+								onChange={event => {
+									setBaseUrlTouched(true);
+									setBaseUrlOverride(event.target.value);
+									setApiKey('');
+								}}
+								placeholder={derivedLlmBaseUrl}
 							/>
 						</Field>
 					</details>
@@ -762,20 +804,6 @@ export function PlaygroundPage() {
 			</section>
 		</div>
 	);
-}
-
-function storedApiKeyMode(): 'saved' | 'raw' {
-	return localStorage.getItem(storageKeys.apiKeyMode) === 'raw' ? 'raw' : 'saved';
-}
-
-function virtualKeyStorageRef(key: { metadata?: unknown }, index: number) {
-	const metadata =
-		key.metadata && typeof key.metadata === 'object' && !Array.isArray(key.metadata)
-			? (key.metadata as Record<string, unknown>)
-			: {};
-	const name =
-		typeof metadata.name === 'string' && metadata.name.trim() ? metadata.name.trim() : '';
-	return name ? `name:${name}` : `index:${index}`;
 }
 
 function queryModel() {
@@ -1057,9 +1085,6 @@ function sendReadinessBlockers(args: {
 	displayRequestModel: string;
 	prompt: string;
 	modelOptionsCount: number;
-	selectedKeyValue: string;
-	apiKeyMode: 'saved' | 'raw';
-	virtualKeysCount: number;
 }) {
 	const blockers: string[] = [];
 	if (args.loading) blockers.push('Request in progress');
@@ -1073,13 +1098,13 @@ async function executeToolCalls(
 	tools: PlaygroundTool[],
 	baseUrl: string,
 	sessionId: string,
-	bearerToken: string,
+	mcpAuth: McpAuth,
 	setSessionId: (value: string) => void
 ) {
 	const executions: ToolExecution[] = [];
 	let activeSessionId =
 		sessionId ||
-		(await initializeMcpSession(baseUrl, 'agentgateway-ui-llm-playground', sessionId, bearerToken));
+		(await initializeMcpSession(baseUrl, 'agentgateway-ui-llm-playground', sessionId, mcpAuth));
 	setSessionId(activeSessionId);
 	for (const call of calls) {
 		const functionName = call.function?.name ?? '';
@@ -1090,7 +1115,7 @@ async function executeToolCalls(
 		const response = await sendMcpJsonRpc({
 			baseUrl,
 			sessionId: activeSessionId,
-			bearerToken,
+			auth: mcpAuth,
 			body: {
 				jsonrpc: '2.0',
 				id: nextRpcId(),

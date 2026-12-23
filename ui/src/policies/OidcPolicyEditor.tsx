@@ -1,18 +1,19 @@
 import { Button, Input } from 'antd';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
 import { InputSuggestions } from '@/components/InputSuggestions';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
-import type { LocalOidcConfig } from '@/gateway-config';
+import type { LocalOidcConfig, OidcCredentials } from '@/gateway-config';
 import { IssuerField } from '@/policies/AuthenticationFields';
 import {
 	PrivateKeyJwtFields,
 	privateKeyJwtFrom,
 	privateKeyJwtToValue
 } from '@/policies/backendAuth/oauth';
+import { IdentifyOnlyContext } from '@/policies/IdentifyOnly';
 import { InlineRows } from '@/policies/InlineRows';
 import { PolicySteps } from '@/policies/PolicyLayout';
 import { cleanEmpty, isRecord } from '@/policies/policyUtils';
@@ -48,13 +49,43 @@ const tokenEndpointAuthOptions: Array<{
 	}
 ];
 
+const credentialOptions: Array<{
+	value: OidcCredentials;
+	label: string;
+	description: string;
+}> = [
+	{
+		value: 'session',
+		label: 'Session',
+		description: 'Require a browser session; unauthenticated requests start login.'
+	},
+	{
+		value: 'sessionOrBearer',
+		label: 'Session or bearer',
+		description: 'Also accept a signed JWT in the Authorization header.'
+	},
+	{
+		value: 'permissive',
+		label: 'Permissive',
+		description: 'Identify callers when possible; only browser navigations start login.'
+	},
+	{
+		value: 'passive',
+		label: 'Passive',
+		description:
+			'Identify callers but never redirect or reject. Use Require authentication to enforce.'
+	}
+];
+
 export function OidcPolicyEditor(props: {
 	formId?: string;
 	oidc: OidcDraft | null | undefined;
+	defaultCredentials: OidcCredentials;
 	help: SchemaHelp;
 	saving: boolean;
 	onSave: (oidc: OidcDraft) => void;
 }) {
+	const identifyOnly = useContext(IdentifyOnlyContext);
 	const [step, setStep] = useState<number | null>(0);
 	const hasExplicitProvider = Boolean(
 		props.oidc?.authorizationEndpoint || props.oidc?.tokenEndpoint || props.oidc?.jwks
@@ -72,6 +103,9 @@ export function OidcPolicyEditor(props: {
 	const useSecret = clientAuth === 'clientSecret';
 	const [clientSecret, setClientSecret] = useState(props.oidc?.clientSecret ?? '');
 	const [redirectURI, setRedirectURI] = useState(props.oidc?.redirectURI ?? '');
+	const [credentials, setCredentials] = useState<OidcCredentials>(
+		props.oidc?.credentials ?? props.defaultCredentials
+	);
 	const [scopes, setScopes] = useState(props.oidc?.scopes ?? []);
 	const discoveryUrl = issuer.trim()
 		? `${issuer.trim().replace(/\/+$/, '')}/.well-known/openid-configuration`
@@ -108,23 +142,15 @@ export function OidcPolicyEditor(props: {
 			clientSecret: useSecret ? clientSecret : undefined,
 			privateKeyJwt: !useSecret && privateKey.signingKey ? privateKey : undefined,
 			redirectURI,
-			scopes: selectedScopes
+			scopes: selectedScopes,
+			credentials:
+				props.oidc?.credentials || credentials !== props.defaultCredentials
+					? credentials
+					: undefined
 		}) as OidcDraft;
 	}
 
 	function save() {
-		if (
-			providerMode === 'discovery'
-				? missingDiscovery
-				: missingAuthorization || missingToken || missingKeys
-		) {
-			setStep(0);
-			return;
-		}
-		if (useSecret ? !clientSecret.trim() : !privateKey.signingKey) {
-			setStep(1);
-			return;
-		}
 		props.onSave(merged.value);
 	}
 
@@ -138,6 +164,20 @@ export function OidcPolicyEditor(props: {
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
+			{identifyOnly ? null : (
+				<FieldGroup
+					label="Credentials"
+					tooltip={props.help.field<LocalOidcConfig>('LocalOidcConfig', 'credentials')}
+					hint={credentialOptions.find(option => option.value === credentials)?.description}
+				>
+					<SegmentedControl
+						ariaLabel="Credentials"
+						value={credentials}
+						options={credentialOptions.map(({ value, label }) => ({ value, label }))}
+						onChange={setCredentials}
+					/>
+				</FieldGroup>
+			)}
 			<PolicySteps
 				active={step}
 				onChange={setStep}

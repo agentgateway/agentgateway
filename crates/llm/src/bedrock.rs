@@ -147,7 +147,7 @@ impl Provider {
 			ChatRequest::Messages(r) => (r.model.as_deref(), &mut r.rest),
 			ChatRequest::Completions(r) => (r.model.as_deref(), &mut r.rest),
 			ChatRequest::Responses(r) => (r.model.as_deref(), &mut r.rest),
-			ChatRequest::Gemini(_) => return,
+			ChatRequest::GenerateContent(_) => return,
 		};
 		let endpoint = self.resolve_endpoint(super::RouteType::Messages, model, catalog);
 		if endpoint != BedrockEndpoint::Runtime || !self.native_chat(endpoint) {

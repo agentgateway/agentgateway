@@ -26,6 +26,8 @@ pub struct ModelRoute {
 	pub discovery: Option<llm::discovery::ModelDiscovery>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub id: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub metadata: Option<llm::model_list::ModelMetadata>,
 	/// XDS ModelRoute key, used by virtual model targets that reference this route directly.
 	#[serde(skip)]
 	pub route_key: Option<strng::Strng>,
@@ -262,6 +264,8 @@ pub fn classify_operation(path: &str) -> Option<llm::DetectedOperation> {
 #[apply(schema_ser_schema!)]
 pub struct VirtualModelRoute {
 	pub name: String,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub metadata: Option<llm::model_list::ModelMetadata>,
 	pub created: u64,
 	#[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
 	pub llm_policy: Arc<llm::Policy>,
@@ -592,6 +596,7 @@ impl ModelRouter {
 								model.created,
 								Some(discovery.provider.clone()),
 								catalog.model(&discovery.provider, id),
+								model.metadata.clone(),
 							)
 						})
 						.collect::<Vec<_>>()
@@ -680,7 +685,10 @@ impl ModelRouter {
 				}
 			})
 			.collect::<Vec<_>>();
-		llm::model_list::ModelInfo::combine(model.name.clone(), model.created, &targets)
+		llm::model_list::ModelInfo {
+			metadata: model.metadata.clone(),
+			..llm::model_list::ModelInfo::combine(model.name.clone(), model.created, &targets)
+		}
 	}
 
 	async fn resolve_virtual_model(
@@ -991,7 +999,13 @@ fn model_info(
 	catalog: &llm::catalog::CatalogSnapshot,
 ) -> llm::model_list::ModelInfo {
 	let Some(discovery) = &route.discovery else {
-		return llm::model_list::ModelInfo::new(name, route.created, None, None);
+		return llm::model_list::ModelInfo::new(
+			name,
+			route.created,
+			None,
+			None,
+			route.metadata.clone(),
+		);
 	};
 	let id = catalog
 		.model_ids(&discovery.provider)
@@ -1000,7 +1014,13 @@ fn model_info(
 	let entry = catalog.model(&discovery.provider, &id);
 	llm::model_list::ModelInfo {
 		preferred_endpoints: discovery.preferred_endpoints(&id, catalog),
-		..llm::model_list::ModelInfo::new(name, route.created, Some(discovery.provider.clone()), entry)
+		..llm::model_list::ModelInfo::new(
+			name,
+			route.created,
+			Some(discovery.provider.clone()),
+			entry,
+			route.metadata.clone(),
+		)
 	}
 }
 
@@ -1530,6 +1550,7 @@ mod tests {
 	async fn conditional_virtual_model_can_use_llm_request() {
 		let model = |name: &str| ModelRoute {
 			discovery: None,
+			metadata: None,
 			id: None,
 			route_key: None,
 			name: name.to_string(),
@@ -1552,6 +1573,7 @@ mod tests {
 			vec![model("economy-model"), model("premium-model")],
 			vec![VirtualModelRoute {
 				name: "smart-model".to_string(),
+				metadata: None,
 				created: 0,
 				llm_policy: Arc::default(),
 				routing: VirtualModelRouting::Conditional(vec![
@@ -1609,6 +1631,7 @@ mod tests {
 	fn passthrough_overrides_serving_endpoint() {
 		let model = |name: &str, passthrough| ModelRoute {
 			discovery: None,
+			metadata: None,
 			id: None,
 			route_key: None,
 			name: name.to_string(),
@@ -1692,6 +1715,7 @@ mod tests {
 
 		let model = |name: &str| ModelRoute {
 			discovery: None,
+			metadata: None,
 			id: None,
 			route_key: None,
 			name: name.to_string(),
@@ -1712,6 +1736,7 @@ mod tests {
 		};
 		let callout = |name: &str, config: Value| VirtualModelRoute {
 			name: name.to_string(),
+			metadata: None,
 			created: 0,
 			llm_policy: Arc::default(),
 			routing: VirtualModelRouting::Callout(Arc::new(
@@ -1764,6 +1789,7 @@ mod tests {
 				),
 				VirtualModelRoute {
 					name: "ha".to_string(),
+					metadata: None,
 					created: 0,
 					llm_policy: Arc::default(),
 					routing: VirtualModelRouting::Failover {
@@ -1935,6 +1961,7 @@ mod tests {
 			vec![],
 			vec![VirtualModelRoute {
 				name: "weighted-model".to_string(),
+				metadata: None,
 				created: 0,
 				llm_policy: Arc::default(),
 				routing: VirtualModelRouting::Weighted(vec![WeightedTarget {
@@ -1972,6 +1999,7 @@ mod tests {
 	async fn pinned_virtual_model_target_resolves_to_its_route() {
 		let model = |name: &str, key: &str| ModelRoute {
 			discovery: None,
+			metadata: None,
 			id: None,
 			route_key: Some(strng::new(key)),
 			name: name.to_string(),
@@ -1992,6 +2020,7 @@ mod tests {
 		};
 		let virtual_model = |name: &str, target: &str, route: &str| VirtualModelRoute {
 			name: name.to_string(),
+			metadata: None,
 			created: 0,
 			llm_policy: Arc::default(),
 			routing: VirtualModelRouting::Weighted(vec![WeightedTarget {
@@ -2045,6 +2074,7 @@ mod tests {
 			vec![],
 			vec![VirtualModelRoute {
 				name: "conditional-model".to_string(),
+				metadata: None,
 				created: 0,
 				llm_policy: Arc::default(),
 				routing: VirtualModelRouting::Conditional(vec![
@@ -2105,6 +2135,7 @@ mod tests {
 		)));
 		let model = ModelRoute {
 			discovery: None,
+			metadata: None,
 			id: None,
 			route_key: None,
 			name: "gpt-5-mini".to_string(),

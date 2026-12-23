@@ -238,6 +238,7 @@ async fn apply_request_policies(
 	c: &PolicyClient,
 	l: &mut RequestLog,
 	req: &mut Request,
+	request_protocol: RequestProtocol,
 	rp: &mut ResponsePolicies,
 ) -> Result<Option<Arc<retry::Policy>>, ProxyError> {
 	// TODO we only need allow policies to be timeout-aware because we odn't have
@@ -277,8 +278,8 @@ async fn apply_request_policies(
 		.apply_without_response("api key", c, l, req, rp.headers())
 		.await?;
 	pol
-		.budget
-		.apply_without_response("budget", c, l, req, rp.headers())
+		.require_authentication
+		.apply_without_response("require authentication", c, l, req, rp.headers())
 		.await?;
 
 	pol
@@ -290,6 +291,9 @@ async fn apply_request_policies(
 		.authorization
 		.apply_without_response("authorization", c, l, req, rp.headers())
 		.await?;
+	if request_protocol == RequestProtocol::AI {
+		c.inputs.cfg.budget_policy.apply(l)?;
+	}
 	let egress = pol
 		.substrate_egress
 		.apply_selected("substrate egress", c, l, req, rp.headers())
@@ -564,8 +568,14 @@ async fn apply_gateway_policies(
 		.apply_without_response("gateway api key", c, l, req, response_policies.headers())
 		.await?;
 	policies
-		.budget
-		.apply_without_response("gateway budget", c, l, req, response_policies.headers())
+		.require_authentication
+		.apply_without_response(
+			"gateway require authentication",
+			c,
+			l,
+			req,
+			response_policies.headers(),
+		)
 		.await?;
 
 	policies
@@ -1127,6 +1137,7 @@ impl HTTPProxy {
 			&policy_client,
 			log,
 			&mut req,
+			request_protocol,
 			response_policies,
 		)
 		.await;
@@ -4285,7 +4296,8 @@ mod tests {
 				action: Default::default(),
 				rules: vec![RegexRule::Regex {
 					pattern: regex::Regex::new("secret").unwrap(),
-				}],
+				}]
+				.into(),
 			}),
 		}
 	}

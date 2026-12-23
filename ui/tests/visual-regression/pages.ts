@@ -1,11 +1,11 @@
 export const routes = [
 	['cel', '/cel', 'CEL Playground'],
 	['llm-analytics', '/llm/analytics', 'Analytics'],
-	['llm-client-setup', '/llm/client-setup', 'Client Setup'],
+	['llm-client-setup', '/access/client-setup', 'Client Setup'],
 	['llm-costs', '/llm/costs', 'LLM Costs'],
 	['llm-get-started', '/llm/get-started', 'Enable LLM', 'unconfigured'],
 	['llm-guardrails', '/llm/guardrails', 'LLM Guardrails'],
-	['llm-keys', '/llm/keys', 'Virtual API Keys'],
+	['access-keys', '/access/api-keys', 'API Keys'],
 	['llm-logs', '/llm/logs', 'Logs'],
 	['llm-models', '/llm/models', 'LLM Models'],
 	['llm-playground', '/llm/playground', 'LLM Playground'],

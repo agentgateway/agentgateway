@@ -99,14 +99,20 @@ data: {"type":"message_stop"}
 
 {
   "input_tokens": 83,
+  "input_audio_tokens": 0,
   "output_tokens": 72,
+  "output_audio_tokens": 0,
   "total_tokens": 155,
   "reasoning_tokens": 0,
   "cached_input_tokens": 0,
+  "service_tier": "default",
   "provider_model": "gpt-4.1-mini-2025-04-14",
   "response_id": "chatcmpl-EqXGX7V87X5JNaaf3ATijLSoF0ySg",
   "finish_reasons": [
     "tool_calls"
+  ],
+  "completion": [
+    ""
   ],
   "output_messages": [
     {

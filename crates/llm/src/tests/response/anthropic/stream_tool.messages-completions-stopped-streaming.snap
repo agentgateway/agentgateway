@@ -8,7 +8,7 @@ data: {"id":"msg_tool","choices":[{"index":0,"delta":{"content":null,"tool_calls
 
 data: {"id":"msg_tool","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":0,"function":{"arguments":"\"San Francisco\"}"}}]}}],"created":123,"model":"claude-haiku-4-5-20251001","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
 
-data: [DONE]
+data: {"error":{"message":"Stream ended before the reply finished","type":"server_error","param":null,"code":null}}
 
 
 
@@ -17,5 +17,23 @@ data: [DONE]
   "output_tokens": 1,
   "total_tokens": 16,
   "provider_model": "claude-haiku-4-5-20251001",
-  "response_id": "msg_tool"
+  "response_id": "msg_tool",
+  "completion": [
+    ""
+  ],
+  "output_messages": [
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "toolu_01A",
+          "name": "get_weather",
+          "arguments": {
+            "location": "San Francisco"
+          }
+        }
+      ]
+    }
+  ]
 }

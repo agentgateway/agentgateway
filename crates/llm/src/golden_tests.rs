@@ -152,37 +152,70 @@ mod requests {
 	}
 
 	const COMPLETION_REQUESTS: &[(&str, &[&str])] = &[
-		("basic", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
+		("basic", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES]),
 		(
 			"prompt-cache-breakpoint",
-			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI],
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES],
 		),
 		(
 			"cache_control_blank_text",
-			&[BEDROCK, ANTHROPIC, VERTEX_GEMINI],
+			&[BEDROCK, ANTHROPIC, VERTEX_GEMINI, RESPONSES],
 		),
-		("full", &[ANTHROPIC, BEDROCK]),
-		("tool-call", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("parallel-tool-call", &[BEDROCK, VERTEX_GEMINI, ANTHROPIC]),
-		("reasoning", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("reasoning-adaptive", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("reasoning_max", &[ANTHROPIC, VERTEX_GEMINI, BEDROCK]),
-		("reasoning_replay", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
+		("full", &[ANTHROPIC, BEDROCK, RESPONSES]),
+		("tool-call", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES]),
+		(
+			"parallel-tool-call",
+			&[BEDROCK, VERTEX_GEMINI, ANTHROPIC, RESPONSES],
+		),
+		("reasoning", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES]),
+		(
+			"reasoning-adaptive",
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES],
+		),
+		(
+			"reasoning_max",
+			&[ANTHROPIC, VERTEX_GEMINI, BEDROCK, RESPONSES],
+		),
+		(
+			"reasoning_replay",
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES],
+		),
 		(
 			"reasoning_replay_unsigned",
-			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI],
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES],
 		),
-		("image-url", &[ANTHROPIC, VERTEX_GEMINI]),
-		("image-inline", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
-		("image-file", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
-		("file-inline", &[ANTHROPIC, BEDROCK, VERTEX_GEMINI]),
-		("file-uri", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
-		("structured-output", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
-		("multi-turn-tools", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
+		("image-url", &[ANTHROPIC, VERTEX_GEMINI, RESPONSES]),
+		(
+			"image-inline",
+			&[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES],
+		),
+		(
+			"image-file",
+			&[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES],
+		),
+		(
+			"file-inline",
+			&[ANTHROPIC, BEDROCK, VERTEX_GEMINI, RESPONSES],
+		),
+		("file-uri", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES]),
+		(
+			"structured-output",
+			&[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES],
+		),
+		(
+			"multi-turn-tools",
+			&[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES],
+		),
 		// Stands in for `full`, whose remote HTTP image the Gemini path rejects.
-		("generation-config", &[VERTEX_GEMINI, BEDROCK, ANTHROPIC]),
-		("history-edge-cases", &[BEDROCK, ANTHROPIC, VERTEX_GEMINI]),
-		("service-tier-priority", &[ANTHROPIC, BEDROCK]),
+		(
+			"generation-config",
+			&[VERTEX_GEMINI, BEDROCK, ANTHROPIC, RESPONSES],
+		),
+		(
+			"history-edge-cases",
+			&[BEDROCK, ANTHROPIC, VERTEX_GEMINI, RESPONSES],
+		),
+		("service-tier-priority", &[ANTHROPIC, BEDROCK, RESPONSES]),
 	];
 	const MESSAGES_REQUESTS: &[(&str, &[&str])] = &[
 		(
@@ -536,9 +569,13 @@ mod requests {
 						|i: &mut types::completions::Request| {
 							let mut resolved = i.clone();
 							resolved.model = Some("gemini-2.5-pro".into());
-							conversion::vertex_gemini::from_completions::translate(&resolved)
+							conversion::generate_content::from_completions::translate(&resolved)
 						},
 					),
+					RESPONSES => test_request(RESPONSES, &path, |i: &mut types::completions::Request| {
+						conversion::responses::from_completions::translate_request(i.clone())
+							.and_then(|r| serde_json::to_vec(&r).map_err(AIError::RequestMarshal))
+					}),
 					other => panic!("unsupported provider in COMPLETION_REQUESTS: {other}"),
 				}
 			}
@@ -649,7 +686,7 @@ mod requests {
 						test_request(VERTEX_GEMINI, &path, |i: &mut types::messages::Request| {
 							let mut resolved = i.clone();
 							resolved.model = Some("gemini-2.5-pro".into());
-							conversion::vertex_gemini::from_messages::translate(&resolved)
+							conversion::generate_content::from_messages::translate(&resolved)
 						})
 					},
 					other => panic!("unsupported provider in MESSAGES_REQUESTS: {other}"),
@@ -671,10 +708,8 @@ mod requests {
 			let path = format!("requests/responses/{name}.json");
 			for provider in *providers {
 				match *provider {
-					ANTHROPIC => test_request(ANTHROPIC, &path, |i: &mut types::responses::Request| {
-						let mut buffered = i.clone();
-						buffered.stream = Some(false);
-						conversion::messages::from_responses::translate(&buffered, None, None)
+					ANTHROPIC => test_request(ANTHROPIC, &path, |i| {
+						conversion::messages::from_responses::translate(i, None, None)
 							.and_then(|r| serde_json::to_vec(&r.request).map_err(AIError::RequestMarshal))
 					}),
 					BEDROCK => test_request(BEDROCK, &path, |i| {
@@ -688,7 +723,8 @@ mod requests {
 						test_request(VERTEX_GEMINI, &path, |i: &mut types::responses::Request| {
 							let mut resolved = i.clone();
 							resolved.model = Some("gemini-2.5-pro".into());
-							conversion::vertex_gemini::from_responses::translate(&resolved).map(|(body, _)| body)
+							conversion::generate_content::from_responses::translate(&resolved)
+								.map(|(body, _)| body)
 						})
 					},
 					other => panic!("unsupported provider in RESPONSES_REQUESTS: {other}"),
@@ -919,15 +955,19 @@ mod requests {
 		// asserts the fidelity property itself.
 		for name in GEMINI_REQUESTS {
 			let path = format!("requests/gemini/{name}.json");
-			test_request(GEMINI_NATIVE, &path, |i: &mut types::gemini::Request| {
-				serde_json::to_vec(&i.inner).map_err(AIError::RequestMarshal)
-			});
+			test_request(
+				GEMINI_NATIVE,
+				&path,
+				|i: &mut types::generate_content::RequestWithContext| {
+					serde_json::to_vec(&i.inner).map_err(AIError::RequestMarshal)
+				},
+			);
 		}
 
 		test_request(
 			GEMINI_NATIVE,
 			"requests/policies/gemini_with_system.json",
-			|i: &mut types::gemini::Request| {
+			|i: &mut types::generate_content::RequestWithContext| {
 				apply_test_prompts_to(i);
 				serde_json::to_vec(&i.inner).map_err(AIError::RequestMarshal)
 			},
@@ -944,12 +984,13 @@ mod requests {
 			let input = fs::read_to_string(fixture_path(&relative)).expect("failed to read input file");
 			let expected: Value = serde_json::from_str(&input).expect("failed to parse input JSON");
 
-			let parsed: types::gemini::Request = serde_json::from_str(&input).expect("failed to parse");
+			let parsed: types::generate_content::RequestWithContext =
+				serde_json::from_str(&input).expect("failed to parse");
 			let rendered = serde_json::to_vec(&parsed.inner).expect("failed to render");
 			let round_tripped: Value = serde_json::from_slice(&rendered).expect("rendered JSON");
 			assert_eq!(round_tripped, expected, "{name}: passthrough lost content");
 
-			let reparsed: types::gemini::Request =
+			let reparsed: types::generate_content::RequestWithContext =
 				serde_json::from_slice(&rendered).expect("failed to re-parse");
 			let rerendered = serde_json::to_vec(&reparsed.inner).expect("failed to re-render");
 			assert_eq!(
@@ -964,7 +1005,7 @@ mod requests {
 	/// integer-valued JSON number comes back as a float. Both forms are valid proto3 JSON.
 	#[test]
 	fn gemini_request_normalizes_integer_valued_floats() {
-		let parsed: types::gemini::Request =
+		let parsed: types::generate_content::RequestWithContext =
 			serde_json::from_value(json!({ "generationConfig": { "temperature": 1, "topK": 40 } }))
 				.expect("failed to parse");
 		let rendered = serde_json::to_vec(&parsed.inner).expect("failed to render");
@@ -1014,8 +1055,14 @@ mod requests {
 			"requests/responses/assistant-history.json",
 			"get-messages-responses",
 		);
-		extract::<types::gemini::Request>("requests/gemini/tools.json", "get-messages-gemini");
-		extract::<types::gemini::Request>("requests/gemini/image-inline.json", "get-messages-gemini");
+		extract::<types::generate_content::RequestWithContext>(
+			"requests/gemini/tools.json",
+			"get-messages-gemini",
+		);
+		extract::<types::generate_content::RequestWithContext>(
+			"requests/gemini/image-inline.json",
+			"get-messages-gemini",
+		);
 	}
 
 	#[test]
@@ -1054,7 +1101,10 @@ mod requests {
 			"requests/responses/empty-message.json",
 			"get-messages-v2-responses",
 		);
-		extract::<types::gemini::Request>("requests/gemini/tools.json", "get-messages-v2-gemini");
+		extract::<types::generate_content::RequestWithContext>(
+			"requests/gemini/tools.json",
+			"get-messages-v2-gemini",
+		);
 	}
 }
 
@@ -1089,10 +1139,14 @@ mod responses {
 				if let Value::String(raw) = &mut resp_val {
 					*raw = raw.replace("\r\n", "\n");
 				}
-				json!({
+				let mut report = json!({
 					"response": resp_val,
 					"parsed": llm_response,
-				})
+				});
+				if let Some(status) = resp.error_status() {
+					report["status"] = json!(status.as_u16());
+				}
+				report
 			},
 			Err(error) => json!({ "error": error.to_string() }),
 		};
@@ -1273,6 +1327,7 @@ mod responses {
 	const RESPONSES_TO_RESPONSES: &str = "responses-responses";
 	const RESPONSES_TO_DETECT: &str = "responses-detect";
 	const RESPONSES_TO_MESSAGES: &str = "responses-messages";
+	const RESPONSES_TO_COMPLETIONS: &str = "responses-completions";
 	const VERTEX_GEMINI_TO_COMPLETIONS: &str = "vertex-gemini-completions";
 	const VERTEX_GEMINI_TO_MESSAGES: &str = "vertex-gemini-messages";
 	const VERTEX_GEMINI_TO_RESPONSES: &str = "vertex-gemini-responses";
@@ -1296,16 +1351,11 @@ mod responses {
 	const ALL_ANTHROPIC: &[&str] = &[
 		MESSAGES_TO_MESSAGES,
 		MESSAGES_TO_COMPLETIONS,
-		MESSAGES_TO_DETECT,
-	];
-	const ALL_ANTHROPIC_BUFFERED: &[&str] = &[
-		MESSAGES_TO_MESSAGES,
-		MESSAGES_TO_COMPLETIONS,
 		MESSAGES_TO_RESPONSES,
 		MESSAGES_TO_DETECT,
 	];
 	const ANTHROPIC_RESPONSES: &[(&str, &[&str])] = &[
-		("basic", ALL_ANTHROPIC_BUFFERED),
+		("basic", ALL_ANTHROPIC),
 		(
 			"iterations",
 			&[
@@ -1314,11 +1364,19 @@ mod responses {
 				MESSAGES_TO_RESPONSES,
 			],
 		),
-		("tool", ALL_ANTHROPIC_BUFFERED),
-		("thinking", ALL_ANTHROPIC_BUFFERED),
-		("multiple_text_blocks", ALL_ANTHROPIC_BUFFERED),
-		("max_tokens", ALL_ANTHROPIC_BUFFERED),
+		("tool", ALL_ANTHROPIC),
+		("thinking", ALL_ANTHROPIC),
+		("multiple_text_blocks", ALL_ANTHROPIC),
+		("max_tokens", ALL_ANTHROPIC),
 		("refusal", &[MESSAGES_TO_COMPLETIONS, MESSAGES_TO_RESPONSES]),
+		(
+			"schema_enforcement_failed",
+			&[
+				MESSAGES_TO_MESSAGES,
+				MESSAGES_TO_COMPLETIONS,
+				MESSAGES_TO_RESPONSES,
+			],
+		),
 		(
 			"redacted_thinking",
 			&[MESSAGES_TO_COMPLETIONS, MESSAGES_TO_RESPONSES],
@@ -1333,6 +1391,7 @@ mod responses {
 	const ALL_RESPONSES: &[&str] = &[
 		RESPONSES_TO_RESPONSES,
 		RESPONSES_TO_MESSAGES,
+		RESPONSES_TO_COMPLETIONS,
 		RESPONSES_TO_DETECT,
 	];
 	const COMPLETIONS_RESPONSES: &[(&str, &[&str])] = &[
@@ -1415,28 +1474,52 @@ mod responses {
 				RESPONSES_TO_RESPONSES,
 				RESPONSES_TO_DETECT,
 				RESPONSES_TO_MESSAGES,
+				RESPONSES_TO_COMPLETIONS,
 			],
 		),
 		(
 			"tool",
 			&[
 				RESPONSES_TO_MESSAGES,
+				RESPONSES_TO_COMPLETIONS,
 				RESPONSES_TO_RESPONSES,
 				RESPONSES_TO_DETECT,
 			],
 		),
-		("reasoning", &[RESPONSES_TO_MESSAGES]),
+		(
+			"reasoning",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
 		("custom-tool", &[RESPONSES_TO_RESPONSES]),
 		(
 			"truncated_tool_call",
-			&[RESPONSES_TO_RESPONSES, RESPONSES_TO_MESSAGES],
+			&[
+				RESPONSES_TO_RESPONSES,
+				RESPONSES_TO_MESSAGES,
+				RESPONSES_TO_COMPLETIONS,
+			],
 		),
-		("max_tokens", &[RESPONSES_TO_MESSAGES]),
-		("incomplete_no_details", &[RESPONSES_TO_MESSAGES]),
-		("content_filter", &[RESPONSES_TO_MESSAGES]),
-		("context_window", &[RESPONSES_TO_MESSAGES]),
-		("failed", &[RESPONSES_TO_MESSAGES]),
-		("empty_tool_call", &[RESPONSES_TO_MESSAGES]),
+		(
+			"max_tokens",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"incomplete_no_details",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"content_filter",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		(
+			"context_window",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
+		("failed", &[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS]),
+		(
+			"empty_tool_call",
+			&[RESPONSES_TO_MESSAGES, RESPONSES_TO_COMPLETIONS],
+		),
 	];
 	const EMBEDDING_RESPONSES: &[(&str, &str)] = &[
 		("response/bedrock-titan/embeddings.json", BEDROCK_TITAN),
@@ -1523,7 +1606,7 @@ mod responses {
 		("stream-azure_prompt_filter", ALL_COMPLETIONS),
 		(
 			"stream-copilot_finish_reason_error",
-			&[COMPLETIONS_TO_RESPONSES],
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
 		),
 		("stream", ALL_COMPLETIONS),
 		("stream_mistral_reasoning", ALL_COMPLETIONS),
@@ -1766,6 +1849,9 @@ mod responses {
 					RESPONSES_TO_MESSAGES => test_response(provider, &path, |i| {
 						conversion::responses::from_messages::translate_response(&i)
 					}),
+					RESPONSES_TO_COMPLETIONS => test_response(provider, &path, |i| {
+						conversion::responses::from_completions::translate_response(&i)
+					}),
 					other => panic!("unsupported provider in RESPONSES_RESPONSES: {other}"),
 				}
 			}
@@ -1774,17 +1860,17 @@ mod responses {
 		for name in VERTEX_GEMINI_RESPONSES {
 			let path = format!("response/vertex-gemini/{name}.json");
 			test_response(VERTEX_GEMINI_TO_COMPLETIONS, &path, |i| {
-				conversion::vertex_gemini::to_completions::translate_response(&i)
+				conversion::generate_content::to_completions::translate_response(&i)
 			});
 			test_response(VERTEX_GEMINI_TO_MESSAGES, &path, |i| {
-				conversion::vertex_gemini::to_messages::translate_response(&i)
+				conversion::generate_content::to_messages::translate_response(&i)
 			});
 			test_response(VERTEX_GEMINI_TO_RESPONSES, &path, |i| {
-				conversion::vertex_gemini::to_responses::translate_response(&i, None)
+				conversion::generate_content::to_responses::translate_response(&i, None)
 			});
 			// The same responses served to a native Gemini client: body untouched, usage extracted.
 			test_response(GEMINI_NATIVE, &path, |i| {
-				serde_json::from_slice::<types::gemini::Response>(&i)
+				serde_json::from_slice::<types::generate_content::Response>(&i)
 					.map(|e| Box::new(e) as Box<dyn ResponseType>)
 					.map_err(AIError::ResponseParsing)
 			});
@@ -1801,7 +1887,8 @@ mod responses {
 			let input = fs::read_to_string(fixture_path(&relative)).expect("failed to read input file");
 			let expected: Value = serde_json::from_str(&input).expect("failed to parse input JSON");
 
-			let parsed: types::gemini::Response = serde_json::from_str(&input).expect("failed to parse");
+			let parsed: types::generate_content::Response =
+				serde_json::from_str(&input).expect("failed to parse");
 			let rendered = ResponseType::serialize(&parsed).expect("failed to render");
 			let round_tripped: Value = serde_json::from_slice(&rendered).expect("rendered JSON");
 			assert_eq!(round_tripped, expected, "{name}: passthrough lost content");
@@ -1822,7 +1909,8 @@ mod responses {
 			.expect("object")
 			.shift_remove("candidates");
 
-		let parsed: types::gemini::Response = serde_json::from_str(&input).expect("failed to parse");
+		let parsed: types::generate_content::Response =
+			serde_json::from_str(&input).expect("failed to parse");
 		let rendered = ResponseType::serialize(&parsed).expect("failed to render");
 		let round_tripped: Value = serde_json::from_slice(&rendered).expect("rendered JSON");
 		assert_eq!(round_tripped, expected);
@@ -2118,12 +2206,15 @@ mod responses {
 				.collect()
 		}
 
-		/// A stream's output with generated ids and timestamps replaced, so runs compare equal.
+		/// A stream's output with generated ids and timestamps replaced, so runs compare equal. Token
+		/// times are measured, so only whether a first token was timed and how many gaps followed count.
 		#[derive(Debug, PartialEq)]
 		struct Output {
 			sent: String,
 			error: Option<String>,
 			telemetry: String,
+			first_token: bool,
+			token_gaps: u64,
 		}
 
 		fn run(route: &'static str, chunks: Vec<Bytes>) -> Output {
@@ -2142,6 +2233,13 @@ mod responses {
 				sent: normalized(&String::from_utf8_lossy(&output.sent)),
 				error: output.error,
 				telemetry: normalized(&serde_json::to_string_pretty(&output.llm_response).unwrap()),
+				first_token: output.llm_response.first_token.is_some(),
+				token_gaps: output
+					.llm_response
+					.inter_chunk_latencies
+					.iter()
+					.map(|(count, _)| count)
+					.sum(),
 			}
 		}
 
@@ -2191,6 +2289,7 @@ mod responses {
 			MESSAGES_TO_COMPLETIONS,
 			"response/anthropic/stream_tool.json",
 		),
+		(MESSAGES_TO_RESPONSES, "response/anthropic/stream_tool.json"),
 		(
 			COMPLETIONS_TO_MESSAGES,
 			"response/completions/stream_tool_empty_content.json",
@@ -2200,6 +2299,7 @@ mod responses {
 			"response/completions/stream_tool_empty_content.json",
 		),
 		(RESPONSES_TO_MESSAGES, "response/responses/stream.json"),
+		(RESPONSES_TO_COMPLETIONS, "response/responses/stream.json"),
 		(
 			VERTEX_GEMINI_TO_COMPLETIONS,
 			"response/vertex-gemini/stream_thinking_tools.json",
@@ -2454,6 +2554,15 @@ mod responses {
 					LOG_CONTENT,
 				)
 			}),
+			MESSAGES_TO_RESPONSES => response.map(|body| {
+				conversion::messages::from_responses::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					reporter,
+					LOG_CONTENT,
+					None,
+				)
+			}),
 			COMPLETIONS_TO_COMPLETIONS => {
 				conversion::completions::passthrough_stream(reporter, LOG_CONTENT, response)
 			},
@@ -2475,10 +2584,10 @@ mod responses {
 				)
 			}),
 			VERTEX_GEMINI_TO_COMPLETIONS => response.map(|body| {
-				conversion::vertex_gemini::to_completions::translate_stream(
+				conversion::generate_content::to_completions::translate_stream(
 					body,
 					BUFFER_LIMIT,
-					strng::literal!("input-model"),
+					"input-model",
 					reporter,
 					LOG_CONTENT,
 				)
@@ -2494,10 +2603,514 @@ mod responses {
 					LOG_CONTENT,
 				)
 			}),
+			RESPONSES_TO_COMPLETIONS => response.map(|body| {
+				conversion::responses::from_completions::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					reporter,
+					LOG_CONTENT,
+				)
+			}),
 			MESSAGES_TO_DETECT | COMPLETIONS_TO_DETECT | RESPONSES_TO_DETECT => {
 				types::detect::passthrough_stream(reporter, response)
 			},
 			other => panic!("no stream translation for route {other}"),
+		}
+	}
+
+	async fn translate_to_responses(body: String) -> (Vec<Value>, LLMResponse) {
+		let output = run_stream(vec![Bytes::from(body)], |response, log| {
+			response.map(|body| {
+				conversion::openai_compat::to_responses::translate_stream(
+					body,
+					1024,
+					log,
+					LogContentFields::default(),
+					None,
+				)
+			})
+		})
+		.await;
+		assert!(output.error.is_none());
+		(sse_events(&output.sent), output.llm_response)
+	}
+
+	fn sse_events(sent: &[u8]) -> Vec<Value> {
+		std::str::from_utf8(sent)
+			.unwrap()
+			.lines()
+			.filter_map(|line| line.strip_prefix("data: "))
+			.map(|data| serde_json::from_str(data).unwrap())
+			.collect()
+	}
+
+	fn event_types(events: &[Value]) -> Vec<&str> {
+		events.iter().map(|e| e["type"].as_str().unwrap()).collect()
+	}
+
+	const FINISH_CHUNK: &str = r#"data: {"id":"c","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
+
+data: [DONE]
+
+"#;
+
+	#[tokio::test]
+	async fn completions_to_responses_stream_fails_once_held_text_passes_the_buffer_limit() {
+		let delta = json!({"id": "c", "model": "m", "choices": [{"index": 0, "delta": {"content": "x".repeat(100)}}]});
+		let stream = |deltas: usize| format!("data: {delta}\n\n").repeat(deltas) + FINISH_CHUNK;
+
+		let (events, logged) = translate_to_responses(stream(10)).await;
+		let done = events.last().unwrap();
+		assert_eq!(done["type"], "response.completed");
+		assert_eq!(
+			done["response"]["output"][0]["content"][0]["text"],
+			"x".repeat(1000)
+		);
+		assert_eq!(logged.total_tokens, Some(2));
+
+		let (events, logged) = translate_to_responses(stream(11)).await;
+		let failed = events.last().unwrap();
+		assert_eq!(failed["type"], "response.failed");
+		assert_eq!(failed["response"]["output"], json!([]));
+		assert_eq!(logged.total_tokens, Some(2));
+
+		// Usage that arrives before the failure, or on the chunk that causes it, still counts.
+		let usage = json!({"id": "c", "model": "m", "choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 19}});
+		let mut overflowing = delta.clone();
+		overflowing["usage"] = usage["usage"].clone();
+		for body in [
+			format!("data: {usage}\n\n") + &format!("data: {delta}\n\n").repeat(11),
+			format!("data: {delta}\n\n").repeat(10) + &format!("data: {overflowing}\n\n"),
+		] {
+			let (events, logged) = translate_to_responses(body + "data: [DONE]\n\n").await;
+			assert_eq!(events.last().unwrap()["type"], "response.failed");
+			assert_eq!(logged.total_tokens, Some(19));
+		}
+	}
+
+	/// Some providers report cache reads under Anthropic's name; the client and the log both count them.
+	#[tokio::test]
+	async fn completions_to_responses_stream_counts_cache_reads_under_anthropics_name() {
+		let finish = json!({"id": "c", "model": "m", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+		"usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12, "cache_read_input_tokens": 4}});
+		let (events, logged) =
+			translate_to_responses(format!("data: {finish}\n\ndata: [DONE]\n\n")).await;
+		assert_eq!(
+			events.last().unwrap()["response"]["usage"]["input_tokens_details"]["cached_tokens"],
+			4
+		);
+		assert_eq!(logged.cached_input_tokens, Some(4));
+	}
+
+	#[tokio::test]
+	async fn completions_to_responses_stream_holds_a_repeated_tool_name_once() {
+		let name = "f".repeat(400);
+		let delta = json!({"id": "c", "model": "m", "choices": [{"index": 0, "delta": {"tool_calls": [
+			{"index": 0, "id": "call_1", "function": {"name": name, "arguments": "{}"}}
+		]}}]});
+		let (events, _) =
+			translate_to_responses(format!("data: {delta}\n\n").repeat(3) + FINISH_CHUNK).await;
+		let done = events.last().unwrap();
+		assert_eq!(done["type"], "response.completed");
+		assert_eq!(done["response"]["output"][1]["name"], name);
+	}
+
+	/// Nothing reaches the client after the response ends, though usage the provider still sends counts.
+	#[tokio::test]
+	async fn completions_to_responses_stream_sends_nothing_after_the_response_ends() {
+		let text = |text: String| json!({"id": "c", "model": "m", "choices": [{"index": 0, "delta": {"content": text}}]});
+		let usage = json!({"id": "c", "model": "m", "choices": [],
+		"usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 19}});
+		let finish = FINISH_CHUNK.strip_suffix("data: [DONE]\n\n").unwrap();
+		let body = format!(
+			"data: {}\n\n{finish}data: {}\n\ndata: {}\n\ndata: {usage}\n\ndata: [DONE]\n\n",
+			text("a".to_owned()),
+			text("b".repeat(600)),
+			text("b".repeat(600))
+		);
+		let (events, logged) = translate_to_responses(body).await;
+		assert_eq!(
+			event_types(&events),
+			[
+				"response.created",
+				"response.in_progress",
+				"response.output_item.added",
+				"response.content_part.added",
+				"response.output_text.delta",
+				"response.output_text.done",
+				"response.content_part.done",
+				"response.output_item.done",
+				"response.completed",
+			]
+		);
+		assert_eq!(logged.total_tokens, Some(19));
+	}
+
+	#[rstest::rstest]
+	#[case::fits(1024, "response.completed")]
+	#[case::overflow(600, "response.failed")]
+	#[tokio::test]
+	async fn bedrock_to_responses_stream_limits_held_text(
+		#[case] limit: usize,
+		#[case] terminal: &str,
+	) {
+		// The fixture's largest event is 508 bytes and its text 656 bytes in all.
+		let input = fs::read(fixture_path("response/bedrock/basic.bin")).unwrap();
+		let (events, logged) = bedrock_to_responses(input, limit, None).await;
+		assert_eq!(events.last().unwrap()["type"], terminal);
+		assert_eq!(logged.total_tokens, Some(1657));
+	}
+
+	#[tokio::test]
+	async fn bedrock_to_responses_stream_counts_restored_tool_names_toward_the_buffer_limit() {
+		let original_name = "f".repeat(400);
+		let mut tool_names = conversion::bedrock::BedrockToolNameMap::default();
+		let bedrock_name = tool_names.register(&original_name);
+		let mut input = bedrock_event("messageStart", json!({"role": "assistant"}));
+		for index in 0..3 {
+			input.extend(bedrock_event(
+				"contentBlockStart",
+				json!({"contentBlockIndex": index, "start": {"toolUse": {"toolUseId": format!("t{index}"), "name": bedrock_name}}}),
+			));
+			input.extend(bedrock_event(
+				"contentBlockDelta",
+				json!({"contentBlockIndex": index, "delta": {"toolUse": {"input": "{}"}}}),
+			));
+			input.extend(bedrock_event(
+				"contentBlockStop",
+				json!({"contentBlockIndex": index}),
+			));
+		}
+		input.extend(bedrock_event(
+			"messageStop",
+			json!({"stopReason": "tool_use"}),
+		));
+		input.extend(bedrock_event(
+			"metadata",
+			json!({"usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2}, "metrics": {"latencyMs": 1}}),
+		));
+
+		// Two restored names fit, but the third exceeds the allowance.
+		let limit = 3 * conversion::HELD_ITEM_BYTES + 2 * original_name.len() + 6;
+		let (events, _) = bedrock_to_responses(input, limit, Some(tool_names)).await;
+		assert_eq!(events.last().unwrap()["type"], "response.failed");
+	}
+
+	#[rstest::rstest]
+	#[case::signed(vec![json!({"text":"x".repeat(300)}), json!({"signature":"sig"})])]
+	#[case::redacted(vec![json!({"redactedContent":"YWFh".repeat(125)})])]
+	#[tokio::test]
+	async fn bedrock_responses_count_completed_reasoning_and_end_once(
+		#[case] deltas: Vec<Value>,
+		#[values((1024, "response.failed"), (2048, "response.completed"))] (limit, terminal): (
+			usize,
+			&str,
+		),
+	) {
+		let metadata = bedrock_event(
+			"metadata",
+			json!({"usage":{"inputTokens":1,"outputTokens":1,"totalTokens":2}}),
+		);
+		let mut input = bedrock_event("messageStart", json!({"role":"assistant"}));
+		for delta in deltas {
+			input.extend(bedrock_event(
+				"contentBlockDelta",
+				json!({"contentBlockIndex":0,"delta":{"reasoningContent":delta}}),
+			));
+		}
+		input.extend(bedrock_event(
+			"contentBlockStop",
+			json!({"contentBlockIndex":0}),
+		));
+		input.extend(bedrock_event(
+			"messageStop",
+			json!({"stopReason":"end_turn"}),
+		));
+		input.extend(&metadata);
+		input.extend(&metadata);
+		let (events, logged) = bedrock_to_responses(input, limit, None).await;
+		assert_eq!(events.last().unwrap()["type"], terminal);
+		assert_eq!(
+			event_types(&events)
+				.into_iter()
+				.filter(|ty| matches!(*ty, "response.failed" | "response.completed"))
+				.count(),
+			1
+		);
+		assert_eq!(logged.total_tokens, Some(2));
+	}
+
+	async fn bedrock_to_responses(
+		input: Vec<u8>,
+		limit: usize,
+		tool_names: Option<conversion::bedrock::BedrockToolNameMap>,
+	) -> (Vec<Value>, LLMResponse) {
+		let output = run_stream(vec![Bytes::from(input)], |response, log| {
+			response.map(|body| {
+				conversion::bedrock::from_responses::translate_stream(
+					body,
+					limit,
+					log,
+					"input-model",
+					"message-id",
+					LogContentFields::default(),
+					tool_names,
+					None,
+				)
+			})
+		})
+		.await;
+		assert!(output.error.is_none());
+		(sse_events(&output.sent), output.llm_response)
+	}
+
+	fn bedrock_event(event_type: &str, payload: Value) -> Vec<u8> {
+		use aws_smithy_types::event_stream::{Header, HeaderValue, Message};
+		let message = Message::new(serde_json::to_vec(&payload).unwrap())
+			.add_header(Header::new(
+				":event-type",
+				HeaderValue::String(event_type.to_string().into()),
+			))
+			.add_header(Header::new(
+				":message-type",
+				HeaderValue::String("event".to_string().into()),
+			));
+		let mut encoded = Vec::new();
+		aws_smithy_eventstream::frame::write_message_to(&message, &mut encoded).unwrap();
+		encoded
+	}
+
+	#[tokio::test]
+	async fn completions_to_messages_stream_fails_once_unnamed_tool_arguments_pass_the_buffer_limit()
+	{
+		let chunk = |call: Value| {
+			let chunk = json!({"id": "c", "model": "m", "choices": [{"index": 0, "delta": {"tool_calls": [call]}}]});
+			format!("data: {chunk}\n\n")
+		};
+		let finish = r#"data: {"id":"c","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
+
+data: [DONE]
+
+"#;
+		let translate = |input: String, buffer_limit: usize| async move {
+			let output = run_stream(vec![Bytes::from(input)], |response, log| {
+				response.map(|body| {
+					conversion::completions::from_messages::translate_stream(
+						body,
+						buffer_limit,
+						log,
+						LogContentFields::default(),
+					)
+				})
+			})
+			.await;
+			let events = sse_events(&output.sent);
+			let arguments: String = events
+				.iter()
+				.filter_map(|event| event["delta"]["partial_json"].as_str())
+				.collect();
+			(
+				events.last().unwrap()["type"].clone(),
+				arguments,
+				output.llm_response.total_tokens,
+			)
+		};
+
+		// One call whose arguments all arrive before its name.
+		let arguments = json!({"text": "x".repeat(1178)}).to_string();
+		let (first, rest) = arguments.split_at(400);
+		let (second, third) = rest.split_at(400);
+		let argument_chunk = |part: &str| chunk(json!({"index": 0, "function": {"arguments": part}}));
+		let prefix = argument_chunk(first) + &argument_chunk(second);
+		let last = argument_chunk(third);
+		let name = chunk(json!({"index": 0, "id": "call_1", "function": {"name": "f"}}));
+		let input = format!("{prefix}{last}{name}{finish}");
+		assert_eq!(
+			translate(input.clone(), 2048).await,
+			(json!("message_stop"), arguments.clone(), Some(2))
+		);
+		assert_eq!(
+			translate(input, 1024).await,
+			(json!("error"), String::new(), Some(2))
+		);
+
+		// Usage that arrives before the failure, or on the chunk that causes it, still counts.
+		let usage = json!({"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 19});
+		let early = json!({"id": "c", "model": "m", "choices": [], "usage": usage});
+		let overflowing = json!({"id": "c", "model": "m", "usage": usage, "choices": [{"index": 0, "delta": {"tool_calls": [
+				{"index": 0, "function": {"arguments": third}}
+		]}}]});
+		for input in [
+			format!("data: {early}\n\n{prefix}{last}"),
+			format!("{prefix}data: {overflowing}\n\n"),
+		] {
+			assert_eq!(
+				translate(input + "data: [DONE]\n\n", 1024).await,
+				(json!("error"), String::new(), Some(19))
+			);
+		}
+
+		// Two calls that each fit but together do not.
+		let input = [
+			chunk(json!({"index": 0, "function": {"arguments": "x".repeat(600)}})),
+			chunk(json!({"index": 1, "function": {"arguments": "y".repeat(600)}})),
+			chunk(json!({"index": 0, "id": "call_1", "function": {"name": "f"}})),
+			chunk(json!({"index": 1, "id": "call_2", "function": {"name": "g"}})),
+			finish.to_string(),
+		]
+		.concat();
+		assert_eq!(
+			translate(input, 1024).await,
+			(json!("error"), String::new(), Some(2))
+		);
+	}
+
+	#[tokio::test]
+	async fn messages_to_completions_stream_shortens_a_long_message_id_and_model() {
+		let start = json!({"type": "message_start", "message": {
+			"id": "i".repeat(1025), "type": "message", "role": "assistant", "model": "m".repeat(1025),
+			"content": [], "usage": {"input_tokens": 1, "output_tokens": 1}
+		}});
+		let delta = json!({"type": "content_block_delta", "index": 0,
+			"delta": {"type": "text_delta", "text": "a"}});
+		let input = format!(
+			"event: message_start\ndata: {start}\n\n{}{}",
+			format!("event: content_block_delta\ndata: {delta}\n\n").repeat(2),
+			"event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
+		);
+		let output = run_stream(vec![Bytes::from(input)], |response, log| {
+			response.map(|body| {
+				conversion::messages::from_completions::translate_stream(
+					body,
+					1024 * 1024,
+					log,
+					LogContentFields::default(),
+				)
+			})
+		})
+		.await;
+		assert_short_stream_labels(&output.sent);
+		assert_eq!(
+			output.llm_response.provider_model,
+			Some("m".repeat(1025).into())
+		);
+		assert_eq!(
+			output.llm_response.response_id,
+			Some("i".repeat(1025).into())
+		);
+	}
+
+	#[rstest::rstest]
+	#[case::requested_model(None)]
+	#[case::provider_model(Some("v".repeat(1025)))]
+	#[tokio::test]
+	async fn gemini_to_completions_stream_shortens_a_long_response_id_and_model(
+		#[case] version: Option<String>,
+	) {
+		let id = "r".repeat(1025);
+		let mut chunk = json!({
+				"responseId": id,
+				"candidates": [{"content": {"role": "model", "parts": [{"text": "a"}]}, "finishReason": "STOP"}]
+		});
+		if let Some(version) = &version {
+			chunk["modelVersion"] = json!(version);
+		}
+		let input = format!("data: {chunk}\n\n").repeat(2);
+		let output = run_stream(vec![Bytes::from(input)], |response, log| {
+			response.map(|body| {
+				conversion::generate_content::to_completions::translate_stream(
+					body,
+					1024 * 1024,
+					&"m".repeat(1025),
+					log,
+					LogContentFields::default(),
+				)
+			})
+		})
+		.await;
+		assert_short_stream_labels(&output.sent);
+		assert_eq!(output.llm_response.response_id, Some(id.into()));
+		assert_eq!(output.llm_response.provider_model, version.map(Into::into));
+	}
+
+	#[tokio::test]
+	async fn bedrock_to_completions_stream_shortens_a_long_message_id_and_model() {
+		let mut input = bedrock_event("messageStart", json!({"role": "assistant"}));
+		for _ in 0..2 {
+			input.extend(bedrock_event(
+				"contentBlockDelta",
+				json!({"contentBlockIndex": 0, "delta": {"text": "a"}}),
+			));
+		}
+		let output = run_stream(vec![Bytes::from(input)], |response, log| {
+			response.map(|body| {
+				conversion::bedrock::from_completions::translate_stream(
+					body,
+					1024 * 1024,
+					log,
+					&"m".repeat(1025),
+					&"r".repeat(1025),
+					LogContentFields::default(),
+					None,
+				)
+			})
+		})
+		.await;
+		assert_short_stream_labels(&output.sent);
+	}
+
+	/// Every chunk's id and model are at most 1024 bytes and the same as on the first chunk.
+	fn assert_short_stream_labels(sent: &[u8]) {
+		let chunks: Vec<Value> = std::str::from_utf8(sent)
+			.unwrap()
+			.lines()
+			.filter_map(|line| line.strip_prefix("data: "))
+			.filter_map(|data| serde_json::from_str::<Value>(data).ok())
+			.collect();
+		assert!(chunks.len() > 1, "{chunks:?}");
+		for chunk in &chunks {
+			assert!(chunk["id"].as_str().unwrap().len() <= 1024, "{chunk}");
+			assert!(chunk["model"].as_str().unwrap().len() <= 1024, "{chunk}");
+			assert_eq!(chunk["id"], chunks[0]["id"]);
+			assert_eq!(chunk["model"], chunks[0]["model"]);
+		}
+	}
+
+	#[tokio::test]
+	async fn completions_stream_records_late_usage_without_reopening_messages() {
+		let finish = json!({"id":"c","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}});
+		let late = json!({"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"late"}}]});
+		let usage = json!({"id":"c","model":"m","choices":[],"usage":{
+				"prompt_tokens":10,"completion_tokens":2,"total_tokens":14,"cache_read_input_tokens":4,
+				"prompt_tokens_details":{"audio_tokens":3},"completion_tokens_details":{"audio_tokens":1}
+		}});
+		let body = Bytes::from(format!(
+			"data: {finish}\n\ndata: {late}\n\ndata: {usage}\n\ndata: [DONE]\n\n"
+		));
+		for route in [
+			COMPLETIONS_TO_MESSAGES,
+			COMPLETIONS_TO_RESPONSES,
+			COMPLETIONS_TO_COMPLETIONS,
+		] {
+			let output = run_stream(vec![body.clone()], |response, log| {
+				translate_stream(route, response, log)
+			})
+			.await;
+			assert!(output.error.is_none());
+			if route == COMPLETIONS_TO_MESSAGES {
+				let events: Vec<_> = std::str::from_utf8(&output.sent)
+					.unwrap()
+					.lines()
+					.filter_map(|line| line.strip_prefix("event: "))
+					.collect();
+				assert_eq!(events, ["message_start", "message_delta", "message_stop"]);
+			}
+			let info = output.llm_response;
+			assert_eq!(info.total_tokens, Some(14), "{route}");
+			assert_eq!(info.cached_input_tokens, Some(4), "{route}");
+			assert_eq!(info.input_audio_tokens, Some(3), "{route}");
+			assert_eq!(info.output_audio_tokens, Some(1), "{route}");
 		}
 	}
 
@@ -2786,6 +3399,147 @@ data: {"type":"message_stop"}
 	}
 
 	#[tokio::test]
+	async fn responses_deltas_after_message_stop_are_ignored() {
+		let input = fs::read_to_string(fixture_path("response/responses/stream.json")).unwrap();
+		let delta = input
+			.lines()
+			.find(|line| line.starts_with("data: ") && line.contains("response.output_text.delta"))
+			.unwrap();
+		let output = run_stream(
+			vec![Bytes::from(format!("{input}{delta}\n\n"))],
+			|response, log| translate_stream(RESPONSES_TO_MESSAGES, response, log),
+		)
+		.await;
+		assert!(output.error.is_none());
+		assert_eq!(
+			sse_events(&output.sent).last().unwrap()["type"],
+			"message_stop"
+		);
+	}
+
+	#[tokio::test]
+	async fn done_preserves_the_messages_refusal_stop_reason() {
+		let messages = run_stream(vec![refusal_without_completed_event()], |response, log| {
+			translate_stream(RESPONSES_TO_MESSAGES, response, log)
+		})
+		.await;
+		let message_delta = sse_events(&messages.sent)
+			.into_iter()
+			.find(|event| event["type"] == "message_delta")
+			.unwrap();
+		assert_eq!(message_delta["delta"]["stop_reason"], "refusal");
+	}
+
+	mod responses_to_completions {
+		use super::*;
+
+		#[rstest::rstest]
+		#[case::after_text(
+			"response/responses/stream.json",
+			&[("call_xxx", "get_weather", r#"{"location":"San Francisco"}"#)],
+		)]
+		#[case::after_reasoning(
+			"response/responses/stream-reasoning-tools.json",
+			&[
+				("call_0m5XTkq6comyj3r4SONpBTXZ", "get_weather", r#"{"location":"Lima"}"#),
+				("call_EhD84f4ZTehLjOmF8AP5r0ph", "get_time", r#"{"location":"Lima"}"#),
+			],
+		)]
+		#[tokio::test]
+		async fn reassembles_tool_calls_by_consecutive_index(
+			#[case] fixture: &str,
+			#[case] expected: &[(&str, &str, &str)],
+		) {
+			let input = fs::read(fixture_path(fixture)).unwrap();
+			let chunks = stream_chunks(input.into()).await;
+			// SDKs concatenate deltas by tool index.
+			let mut calls: Vec<(String, String, String)> = Vec::new();
+			for chunk in chunks {
+				for call in chunk["choices"][0]["delta"]["tool_calls"]
+					.as_array()
+					.into_iter()
+					.flatten()
+				{
+					let index = usize::try_from(call["index"].as_u64().unwrap()).unwrap();
+					assert!(index <= calls.len(), "call {index} skips an index");
+					if index == calls.len() {
+						calls.push(Default::default());
+					}
+					let (id, name, arguments) = &mut calls[index];
+					for (field, value) in [
+						(id, &call["id"]),
+						(name, &call["function"]["name"]),
+						(arguments, &call["function"]["arguments"]),
+					] {
+						field.push_str(value.as_str().unwrap_or_default());
+					}
+				}
+			}
+			let expected: Vec<(String, String, String)> = expected
+				.iter()
+				.map(|(id, name, arguments)| (id.to_string(), name.to_string(), arguments.to_string()))
+				.collect();
+			assert_eq!(calls, expected);
+		}
+
+		#[rstest::rstest]
+		#[case::streamed("response/responses/stream-refusal.json")]
+		#[case::final_only("response/responses/stream-refusal-final-only.json")]
+		#[tokio::test]
+		async fn keeps_refusal_out_of_content_and_finishes_with_stop(#[case] fixture: &str) {
+			let input = fs::read(fixture_path(fixture)).unwrap();
+			let chunks = stream_chunks(input.into()).await;
+			let delta = |field: &str| -> String {
+				chunks
+					.iter()
+					.filter_map(|chunk| chunk["choices"][0]["delta"][field].as_str())
+					.collect()
+			};
+			assert_eq!(delta("refusal"), "I cannot help with that.");
+			assert_eq!(delta("content"), "");
+			assert_eq!(
+				chunks.last().unwrap()["choices"][0]["finish_reason"],
+				"stop"
+			);
+		}
+
+		#[tokio::test]
+		async fn done_emits_one_stop_for_a_refusal() {
+			let chunks = stream_chunks(refusal_without_completed_event()).await;
+			let finish_reasons: Vec<_> = chunks
+				.iter()
+				.filter_map(|chunk| chunk["choices"][0]["finish_reason"].as_str())
+				.collect();
+			assert_eq!(finish_reasons, ["stop"]);
+		}
+
+		async fn stream_chunks(input: Bytes) -> Vec<Value> {
+			let output = run_stream(vec![input], |response, log| {
+				translate_stream(RESPONSES_TO_COMPLETIONS, response, log)
+			})
+			.await;
+			assert!(output.error.is_none());
+			std::str::from_utf8(&output.sent)
+				.unwrap()
+				.lines()
+				.filter_map(|line| line.strip_prefix("data: "))
+				.filter(|data| *data != "[DONE]")
+				.map(|data| serde_json::from_str(data).unwrap())
+				.collect()
+		}
+	}
+
+	fn refusal_without_completed_event() -> Bytes {
+		let input = fs::read_to_string(fixture_path("response/responses/stream-refusal.json")).unwrap();
+		let input: String = input
+			.split_inclusive("\n\n")
+			.filter(|event| !event.contains("response.completed"))
+			.collect();
+		assert!(input.ends_with("data: [DONE]\n\n"));
+		Bytes::from(input)
+	}
+
+	#[tokio::test]
 	async fn responses_translation_records_inter_chunk_latencies() {
 		let input_bytes = fs::read(fixture_path("response/responses/stream.json"))
 			.expect("failed to read streaming input file");
@@ -2990,7 +3744,7 @@ mod response_guardrails {
 	fn response_scopes() {
 		test_scopes::<types::completions::Response>("response/completions/guardrails.json");
 		test_scopes::<types::messages::Response>("response/anthropic/guardrails.json");
-		test_scopes::<types::gemini::Response>("response/vertex-gemini/guardrails.json");
+		test_scopes::<types::generate_content::Response>("response/vertex-gemini/guardrails.json");
 		test_scopes::<types::responses::Response>("response/responses/guardrails.json");
 	}
 }
@@ -3052,6 +3806,6 @@ mod request_text {
 		check::<types::completions::Request>("requests/completions");
 		check::<types::messages::Request>("requests/messages");
 		check::<types::responses::Request>("requests/responses");
-		check::<types::gemini::Request>("requests/gemini");
+		check::<types::generate_content::RequestWithContext>("requests/gemini");
 	}
 }

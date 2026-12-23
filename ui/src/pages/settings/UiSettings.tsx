@@ -20,16 +20,7 @@ const noneGateway = '__none__';
 const uiPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 	{
 		title: 'UI access policies',
-		keys: [
-			'oidc',
-			'jwtAuth',
-			'authorization',
-			'extAuthz',
-			'basicAuth',
-			'apiKey',
-			'csrf',
-			'cors'
-		] as PolicyKey[]
+		keys: ['authorization', 'extAuthz', 'csrf', 'cors'] as PolicyKey[]
 	}
 ];
 
@@ -49,10 +40,11 @@ export function UiSettingsPage() {
 	return (
 		<PolicyCatalogPage
 			title="UI"
-			description="Expose the UI on a traffic gateway and configure policies that protect the UI."
+			description="Choose where to serve the UI and manage access to the UI and its API."
 			schemaRoot="LocalUIPolicy"
 			resourceKind="ui.policy"
 			sections={uiPolicySections}
+			policyKeys={uiPolicySections.flatMap(section => section.keys)}
 			yamlDescription="Read-only view of UI policies, including database-backed resources in hybrid mode."
 			policiesDisabled={!selectedGateway}
 			policiesDisabledReason="UI policies require the UI to be exposed on a gateway."
@@ -172,6 +164,9 @@ function UiGatewayPanel(props: {
 						The UI will no longer be served on <strong>{selectedGateway}</strong>. If you are
 						accessing the UI through that gateway, you will lose access to this page.
 					</p>
+					{draftGateway === noneGateway && props.config?.ui?.clientSetup && (
+						<p>This also removes your saved client defaults.</p>
+					)}
 					{draftGateway === noneGateway ? (
 						<p>
 							The UI will only be reachable on the admin interface, which listens on localhost by

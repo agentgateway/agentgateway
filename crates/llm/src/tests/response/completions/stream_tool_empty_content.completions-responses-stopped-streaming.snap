@@ -25,5 +25,23 @@ data: {"type":"response.function_call_arguments.delta","sequence_number":6,"item
 {
   "service_tier": "default",
   "provider_model": "claude-opus-4-8",
-  "response_id": "chatcmpl-tool-empty-content"
+  "response_id": "chatcmpl-tool-empty-content",
+  "completion": [
+    ""
+  ],
+  "output_messages": [
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_call",
+          "id": "toolu_empty_content",
+          "name": "Bash",
+          "arguments": {
+            "command": "pwd"
+          }
+        }
+      ]
+    }
+  ]
 }

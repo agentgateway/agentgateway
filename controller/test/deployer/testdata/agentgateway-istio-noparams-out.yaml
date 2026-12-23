@@ -111,16 +111,6 @@ spec:
           value: "1"
         - name: RUST_LOG
           value: info
-        - name: SESSION_KEY
-          valueFrom:
-            secretKeyRef:
-              key: key
-              name: gw-session-key
-        - name: OIDC_COOKIE_SECRET
-          valueFrom:
-            secretKeyRef:
-              key: key
-              name: gw-oidc-cookie-key
         - name: XDS_ADDRESS
           value: http://xds.cluster.local:9978
         - name: NAMESPACE
@@ -198,6 +188,12 @@ spec:
         - mountPath: /var/run/secrets/tokens
           name: istio-token
           readOnly: true
+        - mountPath: /var/run/secrets/agentgateway/session-key
+          name: session-key
+          readOnly: true
+        - mountPath: /var/run/secrets/agentgateway/oidc-cookie-key
+          name: oidc-cookie-key
+          readOnly: true
       securityContext:
         seccompProfile:
           type: RuntimeDefault
@@ -229,4 +225,16 @@ spec:
               audience: istio-ca
               expirationSeconds: 43200
               path: istio-token
+      - name: session-key
+        secret:
+          items:
+          - key: key
+            path: key
+          secretName: gw-session-key
+      - name: oidc-cookie-key
+        secret:
+          items:
+          - key: key
+            path: key
+          secretName: gw-oidc-cookie-key
 status: {}

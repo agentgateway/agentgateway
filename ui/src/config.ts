@@ -1,10 +1,8 @@
 import type { ConfigResource, ConfigResourceKind } from '@/api/configResourcesApi';
-import { keyValue } from '@/credentialDisplay';
 import { type McpServerEndpoint, mcpResourceId, trimTrailingSlash } from '@/mcp';
 import { providerNames } from '@/providerName';
 import type {
 	GatewayConfig,
-	LlmApiKeyPolicy,
 	LlmConfig,
 	LlmGuardrail,
 	LlmModel,
@@ -77,14 +75,17 @@ export function providerReferenceName(provider: ModelProvider | null): string | 
 	return null;
 }
 
-export function providerDisplayName(provider: ProviderName | string): string {
+export function providerDisplayName(
+	provider: ProviderName | string,
+	size: 'full' | 'short' = 'full'
+): string {
 	const names: Record<string, string> = {
 		openai: 'OpenAI',
 		openAI: 'OpenAI',
 		anthropic: 'Anthropic',
 		gemini: 'Gemini',
-		vertex: 'Gemini Enterprise (GCP Vertex)',
-		bedrock: 'Amazon Bedrock',
+		vertex: size === 'short' ? 'Vertex AI' : 'Gemini Enterprise (GCP Vertex)',
+		bedrock: size === 'short' ? 'Bedrock' : 'Amazon Bedrock',
 		azure: 'Azure',
 		copilot: 'GitHub Copilot',
 		databricks: 'Databricks',
@@ -236,24 +237,25 @@ export function ensureMcpPolicies(config: GatewayConfig, endpoint?: string) {
 	return scope.policies as Record<string, unknown>;
 }
 
-export function getApiKeyPolicy(config: GatewayConfig): LlmApiKeyPolicy {
-	const policies = ensureLlmPolicies(config);
-	policies.apiKey ??= {
-		keys: [],
-		mode: 'strict',
-		location: { header: { name: 'authorization', prefix: 'Bearer ' } }
-	};
-	return policies.apiKey;
-}
-
-export function upsertVirtualKey(config: GatewayConfig, key: VirtualApiKey, previousKey?: string) {
-	const policy = getApiKeyPolicy(config);
-	const index = policy.keys.findIndex(item => keyValue(item) === (previousKey ?? keyValue(key)));
-	if (index >= 0) {
-		policy.keys[index] = key;
-	} else {
-		policy.keys.push(key);
+export function upsertApiKey(
+	config: GatewayConfig,
+	key: VirtualApiKey,
+	llmOnly: boolean,
+	previousId?: string
+) {
+	if (!llmOnly) config.apiKeys ??= [];
+	const keys = llmOnly ? config.llm?.policies?.apiKey?.keys : config.apiKeys;
+	if (!keys) throw new Error('The LLM API key policy is missing. Reload before editing this key.');
+	if (!previousId) {
+		keys.push(key);
+		return;
 	}
+	const index = keys.findIndex((item, i) => {
+		const metadata = item.metadata as Record<string, unknown> | undefined;
+		return (metadata?.['agentgateway.dev/id'] || `@index:${i}`) === previousId;
+	});
+	if (index < 0) throw new Error('This API key no longer exists. Reload the key list.');
+	keys[index] = key;
 }
 
 export function promptCompletionLoggingEnabled(accessLog: AccessLogConfig | undefined) {
@@ -339,7 +341,6 @@ type ConfigWarning = { message: string; docsUrl?: string };
 
 export function configWarnings(
 	models: LlmModel[],
-	apiPolicy: LlmApiKeyPolicy | null | undefined,
 	mcpEndpoints: McpServerEndpoint[]
 ): ConfigWarning[] {
 	const warnings: ConfigWarning[] = [];
@@ -361,11 +362,6 @@ export function configWarnings(
 	if (duplicateIds.length > 0) {
 		warnings.push({
 			message: `Duplicate model IDs: ${Array.from(new Set(duplicateIds)).join(', ')}.`
-		});
-	}
-	if (apiPolicy?.mode && apiPolicy.mode !== 'strict') {
-		warnings.push({
-			message: `Virtual API key mode is ${apiPolicy.mode}; unauthenticated requests may be accepted.`
 		});
 	}
 	for (const model of models) {

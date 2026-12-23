@@ -35,9 +35,9 @@ func TestDependencies(t *testing.T) {
 			tag:        "agent",
 			denied: []string{
 				`^testing$`,
+				`^sigs\.k8s\.io/controller-runtime(/|$)`,
 			},
 			wantToDeny: []string{
-				`^sigs\.k8s\.io/controller-runtime/pkg/client`,
 				`^github\.com/pmezard/go-difflib`,
 			},
 		},

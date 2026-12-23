@@ -14,14 +14,23 @@ import {
 	listConfigResourcesByKind,
 	type PolicyResourceKind,
 	putConfigResources,
+	settingsBySource,
 	updateConfigResource
 } from '@/api/configResourcesApi';
 import { getRuntimeInfo, type RuntimeInfo } from '@/api/runtimeApi';
 import { cloneConfig, enableTrafficConfig, startupLlmConfig, startupMcpConfig } from '@/config';
 import { validateGatewayConfig } from '@/configValidation';
+import {
+	apiKeyRef,
+	blocksAnonymous,
+	featureGatewayListeners,
+	hasKeyValue,
+	keyLabel,
+	requiresMoreThanApiKey
+} from '@/credentialDisplay';
 import { type McpServerEndpoint, mcpResourceId, mcpTargetEndpoints } from '@/mcp';
 import { trafficGatewayMap } from '@/traffic';
-import type { CorsPolicy, GatewayConfig } from '@/types';
+import type { CorsPolicy, GatewayConfig, LlmModel } from '@/types';
 
 let hybridFileWriteOverride = false;
 
@@ -78,7 +87,7 @@ export function useRawConfigText(options?: { enabled?: boolean }) {
 	});
 }
 
-/** Set when the runtime info loaded without `config`: the config could not be read or merged. */
+/** Set when the gateway has no loaded local configuration. */
 export function runtimeConfigError(runtime: RuntimeInfo | undefined) {
 	if (!runtime || runtime.config) return null;
 	return new Error(
@@ -122,15 +131,76 @@ export function useConfigResourcesByKind<K extends ConfigResourceKind>(
 	return { ...query, forbidden, error: forbidden ? null : query.error };
 }
 
+export function useLlmClientAuth(options?: { enabled?: boolean }) {
+	const policyQuery = useConfigResourcesByKind('llm.policy', options);
+	const settingsQuery = useConfigResourcesByKind('llm.settings', options);
+	const gateways = useConfigResourcesByKind('traffic.gateway', options);
+	const policies = policyQuery.data?.resources;
+	const local = policies?.find(row => row.id === 'apiKey')?.value;
+	const required = policies?.find(row => row.id === 'requireAuthentication')?.value;
+	const listeners =
+		settingsQuery.isSuccess && gateways.isSuccess
+			? featureGatewayListeners(
+					settingsBySource(settingsQuery.data.resources).merged,
+					gateways.data.resources
+				)
+			: [];
+	const gatewayPolicy = listeners.length > 0 && listeners.every(item => item?.apiKey);
+	function strictPolicy(key: 'apiKey' | 'jwtAuth' | 'basicAuth') {
+		return (
+			blocksAnonymous(key, policies?.find(row => row.id === key)?.value) ||
+			(listeners.length > 0 && listeners.every(item => blocksAnonymous(key, item?.[key])))
+		);
+	}
+	const requiresBasicAuth =
+		strictPolicy('basicAuth') ||
+		(Array.isArray(required) && required.length === 1 && required[0] === 'basicAuth');
+	const requiresCredential = requiresBasicAuth || strictPolicy('apiKey') || strictPolicy('jwtAuth');
+	const requiresOidc = blocksAnonymous('oidc', policies?.find(row => row.id === 'oidc')?.value);
+	const acceptsKeys = Boolean(
+		policyQuery.isSuccess &&
+			!requiresBasicAuth &&
+			!strictPolicy('jwtAuth') &&
+			!requiresOidc &&
+			!listeners.some(requiresMoreThanApiKey) &&
+			(!Array.isArray(required) || !required.length || required.includes('apiKey')) &&
+			(local || gatewayPolicy)
+	);
+	return {
+		queries: [policyQuery, settingsQuery, gateways],
+		readyForTest:
+			policyQuery.isSuccess && settingsQuery.isSuccess && gateways.isSuccess && !requiresOidc,
+		local,
+		acceptsKeys,
+		acceptsSession: !requiresCredential && Array.isArray(required) && required.includes('oidc'),
+		requiresCredential: requiresCredential || (Array.isArray(required) && required.length > 0),
+		requiresBasicAuth,
+		policiesHidden: policyQuery.forbidden
+	};
+}
+
 /**
  * What a client needs to send requests to the LLM gateway. A hidden kind is left empty;
  * `modelsHidden` tells no visible models apart from no models.
  */
-export function useLlmClientData(options?: { enabled?: boolean }) {
+export function useLlmClientData(options?: { enabled?: boolean; loadKeys?: boolean }) {
 	const modelQuery = useConfigResourcesByKind('llm.model', options);
 	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel', options);
 	const providerQuery = useConfigResourcesByKind('llm.provider', options);
-	const apiKeyQuery = useConfigResourcesByKind('llm.apiKey', options);
+	const loadKeys = options?.enabled !== false && options?.loadKeys !== false;
+	const apiKeyQuery = useConfigResourcesByKind('llm.apiKey', { enabled: loadKeys });
+	const {
+		queries: authQueries,
+		local,
+		acceptsKeys,
+		acceptsSession,
+		requiresCredential,
+		requiresBasicAuth,
+		policiesHidden
+	} = useLlmClientAuth(options);
+	const globalApiKeyQuery = useConfigResourcesByKind('identity.apiKey', {
+		enabled: loadKeys && acceptsKeys
+	});
 	const models = useMemo(
 		() => modelQuery.data?.resources.map(resource => resource.value) ?? [],
 		[modelQuery.data]
@@ -143,16 +213,43 @@ export function useLlmClientData(options?: { enabled?: boolean }) {
 		() => providerQuery.data?.resources.map(resource => resource.value) ?? [],
 		[providerQuery.data]
 	);
-	const apiKeys = useMemo(
-		() => apiKeyQuery.data?.resources.map(resource => resource.value) ?? [],
-		[apiKeyQuery.data]
-	);
-	const queries = [modelQuery, virtualModelQuery, providerQuery, apiKeyQuery];
+	const apiKeys = useMemo(() => {
+		if (!loadKeys || !acceptsKeys) return [];
+		const rows = [
+			...(local ? (apiKeyQuery.data?.resources ?? []) : []),
+			...(globalApiKeyQuery.data?.resources ?? [])
+		];
+		return rows.flatMap(row =>
+			hasKeyValue(row.value)
+				? [
+						{
+							ref: apiKeyRef(row),
+							key: row.value.key,
+							label: keyLabel(row.value),
+							kind: row.kind
+						}
+					]
+				: []
+		);
+	}, [loadKeys, acceptsKeys, local, apiKeyQuery.data, globalApiKeyQuery.data]);
+	const queries = [
+		modelQuery,
+		virtualModelQuery,
+		providerQuery,
+		...(loadKeys ? [apiKeyQuery] : []),
+		...authQueries,
+		...(loadKeys && acceptsKeys ? [globalApiKeyQuery] : [])
+	];
 	return {
 		models,
 		virtualModels,
 		providers,
 		apiKeys,
+		acceptsKeys,
+		acceptsSession,
+		requiresCredential,
+		requiresBasicAuth,
+		policiesHidden,
 		modelsHidden: modelQuery.forbidden && virtualModelQuery.forbidden,
 		isLoading: queries.some(query => query.isLoading),
 		error: queries.find(query => query.error)?.error ?? null
@@ -188,6 +285,53 @@ export function useMcpEndpoints() {
 		targetsLoaded: targetQuery.isSuccess,
 		targetsError: targetQuery.error,
 		corsFor
+	};
+}
+
+export function useMcpClientAuth(endpoint: McpServerEndpoint | undefined) {
+	const policies = useConfigResourcesByKind('mcp.policy');
+	const settings = useConfigResourcesByKind('mcp.settings');
+	const gateways = useConfigResourcesByKind('traffic.gateway');
+	const listeners =
+		settings.data && gateways.data
+			? featureGatewayListeners(
+					settingsBySource(settings.data.resources).merged,
+					gateways.data.resources
+				)
+			: [];
+	function policy(key: string) {
+		const rows = policies.data?.resources;
+		return (
+			rows?.find(row => row.id === mcpResourceId(key, endpoint?.path)) ??
+			rows?.find(row => row.id === key)
+		)?.value;
+	}
+	const required = policy('requireAuthentication');
+	const strict = (key: 'apiKey' | 'basicAuth' | 'jwtAuth') =>
+		blocksAnonymous(key, policy(key)) ||
+		(listeners.length > 0 && listeners.every(listener => blocksAnonymous(key, listener?.[key])));
+	const requiresToken =
+		blocksAnonymous('mcpAuthentication', policy('mcpAuthentication')) ||
+		strict('jwtAuth') ||
+		strict('basicAuth');
+	const acceptsSession =
+		Array.isArray(required) && required.includes('oidc') && !requiresToken && !strict('apiKey');
+	const acceptsKeys =
+		policies.isSuccess &&
+		!requiresToken &&
+		!blocksAnonymous('oidc', policy('oidc')) &&
+		!listeners.some(requiresMoreThanApiKey) &&
+		(!Array.isArray(required) || !required.length || required.includes('apiKey')) &&
+		Boolean(
+			policy('apiKey') || (listeners.length && listeners.every(listener => listener?.apiKey))
+		);
+	return {
+		acceptsSession,
+		acceptsKeys,
+		/** Clients discover OAuth sign-in from the endpoint itself. */
+		negotiatesAuth: Boolean(policy('mcpAuthentication')),
+		requiresBearer: strict('jwtAuth') || blocksAnonymous('oidc', policy('oidc')),
+		policiesKnown: policies.isSuccess
 	};
 }
 
@@ -233,9 +377,9 @@ function invalidateConfigViews(queryClient: ReturnType<typeof useQueryClient>) {
 	void queryClient.invalidateQueries({ queryKey: ['configResources'] });
 	void queryClient.invalidateQueries({ queryKey: ['config'] });
 	void queryClient.invalidateQueries({ queryKey: ['rawConfigText'] });
-	void queryClient.invalidateQueries({ queryKey: ['runtime'] });
 	void queryClient.invalidateQueries({ queryKey: ['config_dump'] });
 	void queryClient.invalidateQueries({ queryKey: ['config_dump_mode'] });
+	return queryClient.invalidateQueries({ queryKey: ['runtime'] });
 }
 
 async function requireWritableConfigFile(queryClient: ReturnType<typeof useQueryClient>) {
@@ -259,7 +403,7 @@ export function useUpdateRawConfig() {
 		},
 		onSuccess: text => {
 			queryClient.setQueryData(['rawConfigText'], text);
-			invalidateConfigViews(queryClient);
+			return invalidateConfigViews(queryClient);
 		}
 	});
 }
@@ -279,8 +423,19 @@ export function useUpdateConfig() {
 		},
 		onSuccess: next => {
 			queryClient.setQueryData(['config'], next);
-			invalidateConfigViews(queryClient);
+			return invalidateConfigViews(queryClient);
 		}
+	});
+}
+
+export function useCreateModels() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (models: LlmModel[]) => {
+			await requireWritableRuntime(queryClient);
+			return putConfigResources('llm.model', models, true);
+		},
+		onSuccess: () => invalidateConfigViews(queryClient)
 	});
 }
 
@@ -356,18 +511,21 @@ export function useEnableSurface() {
  * The row of `kind/id` as it was when its editor or dialog opened, to pass as a write's `row`.
  * Pass no `id` while closed. Not for an editor that stays open after saving: its row goes stale.
  */
-export function useLoadedRow(
-	resources: ConfigResource[] | undefined,
+export function useLoadedRow<R extends ConfigResource[]>(
+	resources: R | undefined,
 	kind: ConfigResourceKind,
 	id: string | undefined
 ) {
-	const [loaded, setLoaded] = useState<{ id: string; row?: ConfigResource }>();
-	const current = id ? resources?.find(row => row.kind === kind && row.id === id) : undefined;
+	const [loaded, setLoaded] = useState<R[number]>();
+	const current = id
+		? (resources?.find(row => row.kind === kind && row.id === id) as R[number] | undefined)
+		: undefined;
 	// Reads the list once per open, or once it loads, and then ignores its refetches.
-	if (loaded?.id !== id || (current && !loaded?.row)) {
-		setLoaded(id ? { id, row: current } : undefined);
+	if (loaded?.kind !== kind || loaded?.id !== id) {
+		if (loaded !== current) setLoaded(current);
+		return current;
 	}
-	return loaded?.id === id ? loaded?.row : current;
+	return loaded;
 }
 
 /**
@@ -399,7 +557,7 @@ async function withStaleWriteRefresh<T>(
 		return await write();
 	} catch (err) {
 		if (!(err instanceof ApiError && err.status === 412)) throw err;
-		invalidateConfigViews(queryClient);
+		void invalidateConfigViews(queryClient);
 		throw new Error(
 			'This resource changed after you opened it. Reopen it to load the latest version, then reapply your changes.'
 		);
@@ -410,7 +568,8 @@ async function withStaleWriteRefresh<T>(
 const singletonKinds = new Set<ConfigResourceKind>([
 	'modelCatalog',
 	'llm.settings',
-	'mcp.settings'
+	'mcp.settings',
+	'ui.settings'
 ]);
 
 export function useUpsertConfigResource() {

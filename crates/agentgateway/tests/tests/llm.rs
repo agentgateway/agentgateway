@@ -384,14 +384,21 @@ async fn llm_token_budget_persists_and_blocks_requests() {
 	let config = agentgateway::config::parse_config("{}".to_string(), None).unwrap();
 	config.budget_policy.initialize(pool).await.unwrap();
 	let (mock, mut bind, io) = setup_llm_named_provider_mock_with_config(mock, provider, config);
-	bind.attach_route_policy(policy).await;
+	bind.attach_gateway_policy(policy).await;
+	bind
+		.attach_route(json!({
+			"name": "plain",
+			"matches": [{"path": {"pathPrefix": "/plain"}}],
+			"backends": [{"host": mock.address().to_string()}]
+		}))
+		.await;
 
 	let response = RequestBuilder::new(Method::POST, "http://lo/v1/chat/completions")
 		.header("authorization", "Bearer sk-budget")
 		.body(Body::from(
 			include_bytes!("../../../llm/src/tests/requests/completions/basic.json").to_vec(),
 		))
-		.send(io)
+		.send(io.clone())
 		.await
 		.unwrap();
 	assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
@@ -404,6 +411,13 @@ async fn llm_token_budget_persists_and_blocks_requests() {
 			.is_some_and(|seconds| seconds > 0)
 	);
 	assert_eq!(mock.received_requests().await.unwrap().len(), 0);
+
+	let response = RequestBuilder::new(Method::GET, "http://lo/plain")
+		.header("authorization", "Bearer sk-budget")
+		.send(io)
+		.await
+		.unwrap();
+	assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test]
@@ -574,7 +588,7 @@ async fn llm_detect_mode_respects_model_rewrite() {
 	assert!(is_json_subset(&want, &log), "want={want:#?} got={log:#?}");
 }
 
-async fn setup_local_llm_config(yaml: &str) -> TestBind {
+pub(in crate::tests) async fn setup_local_llm_config(yaml: &str) -> TestBind {
 	let t = setup_proxy_test("{}").unwrap();
 	let resources = agentgateway::resource_manager::ResourceFetcher::direct(t.pi.upstream.clone());
 	let normalized = agentgateway::types::local::NormalizedLocalConfig::from(
@@ -787,6 +801,10 @@ llm:
     provider: openAI
   - name: fast
     provider: openAI
+    metadata:
+      tier: premium
+      features:
+        approved: true
     params:
       model: gpt-5-mini
   - name: openai/*
@@ -797,6 +815,8 @@ llm:
     provider: openAI
   virtualModels:
   - name: blend
+    metadata:
+      team: platform
     routing:
       weighted:
         targets:
@@ -817,8 +837,10 @@ llm:
 	Arc::get_mut(&mut t.pi).unwrap().model_catalog = agentgateway::llm::catalog::ModelCatalog::new(vec![
 		agentgateway::ModelCatalogSource::Inline {
 			inline: r#"{"metadata":{"generatedAt":"2099-01-01T00:00:00Z"},"providers":{"openai":{"models":{
-				"gpt-5.5":{"name":"GPT-5.5","released":"2026-04-23","limits":{"context":1050000,"input":922000,"output":128000},"modalities":{"input":["text","image","pdf"],"output":["text"]},"capabilities":{"reasoning":true,"structuredOutput":true,"toolCall":true,"temperature":false},"reasoning":{"effort":["low","high"]}},
-				"gpt-5-mini":{"name":"GPT-5 mini","released":"2025-08","limits":{"context":400000,"output":64000},"modalities":{"input":["text","image"],"output":["text"]},"capabilities":{"reasoning":true,"toolCall":true,"temperature":true},"reasoning":{"effort":["low","medium"]}}
+				"gpt-5.5":{"name":"GPT-5.5","released":"2026-04-23",
+					"rates":{"input":"8","output":"40","cacheRead":"0.4","cacheWrite":"10","cacheWriteDetails":{"1h":"20"},"inputAudio":"8"},
+					"limits":{"context":1050000,"input":922000,"output":128000},"modalities":{"input":["text","image","pdf"],"output":["text"]},"capabilities":{"reasoning":true,"structuredOutput":true,"toolCall":true,"temperature":false},"reasoning":{"effort":["low","high"]}},
+				"gpt-5-mini":{"name":"GPT-5 mini","released":"2025-08","rates":{"input":"0.02"},"limits":{"context":400000,"output":64000},"modalities":{"input":["text","image"],"output":["text"]},"capabilities":{"reasoning":true,"toolCall":true,"temperature":true},"reasoning":{"effort":["low","medium"]}}
 			}}}}"#.to_string(),
 		},
 	]).await.unwrap();
@@ -854,6 +876,7 @@ llm:
 	let described = |id: &str| {
 		let mut model = listed.iter().find(|m| m["id"] == id).unwrap().clone();
 		model.as_object_mut().unwrap().remove("id");
+		model.as_object_mut().unwrap().remove("metadata");
 		model
 	};
 	assert_eq!(described("resilient")["max_tokens"], 64000);

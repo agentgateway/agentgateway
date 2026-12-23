@@ -1895,6 +1895,7 @@ impl ModelRoute {
 						.collect::<Result<Vec<_>, _>>()?,
 				};
 				ModelRouteKind::Concrete(llm::model_router::ModelRoute {
+					metadata: None,
 					route_key: Some(strng::new(&s.key)),
 					discovery: concrete.discovery_provider.as_ref().and_then(|provider| {
 						// Invalid providers are reported by the backend carrying the same config.
@@ -2082,6 +2083,7 @@ impl ModelRoute {
 				};
 				ModelRouteKind::Virtual(llm::model_router::VirtualModelRoute {
 					name: model_match.model.clone(),
+					metadata: None,
 					created: s.created,
 					llm_policy,
 					routing,
@@ -3021,6 +3023,7 @@ fn oidc_from_proto(
 		http::oidc::validate_endpoints(oidc.redirect_uri.clone(), login.as_ref(), logout.as_ref())
 			.map_err(config_err)?;
 	http::oidc::PreparedOidcPolicy {
+		bearer_audiences: None,
 		provider: http::oidc::PreparedOidcProvider {
 			issuer: oidc.issuer.clone(),
 			authorization_endpoint: endpoint("authorization endpoint", &oidc.authorization_endpoint)?,
@@ -3551,6 +3554,7 @@ fn traffic_policy_from_proto(
 				.collect::<Result<Vec<_>, _>>()?;
 			TrafficPolicy::APIKey(RequestPolicy::single(http::apikey::APIKeyAuthentication {
 				users: Arc::new(keys.into_iter().collect()),
+				globals: Default::default(),
 				mode,
 				location: authorization_location(
 					diagnostics,
@@ -4556,6 +4560,7 @@ fn traffic_policy_kind_name(policy: &TrafficPolicy) -> &'static str {
 		TrafficPolicy::Delay(_) => "delay",
 		TrafficPolicy::AI(_) => "ai",
 		TrafficPolicy::Authorization(_) => "authorization",
+		TrafficPolicy::RequireAuthentication(_) => "requireAuthentication",
 		TrafficPolicy::LocalRateLimit(_) => "localRateLimit",
 		TrafficPolicy::ConcurrencyLimit(_) => "concurrencyLimit",
 		TrafficPolicy::RemoteRateLimit(_) => "remoteRateLimit",
@@ -4567,7 +4572,6 @@ fn traffic_policy_kind_name(policy: &TrafficPolicy) -> &'static str {
 		TrafficPolicy::Oidc(_) => "oidc",
 		TrafficPolicy::BasicAuth(_) => "basicAuth",
 		TrafficPolicy::APIKey(_) => "apiKey",
-		TrafficPolicy::Budget(_) => "budget",
 		TrafficPolicy::Transformation(_) => "transformation",
 		TrafficPolicy::Csrf(_) => "csrf",
 		TrafficPolicy::RequestHeaderModifier(_) => "requestHeaderModifier",
@@ -4810,7 +4814,7 @@ fn convert_regex_rules(
 		Some(ActionKind::Reject) => llm::policy::Action::Reject,
 		Some(ActionKind::Audit) => llm::policy::Action::Audit,
 	};
-	let rules = rr
+	let rules: Vec<llm::policy::RegexRule> = rr
 		.rules
 		.iter()
 		.filter_map(|r| match &r.kind {
@@ -4858,7 +4862,10 @@ fn convert_regex_rules(
 			None => None,
 		})
 		.collect();
-	llm::policy::RegexRules { action, rules }
+	llm::policy::RegexRules {
+		action,
+		rules: rules.into(),
+	}
 }
 
 fn resolve_reference(target: Option<&proto::agent::BackendReference>) -> BackendReference {

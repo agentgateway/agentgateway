@@ -117,7 +117,9 @@ data: {"type":"response.completed","sequence_number":37,"response":{"created_at"
 
 {
   "input_tokens": 83,
+  "input_audio_tokens": 0,
   "output_tokens": 72,
+  "output_audio_tokens": 0,
   "total_tokens": 155,
   "reasoning_tokens": 0,
   "cached_input_tokens": 0,

@@ -20,9 +20,15 @@ data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use"
 event: content_block_delta
 data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"loc"}}
 
+event: error
+data: {"type":"error","error":{"type":"api_error","message":"Stream ended before the reply finished"}}
+
 
 
 {
   "provider_model": "gpt-4.1-mini",
-  "response_id": ""
+  "response_id": "",
+  "completion": [
+    "Hello"
+  ]
 }

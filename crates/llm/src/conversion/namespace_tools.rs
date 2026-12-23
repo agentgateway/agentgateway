@@ -7,9 +7,9 @@ use crate::AIError;
 use crate::types::responses::typed as responses;
 
 pub(crate) const NAMESPACE_SEPARATOR: &str = "__";
-/// Namespace descriptions are copied onto every member; bound the total copied so a small
-/// request cannot expand into a huge upstream one.
-const MAX_COPIED_DESCRIPTION_BYTES: usize = 8 * 1024 * 1024;
+/// A namespace's name and description are copied onto every member; bound the total copied so a
+/// small request cannot expand into a huge upstream one.
+const MAX_COPIED_NAMESPACE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OriginalTool {
@@ -49,7 +49,7 @@ impl NamespaceToolMap {
 
 	fn flatten_tools(&mut self, tools: &mut Option<Vec<responses::Tool>>) -> Result<(), AIError> {
 		if let Some(tools) = tools {
-			let mut copied_description_bytes = 0usize;
+			let mut copied_bytes = 0usize;
 			for tool in std::mem::take(tools) {
 				let responses::Tool::Namespace(namespace) = tool else {
 					tools.push(tool);
@@ -61,6 +61,10 @@ impl NamespaceToolMap {
 							"namespaced custom tools cannot be converted to function tools"
 						)));
 					};
+					copied_bytes += namespace.name.len();
+					if copied_bytes > MAX_COPIED_NAMESPACE_BYTES {
+						return Err(AIError::RequestTooLarge);
+					}
 					let name = format!("{}{NAMESPACE_SEPARATOR}{}", namespace.name, function.name);
 
 					self.aliases.insert(
@@ -73,8 +77,8 @@ impl NamespaceToolMap {
 					// Keep the namespace's instructions visible after removing its container.
 					let mut description = function.description;
 					if !namespace.description.is_empty() {
-						copied_description_bytes += namespace.description.len();
-						if copied_description_bytes > MAX_COPIED_DESCRIPTION_BYTES {
+						copied_bytes += namespace.description.len();
+						if copied_bytes > MAX_COPIED_NAMESPACE_BYTES {
 							return Err(AIError::RequestTooLarge);
 						}
 						let mut combined = namespace.description.clone();
@@ -277,5 +281,41 @@ mod tests {
 			assert_eq!(request["tool_choice"]["name"], "kernel__js");
 			assert_eq!(request["input"][0]["namespace"], "");
 		}
+	}
+
+	fn namespace_request(name: &str, description: &str, members: usize) -> responses::CreateResponse {
+		let tools: Vec<_> = (0..members)
+			.map(|i| json!({"type": "function", "name": format!("f{i}")}))
+			.collect();
+		serde_json::from_value(json!({
+			"input": "hello",
+			"tools": [{"type": "namespace", "name": name, "description": description, "tools": tools}]
+		}))
+		.unwrap()
+	}
+
+	#[test]
+	fn namespace_name_copies_count_toward_the_copy_limit() {
+		let name = "n".repeat(1024 * 1024);
+		let members = MAX_COPIED_NAMESPACE_BYTES / name.len();
+		let mut exact = namespace_request(&name, "", members);
+		NamespaceToolMap::rewrite_request(&mut exact).unwrap();
+		let mut combined = namespace_request(&name, "x", members);
+		assert!(matches!(
+			NamespaceToolMap::rewrite_request(&mut combined),
+			Err(AIError::RequestTooLarge)
+		));
+		let mut request = namespace_request(&name, "", members + 1);
+		assert!(matches!(
+			NamespaceToolMap::rewrite_request(&mut request),
+			Err(AIError::RequestTooLarge)
+		));
+
+		let mut request = namespace_request("kernel", "Runs code.", 2);
+		NamespaceToolMap::rewrite_request(&mut request).unwrap();
+		let request = serde_json::to_value(request).unwrap();
+		assert_eq!(request["tools"][0]["name"], "kernel__f0");
+		assert_eq!(request["tools"][1]["name"], "kernel__f1");
+		assert_eq!(request["tools"][1]["description"], "Runs code.");
 	}
 }

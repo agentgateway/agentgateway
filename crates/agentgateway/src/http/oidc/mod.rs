@@ -25,7 +25,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 
-pub use local::{LocalOidcConfig, OidcCredentials, OidcLogin, OidcLogout};
+pub use local::{LocalOidcConfig, OidcBearer, OidcCredentials, OidcLogin, OidcLogout};
 pub(crate) use local::{
 	PreparedOidcPolicy, PreparedOidcProvider, client_secret_method, validate_endpoints,
 };
@@ -129,6 +129,10 @@ impl<'de> Deserialize<'de> for ProviderEndpoint {
 	}
 }
 
+/// Marks a request whose `jwt::Claims` came from this policy, via a browser session or bearer JWT.
+#[derive(Debug, Clone, Copy)]
+pub struct Authenticated;
+
 /// Capabilities of the validated browser session attached to this request.
 #[derive(Debug, Clone)]
 pub struct AuthenticatedSession {
@@ -172,6 +176,8 @@ pub struct Provider {
 	pub authorization_endpoint: ProviderEndpoint,
 	pub token_endpoint: ProviderEndpoint,
 	pub id_token_validator: jwt::Jwt,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub bearer_validator: Option<jwt::Jwt>,
 }
 
 /// The OAuth client and how it authenticates at the token endpoint.
@@ -271,26 +277,33 @@ impl OidcPolicy {
 			.as_ref()
 			.is_some_and(|login| req.uri().path() == login.path);
 		let bearer = crate::http::auth::AuthorizationLocation::bearer_header();
-		let permissive = self.credentials == OidcCredentials::Permissive;
+		let passive = self.credentials == OidcCredentials::Passive;
+		let permissive = self.credentials == OidcCredentials::Permissive || passive;
 		if !is_login_path
 			&& (self.credentials == OidcCredentials::SessionOrBearer || permissive)
 			&& let Some(token) = bearer.extract(req)
 		{
-			match self.provider.id_token_validator.validate_claims(&token) {
+			let validator = self
+				.provider
+				.bearer_validator
+				.as_ref()
+				.unwrap_or(&self.provider.id_token_validator);
+			match validator.validate_claims(&token) {
 				Ok(claims) => {
 					if let Some(Value::String(sub)) = claims.inner.get("sub") {
 						log.jwt_sub = Some(sub.clone());
 					}
 					req.extensions_mut().insert(claims);
+					req.extensions_mut().insert(Authenticated);
 					bearer.remove(req).map_err(|e| Error::Http(e.into()))?;
 					return Ok(OidcResponse::default());
 				},
 				Err(e) if permissive => {
 					// The token may be valid for a later authentication policy; leave it in place.
-					debug!(error=%e, "ignoring invalid bearer id token in permissive mode");
+					debug!(error=%e, "ignoring invalid bearer token in permissive mode");
 				},
 				Err(e) => {
-					debug!(error=%e, "rejected invalid bearer id token");
+					debug!(error=%e, "rejected invalid bearer token");
 					return Err(Error::AuthenticationRequired);
 				},
 			}
@@ -327,6 +340,7 @@ impl OidcPolicy {
 							can_logout: self.logout.is_some(),
 						});
 						req.extensions_mut().insert(claims);
+						req.extensions_mut().insert(Authenticated);
 						return Ok(OidcResponse::default());
 					} else {
 						match self
@@ -351,6 +365,7 @@ impl OidcPolicy {
 									can_logout: self.logout.is_some(),
 								});
 								req.extensions_mut().insert(claims);
+								req.extensions_mut().insert(Authenticated);
 								return Ok(response);
 							},
 							Ok(None) => {},
@@ -378,42 +393,25 @@ impl OidcPolicy {
 			.login
 			.as_ref()
 			.and_then(|login| login.redirect.as_deref());
-		let mut response = if permissive && !is_login_path && !is_browser_navigation(req) {
+		let mut response = if passive && !is_login_path {
+			OidcResponse::default()
+		} else if permissive && !is_login_path && !is_browser_navigation(req) {
 			// Only browser navigations enter login; other requests continue to later policies.
 			OidcResponse::default()
 		} else if non_navigation {
 			if !clear_refresh_cookie && login_redirect.is_none() {
 				return Err(Error::AuthenticationRequired);
 			}
-			let mut response = crate::proxy::ProxyError::OidcFailure(Error::AuthenticationRequired)
-				.into_response_with_grpc(crate::http::is_grpc_request(req));
-			if let Some(destination) = login_redirect {
-				response.headers_mut().insert(
-					header::LOCATION,
-					HeaderValue::from_str(destination).map_err(|e| Error::Config(e.to_string()))?,
-				);
-				response
-					.headers_mut()
-					.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-			}
-			OidcResponse::default().with_response(response)
+			OidcResponse::default().with_response(login_required_response(req, login_redirect)?)
 		} else if let Some(login) = &self.login
 			&& let Some(destination) = &login.redirect
 			&& req.uri().path() != login.path
-			&& let Ok(mut destination) = destination.parse::<http::Uri>()
+			&& let Ok(destination) = destination.parse::<http::Uri>()
 			// A login page accidentally protected by this policy should start OAuth,
 			// not repeatedly redirect to itself (including when it has a query).
 			&& req.uri().path() != destination.path()
 		{
-			crate::http::modify_query_parameters(
-				&mut destination,
-				[(
-					"returnTo",
-					session::normalize_original_uri(req.uri().path_and_query()),
-				)],
-				std::iter::empty::<&str>(),
-			)?;
-			OidcResponse::default().with_response(build_redirect_response(&destination.to_string(), &[])?)
+			OidcResponse::default().with_response(login_page_redirect(req, destination)?)
 		} else {
 			// OIDC is an interactive browser policy: unauthenticated non-callback requests enter login.
 			callback::start_login(self, req)?
@@ -519,8 +517,44 @@ impl crate::store::RequestPolicyTrait for OidcPolicy {
 	}
 }
 
+/// Answers an unauthenticated request that cannot follow a login redirect: 401, with the login page
+/// in `Location` when there is one.
+pub(crate) fn login_required_response(
+	req: &Request,
+	login_page: Option<&str>,
+) -> Result<Response, Error> {
+	let mut response = crate::proxy::ProxyError::OidcFailure(Error::AuthenticationRequired)
+		.into_response_with_grpc(crate::http::is_grpc_request(req));
+	if let Some(destination) = login_page {
+		response.headers_mut().insert(
+			header::LOCATION,
+			HeaderValue::from_str(destination).map_err(|e| Error::Config(e.to_string()))?,
+		);
+		response
+			.headers_mut()
+			.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+	}
+	Ok(response)
+}
+
+/// Redirects to the login page, with `returnTo` set to the current request.
+pub(crate) fn login_page_redirect(
+	req: &Request,
+	mut login_page: http::Uri,
+) -> Result<Response, Error> {
+	crate::http::modify_query_parameters(
+		&mut login_page,
+		[(
+			"returnTo",
+			session::normalize_original_uri(req.uri().path_and_query()),
+		)],
+		std::iter::empty::<&str>(),
+	)?;
+	build_redirect_response(&login_page.to_string(), &[])
+}
+
 /// Detects browser navigation. Fetch metadata is authoritative; `Accept` is the fallback when absent.
-fn is_browser_navigation(req: &Request) -> bool {
+pub(crate) fn is_browser_navigation(req: &Request) -> bool {
 	match req.headers().get("sec-fetch-mode") {
 		Some(mode) => mode == "navigate",
 		None => accepts_html(req),

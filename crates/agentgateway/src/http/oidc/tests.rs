@@ -63,11 +63,11 @@ fn test_jwks_inline() -> FileInlineOrRemote {
 	FileInlineOrRemote::Inline(serde_json::to_string(&test_jwks()).expect("jwks"))
 }
 
-fn test_id_token_validator() -> jwt::Jwt {
+fn test_jwt_validator(audience: &str) -> jwt::Jwt {
 	let provider = jwt::Provider::from_jwks(
 		test_jwks(),
 		TEST_ISSUER.to_string(),
-		Some(vec![TEST_CLIENT_ID.to_string()]),
+		Some(vec![audience.to_string()]),
 		jwt::JWTValidationOptions::default(),
 	)
 	.expect("validator provider");
@@ -115,7 +115,8 @@ fn test_policy() -> OidcPolicy {
 			issuer: TEST_ISSUER.into(),
 			authorization_endpoint: provider_endpoint("https://issuer.example.com/authorize"),
 			token_endpoint: provider_endpoint("https://issuer.example.com/token"),
-			id_token_validator: test_id_token_validator(),
+			id_token_validator: test_jwt_validator(TEST_CLIENT_ID),
+			bearer_validator: None,
 		}),
 		client: secret_client(
 			TEST_CLIENT_ID,
@@ -136,7 +137,8 @@ fn test_callback_policy(token_endpoint: ProviderEndpoint) -> OidcPolicy {
 		issuer: TEST_ISSUER.into(),
 		authorization_endpoint: provider_endpoint("https://issuer.example.com/authorize"),
 		token_endpoint,
-		id_token_validator: test_id_token_validator(),
+		id_token_validator: test_jwt_validator(TEST_CLIENT_ID),
+		bearer_validator: None,
 	});
 	policy
 }
@@ -172,13 +174,14 @@ fn encoded_callback_state(transaction_id: &str, csrf_state: &str) -> String {
 }
 
 fn signed_id_token(nonce: &str) -> String {
-	signed_id_token_for_audience(TEST_CLIENT_ID, nonce)
+	signed_token(TEST_CLIENT_ID, nonce, "JWT")
 }
 
-fn signed_id_token_for_audience(aud: &str, nonce: &str) -> String {
+fn signed_token(aud: &str, nonce: &str, typ: &str) -> String {
 	crate::crypto::jwt::init();
 	let mut header = Header::new(Algorithm::ES256);
 	header.kid = Some(TEST_KEY_ID.into());
+	header.typ = Some(typ.into());
 	jsonwebtoken::encode(
 		&header,
 		&TestIdTokenClaims {
@@ -269,6 +272,7 @@ fn explicit_local_oidc_config() -> LocalOidcConfig {
 		login: None,
 		logout: None,
 		credentials: Default::default(),
+		bearer: None,
 	}
 }
 
@@ -965,7 +969,7 @@ fn assert_outcome(
 #[tokio::test]
 async fn apply_bearer_credentials() {
 	let id_token = signed_id_token(TEST_NONCE);
-	let wrong_audience = signed_id_token_for_audience("other-client", TEST_NONCE);
+	let wrong_audience = signed_token("other-client", TEST_NONCE, "JWT");
 	// Rows without `Sec-Fetch-Mode` are navigations, so a bearer the policy does not consume
 	// shows up as a login redirect rather than the same 401 an invalid bearer gets.
 	for (name, credentials, bearer, fetch_mode, expected) in [
@@ -1053,6 +1057,49 @@ async fn apply_bearer_credentials() {
 }
 
 #[tokio::test]
+async fn bearer_audiences_are_independent_of_browser_sessions() {
+	let config = LocalOidcConfig {
+		credentials: Some(OidcCredentials::SessionOrBearer),
+		bearer: Some(OidcBearer {
+			audiences: vec!["other-client".into()],
+		}),
+		..explicit_local_oidc_config()
+	};
+	let policy = compile_local_policy(config, translated_policy_id("policy"))
+		.await
+		.expect("compile oidc policy");
+	for (aud, typ, bearer, expected) in [
+		("other-client", "at+jwt", true, Outcome::Authenticated),
+		(TEST_CLIENT_ID, "JWT", true, Outcome::Rejected),
+		("other-client", "JWT", false, Outcome::Rejected),
+		(TEST_CLIENT_ID, "JWT", false, Outcome::Authenticated),
+	] {
+		let token = signed_token(aud, TEST_NONCE, typ);
+		let mut req = request(Method::GET, "https://app.example.com/private", None);
+		req
+			.headers_mut()
+			.insert("sec-fetch-mode", "cors".parse().unwrap());
+		if bearer {
+			req.headers_mut().insert(
+				header::AUTHORIZATION,
+				format!("Bearer {token}").parse().unwrap(),
+			);
+		} else {
+			let encoded = policy
+				.session
+				.encode_browser_session(&browser_session(token))
+				.expect("encode session");
+			add_cookie(
+				&mut req,
+				format!("{}={encoded}", policy.session.cookie_name),
+			);
+		}
+		let result = test_helpers::test_policy(&policy, &mut req).await;
+		assert_outcome(aud, result, &req, expected);
+	}
+}
+
+#[tokio::test]
 async fn apply_session_with_bearer() {
 	let id_token = signed_id_token(TEST_NONCE);
 	for (name, credentials, bearer, expected) in [
@@ -1113,6 +1160,41 @@ async fn apply_session_with_bearer() {
 			);
 		}
 	}
+}
+
+#[tokio::test]
+async fn route_jwt_replaces_passive_oidc_session_claims() {
+	use crate::http::require_authentication::{AuthCredential, RequireAuthentication};
+
+	let mut policy = test_policy();
+	policy.credentials = OidcCredentials::Passive;
+	let mut req = request(Method::GET, "https://app.example.com/private", None);
+	add_cookie(&mut req, encoded_session_cookie(&policy));
+	let bearer = signed_token("route", TEST_NONCE, "JWT");
+	req.headers_mut().insert(
+		header::AUTHORIZATION,
+		format!("Bearer {bearer}").parse().unwrap(),
+	);
+
+	let _ = test_helpers::test_policy(&policy, &mut req).await.unwrap();
+	assert!(req.extensions().get::<Authenticated>().is_some());
+
+	let require_jwt = RequireAuthentication {
+		accepts: vec![AuthCredential::JwtAuth],
+		login_page: None,
+	};
+	assert!(
+		test_helpers::test_policy(&require_jwt, &mut req)
+			.await
+			.is_err()
+	);
+	test_jwt_validator("route")
+		.apply(None, &mut req)
+		.await
+		.unwrap();
+	let _ = test_helpers::test_policy(&require_jwt, &mut req)
+		.await
+		.unwrap();
 }
 
 #[tokio::test]
@@ -1500,7 +1582,8 @@ async fn token_endpoint_auth_modes_shape_exchange_requests() {
 			issuer: TEST_ISSUER.into(),
 			authorization_endpoint: provider_endpoint("https://issuer.example.com/authorize"),
 			token_endpoint: provider_endpoint(format!("{}/token", mock.uri())),
-			id_token_validator: test_id_token_validator(),
+			id_token_validator: test_jwt_validator(TEST_CLIENT_ID),
+			bearer_validator: None,
 		};
 		let client_config = secret_client(client_id, client_secret, token_endpoint_auth);
 
@@ -1587,7 +1670,8 @@ async fn token_exchange_bounds_transport_failures() {
 			issuer: TEST_ISSUER.into(),
 			authorization_endpoint: provider_endpoint("https://issuer.example.com/authorize"),
 			token_endpoint: provider_endpoint(format!("{}/token", mock.uri())),
-			id_token_validator: test_id_token_validator(),
+			id_token_validator: test_jwt_validator(TEST_CLIENT_ID),
+			bearer_validator: None,
 		};
 		let client_config = secret_client(
 			TEST_CLIENT_ID,
@@ -1943,6 +2027,7 @@ async fn local_oidc_config_compiles_supported_provider_sources() {
 				login: None,
 				logout: None,
 				credentials: Default::default(),
+				bearer: None,
 			},
 			provider_endpoint(format!("{}/authorize", mock.uri())),
 			provider_endpoint(format!("{}/token", mock.uri())),
@@ -2027,6 +2112,7 @@ async fn discovery_rejects_relative_provider_endpoints() {
 		login: None,
 		logout: None,
 		credentials: Default::default(),
+		bearer: None,
 	};
 	let err = compile_local_policy(policy, translated_policy_id("discovery-relative-endpoints"))
 		.await
@@ -2098,6 +2184,7 @@ async fn local_oidc_config_rejects_invalid_configuration() {
 				login: None,
 				logout: None,
 				credentials: Default::default(),
+				bearer: None,
 			},
 			"authorizationEndpoint, tokenEndpoint, and jwks must either all be set or all be omitted",
 		),
@@ -2132,6 +2219,7 @@ async fn local_oidc_config_rejects_invalid_configuration() {
 				login: None,
 				logout: None,
 				credentials: Default::default(),
+				bearer: None,
 			},
 			"tokenEndpointAuth must be omitted unless authorizationEndpoint, tokenEndpoint, and jwks are configured explicitly",
 		),
@@ -2355,7 +2443,8 @@ async fn private_key_jwt_shapes_exchange_requests() {
 		issuer: TEST_ISSUER.into(),
 		authorization_endpoint: provider_endpoint("https://issuer.example.com/authorize"),
 		token_endpoint: provider_endpoint(format!("{}/token", mock.uri())),
-		id_token_validator: test_id_token_validator(),
+		id_token_validator: test_jwt_validator(TEST_CLIENT_ID),
+		bearer_validator: None,
 	};
 	let client_config = ClientConfig {
 		client_id: TEST_CLIENT_ID.into(),

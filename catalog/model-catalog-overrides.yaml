@@ -16,6 +16,10 @@ providers:
         tags: [always_on_thinking]
       "*opus-5.5*":
         tags: [always_on_thinking]
+      "*opus-5-6*":
+        tags: [adaptive_thinking, always_on_thinking]
+      "*opus-5.6*":
+        tags: [adaptive_thinking, always_on_thinking]
       "*sonnet-5-5*":
         tags: [between_tools_thinking]
       "*sonnet-5.5*":

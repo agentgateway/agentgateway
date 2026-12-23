@@ -390,19 +390,16 @@ impl BudgetPolicy {
 	/// retained; otherwise the counter starts in the current epoch-aligned window.
 	pub fn register(
 		&self,
-		authentication: &crate::http::apikey::APIKeyAuthentication,
+		users: &HashMap<crate::http::apikey::APIKeyHash, crate::http::apikey::APIKeyPolicy>,
 		database_configured: bool,
 	) -> anyhow::Result<()> {
 		let now = Utc::now();
-		let has_budgets = authentication
-			.users
-			.values()
-			.any(|policy| policy.budgets.is_some());
+		let has_budgets = users.values().any(|policy| policy.budgets.is_some());
 		anyhow::ensure!(
 			!has_budgets || self.database.get().is_some() || database_configured,
 			"API key budgets require config.database to be configured"
 		);
-		for (key_hash, policy) in authentication.users.iter() {
+		for (key_hash, policy) in users {
 			let Some(budgets) = policy.budgets.as_ref() else {
 				continue;
 			};
@@ -499,6 +496,23 @@ impl BudgetPolicy {
 		Ok(blocked)
 	}
 
+	#[allow(clippy::result_large_err)]
+	pub(crate) fn apply(
+		&self,
+		log: &mut crate::telemetry::log::RequestLog,
+	) -> Result<(), ProxyError> {
+		for budgets in std::mem::take(&mut log.pending_budgets) {
+			if let Some(exceeded) = self.check(&budgets).map_err(ProxyError::Processing)? {
+				return Err(ProxyError::BudgetExceeded(exceeded));
+			}
+			log.budget_settlements.push(BudgetSettlement {
+				policy: self.clone(),
+				budgets,
+			});
+		}
+		Ok(())
+	}
+
 	/// Charges completed response cost or tokens to each in-memory counter and its pending database
 	/// delta. A counter is advanced first if the request crossed a window boundary.
 	fn settle(&self, budgets: &MatchedBudgets, response: &LLMContext) {
@@ -551,32 +565,6 @@ impl BudgetSettlement {
 	}
 }
 
-impl crate::store::RequestPolicyTrait for BudgetPolicy {
-	async fn apply(
-		&self,
-		_client: &crate::proxy::httpproxy::PolicyClient,
-		log: &mut crate::telemetry::log::RequestLog,
-		req: &mut crate::http::Request,
-	) -> Result<crate::http::PolicyResponse, ProxyError> {
-		let Some(budgets) = req.extensions_mut().remove::<MatchedBudgets>() else {
-			return Ok(crate::http::PolicyResponse::default());
-		};
-
-		if let Some(exceeded) = self
-			.check(&budgets)
-			.map_err(crate::proxy::ProxyError::Processing)?
-		{
-			return Err(crate::proxy::ProxyError::BudgetExceeded(exceeded));
-		}
-
-		log.budgets.push(BudgetSettlement {
-			policy: self.clone(),
-			budgets,
-		});
-		Ok(crate::http::PolicyResponse::default())
-	}
-}
-
 #[cfg(test)]
 #[path = "postgres_tests.rs"]
 mod postgres_tests;
@@ -610,7 +598,7 @@ mod tests {
 		.unwrap();
 		let authentication = keys.compile().unwrap();
 		let err = BudgetPolicy::default()
-			.register(&authentication, false)
+			.register(&authentication.users, false)
 			.unwrap_err();
 		assert_eq!(
 			err.to_string(),
@@ -686,11 +674,13 @@ mod tests {
 			}))
 			.unwrap();
 		let policy = BudgetPolicy::default();
-		policy.register(&current.compile().unwrap(), true).unwrap();
+		policy
+			.register(&current.compile().unwrap().users, true)
+			.unwrap();
 
 		let candidate = policy.registration_policy();
 		candidate
-			.register(&replacement.compile().unwrap(), true)
+			.register(&replacement.compile().unwrap().users, true)
 			.unwrap();
 		assert_eq!(policy.status(None).unwrap().budgets[0].name, "old");
 
@@ -961,8 +951,8 @@ CREATE TABLE budget_usage (
 			.initialize(crate::database::DatabasePool::Sqlite(pool.clone()))
 			.await
 			.unwrap();
-		policy.register(&with_ids, true).unwrap();
-		policy.register(&without_id, true).unwrap();
+		policy.register(&with_ids.users, true).unwrap();
+		policy.register(&without_id.users, true).unwrap();
 		policy.move_legacy_rows().await.unwrap();
 
 		let rows = sqlx::query_as::<_, (String, i64)>(
@@ -1015,7 +1005,7 @@ CREATE TABLE budget_usage (
 			.initialize(crate::database::DatabasePool::Sqlite(pool.clone()))
 			.await
 			.unwrap();
-		policy.register(&authentication, true).unwrap();
+		policy.register(&authentication.users, true).unwrap();
 		{
 			let mut counter = policy.counters.get_mut(&budget_id).unwrap();
 			counter.amount = Decimal::from(10);
@@ -1029,7 +1019,7 @@ CREATE TABLE budget_usage (
 			.initialize(crate::database::DatabasePool::Sqlite(pool.clone()))
 			.await
 			.unwrap();
-		restarted.register(&authentication, true).unwrap();
+		restarted.register(&authentication.users, true).unwrap();
 		assert_eq!(
 			restarted.counters.get(&budget_id).unwrap().amount,
 			Decimal::from(10)

@@ -2,9 +2,13 @@ export async function sendChatCompletion(args: {
 	baseUrl: string;
 	model: string;
 	apiKey?: string;
+	useSession?: boolean;
 	messages: Array<Record<string, unknown>>;
 	tools?: unknown[];
 	stream?: boolean;
+	maxTokens?: number;
+	disableReasoning?: boolean;
+	signal?: AbortSignal;
 	headers?: Record<string, string>;
 }) {
 	const url = `${args.baseUrl.replace(/\/$/, '')}/v1/chat/completions`;
@@ -15,20 +19,57 @@ export async function sendChatCompletion(args: {
 	if (args.apiKey) headers.Authorization = `Bearer ${args.apiKey}`;
 	const response = await fetch(url, {
 		method: 'POST',
-		credentials: 'omit',
+		signal: args.signal,
+		credentials: args.useSession ? 'same-origin' : 'omit',
 		headers,
 		body: JSON.stringify({
 			model: args.model,
 			messages: args.messages,
+			max_tokens: args.maxTokens,
+			reasoning_effort: args.disableReasoning ? 'none' : undefined,
 			...(args.tools?.length ? { tools: args.tools, tool_choice: 'auto' } : {}),
 			stream: Boolean(args.stream)
 		})
 	});
 	const text = await response.text();
+	const body = parseJsonOrText(text);
 	if (!response.ok) {
+		const error = body && typeof body === 'object' && 'error' in body && body.error;
+		if (
+			error &&
+			typeof error === 'object' &&
+			'message' in error &&
+			typeof error.message === 'string'
+		) {
+			throw new Error(error.message);
+		}
 		throw new Error(text || `${response.status} ${response.statusText}`);
 	}
-	return parseJsonOrText(text);
+	return body;
+}
+
+export async function testChatModel(args: {
+	useSession: boolean;
+	baseUrl: string;
+	model: string;
+	disableReasoning: boolean;
+}) {
+	const result = await sendChatCompletion({
+		...args,
+		messages: [{ role: 'user', content: 'Reply with only OK.' }],
+		// Some providers count reasoning tokens against the completion limit.
+		maxTokens: 64,
+		signal: AbortSignal.timeout(30000)
+	});
+	if (
+		!result ||
+		typeof result !== 'object' ||
+		!('choices' in result) ||
+		!Array.isArray(result.choices) ||
+		!result.choices[0]?.message
+	) {
+		throw new Error('The gateway did not return a chat completion.');
+	}
 }
 
 function parseJsonOrText(text: string) {
@@ -39,10 +80,12 @@ function parseJsonOrText(text: string) {
 	}
 }
 
+export type McpAuth = 'session' | 'none' | { bearerToken: string };
+
 export async function sendMcpJsonRpc(args: {
 	baseUrl: string;
 	sessionId?: string;
-	bearerToken?: string;
+	auth: McpAuth;
 	body: unknown;
 }) {
 	const headers: Record<string, string> = {
@@ -50,12 +93,13 @@ export async function sendMcpJsonRpc(args: {
 		'Content-Type': 'application/json'
 	};
 	if (args.sessionId) headers['mcp-session-id'] = args.sessionId;
-	if (args.bearerToken?.trim()) headers.Authorization = `Bearer ${args.bearerToken.trim()}`;
+	if (typeof args.auth === 'object' && args.auth.bearerToken.trim())
+		headers.Authorization = `Bearer ${args.auth.bearerToken.trim()}`;
 	let response: Response;
 	try {
 		response = await fetch(args.baseUrl, {
 			method: 'POST',
-			credentials: 'omit',
+			credentials: args.auth === 'session' ? 'same-origin' : 'omit',
 			headers,
 			body: JSON.stringify(args.body)
 		});

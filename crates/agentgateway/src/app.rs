@@ -315,8 +315,8 @@ impl Bound {
 		self.ready.clone()
 	}
 
-	pub fn bind_addresses(&self) -> Vec<std::net::SocketAddr> {
-		self.stores.binds.read().bind_addresses()
+	pub fn bind_address(&self, key: &str) -> Option<std::net::SocketAddr> {
+		self.stores.binds.read().bind_address(key)
 	}
 
 	pub async fn wait_termination(self) -> anyhow::Result<()> {

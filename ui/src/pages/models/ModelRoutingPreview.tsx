@@ -6,8 +6,10 @@ import { useState } from 'react';
 import { type CatalogModel, getModelCatalog } from '@/api/costsApi';
 import { catalogProviderKeys } from '@/components/CatalogModelSelector';
 import { ProviderIcon } from '@/components/ProviderIcon';
-import { providerDisplayName } from '@/config';
+import { providerDisplayName, providerReferenceName } from '@/config';
 import { isWildcardModelName, wildcardMatchesModel } from '@/modelResolution';
+import { outgoingModel } from '@/outgoingModel';
+import type { LlmModel, LlmProvider } from '@/types';
 
 export type RoutingUpstream =
 	| { kind: 'same' }
@@ -34,48 +36,116 @@ const PROVIDER_FAMILIES: Record<string, string> = {
 
 const RECENT_MS = 90 * 24 * 60 * 60 * 1000;
 
-/** Shows how a request for an example model name is matched and forwarded to the provider. */
-export function ModelRoutingPreview(props: {
-	match: string;
-	upstream: RoutingUpstream;
+export function routingUpstream(model: LlmModel, providers: LlmProvider[]): RoutingUpstream {
+	const source = model.provider ? outgoingModel(model, providers) : null;
+	if (source?.kind === 'fixed') return { kind: 'fixed', model: source.value };
+	if (source?.kind === 'expression') {
+		const prefix = strippedModelPrefix(source.value);
+		return prefix ? { kind: 'strip', prefix } : { kind: 'expression' };
+	}
+	return { kind: 'same' };
+}
+
+export function strippedModelPrefix(expression: string) {
+	return /^llmRequest\.model\.stripPrefix\(\s*(["'])([^"'\\]+)\1\s*\)$/.exec(
+		expression.trim()
+	)?.[2];
+}
+
+/** Client Setup, the routing diagram and the chat test share the same suggested request. */
+export function useModelRoutingPreview(props: {
+	model: LlmModel | undefined;
+	providers: LlmProvider[];
 	provider: string | null;
-	/** Model names already configured for this provider, preferred as examples. */
-	configuredModels: string[];
+	otherModels: LlmModel[];
 	onCustomize?: () => void;
 }) {
+	const { model } = props;
+	const match = model?.name.trim() ?? '';
+	const upstream: RoutingUpstream = model
+		? routingUpstream(model, props.providers)
+		: { kind: 'same' };
+	const reference = providerReferenceName(model?.provider ?? null);
+	const shared = reference ? props.providers.find(item => item.name === reference) : undefined;
+	const params = shared?.params ?? model?.params;
+	const bedrockRegion =
+		(shared?.provider ?? model?.provider) === 'bedrock' &&
+		!params?.bedrockEndpointPreference?.startsWith('mantle')
+			? params?.awsRegion
+			: undefined;
+	const wildcard = isWildcardModelName(match);
 	const catalog = useQuery({
+		enabled: Boolean(match && props.provider),
 		queryKey: ['model-catalog'],
 		queryFn: getModelCatalog,
 		staleTime: Number.POSITIVE_INFINITY,
 		retry: false
 	});
-	const [typed, setTyped] = useState<string | null>(null);
-	const match = props.match.trim();
-	if (!match) return null;
-
-	const wildcard = isWildcardModelName(match);
+	const [typed, setTyped] = useState<{ match: string; name: string }>();
 	const keys = catalogProviderKeys(props.provider);
-	const chatModels = Object.entries(catalog.data?.providers ?? {})
-		.filter(([provider]) => keys.includes(provider.toLowerCase()))
-		.flatMap(([, provider]) =>
-			Object.entries(provider.models)
-				.filter(([, model]) => isGeneralChat(model))
-				.map(([id, model]) => ({ id, released: Date.parse(model.released ?? '') || 0 }))
-		);
+	const providers = Object.entries(catalog.data?.providers ?? {}).filter(([provider]) =>
+		keys.includes(provider.toLowerCase())
+	);
+	const chatModels = wildcard
+		? providers.flatMap(([, provider]) =>
+				Object.entries(provider.models)
+					.filter(([, model]) => isGeneralChat(model))
+					.map(([id, model]) => ({ id, released: Date.parse(model.released ?? '') || 0 }))
+			)
+		: [];
 	const clientName = (id: string) => {
 		const candidates =
-			props.upstream.kind === 'strip'
-				? [`${props.upstream.prefix}${id}`]
-				: [id, match.replace('*', id)];
+			upstream.kind === 'strip' ? [`${upstream.prefix}${id}`] : [id, match.replace('*', id)];
 		return candidates.find(name => wildcardMatchesModel(match, name));
 	};
+	const suggested = wildcard
+		? exampleModel(
+				props.otherModels
+					.filter(
+						other =>
+							!isWildcardModelName(other.name) &&
+							JSON.stringify(other.provider) === JSON.stringify(model?.provider)
+					)
+					.map(other => other.name),
+				chatModels,
+				props.provider,
+				clientName,
+				bedrockRegion
+			)
+		: undefined;
 	const example = wildcard
-		? (typed ??
-			exampleModel(props.configuredModels, chatModels, props.provider, clientName) ??
+		? ((typed?.match === match ? typed.name : undefined) ??
+			suggested ??
 			match.replace('*', 'model'))
 		: match;
 	const matched = !wildcard || wildcardMatchesModel(match, example);
-	const upstreamModel = matched ? forwardedModel(props.upstream, example) : null;
+	const upstreamModel = matched ? forwardedModel(upstream, example.trim()) : null;
+	const catalogModel = upstreamModel
+		? providers.map(([, provider]) => provider.models[upstreamModel]).find(Boolean)
+		: undefined;
+	return {
+		provider: props.provider,
+		onCustomize: props.onCustomize,
+		upstream,
+		suggested,
+		matched,
+		upstreamModel,
+		supportsChat:
+			!catalog.isLoading && (catalogModel?.endpoints?.includes('/chat/completions') ?? true),
+		disableReasoning: catalogModel?.reasoning?.effort?.includes('none') ?? false,
+		match,
+		wildcard,
+		example,
+		options: [...new Set(chatModels.flatMap(model => clientName(model.id) ?? []))]
+			.sort()
+			.map(value => ({ value })),
+		onChange: (name: string) => setTyped({ match, name })
+	};
+}
+
+export function ModelRoutingPreview(props: ReturnType<typeof useModelRoutingPreview>) {
+	const { match, wildcard, example, matched, upstreamModel, upstream } = props;
+	if (!match) return null;
 	const providerName = props.provider ? providerDisplayName(props.provider) : 'the provider';
 	const customize = props.onCustomize ? (
 		<Button
@@ -113,16 +183,14 @@ export function ModelRoutingPreview(props: {
 					<AutoComplete
 						className="route-pill-editor"
 						value={example}
-						options={[...new Set(chatModels.flatMap(model => clientName(model.id) ?? []))]
-							.sort()
-							.map(value => ({ value }))}
+						options={props.options}
 						filterOption={(input, option) =>
 							String(option?.value ?? '')
 								.toLowerCase()
 								.includes(input.toLowerCase())
 						}
 						popupMatchSelectWidth={false}
-						onChange={setTyped}
+						onChange={props.onChange}
 					>
 						<Input
 							aria-label="Example requested model"
@@ -147,13 +215,13 @@ export function ModelRoutingPreview(props: {
 						</code>
 					) : (
 						<span className="route-pill route-pill-empty">
-							{matched ? upstreamPlaceholder(props.upstream) : 'No match'}
+							{matched ? upstreamPlaceholder(upstream) : 'No match'}
 						</span>
 					)}
 				</span>
 				<span className="route-caption">Client sends</span>
 				<span />
-				<span className="route-caption">{gatewayCaption(props.upstream, matched)}</span>
+				<span className="route-caption">{gatewayCaption(upstream, matched)}</span>
 				<span />
 				<span className="route-caption">
 					{props.provider ? <ProviderIcon provider={props.provider} /> : null}
@@ -210,26 +278,64 @@ function gatewayCaption(upstream: RoutingUpstream, matched: boolean) {
 	}
 }
 
-/**
- * A model name a client would recognize: a catalog chat model already configured, else a recent one
- * from the provider's own family, preferring the shortest name since flagship models rarely carry
- * date or variant suffixes.
- */
+// Prefer lightweight chat tiers for example requests and connection tests.
+function modelTier(id: string) {
+	if (/(?:^|[./])claude-/.test(id)) {
+		if (/-haiku\b/.test(id)) return 0;
+		if (/-sonnet\b/.test(id)) return 1;
+		if (/-opus\b/.test(id)) return 2;
+		if (/-fable\b/.test(id)) return 3;
+	}
+	if (/(?:^|[./])gpt-/.test(id)) {
+		if (/-(luna|nano)$/.test(id)) return 0;
+		if (/-(terra|mini)$/.test(id)) return 1;
+		if (/(?:-sol|gpt-\d+(?:\.\d+)?o?)$/.test(id)) return 2;
+		if (/-(astra|pro)$/.test(id)) return 3;
+	}
+	return 4;
+}
+
 function exampleModel(
 	configured: string[],
 	chatModels: ChatModel[],
 	provider: string | null,
-	clientName: (id: string) => string | undefined
+	clientName: (id: string) => string | undefined,
+	bedrockRegion?: string | null
 ) {
 	const candidates = chatModels.filter(model => clientName(model.id));
 	const known = candidates.find(model => configured.includes(model.id));
 	if (known) return clientName(known.id);
 	const family = PROVIDER_FAMILIES[(provider ?? '').toLowerCase()];
 	const familyModels = family ? candidates.filter(model => model.id.startsWith(family)) : [];
-	const pool = familyModels.length ? familyModels : candidates;
+	let pool = familyModels.length ? familyModels : candidates;
+	if (bedrockRegion && family) {
+		const geo = bedrockProfileGeo(bedrockRegion);
+		const regional = candidates.filter(model => model.id.startsWith(`${geo}.${family}`));
+		if (regional.length) pool = regional;
+	}
 	const newest = Math.max(0, ...pool.map(model => model.released));
 	const best = pool
 		.filter(model => model.released >= newest - RECENT_MS)
-		.sort((a, b) => a.id.length - b.id.length || a.id.localeCompare(b.id))[0];
+		.sort(
+			(a, b) =>
+				modelTier(a.id) - modelTier(b.id) || a.id.length - b.id.length || a.id.localeCompare(b.id)
+		)[0];
 	return best ? clientName(best.id) : undefined;
+}
+
+// Bedrock profile IDs use a geography rather than the full AWS region name.
+function bedrockProfileGeo(region: string) {
+	switch (region) {
+		case 'ap-southeast-2':
+		case 'ap-southeast-4':
+			return 'au';
+		case 'ap-northeast-1':
+		case 'ap-northeast-3':
+			return 'jp';
+		case 'ap-south-1':
+		case 'ap-south-2':
+			return 'in';
+		default:
+			return region.startsWith('ap-') ? 'apac' : region.split('-')[0];
+	}
 }

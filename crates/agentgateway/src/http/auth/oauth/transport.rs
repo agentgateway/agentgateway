@@ -115,6 +115,7 @@ fn token_endpoint_backend_error(status: StatusCode, source: anyhow::Error) -> Ba
 	}
 }
 
+#[serde_with::serde_as]
 #[derive(Debug, Deserialize)]
 struct TokenResponse {
 	access_token: SecretString,
@@ -123,7 +124,9 @@ struct TokenResponse {
 	issued_token_type: Option<String>,
 	#[serde(default)]
 	token_type: Option<String>,
+	// Some providers, such as Azure AD v1, send a numeric string
 	#[serde(default)]
+	#[serde_as(as = "Option<serde_with::PickFirst<(_, serde_with::DisplayFromStr)>>")]
 	expires_in: Option<u64>,
 }
 
@@ -593,4 +596,27 @@ fn build_token_request_form(
 		body: ser.finish(),
 		basic_auth,
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use rstest::rstest;
+
+	use super::TokenResponse;
+
+	#[rstest]
+	#[case::number(r#"{"access_token":"t","expires_in":3599}"#, Some(3599))]
+	#[case::numeric_string(r#"{"access_token":"t","expires_in":"3599"}"#, Some(3599))]
+	#[case::missing(r#"{"access_token":"t"}"#, None)]
+	fn decodes_expires_in(#[case] body: &str, #[case] expected: Option<u64>) {
+		let resp: TokenResponse = serde_json::from_str(body).unwrap();
+		assert_eq!(resp.expires_in, expected);
+	}
+
+	#[test]
+	fn rejects_non_numeric_expires_in() {
+		assert!(
+			serde_json::from_str::<TokenResponse>(r#"{"access_token":"t","expires_in":"soon"}"#).is_err()
+		);
+	}
 }

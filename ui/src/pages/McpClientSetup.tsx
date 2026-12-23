@@ -1,148 +1,121 @@
+import { Link } from '@tanstack/react-router';
 import { Input } from 'antd';
 import { Server } from 'lucide-react';
 import { Fragment, useState } from 'react';
 
-import {
-	Dropdown,
-	Field,
-	FieldGroup,
-	PageHeader,
-	Panel,
-	StatusBanner
-} from '@/components/Primitives';
-import { maskKey } from '@/credentialDisplay';
+import { httpWarning, shellQuote, usesRemoteHttp } from '@/clientSetup';
+import { Dropdown, Field, FieldGroup, StatusBanner } from '@/components/Primitives';
 import { mcpGatewayUrl } from '@/gatewayUrls';
-import { useMcpEndpoints, useRuntimeInfo } from '@/hooks';
+import { useMcpClientAuth, useMcpEndpoints, useRuntimeInfo } from '@/hooks';
 import { mcpEndpointLabel } from '@/mcp';
-import { type ClientRecipe, ClientRecipeCard } from '@/pages/ClientSetup';
+import { type ClientRecipe, ClientRecipeBody } from '@/pages/ClientSetup';
 
-export function McpClientSetupPage() {
+export function McpClientSection(props: { client: string }) {
 	const { endpoints, targetsHidden } = useMcpEndpoints();
 	const runtime = useRuntimeInfo();
 	const [endpointPath, setEndpointPath] = useState('');
 	const selectedEndpoint =
 		endpoints.find(endpoint => (endpoint.endpoint ?? '') === endpointPath) ?? endpoints[0];
-	const derivedUrl = mcpGatewayUrl(runtime.data?.config?.endpoints.mcp, selectedEndpoint?.path);
-	const [serverUrl, setServerUrl] = useState(derivedUrl);
-	const [serverUrlTouched, setServerUrlTouched] = useState(false);
+	const url = mcpGatewayUrl(runtime.data, selectedEndpoint?.path);
+	const auth = useMcpClientAuth(selectedEndpoint);
 	const [serverName, setServerName] = useState('agentgateway');
-	const [bearerToken, setBearerToken] = useState('');
-	const [selectedIntegration, setSelectedIntegration] = useState('claude-code');
+	const [apiKey, setApiKey] = useState('');
+	// With mcpAuthentication, clients sign in on their own.
+	const keyField = !auth.policiesKnown
+		? 'optional'
+		: auth.negotiatesAuth
+			? auth.acceptsKeys && 'optional'
+			: auth.acceptsKeys
+				? 'key'
+				: auth.requiresBearer && 'token';
+	const bearerToken = keyField ? apiKey.trim() : '';
 
-	const effectiveUrl = serverUrlTouched ? serverUrl : derivedUrl;
-	const effectiveName = serverName.trim() || 'agentgateway';
+	const recipe = mcpClientRecipes({
+		url,
+		serverName: serverName.trim() || 'agentgateway',
+		bearerToken
+	}).find(recipe => recipe.id === props.client);
+	if (!recipe) return null;
 	const hasTargets = endpoints.some(endpoint => endpoint.targets.length > 0);
-	const recipes = mcpClientRecipes({
-		url: effectiveUrl.trim(),
-		serverName: effectiveName,
-		bearerToken: bearerToken.trim()
-	});
-	const activeRecipe = recipes.find(recipe => recipe.id === selectedIntegration) ?? recipes[0];
 
 	return (
-		<div className="page-stack">
-			<PageHeader
-				title="Client Setup"
-				description="Generate connection settings and snippets for MCP clients."
-			/>
-			{!hasTargets ? (
-				targetsHidden ? (
+		<>
+			{!hasTargets &&
+				(targetsHidden ? (
 					<StatusBanner state="info" title="MCP servers are hidden">
 						Your access does not include viewing MCP servers.
 					</StatusBanner>
 				) : (
 					<StatusBanner state="warn" title="No MCP servers configured">
-						Add an MCP server before connecting clients to the gateway.
+						<Link to="/mcp/servers">Add an MCP server</Link> before connecting clients to the
+						gateway.
 					</StatusBanner>
-				)
-			) : null}
-
-			<section className="client-setup-layout">
-				<Panel className="client-setup-controls">
-					<div className="section-heading">
-						<h3>Connection</h3>
-					</div>
-					{endpoints.length > 1 ? (
-						<FieldGroup label="MCP endpoint">
-							<Dropdown
-								ariaLabel="MCP endpoint"
-								value={selectedEndpoint?.endpoint ?? ''}
-								options={endpoints.map(endpoint => ({
-									value: endpoint.endpoint ?? '',
-									label: mcpEndpointLabel(endpoint),
-									description: `${endpoint.targets.length} ${endpoint.targets.length === 1 ? 'server' : 'servers'}`,
-									icon: <Server size={16} />
-								}))}
-								onChange={value => {
-									setEndpointPath(value);
-									setServerUrlTouched(false);
-								}}
-							/>
-						</FieldGroup>
-					) : null}
-					<Field label="MCP endpoint URL" hint="Streamable HTTP endpoint clients connect to.">
-						<Input
-							value={effectiveUrl}
-							onChange={event => {
-								setServerUrlTouched(true);
-								setServerUrl(event.target.value);
-							}}
-							placeholder={derivedUrl}
+				))}
+			<div className="client-fields">
+				{endpoints.length > 1 && (
+					<FieldGroup label="MCP endpoint">
+						<Dropdown
+							ariaLabel="MCP endpoint"
+							value={selectedEndpoint?.endpoint ?? ''}
+							options={endpoints.map(endpoint => ({
+								value: endpoint.endpoint ?? '',
+								label: mcpEndpointLabel(endpoint),
+								description: `${endpoint.targets.length} ${endpoint.targets.length === 1 ? 'server' : 'servers'}`,
+								icon: <Server size={16} />
+							}))}
+							onChange={setEndpointPath}
 						/>
-					</Field>
-					<Field label="Server name" hint="Identifier used in client configuration files.">
-						<Input
-							value={serverName}
-							onChange={event => setServerName(event.target.value)}
-							placeholder="agentgateway"
-						/>
-					</Field>
+					</FieldGroup>
+				)}
+				<Field label="Server name" hint="How the tools are named in the client.">
+					<Input
+						value={serverName}
+						onChange={event => setServerName(event.target.value)}
+						placeholder="agentgateway"
+					/>
+				</Field>
+				{keyField && (
 					<Field
-						label="Bearer token"
-						hint="Optional Authorization header for endpoints with MCP authentication."
+						label={
+							keyField === 'key'
+								? 'API key'
+								: keyField === 'token'
+									? 'Bearer token'
+									: 'API key or token'
+						}
+						hint={
+							keyField === 'key'
+								? 'The MCP endpoint requires an API key.'
+								: keyField === 'token'
+									? 'The MCP endpoint requires a token from your identity provider.'
+									: 'Only if the MCP endpoint requires one.'
+						}
 					>
 						<Input
-							value={bearerToken}
-							onChange={event => setBearerToken(event.target.value)}
-							placeholder="Optional bearer token"
+							value={apiKey}
+							onChange={event => setApiKey(event.target.value)}
+							placeholder={
+								keyField === 'key'
+									? 'Paste your API key'
+									: keyField === 'token'
+										? 'Paste your token'
+										: 'Optional'
+							}
 						/>
 					</Field>
-					<div className="client-setup-summary">
-						<div>
-							<span>Endpoint URL</span>
-							<code>{effectiveUrl.trim() || 'Not set'}</code>
-						</div>
-						<div>
-							<span>Transport</span>
-							<code>Streamable HTTP</code>
-						</div>
-						<div>
-							<span>Auth</span>
-							<code>{bearerToken.trim() ? `Bearer ${maskKey(bearerToken.trim())}` : 'None'}</code>
-						</div>
-					</div>
-				</Panel>
-
-				{effectiveUrl.trim() ? (
-					<ClientRecipeCard
-						recipe={activeRecipe}
-						recipes={recipes}
-						selectedIntegration={activeRecipe.id}
-						onSelectIntegration={setSelectedIntegration}
-					/>
-				) : (
-					<Panel>
-						<StatusBanner state="info" title="Enter the MCP endpoint URL">
-							Client snippets appear once the URL is set, so they never carry a placeholder host.
-						</StatusBanner>
-					</Panel>
 				)}
-			</section>
-		</div>
+			</div>
+			{usesRemoteHttp(url) && (
+				<StatusBanner state="warn" title="Unencrypted connection">
+					{httpWarning}
+				</StatusBanner>
+			)}
+			<ClientRecipeBody recipe={recipe} />
+		</>
 	);
 }
 
-function mcpClientRecipes(args: {
+export function mcpClientRecipes(args: {
 	url: string;
 	serverName: string;
 	bearerToken: string;
@@ -246,8 +219,8 @@ function mcpClientRecipes(args: {
 			)
 		},
 		{
-			id: 'vscode',
-			title: 'VS Code',
+			id: 'github-copilot',
+			title: 'GitHub Copilot',
 			description: 'Connect VS Code Copilot agent mode to agentgateway via .vscode/mcp.json.',
 			icon: 'copilot',
 			steps: [
@@ -308,11 +281,9 @@ function mcpClientRecipes(args: {
 			icon: 'opencode',
 			steps: [
 				<Fragment key="add-config">
-					Add this <code>mcp</code> block to <code>opencode.json</code> in your project root.
+					Add this server under <code>mcp</code> in <code>~/.config/opencode/opencode.json</code>.
 				</Fragment>,
-				<Fragment key="run">
-					Run <code>opencode</code> from the same directory.
-				</Fragment>
+				<Fragment key="run">Restart OpenCode.</Fragment>
 			],
 			language: 'json',
 			code: JSON.stringify(
@@ -385,10 +356,6 @@ mcpServers:
   --server-url ${shellUrl}${shellHeader}`
 		}
 	];
-}
-
-function shellQuote(value: string) {
-	return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 function tomlKey(name: string) {

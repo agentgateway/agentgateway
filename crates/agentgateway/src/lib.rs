@@ -59,7 +59,6 @@ use telemetry::{metrics, trc};
 use crate::control::{AuthSource, RootCert};
 use crate::telemetry::trc::Protocol;
 use crate::types::agent::{ListenerTarget, PolicyTargetRef};
-use crate::types::local;
 
 #[derive(serde::Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -236,6 +235,9 @@ pub struct RawConfig {
 
 	/// Configuration for stateful session management
 	session: Option<RawSession>,
+
+	/// Gateway-wide settings for browser OIDC authentication.
+	oidc: Option<RawOidc>,
 
 	/// MCP gateway settings.
 	mcp: Option<RawMcpConfig>,
@@ -470,13 +472,30 @@ pub struct RawHBONE {
 
 #[apply(schema_de!)]
 pub struct RawSession {
-	/// The AES-256-GCM session protection key to be used for session tokens.
-	/// If not set, a key is generated when the config file or database is writable.
-	/// Set to `disabled` to leave sessions unencrypted.
-	/// For example, generated via `openssl rand -hex 32`.
-	#[cfg_attr(feature = "schema", schemars(with = "String"))]
-	#[serde(serialize_with = "ser_redact", deserialize_with = "deser_key")]
+	/// The AES-256-GCM key used to protect session tokens, for example generated via
+	/// `openssl rand -hex 32`. Set to `disabled` to leave sessions unencrypted.
+	/// Defaults to the contents of `/var/run/secrets/agentgateway/session-key/key` if that file
+	/// exists; otherwise a key is generated when the config file or database is writable.
+	#[cfg_attr(feature = "schema", schemars(with = "FileOrInline"))]
+	#[serde(
+		serialize_with = "ser_redact",
+		deserialize_with = "crate::serdes::deser_watched_secret"
+	)]
 	key: secrecy::SecretString,
+}
+
+#[apply(schema_de!)]
+pub struct RawOidc {
+	/// The AES-256-GCM key used to protect browser OIDC session cookies, for example generated via
+	/// `openssl rand -hex 32`. Required when an `oidc` policy is configured.
+	/// Defaults to the contents of `/var/run/secrets/agentgateway/oidc-cookie-key/key` if that
+	/// file exists.
+	#[cfg_attr(feature = "schema", schemars(with = "FileOrInline"))]
+	#[serde(
+		serialize_with = "ser_redact",
+		deserialize_with = "crate::serdes::deser_watched_secret"
+	)]
+	cookie_secret: secrecy::SecretString,
 }
 
 #[apply(schema_de!)]
@@ -854,22 +873,30 @@ type ReloadWaiters = Vec<tokio::sync::oneshot::Sender<Result<(), String>>>;
 #[derive(Debug, Default)]
 pub struct ConfigReloadStatus {
 	waiters: tokio::sync::Mutex<ReloadWaiters>,
-	/// Error of the most recent failed reload, if any.
-	last_error: std::sync::RwLock<Option<String>>,
+	state: std::sync::RwLock<ConfigReloadState>,
+}
+
+#[derive(Debug, Default)]
+struct ConfigReloadState {
+	config: Option<types::local::RuntimeConfigInfo>,
+	last_error: Option<String>,
 }
 
 impl ConfigReloadStatus {
 	/// Error of the most recent failed reload, if any.
 	pub fn last_error(&self) -> Option<String> {
-		self.last_error.read().unwrap().clone()
+		self.state.read().unwrap().last_error.clone()
 	}
 
-	fn record_success(&self) {
-		*self.last_error.write().unwrap() = None;
+	fn record_success(&self, config: types::local::RuntimeConfigInfo) {
+		*self.state.write().unwrap() = ConfigReloadState {
+			config: Some(config),
+			last_error: None,
+		};
 	}
 
 	fn record_failure(&self, error: String) {
-		*self.last_error.write().unwrap() = Some(error);
+		self.state.write().unwrap().last_error = Some(error);
 	}
 }
 
@@ -923,17 +950,6 @@ impl Config {
 			listener_name: None,
 			port: Some(port),
 		}
-	}
-	pub fn as_policy_context(
-		&self,
-		policy_key: impl std::fmt::Display,
-	) -> Option<local::AttachedPolicyContext> {
-		Some(local::AttachedPolicyContext {
-			oidc_policy_id: crate::http::oidc::PolicyId::policy(&policy_key),
-			oidc_cookie_encoder: self.oidc_cookie_encoder.as_ref(),
-			budget_policy: &self.budget_policy,
-			database_configured: self.database.is_some(),
-		})
 	}
 }
 

@@ -337,6 +337,14 @@ pub fn test_unusable_jwks_skipped() {
 			"kid": "pq-kid",
 			"alg": "ML-DSA-65",
 			"pub": "AAAA"
+		},
+		{
+			"use": "enc",
+			"kty": "RSA",
+			"kid": "enc",
+			"alg": "RSA-OAEP",
+			"e": "AQAB",
+			"n": "wehkfEkAGfXNrM6yzcCdToPi6ocUKxSOidNJtZrqy6heBI_Euf3XtN_6r0zvJMHW-YN8wxS68c8jTF1r3BwZf258uOpzI2YFElSUPrYiImi1lErxh42hrw_bkzyqByyRgvNwZHz5qtGlk4lq-sqEWFJ80xZsk0yLsbNYUrBpNk8"
 		}
 	]);
 	let rsa = json!({

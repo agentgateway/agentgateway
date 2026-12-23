@@ -1,7 +1,7 @@
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use super::reply::ReplyContext;
+use super::decode::ReplyContext;
 use crate::conversion::ir::{DropReason, Drops, ReadIntoIr, Reply, ReplyPart, StopReason, Usage};
 use crate::types::bedrock;
 
@@ -82,6 +82,7 @@ fn counts_cache_tokens_as_input() {
 			reasoning_tokens: None,
 			input_audio_tokens: None,
 			output_audio_tokens: None,
+			total_tokens: None,
 		})
 	);
 }
@@ -101,7 +102,7 @@ fn records_blocks_without_a_reply_part() {
 		.into_ir(ReplyContext {
 			id: "id".to_string(),
 			model: "model",
-			tool_names: None,
+			plan: None,
 			dropped: &mut dropped,
 		})
 		.expect("reads");
@@ -122,7 +123,7 @@ fn read(response: Value) -> Reply {
 		.into_ir(ReplyContext {
 			id: "id".to_string(),
 			model: "model",
-			tool_names: None,
+			plan: None,
 			dropped: &mut Drops::new(false),
 		})
 		.expect("reads")

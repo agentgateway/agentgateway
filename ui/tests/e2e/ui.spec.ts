@@ -7,6 +7,7 @@ import {
 	mockGateway,
 	mockXdsGateway,
 	populatedConfig,
+	runtimeEndpoints,
 	sameOriginGatewayConfig,
 	xdsDump,
 	xdsDumpModels,
@@ -20,9 +21,9 @@ const pages = [
 	['/llm/guardrails', 'LLM Guardrails'],
 	['/llm/logs', 'Logs'],
 	['/llm/analytics', 'Analytics'],
-	['/llm/keys', 'Virtual API Keys'],
+	['/access/api-keys', 'API Keys'],
 	['/llm/playground', 'LLM Playground'],
-	['/llm/client-setup', 'Client Setup'],
+	['/access/client-setup', 'Client Setup'],
 	['/mcp/servers', 'MCP Servers'],
 	['/mcp/policies', 'MCP Policies'],
 	['/mcp/playground', 'MCP Playground'],
@@ -30,6 +31,7 @@ const pages = [
 	['/traffic/listeners', 'Traffic Listeners'],
 	['/traffic/routes', 'Traffic Routes'],
 	['/cel', 'CEL Playground'],
+	['/access/authentication', 'Authentication'],
 	['/settings', 'UI']
 ] as const;
 
@@ -136,7 +138,8 @@ test('log settings migrate prompt logging to the database LLM mode', async ({ pa
 	const gateway = await mockGateway(page, config);
 
 	await page.goto('/llm/logs');
-	await page.getByRole('button', { name: 'Settings' }).click();
+	const settings = page.getByRole('button', { name: 'Settings', exact: true });
+	await settings.click();
 	const fullLogging = page.getByRole('checkbox', {
 		name: /Include prompts and completions in logs/
 	});
@@ -144,6 +147,7 @@ test('log settings migrate prompt logging to the database LLM mode', async ({ pa
 
 	await fullLogging.uncheck();
 	await page.getByRole('button', { name: 'Save settings' }).click();
+	await expect(fullLogging).toBeHidden();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
 	expect(gateway.postedConfigs[0].frontendPolicies).toEqual({
 		accessLog: {
@@ -159,7 +163,7 @@ test('log settings migrate prompt logging to the database LLM mode', async ({ pa
 		}
 	});
 
-	await page.getByRole('button', { name: 'Settings' }).click();
+	await settings.click();
 	await fullLogging.check();
 	await page.getByRole('button', { name: 'Save settings' }).click();
 	await expect.poll(() => gateway.postedConfigs.length).toBe(2);
@@ -649,11 +653,12 @@ test('creates a weighted virtual model with a concrete wildcard target', async (
 
 test('dropdown menu fits its longest option', async ({ page }) => {
 	await mockGateway(page, populatedConfig());
-	await page.goto('/llm/client-setup');
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 	// A compact dropdown whose trigger only fits a short selected label.
-	await page.addStyleTag({ content: '.client-recipe-select { width: 64px; }' });
+	await page.addStyleTag({ content: '.client-fields .custom-select { width: 64px; }' });
 
-	await page.getByRole('combobox', { name: 'Integration' }).click();
+	await page.getByRole('combobox', { name: 'Model', exact: true }).click();
 	const menu = page.locator('.custom-select-menu');
 	await expect(menu).toBeVisible();
 	// antd animates the menu in; measure it once the appear transition ends.
@@ -666,20 +671,22 @@ test('dropdown menu fits its longest option', async ({ page }) => {
 		.evaluateAll(labels => labels.filter(label => label.scrollWidth > label.clientWidth).length);
 	expect(truncated).toBe(0);
 
-	// Searching down to one short option keeps the menu steady.
-	await page.getByRole('combobox', { name: 'Integration' }).fill('OpenAI JavaScript');
+	// Filtering down to one option keeps the menu steady.
+	await page.getByRole('combobox', { name: 'Model', exact: true }).fill('anthropic');
 	await expect(page.getByRole('option')).toHaveCount(1);
 	expect((await menu.boundingBox())?.width).toBe(box?.width);
 });
 
 test('dropdown menu stays on screen at the right edge', async ({ page }) => {
 	await mockGateway(page, populatedConfig());
-	await page.goto('/llm/client-setup');
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 	await page.addStyleTag({
-		content: '.client-recipe-select { position: fixed; top: 80px; right: 8px; width: 64px; }'
+		content:
+			'.client-fields .custom-select { position: fixed; top: 80px; right: 8px; width: 64px; }'
 	});
 
-	await page.getByRole('combobox', { name: 'Integration' }).click();
+	await page.getByRole('combobox', { name: 'Model', exact: true }).click();
 	await expect(page.locator('.custom-select-menu')).toBeVisible();
 	// antd animates the menu in; measure it once the appear transition ends.
 	await expect(page.locator('.custom-select-menu')).not.toHaveClass(/ant-slide-up-appear/);
@@ -875,17 +882,18 @@ test('XDS mode counts targetRef policies on dump routes', async ({ page }) => {
 
 test('XDS mode offers Client Setup with models from the config dump', async ({ page }) => {
 	const gateway = await mockXdsGateway(page);
-	await page.goto('/llm/client-setup');
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 
 	const nav = page.getByRole('navigation', { name: 'Primary' });
-	const llmSetup = nav.locator('a[href="/llm/client-setup"]');
+	const llmSetup = nav.locator('a[href="/access/client-setup"]');
 	await expect(llmSetup).toBeVisible();
 	await expect(llmSetup).toHaveAccessibleName('Client Setup');
-	await expect(page.getByText('This page configures the client only')).toBeVisible();
+
 	await expect(page.getByText('Enter the gateway base URL')).toBeVisible();
 
 	const modelInput = page.getByRole('combobox', { name: 'Model', exact: true });
-	await expect(modelInput).toHaveValue('gpt-4o');
+	await expect(modelInput).toHaveValue('');
 	await page.getByRole('button', { name: 'Show Model options' }).click();
 	const modelOptions = page.getByRole('listbox');
 	await expect(modelOptions.getByRole('option')).toHaveText([
@@ -898,13 +906,11 @@ test('XDS mode offers Client Setup with models from the config dump', async ({ p
 	await expect(modelInput).toHaveValue('smart');
 
 	await modelInput.fill('custom/model-x');
-	await expect(page.locator('.client-setup-summary')).toContainText('custom/model-x');
+	await expect(modelInput).toHaveValue('custom/model-x');
 
 	await page.getByLabel('Gateway base URL').fill('https://gw.example.com/llm');
 	await expect(page.getByText('Enter the gateway base URL')).toHaveCount(0);
-	await expect(page.locator('.client-setup-summary')).toContainText(
-		'https://gw.example.com/llm/v1'
-	);
+	await expect(page.locator('.client-code-block')).toContainText('https://gw.example.com/llm/v1');
 
 	expect(gateway.writeRequests).toEqual([]);
 });
@@ -913,44 +919,52 @@ test('XDS mode Client Setup keeps a cleared model and asks for a concrete name',
 	page
 }) => {
 	await mockXdsGateway(page, xdsDump([...xdsDumpModels(), xdsWildcardModel()]));
-	await page.goto('/llm/client-setup');
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 	await page.getByLabel('Gateway base URL').fill('https://gw.example.com');
 
 	const modelInput = page.getByRole('combobox', { name: 'Model', exact: true });
-	const summary = page.locator('.client-setup-summary');
+	const snippet = page.locator('.client-code-block');
 
 	await modelInput.fill('');
 	await modelInput.press('Escape');
 	await expect(modelInput).toHaveValue('');
-	await expect(summary).toContainText('No model selected');
+	await expect(snippet).toHaveCount(0);
 
 	await modelInput.fill('gpt-5-*');
 	await modelInput.press('Escape');
 	const specificModel = page.getByRole('textbox', { name: 'Specific model' });
 	await expect(specificModel).toBeVisible();
-	await expect(summary).toContainText('gpt-5-<model>');
+	await expect(snippet).toHaveCount(0);
 
 	await specificModel.fill('nano');
-	await expect(summary).toContainText('gpt-5-nano');
+	await expect(snippet).toContainText('gpt-5-nano');
 });
 
 test('Client Setup hides client snippets until the gateway URL is set', async ({ page }) => {
-	await mockGateway(page);
-	await page.goto('/llm/client-setup');
+	await mockXdsGateway(page);
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 
-	await expect(page.getByText('Enter the gateway base URL')).toHaveCount(0);
+	await page.getByRole('combobox', { name: 'Model', exact: true }).fill('gpt-4o');
+	await page.getByLabel('Gateway base URL').fill('https://example.com');
+	await expect(page.locator('.client-code-block')).toBeVisible();
+
 	await page.getByLabel('Gateway base URL').fill('');
 
 	await expect(page.getByText('Enter the gateway base URL')).toBeVisible();
-	await expect(page.locator('.client-setup-summary')).toContainText('Not set');
+	await expect(page.locator('.client-code-block')).toHaveCount(0);
 });
 
 test('native Field hint describes its input and label focuses it', async ({ page }) => {
-	await mockGateway(page);
-	await page.goto('/llm/client-setup');
+	await mockXdsGateway(page);
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 
 	const baseUrl = page.getByLabel('Gateway base URL');
-	await expect(baseUrl).toHaveAccessibleDescription('SDK snippets use this URL with /v1 appended.');
+	await expect(baseUrl).toHaveAccessibleDescription(
+		'Enter the URL your clients use, including any route prefix.'
+	);
 	await page.getByText('Gateway base URL', { exact: true }).click();
 	await expect(baseUrl).toBeFocused();
 });
@@ -966,28 +980,24 @@ test('Field without a hint has no description reference', async ({ page }) => {
 
 test('render-prop Field hint describes its input', async ({ page }) => {
 	await mockXdsGateway(page, xdsDump([...xdsDumpModels(), xdsWildcardModel()]));
-	await page.goto('/llm/client-setup');
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 
 	const model = page.getByRole('combobox', { name: 'Model', exact: true });
 	await model.fill('gpt-5-*');
 	await model.press('Escape');
 	await expect(page.getByRole('textbox', { name: 'Specific model' })).toHaveAccessibleDescription(
-		'The dump lists a pattern; clients have to request a concrete model.'
+		'Enter the model name after the prefix.'
 	);
 });
 
 test('catalog composite describes its focused input and label focuses it', async ({ page }) => {
-	const config = populatedConfig();
-	const llm = config.llm as { models: Array<Record<string, unknown>>; virtualModels: unknown[] };
-	llm.models = llm.models.slice(0, 1);
-	llm.virtualModels = [];
-	await mockGateway(page, config);
-	await page.goto('/llm/client-setup');
+	await mockGateway(page, populatedConfig());
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
 
 	const specificModel = page.getByRole('combobox', { name: 'Specific model' });
-	await expect(specificModel).toHaveAccessibleDescription(
-		'Model uses a wildcard; specify the specific model.'
-	);
+	await expect(specificModel).toHaveAccessibleDescription('Choose a model or type its name.');
 	await page.getByText('Specific model', { exact: true }).click();
 	await expect(specificModel).toBeFocused();
 	await expect(page.getByRole('listbox')).toBeVisible();
@@ -1037,6 +1047,21 @@ test('OIDC empty Issuer validation describes the Issuer input', async ({ page })
 	await page.getByRole('button', { name: 'Save policy' }).click();
 	await expect(page.getByRole('textbox', { name: 'Issuer' })).toHaveAccessibleDescription(
 		'Required Issuer used for discovery and ID token validation.'
+	);
+});
+
+test('Google issuer preset fills the JWKS URL', async ({ page }) => {
+	await mockGateway(page);
+	await page.goto('/mcp/policies');
+
+	await page.getByText('MCP authentication', { exact: true }).click();
+	await page.getByRole('toolbar', { name: 'Issuer presets' }).getByText('Google').click();
+	await expect(page.getByRole('textbox', { name: 'Issuer' })).toHaveValue(
+		'https://accounts.google.com'
+	);
+	await page.getByRole('button', { name: /Signing keys/ }).click();
+	await expect(page.getByRole('textbox', { name: 'JWKS URL' })).toHaveValue(
+		'https://www.googleapis.com/oauth2/v3/certs'
 	);
 });
 
@@ -1133,15 +1158,19 @@ test('hybrid model edits use the unified resource API', async ({ page }) => {
 		name: 'db-model-renamed'
 	});
 
-	await page.goto('/llm/client-setup');
+	await page.goto('/access/client-setup');
+	await page.getByRole('button', { name: 'curl', exact: true }).click();
+	await expect(page.locator('.client-code-block')).toHaveCount(0);
 	await page.getByRole('combobox', { name: 'Model', exact: true }).click();
 	await expect(page.getByRole('option', { name: 'db-model-renamed' })).toBeVisible();
 	await page.getByRole('option', { name: 'db-model-renamed' }).click();
+
 	const clientRecipe = page.locator('.client-recipe-card');
 	await expect(clientRecipe).not.toContainText('Authorization: Bearer');
 	await expect(clientRecipe).not.toContainText('agw_sk_...');
-	await page.getByRole('combobox', { name: 'Integration' }).click();
-	await page.getByRole('option', { name: 'OpenAI JavaScript SDK' }).click();
+	await page.getByRole('button', { name: 'All clients' }).click();
+	await page.getByRole('button', { name: 'OpenAI JavaScript SDK' }).click();
+
 	await expect(clientRecipe).toContainText('dummy_key');
 
 	await page.goto('/llm/playground');
@@ -1332,7 +1361,7 @@ test('hybrid MCP settings only lock file-owned fields', async ({ page }) => {
 
 	gateway.useHybridStore();
 	const legacyRequests: string[] = [];
-	await page.route(/\/api\/config(?:\/(?:raw|effective))?$/, route => {
+	await page.route(/\/api\/config(?:\/raw)?(?:\?waitForReload=true)?$/, route => {
 		legacyRequests.push(new URL(route.request().url()).pathname);
 		return route.fulfill({ status: 503 });
 	});
@@ -1464,18 +1493,10 @@ test('hybrid file-owned API key policy is read-only', async ({ page }) => {
 	const gateway = await mockGateway(page, config);
 	gateway.useHybridStore();
 
-	await page.goto('/llm/keys');
-	const disablePolicy = page.getByRole('button', {
-		name: 'Disable API Key Policy'
-	});
-	await expect(disablePolicy).toBeDisabled();
-	await disablePolicy.hover({ force: true });
-	await expect(page.getByRole('tooltip')).toContainText('file-owned and cannot be modified');
-
-	await page.getByRole('button', { name: 'Settings' }).click();
+	await page.goto('/llm/policies#apiKey');
 	const drawer = page.locator('.drawer');
 	await expect(drawer.getByRole('button', { name: 'Save policy' })).toBeDisabled();
-	await expect(drawer.getByRole('button', { name: 'Disable', exact: true })).toBeDisabled();
+	await expect(drawer.getByRole('button', { name: 'Delete policy' })).toBeDisabled();
 	expect(gateway.postedConfigs).toHaveLength(0);
 });
 
@@ -1613,10 +1634,7 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 	});
 
 	await page.goto('/');
-	await expect(page.getByText('UI is exposed without authentication')).toHaveCount(0);
-	await expect(
-		page.getByText('Virtual API key mode is optional; unauthenticated requests may be accepted.')
-	).toBeVisible();
+	await expect(page.getByText(/^LLM( and MCP)? (does|do) not require sign-in$/)).toBeVisible();
 
 	await page.goto('/llm/playground');
 	await page.getByRole('button', { name: 'Apply CORS' }).click();
@@ -1630,7 +1648,13 @@ test('hybrid LLM and UI policies are stored as individual resources', async ({ p
 		'/mcp/policies#cors'
 	);
 
+	await page.goto('/access/authentication');
+	await expect(page.locator('#apiKey').getByRole('button', { name: 'Set up' })).toBeDisabled();
+	await page.getByRole('button', { name: 'Edit UI sign-in' }).click();
+	await expect(page.locator('.drawer')).toContainText('UI sign-in · OIDC');
+	await expect(page.getByRole('radio', { name: 'Session or bearer' })).toBeChecked();
 	await page.goto('/settings/ui');
+	await expect(page.getByRole('button', { name: 'Edit UI sign-in' })).toHaveCount(0);
 	await page.getByText('CORS', { exact: true }).click();
 	await page.getByRole('button', { name: 'Add current origin' }).click();
 	await page.getByRole('button', { name: 'Save policy' }).click();
@@ -1653,6 +1677,11 @@ test('hybrid pages surface configuration database errors', async ({ page }) => {
 	await page.goto('/');
 	await expect(page.getByText('Configuration API unavailable', { exact: true })).toBeVisible();
 
+	await page.goto('/access/authentication');
+	await expect(page.getByText('Could not load authentication settings')).toBeVisible();
+	await expect(page.getByText('No sign-in required')).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Set up' })).toHaveCount(0);
+
 	await page.goto('/llm/playground');
 	await expect(page.getByText('Configuration API unavailable', { exact: true })).toBeVisible();
 	await expect(page.getByText('No configured models')).toHaveCount(0);
@@ -1662,18 +1691,32 @@ test('hybrid pages surface configuration database errors', async ({ page }) => {
 	await expect(page.getByText('No MCP servers yet')).toHaveCount(0);
 });
 
-test('reveals a virtual API key explicitly', async ({ page }) => {
-	await mockGateway(page);
-	await page.goto('/llm/keys');
-
+test('distinguishes same-named global and LLM-only API keys when revealing a key', async ({
+	page
+}) => {
+	const config = sameOriginGatewayConfig();
+	config.gateways = { public: { port: 8080, apiKey: { mode: 'permissive' } } };
+	config.mcp = { ...(config.mcp as object), policies: { requireAuthentication: ['apiKey'] } };
+	config.apiKeys = [{ key: 'global-example-123456789', metadata: { name: 'Test key' } }];
+	await mockGateway(page, config);
+	await page.goto('/access/api-keys');
+	await expect(
+		page.locator('.key-access .auth-summary-item').filter({ hasText: 'MCP' })
+	).toHaveText('MCPAccepted');
+	await expect(page.getByRole('link', { name: 'Change' })).toHaveAttribute(
+		'href',
+		'/access/authentication#apiKey'
+	);
+	const legacy = page.getByRole('row').filter({ hasText: 'LLM only' });
 	await expect(page.getByText('agw_sk_testkey123456789')).toHaveCount(0);
-	await page.getByRole('button', { name: 'Show full key' }).click();
+	await legacy.getByRole('button', { name: 'Show full key' }).click();
 	await expect(page.getByText('agw_sk_testkey123456789')).toBeVisible();
+	await expect(page.getByText('global-example-123456789')).toHaveCount(0);
 });
 
 test('warns that API key budgets require the primary database', async ({ page }) => {
 	await mockGateway(page);
-	await page.goto('/llm/keys');
+	await page.goto('/access/api-keys');
 
 	await page.getByRole('button', { name: 'Edit key' }).click();
 	await page.getByRole('button', { name: /^Budgets/ }).click();
@@ -1683,7 +1726,7 @@ test('warns that API key budgets require the primary database', async ({ page })
 
 test('clearing a budget rolling window saves a budget that never resets', async ({ page }) => {
 	const gateway = await mockGateway(page);
-	await page.goto('/llm/keys');
+	await page.goto('/access/api-keys');
 
 	await page.getByRole('button', { name: 'Edit key' }).click();
 	await page.getByRole('button', { name: /^Budgets/ }).click();
@@ -1710,7 +1753,7 @@ test('clearing a budget rolling window saves a budget that never resets', async 
 
 test('removing an earlier budget keeps the later budget row', async ({ page }) => {
 	const gateway = await mockGateway(page);
-	await page.goto('/llm/keys');
+	await page.goto('/access/api-keys');
 
 	await page.getByRole('button', { name: 'Edit key' }).click();
 	await page.getByRole('button', { name: /^Budgets/ }).click();
@@ -1842,11 +1885,12 @@ test('MCP playground initializes, lists tools, and calls a tool', async ({ page 
 	await page.goto('/mcp/playground');
 
 	await expect(page.getByRole('textbox', { name: 'Bearer token' })).toHaveCount(0);
-	await page.getByText('Authorization header').click();
+	await page.getByRole('combobox', { name: 'Authentication' }).click();
+	await page.getByRole('option', { name: 'Bearer token' }).click();
 	await page.getByRole('textbox', { name: 'Bearer token' }).fill('mcp-secret');
 
 	await page.getByRole('button', { name: 'Initialize', exact: true }).click();
-	await expect(page.getByText('initialized')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Call tool' })).toBeEnabled();
 	await expect(
 		page.locator('.ant-select').filter({ has: page.getByRole('combobox', { name: 'Tool' }) })
 	).toContainText('echo');
@@ -1932,9 +1976,23 @@ test('MCP playground displays empty tool execution errors', async ({ page }) => 
 });
 
 test('MCP playground uses relative requests when UI shares the gateway', async ({ page }) => {
-	await mockGateway(page, sameOriginGatewayConfig());
+	const config = sameOriginGatewayConfig();
+	config.mcp = { ...(config.mcp as object), policies: { requireAuthentication: ['oidc'] } };
+	await mockGateway(page, config);
+	await page.route('**/api/runtime', route =>
+		route.fulfill({
+			json: {
+				build: {},
+				ui: { gatewayMode: 'standalone', configStoreMode: 'file' },
+				config: { mcp: true, endpoints: runtimeEndpoints(config) },
+				user: { subject: 'user-1', email: 'alex@example.com', canLogout: true }
+			}
+		})
+	);
 	await page.goto('/mcp/playground');
-
+	await expect(
+		page.getByText('Signed-in session (alex@example.com)', { exact: true })
+	).toBeVisible();
 	await expect(page.getByText('Browser access is not allowed')).toHaveCount(0);
 	const mcpRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/mcp');
 	await page.getByRole('button', { name: 'Initialize', exact: true }).click();
@@ -1943,6 +2001,11 @@ test('MCP playground uses relative requests when UI shares the gateway', async (
 	const requestUrl = new URL((await mcpRequest).url());
 	expect(requestUrl.origin).toBe(pageOrigin);
 	expect(requestUrl.pathname).toBe('/mcp');
+	await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Configuration', exact: true }).click();
+	await page.getByRole('combobox', { name: 'Authentication' }).click();
+	await page.getByRole('option', { name: 'No authentication' }).click();
+	await expect(page.getByRole('button', { name: 'Initialize', exact: true })).toBeVisible();
 });
 
 test('MCP playground without servers keeps the endpoint URL field', async ({ page }) => {
@@ -1955,6 +2018,7 @@ test('MCP playground without servers keeps the endpoint URL field', async ({ pag
 	await page.goto('/mcp/playground');
 
 	await expect(page.getByText('No MCP servers yet')).toBeVisible();
+	await page.getByText('Advanced', { exact: true }).click();
 	await expect(page.getByRole('textbox', { name: 'MCP endpoint URL' })).toBeEditable();
 	await expect(page.getByRole('button', { name: 'Initialize', exact: true })).toBeVisible();
 });

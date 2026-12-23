@@ -5,12 +5,12 @@ pub mod decisions;
 pub mod detect;
 pub mod embeddings;
 pub mod gemini;
+pub mod generate_content;
 pub mod messages;
 pub mod rerank;
 pub mod responses;
 pub mod systemone;
 pub mod vertex;
-pub mod vertex_gemini;
 
 use agent_core::prelude::Strng;
 use agent_core::strng;
@@ -23,7 +23,7 @@ pub enum ChatRequest {
 	Messages(messages::Request),
 	Responses(responses::Request),
 	/// Native Gemini generateContent/streamGenerateContent body
-	Gemini(gemini::GenerateContentRequest),
+	GenerateContent(generate_content::Request),
 }
 
 pub(crate) fn thinking_budget_for_anthropic_effort(effort: messages::typed::ThinkingEffort) -> u64 {
@@ -66,6 +66,10 @@ pub trait ResponseType: Send + Sync {
 	fn serialize(&self) -> serde_json::Result<Vec<u8>>;
 	fn visit_text_mut(&mut self, f: &mut dyn FnMut(ResponseText, &mut String));
 	fn log_client_tool_calls(&mut self) {}
+	/// The status to send when the body is an error the provider reported in a successful response.
+	fn error_status(&self) -> Option<http::StatusCode> {
+		None
+	}
 }
 
 #[derive(Clone, Copy, Debug)]

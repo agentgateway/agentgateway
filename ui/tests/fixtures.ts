@@ -506,22 +506,30 @@ export function fileResources(config: TestConfig, filter?: string) {
 		const { keys: _keys, ...policy } = record(value);
 		return { kind: 'llm.policy', id, source: 'file', value: id === 'apiKey' ? policy : value };
 	});
-	const apiKeys = array(record(record(llm.policies).apiKey).keys).map((value, index) => ({
-		kind: 'llm.apiKey',
-		id: stringValue(record(record(value).metadata)['agentgateway.dev/id']) || `@index:${index}`,
-		source: 'file',
-		value
-	}));
+	const apiKeys = (kind: string, values: unknown) =>
+		array(values).map((value, index) => ({
+			kind,
+			id: stringValue(record(record(value).metadata)['agentgateway.dev/id']) || `@index:${index}`,
+			source: 'file',
+			value
+		}));
 	const frontendPolicies = Object.entries(record(config.frontendPolicies)).map(([id, value]) => ({
 		kind: 'frontend.policy',
 		id,
 		source: 'file',
 		value
 	}));
+	const llmSettings = Object.fromEntries(
+		llmSettingsFields.filter(field => Object.hasOwn(llm, field)).map(field => [field, llm[field]])
+	);
 	const resources = [
+		...(Object.keys(llmSettings).length
+			? [{ kind: 'llm.settings', id: 'default', value: llmSettings, source: 'file' }]
+			: []),
 		...lists,
 		...llmPolicies,
-		...apiKeys,
+		...apiKeys('llm.apiKey', record(record(llm.policies).apiKey).keys),
+		...apiKeys('identity.apiKey', config.apiKeys),
 		...mcpResources,
 		...gateways,
 		...frontendPolicies
@@ -544,8 +552,10 @@ export function runtimeEndpoints(config: TestConfig) {
 		const surface = record(config[section]);
 		const tls = Boolean(surface.tls);
 		const own = bound(refs(surface, surface.port == null && !tls));
-		if (own.some(name => uiGateways.includes(name))) {
-			return { kind: 'sameOrigin', basePath: stringValue(ui.basePath) };
+		const shared = own.find(name => uiGateways.includes(name));
+		if (shared) {
+			const port = record(gateways[shared.split('/')[0]]).port;
+			return { kind: 'sameOrigin', basePath: stringValue(ui.basePath), port };
 		}
 		const gateway = record(gateways[own[0]?.split('/')[0]]);
 		return {
@@ -594,7 +604,7 @@ export async function mockGateway(page: Page, initialConfig: TestConfig = popula
 		});
 	});
 
-	await page.route('**/config', async route => {
+	await page.route(/\/api\/config(?:\?waitForReload=true)?$/, async route => {
 		if (route.request().method() === 'GET') {
 			await json(route, config);
 			return;
@@ -610,7 +620,7 @@ export async function mockGateway(page: Page, initialConfig: TestConfig = popula
 	});
 
 	// The raw editor reads and writes the file text; the gateway validates it before saving.
-	await page.route('**/api/config/raw', async route => {
+	await page.route(/\/api\/config\/raw(?:\?waitForReload=true)?$/, async route => {
 		if (route.request().method() === 'GET') {
 			await route.fulfill({
 				status: 200,
@@ -953,10 +963,14 @@ function upsertFileConfigResource(
 		policies[policyId] = value;
 		return;
 	}
-	if (kind === 'llm.apiKey') {
-		const policies = ensureRecord(ensureRecord(config, 'llm'), 'policies');
-		const policy = ensureRecord(policies, 'apiKey');
-		const keys = ensureArray(policy, 'keys');
+	if (kind === 'llm.apiKey' || kind === 'identity.apiKey') {
+		const keys =
+			kind === 'identity.apiKey'
+				? ensureArray(config, 'apiKeys')
+				: ensureArray(
+						ensureRecord(ensureRecord(ensureRecord(config, 'llm'), 'policies'), 'apiKey'),
+						'keys'
+					);
 		const index = previousId
 			? keys.findIndex((key, keyIndex) => {
 					const keyValue = record(key);
@@ -1048,9 +1062,11 @@ function deleteFileConfigResource(config: TestConfig, kind: string, id: string) 
 		delete record(record(config[kind.split('.')[0]]).policies)[id];
 		return;
 	}
-	if (kind === 'llm.apiKey') {
-		const policy = record(record(record(config.llm).policies).apiKey);
-		policy.keys = array(policy.keys).filter((key, index) => {
+	if (kind === 'llm.apiKey' || kind === 'identity.apiKey') {
+		const policy =
+			kind === 'identity.apiKey' ? config : record(record(record(config.llm).policies).apiKey);
+		const field = kind === 'identity.apiKey' ? 'apiKeys' : 'keys';
+		policy[field] = array(policy[field]).filter((key, index) => {
 			const value = record(key);
 			return (
 				(stringValue(record(value.metadata)['agentgateway.dev/id']) || `@index:${index}`) !== id

@@ -5,6 +5,7 @@ import { ConfigDiffSaveActions, ConfigSaveButton } from '@/components/ConfigDiff
 import { EditorSchemaContext, EditorValueContext } from '@/components/EditorContracts';
 import { ConfirmDialog, Drawer, type DrawerRaw, ReasonButton } from '@/components/Primitives';
 import type {
+	AuthCredential,
 	BackendAuth,
 	Buffer,
 	Compression,
@@ -12,6 +13,7 @@ import type {
 	DirectResponse,
 	HeaderModifier,
 	HTTP,
+	LocalAPIKeys,
 	LocalBackendTLS,
 	LocalBasicAuth,
 	LocalHealthPolicy,
@@ -26,6 +28,7 @@ import type {
 } from '@/gateway-config';
 import { takeHybridFileWriteOverride } from '@/hooks';
 import { AccessLogPolicyEditor } from '@/policies/AccessLogPolicyEditor';
+import { ApiKeyPolicyEditor } from '@/policies/ApiKeyPolicyEditor';
 import { AuthorizationPolicyEditor } from '@/policies/AuthorizationPolicyEditor';
 import { BackendHttpPolicyEditor } from '@/policies/BackendHttpPolicyEditor';
 import { BackendTcpPolicyEditor } from '@/policies/BackendTcpPolicyEditor';
@@ -50,6 +53,7 @@ import { McpGuardrailsPolicyEditor } from '@/policies/McpGuardrailsPolicyEditor'
 import { OidcPolicyEditor } from '@/policies/OidcPolicyEditor';
 import { policyEnabled } from '@/policies/policyUtils';
 import { RemoteRateLimitPolicyEditor } from '@/policies/RemoteRateLimitPolicyEditor';
+import { RequireAuthenticationPolicyEditor } from '@/policies/RequireAuthenticationPolicyEditor';
 import { RetryPolicyEditor } from '@/policies/RetryPolicyEditor';
 import { SessionAffinityPolicyEditor } from '@/policies/SessionAffinityPolicyEditor';
 import { TimeoutPolicyEditor } from '@/policies/TimeoutPolicyEditor';
@@ -93,6 +97,7 @@ export type PolicyEditorKind =
 	| 'extProc'
 	| 'headerModifier'
 	| 'health'
+	| 'apiKey'
 	| 'jwtAuth'
 	| 'localRateLimit'
 	| 'mcpAuthentication'
@@ -100,6 +105,7 @@ export type PolicyEditorKind =
 	| 'mcpGuardrails'
 	| 'oidc'
 	| 'remoteRateLimit'
+	| 'requireAuthentication'
 	| 'retry'
 	| 'timeout'
 	| 'tracing'
@@ -120,6 +126,7 @@ export function PolicyDrawer(props: {
 	onClose: () => void;
 	applySaveDiff?: (config: GatewayConfig, value: unknown) => void;
 	onSave: (value: unknown) => void;
+	disableReason?: string;
 	onDisable: () => void;
 }) {
 	const enabled = policyEnabled(props.policies, props.policyKey);
@@ -156,7 +163,7 @@ export function PolicyDrawer(props: {
 				raw={props.customEditor ? policy.raw : undefined}
 				error={props.saveError}
 				headerActions={
-					enabled ? (
+					enabled && !props.disableReason ? (
 						<ConfigSaveButton
 							danger={{ icon: <Trash2 size={17} />, label: 'Delete policy' }}
 							disabled={props.saving}
@@ -169,7 +176,7 @@ export function PolicyDrawer(props: {
 							danger
 							aria-label="Delete policy"
 							disabled
-							reason="Policy is not enabled"
+							reason={props.disableReason ?? 'Policy is not enabled'}
 							icon={<Trash2 size={17} />}
 						/>
 					)
@@ -185,8 +192,9 @@ export function PolicyDrawer(props: {
 						onSave={() => {
 							if (!submitPolicyForm()) return;
 							// An emptied raw policy is no policy.
-							if (submittedValue.current === null) props.onDisable();
-							else props.onSave(submittedValue.current);
+							if (submittedValue.current === null) {
+								if (!props.disableReason) props.onDisable();
+							} else props.onSave(submittedValue.current);
 						}}
 						beforeDiff={submitPolicyForm}
 						applyDiff={next => {
@@ -271,7 +279,9 @@ function CustomPolicyEditor(
 	return (
 		<EditorSchemaContext.Provider value={['$defs', schemaRoot, 'properties', props.policyKey]}>
 			<div className="policy-custom-editor">
-				{description ? <p className="policy-schema-description">{description}</p> : null}
+				{description && props.customEditor !== 'apiKey' ? (
+					<p className="policy-schema-description">{description}</p>
+				) : null}
 				{props.customEditor === 'accessLog' ? (
 					<AccessLogPolicyEditor
 						formId={props.formId}
@@ -350,6 +360,14 @@ function CustomPolicyEditor(
 						saving={props.saving}
 						onSave={props.onSave}
 					/>
+				) : props.customEditor === 'apiKey' ? (
+					<ApiKeyPolicyEditor
+						llm={schemaRoot === 'LocalLLMPolicy'}
+						formId={props.formId}
+						policy={props.policyValue as LocalAPIKeys | null}
+						help={props.help}
+						onSave={props.onSave}
+					/>
 				) : props.customEditor === 'jwtAuth' ? (
 					<JwtPolicyEditor
 						formId={props.formId}
@@ -389,8 +407,16 @@ function CustomPolicyEditor(
 						saving={props.saving}
 						onSave={props.onSave}
 					/>
+				) : props.customEditor === 'requireAuthentication' ? (
+					<RequireAuthenticationPolicyEditor
+						formId={props.formId}
+						value={props.policyValue as AuthCredential[] | null | undefined}
+						saving={props.saving}
+						onSave={props.onSave}
+					/>
 				) : props.customEditor === 'oidc' ? (
 					<OidcPolicyEditor
+						defaultCredentials={schemaRoot === 'LocalUIPolicy' ? 'sessionOrBearer' : 'session'}
 						formId={props.formId}
 						oidc={props.policyValue as OidcDraft | null | undefined}
 						help={props.help}

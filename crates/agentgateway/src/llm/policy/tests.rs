@@ -88,7 +88,8 @@ async fn audit_mode_records_allow_when_nothing_matches() {
 			action: Action::Audit,
 			rules: vec![RegexRule::Regex {
 				pattern: regex::Regex::new("SECRET").unwrap(),
-			}],
+			}]
+			.into(),
 		}),
 	};
 	let client = crate::test_helpers::policy_client();
@@ -131,7 +132,8 @@ async fn audit_mode_records_audit_and_passes_through_on_match() {
 			action: Action::Audit,
 			rules: vec![RegexRule::Regex {
 				pattern: regex::Regex::new("SECRET").unwrap(),
-			}],
+			}]
+			.into(),
 		}),
 	};
 	let client = crate::test_helpers::policy_client();
@@ -226,7 +228,8 @@ async fn streaming_guard_records_one_metric_per_stream() {
 			action: Action::Audit,
 			rules: vec![RegexRule::Regex {
 				pattern: regex::Regex::new("SECRET").unwrap(),
-			}],
+			}]
+			.into(),
 		}),
 	};
 	let client = crate::test_helpers::policy_client();
@@ -3028,7 +3031,7 @@ async fn regex_reject_records_guardrail_info() {
 		scope: default_content_scope(),
 		kind: RequestGuardKind::Regex(RegexRules {
 			action: Action::Reject,
-			rules: ssn_only(),
+			rules: ssn_only().into(),
 		}),
 	};
 	let client = crate::test_helpers::policy_client();
@@ -3062,7 +3065,7 @@ fn regex_evaluation_does_not_mutate_until_enforced() {
 	let before = serde_json::to_value(&req).unwrap();
 	let rules = RegexRules {
 		action: Action::Mask,
-		rules: ssn_only(),
+		rules: ssn_only().into(),
 	};
 
 	let rejection = RequestRejection::default();
@@ -3096,7 +3099,10 @@ fn run_apply_regex_scoped(
 	scope: Vec<ContentScope>,
 	input: serde_json::Value,
 ) -> (GuardrailAction, serde_json::Value) {
-	let rules = RegexRules { action, rules };
+	let rules = RegexRules {
+		action,
+		rules: rules.into(),
+	};
 	let rejection = RequestRejection::default();
 	match fmt {
 		ChatFmt::Anthropic => {
@@ -3115,7 +3121,8 @@ fn run_apply_regex_scoped(
 			(action, serde_json::to_value(&req).unwrap())
 		},
 		ChatFmt::Gemini => {
-			let mut req: crate::llm::types::gemini::Request = serde_json::from_value(input).unwrap();
+			let mut req: crate::llm::types::generate_content::RequestWithContext =
+				serde_json::from_value(input).unwrap();
 			let action = Policy::apply_regex(&mut req, &rules, &rejection, &scope).unwrap();
 			(action, req.to_value().unwrap())
 		},
@@ -3131,7 +3138,10 @@ fn run_apply_regex_response(
 	scope: Vec<ContentScope>,
 	input: serde_json::Value,
 ) -> (GuardrailAction, serde_json::Value) {
-	let rules = RegexRules { action, rules };
+	let rules = RegexRules {
+		action,
+		rules: rules.into(),
+	};
 	let rejection = RequestRejection::default();
 	match fmt {
 		ChatFmt::Anthropic => {
@@ -3151,7 +3161,8 @@ fn run_apply_regex_response(
 			(action, serde_json::to_value(&resp).unwrap())
 		},
 		ChatFmt::Gemini => {
-			let mut resp: crate::llm::types::gemini::Response = serde_json::from_value(input).unwrap();
+			let mut resp: crate::llm::types::generate_content::Response =
+				serde_json::from_value(input).unwrap();
 			let action = Policy::apply_regex_response(&mut resp, &rules, &rejection, &scope).unwrap();
 			(action, serde_json::to_value(&resp.0).unwrap())
 		},
@@ -3314,6 +3325,25 @@ fn run_apply_regex_response(
 		]
 	}),
 	Expect::Unchanged
+)]
+#[case::completions_mask_predicted_output(
+	ChatFmt::Completions,
+	Action::Mask,
+	ssn_only(),
+	serde_json::json!({
+		"model": "gpt-4.1-mini",
+		"messages": [
+			{"role": "user", "content": "Rename ssn to id.\nssn = \"123-45-6789\""}
+		],
+		"prediction": {"type": "content", "content": "ssn = \"123-45-6789\""}
+	}),
+	Expect::Masked(serde_json::json!({
+		"model": "gpt-4.1-mini",
+		"messages": [
+			{"role": "user", "content": "Rename ssn to id.\nssn = \"<SSN>\""}
+		],
+		"prediction": {"type": "content", "content": "ssn = \"<SSN>\""}
+	}))
 )]
 #[case::responses_mask_tool_output_untouched(
 	ChatFmt::Responses,
@@ -4255,7 +4285,8 @@ async fn test_translated_tool_calls_logged_after_response_guard(
 			action: Action::Mask,
 			rules: vec![RegexRule::Regex {
 				pattern: regex::Regex::new(pattern).unwrap(),
-			}],
+			}]
+			.into(),
 		}),
 	};
 
@@ -4797,7 +4828,7 @@ mod webhook_mask {
 
 	use super::*;
 	use crate::llm::SimpleChatCompletionMessage;
-	use crate::llm::types::{completions, gemini, messages, responses};
+	use crate::llm::types::{completions, generate_content, messages, responses};
 
 	fn request<R: DeserializeOwned>(body: Value) -> R {
 		serde_json::from_value(body).unwrap()
@@ -5058,7 +5089,7 @@ mod webhook_mask {
 
 	#[test]
 	fn keeps_gemini_function_parts() {
-		let mut req: gemini::Request = request(gemini_tool_history());
+		let mut req: generate_content::RequestWithContext = request(gemini_tool_history());
 		apply_mask(&mut req, &[(2, "my ssn is ***")]);
 		assert_eq!(
 			req.to_value().unwrap(),
@@ -5073,7 +5104,7 @@ mod webhook_mask {
 	// Vertex rejects {"text":""}, so a turn masked away loses its text part
 	#[test]
 	fn gemini_turn_masked_away_drops_text_part() {
-		let mut req: gemini::Request = request(gemini_tool_history());
+		let mut req: generate_content::RequestWithContext = request(gemini_tool_history());
 		apply_mask(&mut req, &[(2, "")]);
 		assert_eq!(
 			req.to_value().unwrap()["contents"][2]["parts"],
@@ -5084,7 +5115,7 @@ mod webhook_mask {
 	// the signed part isn't visited, so patching only the other part would forward the ssn
 	#[test]
 	fn signed_text_is_not_forwarded() {
-		let mut req: gemini::Request = request(json!({
+		let mut req: generate_content::RequestWithContext = request(json!({
 			"contents": [{"role": "model", "parts": [
 				{"text": "my ssn is 123", "thoughtSignature": "sig"},
 				{"text": "thanks"},

@@ -18,6 +18,7 @@ use secrecy::SecretString;
 use crate::http::auth::jwt_sign::LocalJwtSignAuth;
 use crate::http::auth::{BackendAuth, BackendAuthKind};
 use crate::http::backendtls::{LocalBackendTLS, ResolvedBackendTLS};
+use crate::http::require_authentication::{AuthCredential, RequireAuthentication};
 use crate::http::transformation_cel::{Transformation, TransformerConfig};
 use crate::http::{filters, health, retry, timeout};
 use crate::llm::policy::{PromptCachingConfig, PromptGuard};
@@ -40,7 +41,10 @@ use crate::types::agent::{
 };
 use crate::types::discovery::{NamespacedHostname, Service};
 use crate::types::{backend, frontend};
+use crate::ui::client_setup;
 use crate::{agentcore, apply, *};
+mod runtime;
+pub(crate) use runtime::RuntimeConfigInfo;
 
 type LocalExtAuthzPolicy = LocalExplicitOrConditional<crate::http::ext_authz::ExtAuthz>;
 type LocalDirectResponsePolicy = LocalExplicitOrConditional<filters::DirectResponse>;
@@ -340,6 +344,8 @@ fn parse_deprecated_tracing_endpoint(endpoint: &str) -> anyhow::Result<(Target, 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct NormalizedLocalConfig {
 	#[serde(skip)]
+	pub(crate) runtime_config: RuntimeConfigInfo,
+	#[serde(skip)]
 	pub(crate) standard_attributes: Arc<crate::telemetry::log::LoggingFields>,
 	#[serde(skip)]
 	pub(crate) session_attribute: Option<Arc<crate::cel::Expression>>,
@@ -412,18 +418,20 @@ pub struct LocalConfig {
 	route_groups: Vec<LocalRouteGroup>,
 	/// gateways defines the entrypoint to the proxy, setting up ports and listeners that features (LLM, MCP, and UI) and routes can attach to.
 	/// Each gateway defines a port that proxy will listen on, and optionally TLS settings for that port.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	#[cfg_attr(
 		feature = "schema",
 		schemars(with = "std::collections::HashMap<String, LocalGateway>")
 	)]
-	gateways: IndexMap<Strng, LocalGateway>,
+	gateways: Option<IndexMap<Strng, LocalGateway>>,
 	/// routes defines HTTP routes attached to one or more named gateways.
-	#[serde(default)]
-	routes: Vec<LocalAttachedRoute>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "schema", schemars(with = "Vec<LocalAttachedRoute>"))]
+	routes: Option<Vec<LocalAttachedRoute>>,
 	/// tcpRoutes defines TCP routes attached to one or more named TCP/TLS gateways.
-	#[serde(default)]
-	tcp_routes: Vec<LocalAttachedTCPRoute>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(feature = "schema", schemars(with = "Vec<LocalAttachedTCPRoute>"))]
+	tcp_routes: Option<Vec<LocalAttachedTCPRoute>>,
 	/// llm defines a set of LLM models to be exposed by the proxy. When configured, LLM models will be
 	/// served under the attached `gateways` using the standard serving paths (`/v1/models`, `/v1/chat/completions`, etc).
 	#[serde(default)]
@@ -433,6 +441,13 @@ pub struct LocalConfig {
 	/// All MCP servers listed will be served as a single virtual MCP server.
 	#[serde(default)]
 	mcp: Option<LocalSimpleMcpConfig>,
+	/// apiKeys are accepted by every `apiKey` policy, in addition to the keys the policy lists.
+	/// Defining keys alone does not enable authentication.
+	/// Each key must be distinct from the keys listed in individual policies.
+	/// When `ui.policies.apiKey` is enabled, these keys also authenticate to the UI and its config API.
+	/// Use `ui.policies.authorization` to restrict access.
+	#[serde(default)]
+	api_keys: Vec<crate::http::apikey::LocalAPIKey>,
 	/// ui defines settings for how the UI and UI backend is exposed by attaching to `gateways`
 	/// and optionally applying policies to UI traffic.
 	/// It is strongly recommended to utilize authentication (typically OIDC) when exposing the UI externally.
@@ -541,6 +556,9 @@ pub struct LocalLLMProviderDefaults {
 pub struct LocalLLMVirtualModel {
 	/// name is the public model name clients request.
 	name: String,
+	/// metadata holds arbitrary JSON fields returned by /v1/models.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	metadata: Option<serde_json::Map<String, serde_json::Value>>,
 	/// routing selects an existing LLM model backend for each request.
 	routing: LocalLLMVirtualModelRouting,
 }
@@ -665,6 +683,9 @@ pub struct LocalMcpEndpoint {
 
 #[apply(schema_de!)]
 pub struct LocalUIConfig {
+	/// Public defaults for Client Setup and the playgrounds, exposed through /api/runtime.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	client_setup: Option<client_setup::ClientSetup>,
 	/// gateways attaches the UI and UI backend routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.
 	/// When omitted and a gateway named `default` exists, the UI routes attach to it.
 	#[serde(default, deserialize_with = "de_gateway_refs")]
@@ -873,6 +894,9 @@ pub struct LocalLLMModels {
 	/// name is the name of the model we are matching from a users request. If params.model is set, that
 	/// will be used in the request to the LLM provider. If not, the incoming model is used.
 	name: String,
+	/// metadata holds arbitrary JSON fields returned by /v1/models.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	metadata: Option<serde_json::Map<String, serde_json::Value>>,
 	/// displayName is an optional label shown in the UI in place of name. It does not affect matching.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	#[allow(dead_code)]
@@ -1243,6 +1267,10 @@ struct LocalGateway {
 	/// tls enables HTTPS for this gateway. Maybe not be set with `listeners`
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	tls: Option<LocalTLSServerConfig>,
+	/// frontendPolicies overrides the top-level `frontendPolicies` for connections to the port of
+	/// this gateway. A policy that is not set here is taken from the top level.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	frontend_policies: Option<LocalFrontendPolicies>,
 	#[serde(flatten)]
 	policies: LocalGatewayPolicy,
 }
@@ -1294,6 +1322,15 @@ struct LocalGatewayListener {
 	tls: Option<LocalTLSServerConfig>,
 	#[serde(flatten)]
 	policies: LocalGatewayPolicy,
+}
+
+impl LocalGatewayListener {
+	fn reference(&self, gateway: &str, index: usize) -> Strng {
+		match &self.name {
+			Some(name) => strng::format!("{gateway}/{name}"),
+			None => strng::format!("{gateway}/listener{index}"),
+		}
+	}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -2818,6 +2855,10 @@ struct LocalLLMPolicy {
 	/// Retry matching failed upstream requests.
 	#[serde(default)]
 	retry: Option<retry::Policy>,
+	/// Credentials the LLM routes accept; at least one must be present. An empty list allows
+	/// unauthenticated requests.
+	#[serde(default)]
+	require_authentication: Option<Vec<AuthCredential>>,
 }
 
 #[apply(schema_de!)]
@@ -2925,6 +2966,11 @@ struct LocalUIPolicy {
 	/// Handle CSRF protection by validating request origins against configured allowed origins.
 	#[serde(default)]
 	csrf: Option<http::csrf::Csrf>,
+	/// Credentials the UI accepts; at least one must be present. Unauthenticated browsers are sent to
+	/// the UI login page. With `oidc`, the gateway's OIDC policy serves the UI login and logout
+	/// endpoints.
+	#[serde(default)]
+	require_authentication: Option<Vec<AuthCredential>>,
 }
 
 impl From<LocalUIPolicy> for FilterOrPolicy {
@@ -2938,12 +2984,14 @@ impl From<LocalUIPolicy> for FilterOrPolicy {
 			basic_auth,
 			api_key,
 			csrf,
+			require_authentication,
 		} = val;
 		FilterOrPolicy {
 			cors,
 			oidc,
 			jwt_auth,
 			authorization,
+			require_authentication,
 			ext_authz,
 			basic_auth,
 			api_key,
@@ -3254,6 +3302,13 @@ struct LocalFrontendPolicies {
 	pub tracing: Option<TracingConfig>,
 }
 
+fn auth_policy(auth: Vec<AuthCredential>, login_page: Option<::http::Uri>) -> TrafficPolicy {
+	TrafficPolicy::RequireAuthentication(RequestPolicy::single(RequireAuthentication {
+		accepts: auth,
+		login_page,
+	}))
+}
+
 #[apply(schema_de!)]
 #[derive(Default)]
 pub struct FilterOrPolicy {
@@ -3296,6 +3351,11 @@ pub struct FilterOrPolicy {
 	/// Authorization rules for incoming HTTP requests.
 	#[serde(default)]
 	authorization: Option<Authorization>,
+	/// Credentials this traffic accepts, as established by authentication policies on the gateway or
+	/// route; at least one must be present, or the request is rejected with 401. An empty list allows
+	/// unauthenticated requests.
+	#[serde(default)]
+	require_authentication: Option<Vec<AuthCredential>>,
 	/// Authenticate MCP clients.
 	#[serde(default)]
 	mcp_authentication: Option<LocalMcpAuthentication>,
@@ -3392,7 +3452,12 @@ async fn convert(
 	config: &crate::Config,
 	mut i: LocalConfig,
 ) -> anyhow::Result<NormalizedLocalConfig> {
+	let client_setup = i.ui.as_mut().and_then(|ui| ui.client_setup.take());
+	if let Some(setup) = &client_setup {
+		setup.validate()?;
+	}
 	apply_implicit_default_gateway(&mut i);
+	apply_ui_gateway_login(&mut i)?;
 	validate_local_listener_ports(&i)?;
 	let LocalConfig {
 		config: local_runtime_config,
@@ -3409,7 +3474,17 @@ async fn convert(
 		llm,
 		mcp,
 		ui,
+		api_keys,
 	} = i;
+	let global_api_keys =
+		http::apikey::CompiledAPIKeys::compile(api_keys, None).context("invalid global apiKeys")?;
+	config
+		.budget_policy
+		.register(&global_api_keys.users, config.database.is_some())?;
+	let ctx = ConversionContext {
+		config,
+		global_api_keys: &global_api_keys,
+	};
 	let model_catalog = local_runtime_config
 		.as_ref()
 		.as_ref()
@@ -3438,31 +3513,59 @@ async fn convert(
 	let mut all_listener_routes = vec![];
 	let mut all_listener_tcp_routes = vec![];
 	let mut all_listener_udp_routes = vec![];
-	let gateway_refs = Box::pin(convert_gateways(
+	let has_binds = !binds.is_empty();
+	let has_traffic = has_binds || gateways.is_some() || routes.is_some() || tcp_routes.is_some();
+	let mut gateway_refs = Box::pin(convert_gateways(
 		resources,
-		config,
+		ctx,
 		gateway.clone(),
-		gateways,
+		gateways.unwrap_or_default(),
 		&mut all_binds,
 		&mut all_listener_routes,
 		&mut all_listener_tcp_routes,
 		&mut all_policies,
 	))
 	.await?;
+	let mut runtime_config = RuntimeConfigInfo::from_converted(
+		has_binds,
+		has_traffic,
+		config.database.is_some(),
+		llm.as_ref(),
+		mcp.as_ref(),
+		ui.as_ref(),
+		&gateway_refs,
+	);
+	runtime_config.client_setup = client_setup;
 	for b in binds {
 		let (bind_name, bind_port) = b.key_and_port()?;
 		let is_udp = b.is_udp();
 		let mut ls = ListenerSet::default();
 		for (idx, l) in b.listeners.into_iter().enumerate() {
+			let reference = l.name.name.clone();
 			let (l, routes, tcp_routes, udp_routes, pol, backends) = Box::pin(convert_listener(
 				resources,
-				config,
+				ctx,
 				idx,
 				l,
 				bind_name.clone(),
 				gateway.clone(),
 			))
 			.await?;
+			// A named listener can be referenced by `gateways`, like a gateway.
+			if let Some(reference) = reference {
+				let gateway_ref = LocalGatewayReference {
+					listener: l.key.clone(),
+					kind: gateway_listener_route_kind(&l.protocol),
+					port: bind_port,
+					tls: matches!(l.protocol, ListenerProtocol::HTTPS(_)),
+				};
+				if gateway_refs
+					.insert(reference.clone(), vec![gateway_ref])
+					.is_some()
+				{
+					bail!("listener name {reference} is also the name of a gateway or of another listener");
+				}
+			}
 			all_listener_routes.push((l.key.clone(), routes));
 			all_listener_tcp_routes.push((l.key.clone(), tcp_routes));
 			if !udp_routes.is_empty() {
@@ -3507,7 +3610,7 @@ async fn convert(
 		let res = split_policies_for_target(
 			resources,
 			p.policy,
-			config.as_policy_context(&policy_key),
+			ctx.as_policy_context(&policy_key),
 			backend_target,
 		)
 		.await?;
@@ -3568,7 +3671,7 @@ async fn convert(
 		all_backends.extend(bws);
 	}
 
-	for route in routes {
+	for route in routes.unwrap_or_default() {
 		if route.gateways.is_empty() {
 			bail!(
 				"routes.{} must set gateways",
@@ -3581,7 +3684,7 @@ async fn convert(
 			let idx = listener_route_count(&all_listener_routes, &listener_key);
 			let (route, backends) = Box::pin(convert_route(
 				resources,
-				config,
+				ctx,
 				route.route.clone(),
 				idx,
 				listener_key.clone(),
@@ -3592,7 +3695,7 @@ async fn convert(
 		}
 	}
 
-	for route in tcp_routes {
+	for route in tcp_routes.unwrap_or_default() {
 		if route.gateways.is_empty() {
 			bail!(
 				"tcpRoutes.{} must set gateways",
@@ -3655,7 +3758,7 @@ async fn convert(
 		if llm_config.gateways.is_empty() {
 			let (llm_bind, llm_routes, llm_policies, llm_backends) = Box::pin(convert_llm_config(
 				resources,
-				config,
+				ctx,
 				gateway.clone(),
 				llm_config,
 				false,
@@ -3669,7 +3772,7 @@ async fn convert(
 		} else {
 			Box::pin(convert_attached_llm(
 				resources,
-				config,
+				ctx,
 				gateway.clone(),
 				llm_config,
 				&gateway_refs,
@@ -3684,7 +3787,7 @@ async fn convert(
 		if mcp_config.gateways.is_empty() {
 			let (mcp_bind, mcp_routes, mcp_policies, mcp_backends) = Box::pin(convert_mcp_config(
 				resources,
-				config,
+				ctx,
 				gateway.clone(),
 				mcp_config,
 				false,
@@ -3698,7 +3801,7 @@ async fn convert(
 		} else {
 			let mcp_backends = Box::pin(convert_attached_mcp(
 				resources,
-				config,
+				ctx,
 				gateway.clone(),
 				mcp_config,
 				&gateway_refs,
@@ -3712,7 +3815,7 @@ async fn convert(
 	if let Some(ui_config) = ui {
 		Box::pin(convert_attached_ui(
 			resources,
-			config,
+			ctx,
 			ui_config,
 			&gateway_refs,
 			&mut all_listener_routes,
@@ -3730,7 +3833,7 @@ async fn convert(
 			let route_group_listener_key: ListenerKey = strng::format!("routegroup/{rg_key}");
 			let (route, backends) = Box::pin(convert_route(
 				resources,
-				config,
+				ctx,
 				lr,
 				idx,
 				route_group_listener_key,
@@ -3750,8 +3853,21 @@ async fn convert(
 	}
 
 	// Add frontend policies targeted to this listener
-	all_policies.extend_from_slice(&split_frontend_policies(gateway, frontend_policies).await?);
+	all_policies
+		.extend_from_slice(&split_frontend_policies("frontend", gateway, frontend_policies).await?);
+	if let Some(setup) = &mut runtime_config.client_setup {
+		let targeted = all_policies.iter().filter_map(|p| match &p.policy {
+			PolicyType::Traffic(t) => Some(&t.policy),
+			_ => None,
+		});
+		let inline = all_listener_routes
+			.iter()
+			.flat_map(|(_, routes)| routes)
+			.flat_map(|route| &route.inline_policies);
+		setup.fill_oidc_endpoints(targeted.chain(inline));
+	}
 	let normalized = NormalizedLocalConfig {
+		runtime_config,
 		standard_attributes,
 		session_attribute,
 		budget_registration: Default::default(),
@@ -3769,20 +3885,85 @@ async fn convert(
 	Ok(normalized)
 }
 
+/// When the UI accepts the gateway's OIDC session, that gateway's OIDC policy serves the UI login
+/// and logout endpoints.
+fn apply_ui_gateway_login(config: &mut LocalConfig) -> anyhow::Result<()> {
+	let Some(ui) = &config.ui else {
+		return Ok(());
+	};
+	let accepts = ui
+		.policies
+		.as_ref()
+		.and_then(|p| p.require_authentication.as_deref())
+		.unwrap_or_default();
+	// Without oidc the UI has no login page, and requests without credentials get a 401.
+	if !accepts.contains(&AuthCredential::Oidc) {
+		return Ok(());
+	}
+	if ui.base_path.is_some() {
+		bail!("ui.basePath is not supported with ui.policies.requireAuthentication: [oidc]");
+	}
+	let configure = |reference: &str, policies: &mut LocalGatewayPolicy| -> anyhow::Result<()> {
+		let Some(oidc) = policies.oidc.as_mut() else {
+			bail!(
+				"ui.policies.requireAuthentication includes oidc, but gateways.{reference} has no oidc policy"
+			);
+		};
+		if oidc.login.is_some() || oidc.logout.is_some() {
+			bail!(
+				"gateways.{reference}.oidc.login and logout are managed by the built-in UI and must be omitted"
+			);
+		}
+		oidc.login = Some(crate::http::oidc::OidcLogin {
+			path: "/api/auth/login".into(),
+			redirect: Some("/ui/login".into()),
+		});
+		oidc.logout = Some(crate::http::oidc::OidcLogout {
+			path: "/api/auth/logout".into(),
+			redirect: Some("/ui/login".into()),
+		});
+		Ok(())
+	};
+	for (name, gateway) in config.gateways.iter_mut().flatten() {
+		let whole_gateway = ui.gateways.contains(name);
+		if gateway.listeners.is_empty() {
+			if whole_gateway {
+				configure(name, &mut gateway.policies)?;
+			}
+			continue;
+		}
+		for (idx, listener) in gateway.listeners.iter_mut().enumerate() {
+			let reference = listener.reference(name, idx);
+			if !whole_gateway && !ui.gateways.contains(&reference) {
+				continue;
+			}
+			let protocol = effective_gateway_protocol(listener.protocol, listener.tls.is_some())?;
+			if gateway_route_kind(protocol) == GatewayRouteKind::Http {
+				configure(&reference, &mut listener.policies)?;
+			}
+		}
+	}
+	Ok(())
+}
+
 fn apply_implicit_default_gateway(config: &mut LocalConfig) {
 	let default_gateway = strng::literal!("default");
-	let Some(gateway) = config.gateways.get(&default_gateway) else {
+	let Some(gateway) = config
+		.gateways
+		.as_ref()
+		.and_then(|g| g.get(&default_gateway))
+	else {
 		return;
 	};
 	let default_has_http = gateway_config_has_route_kind(gateway, GatewayRouteKind::Http);
 	let default_has_tcp = gateway_config_has_route_kind(gateway, GatewayRouteKind::Tcp);
 
-	for route in &mut config.routes {
+	for route in config.routes.iter_mut().flatten() {
 		if default_has_http && route.gateways.is_empty() {
 			route.gateways.push(default_gateway.clone());
 		}
 	}
-	for route in &mut config.tcp_routes {
+	for route in config.tcp_routes.iter_mut().flatten() {
 		if default_has_tcp && route.gateways.is_empty() {
 			route.gateways.push(default_gateway.clone());
 		}
@@ -3859,7 +4040,7 @@ fn validate_local_listener_ports(config: &LocalConfig) -> anyhow::Result<()> {
 		}
 	}
 	let mut gateway_ports = HashMap::<u16, String>::new();
-	for (gateway_name, gateway_config) in &config.gateways {
+	for (gateway_name, gateway_config) in config.gateways.iter().flatten() {
 		let Some(port) = gateway_config.port else {
 			bail!("gateways.{gateway_name}.port is required");
 		};
@@ -3997,6 +4178,8 @@ impl GatewayRouteKind {
 struct LocalGatewayReference {
 	listener: ListenerKey,
 	kind: GatewayRouteKind,
+	port: u16,
+	tls: bool,
 }
 
 type LocalGatewayReferences = HashMap<Strng, Vec<LocalGatewayReference>>;
@@ -4004,7 +4187,7 @@ type LocalGatewayReferences = HashMap<Strng, Vec<LocalGatewayReference>>;
 #[allow(clippy::too_many_arguments)]
 async fn convert_gateways(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	gateway: ListenerTarget,
 	gateways: IndexMap<Strng, LocalGateway>,
 	all_binds: &mut Vec<BindSnapshot>,
@@ -4013,10 +4196,19 @@ async fn convert_gateways(
 	all_policies: &mut Vec<TargetedPolicy>,
 ) -> anyhow::Result<LocalGatewayReferences> {
 	let mut refs = LocalGatewayReferences::new();
-	for (gateway_name, gateway_config) in gateways {
+	for (gateway_name, mut gateway_config) in gateways {
 		let port = gateway_config
 			.port
 			.with_context(|| format!("gateways.{gateway_name}.port is required"))?;
+		if let Some(frontend_policies) = gateway_config.frontend_policies.take() {
+			let port_target = ListenerTarget {
+				port: Some(port),
+				..gateway.clone()
+			};
+			let key_prefix = format!("frontend/gateways/{gateway_name}");
+			all_policies
+				.extend(split_frontend_policies(&key_prefix, port_target, frontend_policies).await?);
+		}
 		let mut listeners = ListenerSet::default();
 		if gateway_config.listeners.is_empty() {
 			let listener = LocalGatewayListener {
@@ -4028,7 +4220,7 @@ async fn convert_gateways(
 			};
 			let (listener, policies) = Box::pin(convert_gateway_listener(
 				resources,
-				config,
+				ctx,
 				gateway.clone(),
 				gateway_name.clone(),
 				listener,
@@ -4039,6 +4231,8 @@ async fn convert_gateways(
 				vec![LocalGatewayReference {
 					listener: listener.key.clone(),
 					kind: gateway_listener_route_kind(&listener.protocol),
+					port,
+					tls: matches!(listener.protocol, ListenerProtocol::HTTPS(_)),
 				}],
 			);
 			all_listener_routes.push((listener.key.clone(), Vec::new()));
@@ -4048,14 +4242,10 @@ async fn convert_gateways(
 		} else {
 			let mut listener_keys = Vec::new();
 			for (idx, listener_config) in gateway_config.listeners.into_iter().enumerate() {
-				let listener_name = listener_config
-					.name
-					.clone()
-					.unwrap_or_else(|| strng::format!("listener{}", idx));
-				let reference = strng::format!("{gateway_name}/{listener_name}");
+				let reference = listener_config.reference(&gateway_name, idx);
 				let (listener, policies) = Box::pin(convert_gateway_listener(
 					resources,
-					config,
+					ctx,
 					gateway.clone(),
 					reference.clone(),
 					listener_config,
@@ -4064,6 +4254,8 @@ async fn convert_gateways(
 				let gateway_ref = LocalGatewayReference {
 					listener: listener.key.clone(),
 					kind: gateway_listener_route_kind(&listener.protocol),
+					port,
+					tls: matches!(listener.protocol, ListenerProtocol::HTTPS(_)),
 				};
 				refs.insert(reference, vec![gateway_ref.clone()]);
 				listener_keys.push(gateway_ref);
@@ -4079,7 +4271,7 @@ async fn convert_gateways(
 		}
 		let address = gateway_config
 			.bind_address
-			.unwrap_or_else(|| default_bind_ip(config));
+			.unwrap_or_else(|| default_bind_ip(ctx.config));
 		all_binds.push(BindSnapshot {
 			bind: Arc::new(Bind {
 				key: strng::format!("bind/{port}"),
@@ -4096,7 +4288,7 @@ async fn convert_gateways(
 
 async fn convert_gateway_listener(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	gateway: ListenerTarget,
 	reference: Strng,
 	listener: LocalGatewayListener,
@@ -4113,14 +4305,17 @@ async fn convert_gateway_listener(
 		LocalGatewayProtocol::HTTPS => ListenerProtocol::HTTPS(
 			tls
 				.ok_or(anyhow!("HTTPS gateway listener requires 'tls'"))?
-				.into_server_tls_config_with_resources(config.dynamic_ca_cert_cache.clone(), resources)
+				.into_server_tls_config_with_resources(ctx.config.dynamic_ca_cert_cache.clone(), resources)
 				.await?,
 		),
 		LocalGatewayProtocol::TCP => ListenerProtocol::TCP,
 		LocalGatewayProtocol::TLS => ListenerProtocol::TLS(match tls {
 			Some(tls) => Some(
 				tls
-					.into_server_tls_config_with_resources(config.dynamic_ca_cert_cache.clone(), resources)
+					.into_server_tls_config_with_resources(
+						ctx.config.dynamic_ca_cert_cache.clone(),
+						resources,
+					)
 					.await?,
 			),
 			None => None,
@@ -4146,7 +4341,7 @@ async fn convert_gateway_listener(
 		let pols = split_policies(
 			resources,
 			policies.into(),
-			config.as_policy_context(policy_context),
+			ctx.as_policy_context(policy_context),
 		)
 		.await?;
 		let target = PolicyTarget::Gateway(name.into());
@@ -4350,7 +4545,7 @@ fn merge_prompt_guards(
 #[allow(clippy::too_many_arguments)]
 async fn convert_attached_llm(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	gateway: ListenerTarget,
 	llm_config: LocalLLMConfig,
 	gateway_refs: &LocalGatewayReferences,
@@ -4361,7 +4556,7 @@ async fn convert_attached_llm(
 	let listeners =
 		resolve_gateway_references(gateway_refs, &llm_config.gateways, GatewayRouteKind::Http)?;
 	let (_bind, routes, policies, backends) = Box::pin(convert_llm_config(
-		resources, config, gateway, llm_config, true,
+		resources, ctx, gateway, llm_config, true,
 	))
 	.await?;
 	for listener_key in listeners {
@@ -4378,7 +4573,7 @@ async fn convert_attached_llm(
 
 async fn convert_attached_mcp(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	gateway: ListenerTarget,
 	mut mcp_config: LocalSimpleMcpConfig,
 	gateway_refs: &LocalGatewayReferences,
@@ -4414,7 +4609,7 @@ async fn convert_attached_mcp(
 	let shared_policies = mcp_config.policies.clone();
 	if endpoints.is_empty() {
 		let (_bind, default_routes, policies, backends) = Box::pin(convert_mcp_config(
-			resources, config, gateway, mcp_config, true,
+			resources, ctx, gateway, mcp_config, true,
 		))
 		.await?;
 		if !policies.is_empty() {
@@ -4469,7 +4664,7 @@ async fn convert_attached_mcp(
 		let mut resolved_policies = ResolvedPolicies::default();
 		for (pol, endpoint_policy) in [(shared_policies.clone(), false), (policies, true)] {
 			let Some(pol) = pol else { continue };
-			let split = split_policies(resources, pol, config.as_policy_context(&route_key)).await?;
+			let split = split_policies(resources, pol, ctx.as_policy_context(&route_key)).await?;
 			resolved_policies
 				.route_policies
 				.extend(split.route_policies);
@@ -4532,7 +4727,11 @@ async fn convert_attached_mcp(
 		};
 		mcp_backends.extend(
 			LocalBackend::MCP(backend)
-				.as_backends(local_name(backend_name), resources, config.mcp.session_ttl)
+				.as_backends(
+					local_name(backend_name),
+					resources,
+					ctx.config.mcp.session_ttl,
+				)
 				.await?,
 		);
 	}
@@ -4549,7 +4748,7 @@ async fn convert_attached_mcp(
 
 async fn convert_attached_ui(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	ui_config: LocalUIConfig,
 	gateway_refs: &LocalGatewayReferences,
 	all_listener_routes: &mut Vec<(ListenerKey, Vec<Route>)>,
@@ -4572,20 +4771,31 @@ async fn convert_attached_ui(
 		ui_oidc_redirect_path(ui_config.policies.as_ref())?
 			.map(|path| strng::new(strip_ui_base_path(&path, &base_path))),
 	);
+	let mut ui_auth = None;
 	let mut resolved_policies = if let Some(mut pol) = ui_config.policies {
+		ui_auth = pol.require_authentication.take();
 		// The UI's API is also used by CLI clients, which authenticate with bearer tokens.
 		if let Some(oidc) = pol.oidc.as_mut() {
 			oidc
 				.credentials
 				.get_or_insert(crate::http::oidc::OidcCredentials::SessionOrBearer);
 		}
-		split_policies(resources, pol.into(), config.as_policy_context(&route_key)).await?
+		split_policies(resources, pol.into(), ctx.as_policy_context(&route_key)).await?
 	} else {
 		ResolvedPolicies::default()
 	};
 	// The built-in UI has a public login page; regular OIDC routes retain automatic login.
 	// Login and logout send the browser here, so add the stripped prefix.
 	let login_page = format!("{base_path}/ui/login");
+	if let Some(auth) = ui_auth {
+		let login = auth
+			.contains(&AuthCredential::Oidc)
+			.then(|| login_page.parse())
+			.transpose()?;
+		resolved_policies
+			.route_policies
+			.push(auth_policy(auth, login));
+	}
 	for policy in &mut resolved_policies.route_policies {
 		if let TrafficPolicy::Oidc(oidc) = policy {
 			*oidc = RequestPolicy::from_policy_inners(
@@ -4631,7 +4841,7 @@ async fn convert_attached_ui(
 		.as_backends(
 			local_name(backend_key.clone()),
 			resources,
-			config.mcp.session_ttl,
+			ctx.config.mcp.session_ttl,
 		)
 		.await?;
 	let mut routes = vec![Route {
@@ -4977,7 +5187,7 @@ fn ensure_ai_provider_model(provider: &mut AIProvider, model: &str) {
 #[allow(deprecated)]
 async fn convert_llm_config(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	gateway: ListenerTarget,
 	llm_config: LocalLLMConfig,
 	attach_policies_to_route: bool,
@@ -5010,7 +5220,7 @@ async fn convert_llm_config(
 	let tls = match tls {
 		Some(tls) => Some(
 			tls
-				.into_server_tls_config_with_resources(config.dynamic_ca_cert_cache.clone(), resources)
+				.into_server_tls_config_with_resources(ctx.config.dynamic_ca_cert_cache.clone(), resources)
 				.await?,
 		),
 		None => None,
@@ -5031,6 +5241,7 @@ async fn convert_llm_config(
 			remote_rate_limit,
 			timeout,
 			retry,
+			require_authentication,
 		} = pol;
 		// Guardrail is per-model config, but we let users configure it top level. Pull it out here.
 		if let Some(guard) = &guardrails {
@@ -5047,9 +5258,10 @@ async fn convert_llm_config(
 				remote_rate_limit: remote_rate_limit.map(LocalExplicitOrConditional::Explicit),
 				timeout,
 				retry,
+				require_authentication,
 				..Default::default()
 			},
-			None,
+			ctx.as_policy_context("listener/llm"),
 		)
 		.await?;
 
@@ -5057,7 +5269,7 @@ async fn convert_llm_config(
 		let gateway_policies = split_policies(
 			resources,
 			gateway_policies,
-			config.as_policy_context("listener/llm"),
+			ctx.as_policy_context("listener/llm"),
 		)
 		.await?;
 		if attach_policies_to_route {
@@ -5313,6 +5525,10 @@ async fn convert_llm_config(
 		router_models.push(llm::model_router::ModelRoute {
 			discovery,
 			id: model_config.id.clone(),
+			metadata: model_config
+				.metadata
+				.filter(|m| !m.is_empty())
+				.map(Arc::new),
 			route_key: None,
 			name: model_config.name.clone(),
 			created: startup_timestamp,
@@ -5426,6 +5642,10 @@ async fn convert_llm_config(
 		};
 		router_virtual_models.push(llm::model_router::VirtualModelRoute {
 			name: virtual_model.name,
+			metadata: virtual_model
+				.metadata
+				.filter(|m| !m.is_empty())
+				.map(Arc::new),
 			created: startup_timestamp,
 			llm_policy,
 			routing,
@@ -5525,7 +5745,7 @@ async fn convert_llm_config(
 	let bind = BindSnapshot {
 		bind: Arc::new(Bind {
 			key: strng::format!("bind/{}", port),
-			address: SocketAddr::new(default_bind_ip(config), port),
+			address: SocketAddr::new(default_bind_ip(ctx.config), port),
 			protocol: if tls_enabled {
 				BindProtocol::tls
 			} else {
@@ -5542,7 +5762,7 @@ async fn convert_llm_config(
 
 async fn convert_mcp_config(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	gateway: ListenerTarget,
 	mcp_config: LocalSimpleMcpConfig,
 	shared_port: bool,
@@ -5563,7 +5783,7 @@ async fn convert_mcp_config(
 	let route_key = strng::new("mcp:default");
 
 	let resolved_policies = if let Some(pol) = policies {
-		split_policies(resources, pol, config.as_policy_context(&route_key)).await?
+		split_policies(resources, pol, ctx.as_policy_context(&route_key)).await?
 	} else {
 		ResolvedPolicies::default()
 	};
@@ -5616,7 +5836,7 @@ async fn convert_mcp_config(
 	let bind = BindSnapshot {
 		bind: Arc::new(Bind {
 			key: strng::format!("bind/{}", port),
-			address: SocketAddr::new(default_bind_ip(config), port),
+			address: SocketAddr::new(default_bind_ip(ctx.config), port),
 			protocol: BindProtocol::http,
 			tunnel_protocol: TunnelProtocol::Direct,
 			mode: BindMode::Standard,
@@ -5628,7 +5848,7 @@ async fn convert_mcp_config(
 		.as_backends(
 			local_name(strng::new("mcp")),
 			resources,
-			config.mcp.session_ttl,
+			ctx.config.mcp.session_ttl,
 		)
 		.await?;
 
@@ -5665,7 +5885,7 @@ fn detect_bind_protocol(listeners: &ListenerSet) -> BindProtocol {
 
 async fn convert_listener(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	idx: usize,
 	l: LocalListener,
 	bind_key: Strng,
@@ -5703,7 +5923,10 @@ async fn convert_listener(
 			ListenerProtocol::HTTPS(
 				tls
 					.ok_or(anyhow!("HTTPS listener requires 'tls'"))?
-					.into_server_tls_config_with_resources(config.dynamic_ca_cert_cache.clone(), resources)
+					.into_server_tls_config_with_resources(
+						ctx.config.dynamic_ca_cert_cache.clone(),
+						resources,
+					)
 					.await?,
 			)
 		},
@@ -5714,7 +5937,10 @@ async fn convert_listener(
 			ListenerProtocol::TLS(match tls {
 				Some(tls) => Some(
 					tls
-						.into_server_tls_config_with_resources(config.dynamic_ca_cert_cache.clone(), resources)
+						.into_server_tls_config_with_resources(
+							ctx.config.dynamic_ca_cert_cache.clone(),
+							resources,
+						)
 						.await?,
 				),
 				None => None,
@@ -5774,7 +6000,7 @@ async fn convert_listener(
 
 	let mut rs = Vec::new();
 	for (idx, l) in routes.into_iter().flatten().enumerate() {
-		let (route, backends) = Box::pin(convert_route(resources, config, l, idx, key.clone())).await?;
+		let (route, backends) = Box::pin(convert_route(resources, ctx, l, idx, key.clone())).await?;
 		all_backends.extend_from_slice(&backends);
 		rs.push(route)
 	}
@@ -5800,7 +6026,7 @@ async fn convert_listener(
 		let pols = split_policies(
 			resources,
 			pol.into(),
-			config.as_policy_context(listener_policy_id),
+			ctx.as_policy_context(listener_policy_id),
 		)
 		.await?;
 		let target = PolicyTarget::Gateway(name.clone().into());
@@ -5829,7 +6055,7 @@ async fn convert_listener(
 
 pub async fn convert_route(
 	resources: &crate::resource_manager::ResourceFetcher,
-	config: &crate::Config,
+	ctx: ConversionContext<'_>,
 	lr: LocalRoute,
 	idx: usize,
 	listener_key: ListenerKey,
@@ -5906,7 +6132,7 @@ pub async fn convert_route(
 		};
 		let backends = b
 			.backend
-			.as_backends(be_name.clone(), resources, config.mcp.session_ttl)
+			.as_backends(be_name.clone(), resources, ctx.config.mcp.session_ttl)
 			.await?;
 		let bref = RouteBackendReference {
 			weight: b.weight,
@@ -5920,12 +6146,10 @@ pub async fn convert_route(
 		split_policies(
 			resources,
 			pol,
-			Some(AttachedPolicyContext {
+			AttachedPolicyContext {
 				oidc_policy_id: crate::http::oidc::PolicyId::route(&key),
-				oidc_cookie_encoder: config.oidc_cookie_encoder.as_ref(),
-				budget_policy: &config.budget_policy,
-				database_configured: config.database.is_some(),
-			}),
+				ctx,
+			},
 		)
 		.await?
 	} else {
@@ -5961,21 +6185,38 @@ pub(crate) struct ResolvedPolicies {
 	pub(crate) route_policies: Vec<TrafficPolicy>,
 }
 
-pub struct AttachedPolicyContext<'a> {
-	pub oidc_policy_id: crate::http::oidc::PolicyId,
-	pub oidc_cookie_encoder: Option<&'a crate::http::sessionpersistence::Encoder>,
-	pub budget_policy: &'a Arc<crate::http::budget::BudgetPolicy>,
-	pub database_configured: bool,
+#[derive(Clone, Copy)]
+pub struct ConversionContext<'a> {
+	pub config: &'a crate::Config,
+	pub global_api_keys: &'a http::apikey::CompiledAPIKeys,
+}
+
+impl<'a> ConversionContext<'a> {
+	pub(crate) fn as_policy_context(
+		self,
+		policy_key: impl std::fmt::Display,
+	) -> AttachedPolicyContext<'a> {
+		AttachedPolicyContext {
+			oidc_policy_id: crate::http::oidc::PolicyId::policy(policy_key),
+			ctx: self,
+		}
+	}
+}
+
+pub(crate) struct AttachedPolicyContext<'a> {
+	oidc_policy_id: crate::http::oidc::PolicyId,
+	ctx: ConversionContext<'a>,
 }
 
 async fn split_frontend_policies(
+	key_prefix: &str,
 	gateway: ListenerTarget,
 	pol: LocalFrontendPolicies,
 ) -> Result<Vec<TargetedPolicy>, Error> {
 	let mut pols = Vec::new();
 
 	let mut add = |p: FrontendPolicy, name: &str| {
-		let key = strng::format!("frontend/{name}");
+		let key = strng::format!("{key_prefix}/{name}");
 		pols.push(TargetedPolicy {
 			key: key.clone(),
 			name: None,
@@ -6059,7 +6300,7 @@ async fn split_frontend_policies(
 pub(crate) async fn split_policies(
 	resources: &crate::resource_manager::ResourceFetcher,
 	pol: FilterOrPolicy,
-	attached: Option<AttachedPolicyContext<'_>>,
+	attached: AttachedPolicyContext<'_>,
 ) -> Result<ResolvedPolicies, Error> {
 	split_policies_for_target(resources, pol, attached, false).await
 }
@@ -6070,15 +6311,12 @@ pub(crate) async fn split_policies(
 pub(crate) async fn split_policies_for_target(
 	resources: &crate::resource_manager::ResourceFetcher,
 	pol: FilterOrPolicy,
-	attached: Option<AttachedPolicyContext<'_>>,
+	AttachedPolicyContext {
+		oidc_policy_id,
+		ctx,
+	}: AttachedPolicyContext<'_>,
 	backend_target: bool,
 ) -> Result<ResolvedPolicies, Error> {
-	let budget_policy = attached.as_ref().map(|context| {
-		(
-			Arc::clone(context.budget_policy),
-			context.database_configured,
-		)
-	});
 	let mut resolved = ResolvedPolicies::default();
 	let ResolvedPolicies {
 		backend_policies,
@@ -6101,6 +6339,7 @@ pub(crate) async fn split_policies_for_target(
 		backend_tunnel,
 		backend_auth,
 		authorization,
+		require_authentication,
 		local_rate_limit,
 		concurrency_limit,
 		remote_rate_limit,
@@ -6226,18 +6465,14 @@ pub(crate) async fn split_policies_for_target(
 			},
 		)));
 	}
+	let api_key = api_key
+		.map(|p| p.compile_with_globals(ctx.global_api_keys))
+		.transpose()
+		.with_context(|| format!("invalid apiKey policy on {}", oidc_policy_id.as_str()))?;
 	let compiled_oidc = if let Some(oidc) = oidc_config {
-		let Some(AttachedPolicyContext {
-			oidc_policy_id,
-			oidc_cookie_encoder,
-			..
-		}) = attached
-		else {
-			return Err(Error::msg("oidc policies must be attached"));
-		};
-		let Some(oidc_cookie_encoder) = oidc_cookie_encoder else {
+		let Some(oidc_cookie_encoder) = ctx.config.oidc_cookie_encoder.as_ref() else {
 			return Err(Error::msg(
-				"OIDC_COOKIE_SECRET is required when oidc is configured",
+				"OIDC_COOKIE_SECRET, config.oidc.cookieSecret or /var/run/secrets/agentgateway/oidc-cookie-key/key is required when oidc is configured",
 			));
 		};
 		Some(TrafficPolicy::Oidc(RequestPolicy::single(
@@ -6255,15 +6490,10 @@ pub(crate) async fn split_policies_for_target(
 			p.try_into(resources).await?,
 		)));
 	}
-	if let Some(p) = api_key {
-		let (budget_policy, database_configured) =
-			budget_policy.ok_or_else(|| Error::msg("API key policies must be attached"))?;
-		let api_key = p.compile()?;
-		budget_policy.register(&api_key, database_configured)?;
+	if let Some(api_key) = api_key {
+		let budget_policy = &ctx.config.budget_policy;
+		budget_policy.register(&api_key.users, ctx.config.database.is_some())?;
 		route_policies.push(TrafficPolicy::APIKey(RequestPolicy::single(api_key)));
-		route_policies.push(TrafficPolicy::Budget(RequestPolicy::single_arc(
-			budget_policy,
-		)));
 	}
 	if let Some(p) = transformations {
 		if backend_target {
@@ -6286,6 +6516,12 @@ pub(crate) async fn split_policies_for_target(
 		} else {
 			route_policies.push(TrafficPolicy::Authorization(p));
 		}
+	}
+	if let Some(auth) = require_authentication {
+		if backend_target {
+			bail!("requireAuthentication is not supported on backend-targeted policies");
+		}
+		route_policies.push(auth_policy(auth, None));
 	}
 	if let Some(p) = ext_authz {
 		if backend_target {

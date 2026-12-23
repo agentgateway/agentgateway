@@ -145,10 +145,6 @@ impl ContextBuilder {
 				return Err(crate::proxy::ProxyError::RequestBodyReadFailed(e));
 			}
 		} else if self.log_only_has(Attributes::RequestBody) {
-			if req.body().known_bytes().is_some() {
-				// Already fully buffered, no need to record
-				return Ok(());
-			}
 			let limit = crate::http::buffer_limit(req);
 			req.body_mut().record(limit);
 		}
@@ -159,10 +155,6 @@ impl ContextBuilder {
 			resp.body_mut().require_inspection();
 			let _ = crate::http::inspect_response_body(resp).await;
 		} else if self.log_only_has(Attributes::ResponseBody) {
-			if resp.body().known_bytes().is_some() {
-				// Already fully buffered, no need to record
-				return;
-			}
 			let limit = crate::http::response_buffer_limit(resp);
 			resp.body_mut().record(limit);
 		}

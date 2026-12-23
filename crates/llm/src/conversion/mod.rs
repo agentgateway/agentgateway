@@ -4,6 +4,7 @@ pub mod bedrock;
 pub mod completions;
 pub mod copilot;
 pub mod gemini;
+pub mod generate_content;
 pub(crate) mod ir;
 pub mod messages;
 pub mod namespace_tools;
@@ -11,7 +12,39 @@ pub mod openai_compat;
 pub mod responses;
 pub mod systemone;
 pub mod vertex;
-pub mod vertex_gemini;
+
+/// Bound the id or model name repeated on every translated chunk.
+pub(crate) fn stream_label(value: String) -> String {
+	const MAX_LEN: usize = 1024;
+	if value.len() <= MAX_LEN {
+		return value;
+	}
+	label_hash(&value)
+}
+
+fn label_hash(value: &str) -> String {
+	let mut hasher = std::hash::DefaultHasher::new();
+	std::hash::Hash::hash(value, &mut hasher);
+	format!("{:016x}", std::hash::Hasher::finish(&hasher))
+}
+
+/// Estimate for a retained tool or reasoning item and its generated IDs, excluding payload strings.
+/// Charging per item also bounds streams of empty calls.
+pub(crate) const HELD_ITEM_BYTES: usize = 512;
+
+/// Records when a stream's first token arrived, or the gap since the token before.
+pub(crate) fn record_token(
+	last_token_at: &mut Option<std::time::Instant>,
+	response: &mut crate::LLMResponse,
+) {
+	let now = std::time::Instant::now();
+	match last_token_at.replace(now) {
+		None => response.first_token = Some(now),
+		Some(previous) => response
+			.inter_chunk_latencies
+			.record(now.duration_since(previous)),
+	}
+}
 
 /// Rough token estimate (words x 1.3) used for the promptCaching policy's minTokens.
 pub(crate) fn estimate_tokens<'a>(texts: impl IntoIterator<Item = &'a str>) -> usize {
@@ -329,71 +362,44 @@ impl<T: crate::types::ResponseType> crate::types::ResponseType for ProviderRespo
 	fn log_client_tool_calls(&mut self) {
 		self.tool_calls = ToolCallSource::ClientResponse;
 	}
-}
 
-/// Older OpenAI chat models have no reasoning support and reject any reasoning effort.
-pub(crate) fn supports_reasoning_effort(model: &str) -> bool {
-	!["gpt-3.5", "gpt-4", "chatgpt-4o"]
-		.iter()
-		.any(|prefix| model.starts_with(prefix))
-}
-
-/// The `(major, minor)` version for a `gpt-<major>[.<minor>][-suffix]` model name, or `None`
-/// for a name outside that scheme (a bare major with no minor parses as `(major, 0)`).
-fn gpt_series_version(model: &str) -> Option<(u32, u32)> {
-	let version = model.strip_prefix("gpt-")?.split('-').next()?;
-	let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
-	Some((major.parse().ok()?, minor.parse().ok()?))
-}
-
-pub(crate) fn supports_prompt_cache_breakpoint(model: &str) -> bool {
-	gpt_series_version(model).is_some_and(|version| version >= (5, 6))
-}
-
-// OpenAI's Chat Completions refuses function tools beside reasoning for GPT-5 models after
-// GPT-5.2, so those models get a `reasoning_effort` of `none`. Other models are left unchanged.
-fn chat_completions_tools_require_no_reasoning(model: &str) -> bool {
-	gpt_series_version(model).is_some_and(|version| version >= (5, 3))
-}
-
-/// Translate an OpenAI `tool_calls[].function.arguments` string into an Anthropic
-/// `tool_use.input` value.
-///
-/// A tool call with no arguments is conventionally encoded as the empty string, which is not
-/// valid JSON. Anthropic requires `tool_use.input` to be an object, so that becomes `{}`.
-///
-/// Everything else is parsed and passed through unchanged, including values that are malformed
-/// or not an object (this would avoid changing silently the upstream response).
-pub(crate) fn tool_arguments_to_input(arguments: &str) -> serde_json::Value {
-	if arguments.is_empty() {
-		return serde_json::json!({});
-	}
-	serde_json::from_str::<serde_json::Value>(arguments)
-		.unwrap_or_else(|_| serde_json::Value::String(arguments.to_string()))
-}
-
-// Keep provider state in the client API's opaque reasoning field so long signatures do not alter
-// public tool IDs. The embedded call ID preserves the association across parallel tool calls.
-const GEMINI_THOUGHT_SIGNATURE_PREFIX: &str = "agentgateway.gemini.thought-signature.v1:";
-
-/// Borrowed to encode, owned once decoded.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct GeminiThoughtSignature<S = String> {
-	call_id: S,
-	signature: S,
-}
-
-impl<'a> GeminiThoughtSignature<&'a str> {
-	fn encode(call_id: &'a str, signature: &'a str) -> String {
-		let json = serde_json::to_string(&Self { call_id, signature })
-			.expect("serializing two strings cannot fail");
-		format!("{GEMINI_THOUGHT_SIGNATURE_PREFIX}{json}")
+	fn error_status(&self) -> Option<http::StatusCode> {
+		self.response.error_status()
 	}
 }
 
-impl GeminiThoughtSignature {
-	fn decode(carrier: &str) -> Option<Self> {
-		serde_json::from_str(carrier.strip_prefix(GEMINI_THOUGHT_SIGNATURE_PREFIX)?).ok()
+/// A billed reply whose output is withheld: the client receives the error, while accounting and
+/// logs use the response.
+struct RejectedReply<T> {
+	response: T,
+	status: http::StatusCode,
+	error: async_openai::error::WrappedError,
+}
+
+impl<T: crate::types::ResponseType> crate::types::ResponseType for RejectedReply<T> {
+	fn to_llm_response(&self, log_content: crate::LogContentFields) -> crate::LLMResponse {
+		self.response.to_llm_response(log_content)
+	}
+
+	fn to_webhook_choices(&self) -> Vec<crate::webhook::ResponseChoice> {
+		Vec::new()
+	}
+
+	fn set_webhook_choices(
+		&mut self,
+		_choices: Vec<crate::webhook::ResponseChoice>,
+	) -> anyhow::Result<()> {
+		anyhow::bail!("a rejected reply has no choices")
+	}
+
+	fn serialize(&self) -> serde_json::Result<Vec<u8>> {
+		serde_json::to_vec(&self.error)
+	}
+
+	fn visit_text_mut(&mut self, _f: &mut dyn FnMut(crate::types::ResponseText, &mut String)) {}
+
+	fn error_status(&self) -> Option<http::StatusCode> {
+		Some(self.status)
 	}
 }
 
@@ -404,7 +410,13 @@ mod rerank_tests;
 mod tests {
 	use serde_json::json;
 
-	use super::tool_arguments_to_input;
+	use crate::conversion::ir::ToolArguments;
+
+	#[test]
+	fn stream_label_preserves_1024_bytes() {
+		let label = "é".repeat(512);
+		assert_eq!(super::stream_label(label.clone()), label);
+	}
 
 	#[test]
 	fn thinking_budget_buckets() {
@@ -430,28 +442,19 @@ mod tests {
 		}
 	}
 
-	#[test]
-	fn empty_arguments_become_an_empty_object() {
-		assert_eq!(tool_arguments_to_input(""), json!({}));
-	}
-
-	#[test]
-	fn everything_else_passes_through() {
-		// Valid JSON is forwarded as parsed, whatever shape it has.
-		assert_eq!(tool_arguments_to_input("{}"), json!({}));
+	#[rstest::rstest]
+	#[case::empty("", json!({}))]
+	#[case::object("{\"a\":1,\"b\":[2,null]}", json!({"a": 1, "b": [2, null]}))]
+	#[case::array("[]", json!([]))]
+	#[case::null("null", json!(null))]
+	#[case::number("5", json!(5))]
+	#[case::cut_off("{\"location\": \"Par", json!("{\"location\": \"Par"))]
+	#[case::whitespace("  ", json!("  "))]
+	fn tool_arguments_as_json(#[case] arguments: &str, #[case] expected: serde_json::Value) {
 		assert_eq!(
-			tool_arguments_to_input("{\"a\":1,\"b\":[2,null]}"),
-			json!({"a": 1, "b": [2, null]})
+			ToolArguments::from(arguments.to_string()).to_json(),
+			expected
 		);
-		assert_eq!(tool_arguments_to_input("[]"), json!([]));
-		// Non-object JSON is forwarded as parsed; malformed JSON is kept verbatim as a string instead of being degraded to `{}`
-		assert_eq!(tool_arguments_to_input("null"), json!(null));
-		assert_eq!(tool_arguments_to_input("5"), json!(5));
-		assert_eq!(
-			tool_arguments_to_input("{\"location\": \"Par"),
-			json!("{\"location\": \"Par")
-		);
-		assert_eq!(tool_arguments_to_input("  "), json!("  "));
 	}
 
 	#[rstest::rstest]

@@ -138,16 +138,6 @@ spec:
           value: "1"
         - name: RUST_LOG
           value: info
-        - name: SESSION_KEY
-          valueFrom:
-            secretKeyRef:
-              key: key
-              name: gw-session-key
-        - name: OIDC_COOKIE_SECRET
-          valueFrom:
-            secretKeyRef:
-              key: key
-              name: gw-oidc-cookie-key
         - name: XDS_ADDRESS
           value: https://xds.cluster.local:9978
         - name: XDS_ROOT_CA
@@ -216,6 +206,12 @@ spec:
         - mountPath: /etc/xds-tls
           name: xds-ca
           readOnly: true
+        - mountPath: /var/run/secrets/agentgateway/session-key
+          name: session-key
+          readOnly: true
+        - mountPath: /var/run/secrets/agentgateway/oidc-cookie-key
+          name: oidc-cookie-key
+          readOnly: true
       securityContext:
         seccompProfile:
           type: RuntimeDefault
@@ -243,4 +239,16 @@ spec:
             path: ca.crt
           name: gw-xds-ca
         name: xds-ca
+      - name: session-key
+        secret:
+          items:
+          - key: key
+            path: key
+          secretName: gw-session-key
+      - name: oidc-cookie-key
+        secret:
+          items:
+          - key: key
+            path: key
+          secretName: gw-oidc-cookie-key
 status: {}

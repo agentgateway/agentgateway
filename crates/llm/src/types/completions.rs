@@ -788,6 +788,12 @@ impl super::RequestType for Request {
 				&mut tool_text,
 			);
 		}
+		super::visit_json_at(
+			&mut self.rest,
+			&["prediction", "content"],
+			ContentScope::Messages,
+			&mut |scope, text| f(scope.into(), text),
+		);
 	}
 }
 
@@ -922,6 +928,16 @@ pub mod typed {
 				.as_ref()?
 				.thought_signature
 				.as_deref()
+		}
+
+		pub fn take_thought_signature(&mut self) -> Option<String> {
+			self
+				.extra_content
+				.as_mut()?
+				.google
+				.as_mut()?
+				.thought_signature
+				.take()
 		}
 
 		pub fn set_thought_signature(&mut self, signature: String) {

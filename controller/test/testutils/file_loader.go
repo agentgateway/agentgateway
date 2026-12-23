@@ -15,8 +15,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 )
 
 var ErrNoFilesFound = errors.New("no k8s files found")
@@ -24,11 +25,11 @@ var ErrNoFilesFound = errors.New("no k8s files found")
 // FileContentTransformer is a function that transforms a file's contents
 type FileContentTransformer func(content string) string
 
-func LoadFromFiles(filename string, scheme *runtime.Scheme, validator *crd.Validator) ([]client.Object, error) {
+func LoadFromFiles(filename string, scheme *runtime.Scheme, validator *crd.Validator) ([]common.KubeObject, error) {
 	return LoadFromFileWithTransform(filename, scheme, validator, nil)
 }
 
-func LoadFromBytes(contents []byte, scheme *runtime.Scheme, validator *crd.Validator) ([]client.Object, error) {
+func LoadFromBytes(contents []byte, scheme *runtime.Scheme, validator *crd.Validator) ([]common.KubeObject, error) {
 	return LoadFromBytesWithTransform(contents, scheme, validator, nil)
 }
 
@@ -37,7 +38,7 @@ func LoadFromFileWithTransform(
 	scheme *runtime.Scheme,
 	validator *crd.Validator,
 	transformer FileContentTransformer,
-) ([]client.Object, error) {
+) ([]common.KubeObject, error) {
 	fileOrDir, err := os.Stat(filename)
 	if err != nil {
 		return nil, err
@@ -65,7 +66,7 @@ func LoadFromFileWithTransform(
 
 	slog.Debug("user configuration YAML files found", "files", yamlFiles)
 
-	var resources []client.Object
+	var resources []common.KubeObject
 	for _, file := range yamlFiles {
 		objs, err := parseFile(file, scheme, validator, transformer)
 		if err != nil {
@@ -86,7 +87,7 @@ func LoadFromBytesWithTransform(
 	scheme *runtime.Scheme,
 	validator *crd.Validator,
 	transformer FileContentTransformer,
-) ([]client.Object, error) {
+) ([]common.KubeObject, error) {
 	objs, err := parseBytes(contents, scheme, validator, transformer)
 	if err != nil {
 		return nil, err
@@ -94,12 +95,12 @@ func LoadFromBytesWithTransform(
 	return clientObjects(objs)
 }
 
-func clientObjects(objs []runtime.Object) ([]client.Object, error) {
-	var resources []client.Object
+func clientObjects(objs []runtime.Object) ([]common.KubeObject, error) {
+	var resources []common.KubeObject
 	for _, obj := range objs {
-		clientObj, ok := obj.(client.Object)
+		clientObj, ok := obj.(common.KubeObject)
 		if !ok {
-			return nil, fmt.Errorf("cannot convert runtime.Object to client.Object: %+v", obj)
+			return nil, fmt.Errorf("cannot convert runtime.Object to common.KubeObject: %+v", obj)
 		}
 
 		_, isGwc := clientObj.(*gwv1.GatewayClass)
@@ -181,7 +182,7 @@ func parseBytes(
 			slog.Warn("failed to parse resource YAML",
 				"error", err,
 				"gvk", gvk.String(),
-				"resource_id", obj.(client.Object).GetName()+"."+obj.(client.Object).GetNamespace(),
+				"resource_id", obj.(common.KubeObject).GetName()+"."+obj.(common.KubeObject).GetNamespace(),
 				"data", truncateString(string(objYaml), 100),
 			)
 			continue
@@ -201,7 +202,7 @@ func truncateString(str string, num int) string {
 	return result
 }
 
-func ToRuntimeObjects(objs ...client.Object) []runtime.Object {
+func ToRuntimeObjects(objs ...common.KubeObject) []runtime.Object {
 	res := make([]runtime.Object, len(objs))
 	for i, obj := range objs {
 		res[i] = obj

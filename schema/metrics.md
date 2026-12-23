@@ -25,6 +25,7 @@
 
 | Metric | Type | Unit | Description |
 | --- | --- | --- | --- |
+| `agentgateway_downstream_connections_active` | Gauge | — | Number of currently open downstream connections and UDP sessions. |
 | `agentgateway_downstream_connections_shed_total` | Counter | — | Total downstream connections closed by the active connection limit. |
 | `agentgateway_downstream_connections_total` | Counter | — | The total number of downstream connections and UDP sessions established. |
 | `agentgateway_downstream_received_bytes_total` | Counter | bytes | Total bytes received from downstream TCP connections and UDP sessions. |

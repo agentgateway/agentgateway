@@ -90,13 +90,19 @@ data: {"type":"message_stop"}
 
 {
   "input_tokens": 32,
+  "input_audio_tokens": 0,
   "output_tokens": 40,
+  "output_audio_tokens": 0,
   "total_tokens": 72,
   "reasoning_tokens": 8,
   "cached_input_tokens": 0,
+  "service_tier": "default",
   "provider_model": "gpt-5-mini-2025-08-07",
   "response_id": "chatcmpl-EqXGZ6qjP61dDRxAsk8AlhVyOsokU",
   "finish_reasons": [
     "length"
+  ],
+  "completion": [
+    "Paris, a city whose history stretches from ancient settlement to global metropolis, began as the Roman Lutetia on the"
   ]
 }
