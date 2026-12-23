@@ -319,6 +319,10 @@ async fn llm_token_budget_persists_and_blocks_requests() {
 						"limit": {"unit": "Tokens", "amount": 40},
 						"window": {"rolling": "1h"},
 						"onBudgetExceeded": "Block"
+					}, {
+						"name": "lifetime",
+						"limit": {"unit": "Tokens", "amount": 40},
+						"onBudgetExceeded": "Block"
 					}]
 				}
 			],
@@ -410,6 +414,17 @@ async fn llm_token_budget_persists_and_blocks_requests() {
 			.and_then(|value| value.parse::<u64>().ok())
 			.is_some_and(|seconds| seconds > 0)
 	);
+
+	let response = RequestBuilder::new(Method::POST, "http://lo/v1/chat/completions")
+		.header("authorization", "Bearer sk-other-budget")
+		.body(Body::from(
+			llm_body!("requests/completions/basic.json").to_vec(),
+		))
+		.send(io.clone())
+		.await
+		.unwrap();
+	assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+	assert!(!response.headers().contains_key(header::RETRY_AFTER));
 	assert_eq!(mock.received_requests().await.unwrap().len(), 0);
 
 	let response = RequestBuilder::new(Method::GET, "http://lo/plain")
