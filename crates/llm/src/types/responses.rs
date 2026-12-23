@@ -134,12 +134,16 @@ impl RawInputItem {
 	}
 }
 
-// Keep this in sync with the typed output visitor below.
 fn visit_tool_item_text(value: &mut Value, f: &mut dyn FnMut(ContentScope, &mut String)) {
-	use ContentScope::{ToolInput, ToolOutput};
 	if has_signature(value) {
 		return;
 	}
+	visit_tool_item_fields(value, f);
+}
+
+// Keep this in sync with the typed output visitor below.
+fn visit_tool_item_fields(value: &mut Value, f: &mut dyn FnMut(ContentScope, &mut String)) {
+	use ContentScope::{ToolInput, ToolOutput};
 	match value.get("type").and_then(Value::as_str) {
 		Some("function_call_output" | "custom_tool_call_output") => {
 			if let Some(output) = value.get_mut("output") {
@@ -195,7 +199,7 @@ fn visit_tool_item_text(value: &mut Value, f: &mut dyn FnMut(ContentScope, &mut 
 			visit_safety_check_text(value, "pending_safety_checks", ToolInput, f);
 		},
 		Some("web_search_call") => {
-			for field in ["query", "url", "pattern"] {
+			for field in ["query", "queries", "url", "pattern"] {
 				visit_json_at(value, &["action", field], ToolInput, f);
 			}
 			if let Some(Value::Array(sources)) =
@@ -332,6 +336,41 @@ fn visit_tool_definition_value(value: &mut Value, f: &mut dyn FnMut(ContentScope
 		for tool in tools {
 			visit_tool_definition_value(tool, f);
 		}
+	}
+}
+
+/// Signed text is reported rather than skipped, so guards can still reject on it.
+fn visit_raw_output_item(
+	item: &mut Value,
+	f: &mut dyn FnMut(crate::types::ResponseText, &mut String),
+) {
+	let signed = has_signature(item);
+	let mut visit = |signed: bool, scope: ContentScope, text: &mut String| {
+		f(crate::types::ResponseText { scope, signed }, text)
+	};
+	match item.get("type").and_then(Value::as_str) {
+		Some("program") => visit_json_at(
+			item,
+			&["code"],
+			ContentScope::ToolInput,
+			&mut |scope, text| visit(true, scope, text),
+		),
+		Some("reasoning") => {
+			let encrypted = item.get("encrypted_content").is_some_and(|v| !v.is_null());
+			for (field, signed) in [("summary", signed), ("content", signed || encrypted)] {
+				if let Some(Value::Array(parts)) = item.get_mut(field) {
+					for part in parts {
+						visit_json_at(
+							part,
+							&["text"],
+							ContentScope::Messages,
+							&mut |scope, text| visit(signed, scope, text),
+						);
+					}
+				}
+			}
+		},
+		_ => visit_tool_item_fields(item, &mut |scope, text| visit(signed, scope, text)),
 	}
 }
 
@@ -1482,7 +1521,7 @@ impl ResponseType for Response {
 			let o = match o {
 				ResponseOutputItem::Typed(item) => item.as_mut(),
 				ResponseOutputItem::Raw(item) => {
-					visit_tool_item_text(item, &mut |scope, text| f(scope.into(), text));
+					visit_raw_output_item(item, f);
 					continue;
 				},
 			};
@@ -1786,6 +1825,41 @@ mod tests {
 		assert_eq!(
 			serde_json::to_value(&response).unwrap()["output"][0],
 			expected
+		);
+	}
+
+	#[test]
+	fn guards_see_signed_text_in_raw_items() {
+		// None of these match a typed item, as each lacks required fields.
+		let mut response = parse_output(serde_json::json!([
+			{"type": "program", "code": "code"},
+			{
+				"type": "reasoning", "encrypted_content": "opaque",
+				"summary": [{"text": "summary"}], "content": [{"text": "content"}],
+			},
+			{"type": "function_call", "arguments": "arguments", "signature": "sig"},
+			{"type": "web_search_call", "action": {"queries": ["query"]}},
+		]))
+		.unwrap();
+		assert!(
+			response
+				.output
+				.iter()
+				.all(|item| matches!(item, ResponseOutputItem::Raw(_)))
+		);
+		let mut seen = Vec::new();
+		response.visit_text_mut(&mut |content, text| {
+			seen.push((content.scope, content.signed, text.clone()));
+		});
+		assert_eq!(
+			seen,
+			[
+				(ContentScope::ToolInput, true, "code".to_string()),
+				(ContentScope::Messages, false, "summary".to_string()),
+				(ContentScope::Messages, true, "content".to_string()),
+				(ContentScope::ToolInput, true, "arguments".to_string()),
+				(ContentScope::ToolInput, false, "query".to_string()),
+			]
 		);
 	}
 }
