@@ -167,7 +167,7 @@ impl RequestPolicyTrait for SubstrateEgress {
 		log.ate_actor_name = Some(identity.actor_name.clone());
 		log.ate_actor_uid = identity.actor_uid.clone();
 		log.ate_atespace = Some(identity.atespace.clone());
-		let policy = fetch_policy(&self.target, client, &identity).await?;
+		let policy = Box::pin(fetch_policy(&self.target, client, &identity)).await?;
 		let matched_rule = matching_rule(&policy, req)?;
 		let effects = matched_rule
 			.https
@@ -184,13 +184,9 @@ impl RequestPolicyTrait for SubstrateEgress {
 			// authority, so there is no dial target to record and no certificate to present.
 			None
 		} else {
-			self
-				.authorize_dial(client, &identity, matched_rule, req)
-				.await?
+			Box::pin(self.authorize_dial(client, &identity, matched_rule, req)).await?
 		};
-		self
-			.apply_effects(client, &identity, binding, effects, req)
-			.await?;
+		Box::pin(self.apply_effects(client, &identity, binding, effects, req)).await?;
 		Ok(PolicyResponse::default())
 	}
 }

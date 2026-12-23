@@ -543,9 +543,13 @@ impl ModelRouter {
 			.iter()
 			.find(|model| model.name == requested_model.model)
 		{
-			return self
-				.resolve_virtual_model(virtual_model, req, requested_model.location, client)
-				.await;
+			return Box::pin(self.resolve_virtual_model(
+				virtual_model,
+				req,
+				requested_model.location,
+				client,
+			))
+			.await;
 		}
 		tracing::trace!(
 			requested_model = %requested_model.model,
@@ -1157,7 +1161,7 @@ async fn requested_model(req: &mut Request) -> RouterResult<RequestedModel> {
 
 	if let Some(boundary) = multipart_boundary(req) {
 		let body = body_bytes(req).await?;
-		let model = multipart_model(&body, &boundary).await?;
+		let model = Box::pin(multipart_model(&body, &boundary)).await?;
 		return Ok(RequestedModel {
 			model,
 			location: RequestedModelLocation::Multipart,

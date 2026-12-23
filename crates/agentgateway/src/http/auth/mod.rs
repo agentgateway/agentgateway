@@ -364,6 +364,7 @@ fn insert_local_auth(
 	location.insert(req, value).map_err(BackendAuthError::local)
 }
 
+// Large flows are boxed, since this is part of every request's future.
 async fn apply_backend_auth_kind(
 	backend_info: &BackendInfo,
 	auth: &BackendAuthKind,
@@ -404,11 +405,11 @@ async fn apply_backend_auth_kind(
 			// We handle this in 'apply_late_backend_auth' since it must come at the end (due to request signing)!
 		},
 		BackendAuthKind::Azure(azure_auth) => {
-			let token = azure::get_token(
+			let token = Box::pin(azure::get_token(
 				&backend_info.inputs.upstream,
 				azure_auth,
 				&backend_info.call_target,
-			)
+			))
 			.await?;
 			req.headers_mut().insert(http::header::AUTHORIZATION, token);
 		},
@@ -427,29 +428,45 @@ async fn apply_backend_auth_kind(
 				.insert(AppliedBackendAuthLocation { explicit });
 		},
 		BackendAuthKind::OAuthTokenExchange(te_auth) => {
-			let explicit = oauth::apply_token_exchange(&backend_info.inputs, te_auth, req).await?;
+			let explicit = Box::pin(oauth::apply_token_exchange(
+				&backend_info.inputs,
+				te_auth,
+				req,
+			))
+			.await?;
 			req
 				.extensions_mut()
 				.insert(AppliedBackendAuthLocation { explicit });
 		},
 		BackendAuthKind::OAuthClientCredentials(cc_auth) => {
-			let explicit = oauth::apply_client_credentials(&backend_info.inputs, cc_auth, req).await?;
+			let explicit = Box::pin(oauth::apply_client_credentials(
+				&backend_info.inputs,
+				cc_auth,
+				req,
+			))
+			.await?;
 			req
 				.extensions_mut()
 				.insert(AppliedBackendAuthLocation { explicit });
 		},
 		BackendAuthKind::CrossAppAccess(auth) => {
-			let explicit =
-				oauth::apply_authorization_grant(&backend_info.inputs, auth.oauth_token_exchange(), req)
-					.await?;
+			let explicit = Box::pin(oauth::apply_authorization_grant(
+				&backend_info.inputs,
+				auth.oauth_token_exchange(),
+				req,
+			))
+			.await?;
 			req
 				.extensions_mut()
 				.insert(AppliedBackendAuthLocation { explicit });
 		},
 		BackendAuthKind::WorkloadAuthorizationGrant(auth) => {
-			let explicit =
-				oauth::apply_authorization_grant(&backend_info.inputs, auth.oauth_token_exchange(), req)
-					.await?;
+			let explicit = Box::pin(oauth::apply_authorization_grant(
+				&backend_info.inputs,
+				auth.oauth_token_exchange(),
+				req,
+			))
+			.await?;
 			req
 				.extensions_mut()
 				.insert(AppliedBackendAuthLocation { explicit });
