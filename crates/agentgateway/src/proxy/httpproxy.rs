@@ -779,7 +779,6 @@ impl HTTPProxy {
 			.is_some_and(|l| l.protocol.is_https())
 	}
 
-	/// `req` is borrowed by every step, since a future would reserve space for each copy.
 	pub async fn proxy(&self, connection: Arc<Extension>, req: &mut Request) -> Response {
 		let start = agent_core::Timestamp::now();
 
@@ -821,7 +820,7 @@ impl HTTPProxy {
 			self.inputs.metrics.clone(),
 			self.inputs.model_catalog.clone(),
 			start,
-			tcp.clone(),
+			tcp,
 		);
 		let mut log: DropOnLog = log.into();
 
@@ -1264,6 +1263,8 @@ impl HTTPProxy {
 
 		// Bodies up to the request buffer limit can be retried; `precondition` can opt out sooner.
 		let max_buffered_bytes = http::buffer_limit(req);
+		// We have exclusive access to the request and only borrow it to keep the future small.
+		// The caller discards it when we return, so we can take ownership here.
 		let (head, body) = std::mem::take(req).into_parts();
 		let max_retries = if upstream.substrate_default_retry {
 			2
@@ -1346,7 +1347,7 @@ impl HTTPProxy {
 			.timeout
 			.as_ref()
 			.and_then(|t| t.request_timeout);
-		let mut substrate_state: Option<http::substrate::SubstrateRequestState> = None;
+		let mut substrate_state: Option<Box<http::substrate::SubstrateRequestState>> = None;
 		let mut next = Some(body);
 		let mut last_res: Option<Result<Response, SnapshottedProxyError>> = None;
 		for n in 0..=max_retries {
@@ -1364,7 +1365,7 @@ impl HTTPProxy {
 			}
 			let mut head = head.clone();
 			if let Some(state) = substrate_state.as_ref() {
-				head.extensions.insert(state.clone());
+				head.extensions.insert((**state).clone());
 			}
 			if n > 0 {
 				log.retry_attempt = Some(n);
@@ -1711,8 +1712,10 @@ impl HTTPProxy {
 		backend_policies: Arc<BackendPolicies>,
 		route_path: Option<RoutePath<'_>>,
 		response_policies: &mut ResponsePolicies,
+		// The backend takes and snapshots the request before sending it. If the call times out
+		// or returns locally first, the request is still here for us to snapshot.
 		req: &mut Option<Request>,
-		substrate_state: &mut Option<http::substrate::SubstrateRequestState>,
+		substrate_state: &mut Option<Box<http::substrate::SubstrateRequestState>>,
 	) -> Result<Response, ProxyError> {
 		let mut snapshot = MustSnapshot::new(req);
 		if let Some(backend_timeout) = response_policies
@@ -1752,8 +1755,6 @@ impl HTTPProxy {
 			Ok(call.await)
 		};
 
-		// Any path that sent the request upstream took (and snapshotted) it. If it is still here,
-		// the response was generated locally (error, timeout, or direct response); snapshot it now.
 		if let Some(mut req) = req.take() {
 			log.request_snapshot = log
 				.cel
@@ -2764,7 +2765,7 @@ async fn make_backend_call(
 	mut req: MustSnapshot<'_>,
 	mut log: Option<&mut RequestLog>,
 	response_policies: &mut ResponsePolicies,
-	substrate_state: &mut Option<http::substrate::SubstrateRequestState>,
+	substrate_state: &mut Option<Box<http::substrate::SubstrateRequestState>>,
 ) -> Result<Response, ProxyError> {
 	let callout = req.extensions_mut().remove::<Callout>().is_some();
 	let resolved_backend;
@@ -2846,7 +2847,7 @@ async fn make_backend_call(
 		.extensions()
 		.get::<http::substrate::SubstrateRequestState>()
 	{
-		*substrate_state = Some(state.clone());
+		*substrate_state = Some(Box::new(state.clone()));
 		let resume = state.resume();
 		let actor_uid = state.actor_uid();
 		let route_duration = state.route_duration();
