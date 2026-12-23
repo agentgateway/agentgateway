@@ -683,6 +683,67 @@ async fn model_alias_rewrites_the_path_model() {
 }
 
 #[tokio::test]
+async fn gemini_embedding_alias_rewrites_every_model_and_preserves_input_order() {
+	let provider = gemini_provider(None);
+	let policy = Policy {
+		model_aliases: HashMap::from([(strng::new("alias"), strng::new("real"))]),
+		..Default::default()
+	};
+	let first = json!({
+		"model": "models/alias",
+		"content": {"parts": [{"text": "a"}, {"text": "b"}]},
+		"outputDimensionality": 32
+	});
+	let second = json!({"model": "models/alias", "content": {"parts": [{"text": "c"}]}, "extra": 42});
+	for (method, body) in [
+		("embedContent", first.clone()),
+		("embedContent", json!({"content":first["content"]})),
+		("batchEmbedContents", json!({"requests":[first, second]})),
+	] {
+		let mut req = gemini_request(
+			&format!("/v1beta/models/alias:{method}?alt=json"),
+			&body.to_string(),
+		);
+		*req.method_mut() = ::http::Method::POST;
+		let RequestResult::Success {
+			request,
+			llm_request,
+			upstream_route_type,
+		} = provider
+			.process_detect_request(
+				&backend_info(gemini::DEFAULT_HOST_STR),
+				Some(&policy),
+				req,
+				&mut None,
+			)
+			.await
+			.unwrap()
+		else {
+			panic!("expected forwarded request")
+		};
+		assert_eq!(upstream_route_type, RouteType::Detect);
+		assert_eq!(llm_request.request_model, "real");
+		assert_eq!(llm_request.original_model.as_deref(), Some("alias"));
+		assert_eq!(
+			request.uri().path(),
+			format!("/v1beta/models/real:{method}")
+		);
+		assert_eq!(request.uri().query(), Some("alt=json"));
+		let forwarded: Value =
+			serde_json::from_slice(&request.into_body().collect().await.unwrap().to_bytes()).unwrap();
+		let mut expected = body;
+		if let Some(items) = expected.get_mut("requests").and_then(Value::as_array_mut) {
+			for item in items {
+				item["model"] = json!("models/real");
+			}
+		} else if expected.get("model").is_some() {
+			expected["model"] = json!("models/real");
+		}
+		assert_eq!(forwarded, expected);
+	}
+}
+
+#[tokio::test]
 async fn vertex_publisher_shaped_client_path_is_accepted() {
 	// LangChain's ChatVertexAI points at the full Vertex resource path rather than the bare
 	// Gemini-API one; the model still has to be read out of it.

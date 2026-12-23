@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::http::{self, Request, RequestBodyExt, Response};
 use crate::llm::router_callout::VirtualModelCalloutFailureMode;
+use crate::llm::types::detect::gemini_embedding_path;
 use crate::proxy::ProxyResponseReason;
 use crate::proxy::httpproxy::PolicyClient;
 use crate::types::agent::{
@@ -179,6 +180,17 @@ static SERVING_ENDPOINTS: LazyLock<Vec<ServingEndpoint>> = LazyLock::new(|| {
 			});
 		}
 	}
+	endpoints.push(ServingEndpoint {
+		matcher: EndpointMatch::Regex(
+			regex::Regex::new(
+				r"^/(?P<version>v1beta|v1)/models/[^/:]+:(?P<operation>embedContent|batchEmbedContents)$",
+			)
+			.expect("valid Gemini embedding route regex"),
+		),
+		route_type: Some(Detect),
+		operation: Some(Op::Embeddings),
+		template: "/${version}/models/{model}:${operation}",
+	});
 	endpoints.push(ServingEndpoint {
 		matcher: EndpointMatch::Regex(
 			regex::Regex::new(r"^/(?P<version>v[0-9]+(?:(?:alpha|beta)[0-9]*)?)/interactions$")
@@ -529,10 +541,20 @@ impl ModelRouter {
 		if is_model_list_request(req) {
 			return ResolveResult::ModelDiscovery(self.model_list_response(req, catalog));
 		}
-		let requested_model = match requested_model(req).await {
+		if let Err(resp) = validate_gemini_embedding_request(req).await {
+			return ResolveResult::Rejected(ProxyResponseReason::InvalidRequest, *resp);
+		}
+		let mut requested_model = match requested_model(req).await {
 			Ok(requested_model) => requested_model,
 			Err(resp) => return ResolveResult::Rejected(ProxyResponseReason::InvalidRequest, *resp),
 		};
+		if gemini_embedding_path(req.uri().path()).is_some() && !self.has_model(&requested_model.model)
+		{
+			let resource = format!("models/{}", requested_model.model);
+			if self.has_model(&resource) {
+				requested_model.model = resource;
+			}
+		}
 		if !api_key_model_authorized(req, &requested_model.model) {
 			return ResolveResult::Error(Error::ApiKeyModelDenied(requested_model.model));
 		}
@@ -1152,6 +1174,87 @@ async fn json_body(req: &mut Request) -> RouterResult<&Value> {
 	)
 }
 
+pub(crate) async fn validate_gemini_embedding_request(req: &mut Request) -> RouterResult<()> {
+	let Some((_, _, method)) = gemini_embedding_path(req.uri().path()) else {
+		return Ok(());
+	};
+	if req.method() != ::http::Method::POST {
+		let mut response = llm_error_response(
+			::http::StatusCode::METHOD_NOT_ALLOWED,
+			"Gemini embeddings require POST",
+			"method_not_allowed",
+		);
+		response.headers_mut().insert(
+			::http::header::ALLOW,
+			::http::HeaderValue::from_static("POST"),
+		);
+		return Err(Box::new(response));
+	}
+	let batch = method == "batchEmbedContents";
+	let model = llm::types::detect::extract_model_from_path(req.uri().path()).ok_or_else(|| {
+		Box::new(llm_error_response(
+			::http::StatusCode::BAD_REQUEST,
+			"Invalid Gemini embedding model",
+			"invalid_model",
+		))
+	})?;
+	let body = Box::pin(json_body(req)).await?;
+	let invalid = |message: &str| {
+		Box::new(llm_error_response(
+			::http::StatusCode::BAD_REQUEST,
+			message,
+			"invalid_request_body",
+		))
+	};
+	let resource = format!("models/{model}");
+	if let Some(value) = body.get("model")
+		&& value != model.as_str()
+		&& value != &resource
+	{
+		return Err(invalid("Gemini embedding model must match the path"));
+	}
+	if batch {
+		let requests = body
+			.get("requests")
+			.and_then(Value::as_array)
+			.filter(|requests| !requests.is_empty())
+			.ok_or_else(|| invalid("Gemini batch embeddings require a non-empty requests array"))?;
+		for item in requests {
+			if item.get("model").and_then(Value::as_str) != Some(resource.as_str()) {
+				return Err(invalid(
+					"Each Gemini embedding request must specify the path model as models/{model}",
+				));
+			}
+			if !item["content"].is_object() {
+				return Err(invalid("Each Gemini embedding request requires content"));
+			}
+		}
+	} else if !body["content"].is_object() {
+		return Err(invalid("Gemini embedding requires content"));
+	}
+	Ok(())
+}
+
+pub(super) fn set_gemini_embedding_model(
+	body: &mut serde_json::Map<String, Value>,
+	model: &str,
+	batch: bool,
+) {
+	let resource = format!("models/{model}");
+	if batch {
+		body.remove("model");
+		if let Some(items) = body.get_mut("requests").and_then(Value::as_array_mut) {
+			for item in items {
+				if let Some(field) = item.get_mut("model") {
+					*field = Value::String(resource.clone());
+				}
+			}
+		}
+	} else if let Some(field) = body.get_mut("model") {
+		*field = Value::String(resource);
+	}
+}
+
 async fn requested_model(req: &mut Request) -> RouterResult<RequestedModel> {
 	let path = req.uri().path();
 	if let Some(model) = crate::llm::types::detect::extract_model_from_path(path) {
@@ -1206,10 +1309,7 @@ fn rewrite_body_model(
 	target: &str,
 	fields: Vec<(String, Option<Value>)>,
 ) -> RouterResult<()> {
-	let Some(crate::json::ParsedJson(mut body)) = req.body_mut().remove_extension() else {
-		return Ok(());
-	};
-	if let Some(obj) = body.as_object_mut() {
+	rewrite_cached_json(req, |obj| {
 		for (k, v) in fields {
 			match v {
 				Some(v) => obj.insert(k, v),
@@ -1217,6 +1317,18 @@ fn rewrite_body_model(
 			};
 		}
 		obj.insert("model".to_string(), Value::String(target.to_string()));
+	})
+}
+
+fn rewrite_cached_json(
+	req: &mut Request,
+	rewrite: impl FnOnce(&mut serde_json::Map<String, Value>),
+) -> RouterResult<()> {
+	let Some(crate::json::ParsedJson(mut body)) = req.body_mut().remove_extension() else {
+		return Ok(());
+	};
+	if let Some(obj) = body.as_object_mut() {
+		rewrite(obj);
 		let bytes = serde_json::to_vec(&body).map_err(|err| {
 			tracing::debug!(%err, "failed to serialize rewritten LLM request body");
 			Box::new(llm_error_response(
@@ -1237,7 +1349,16 @@ pub(crate) fn rewrite_uri_model(req: &mut Request, target: &str) -> RouterResult
 	let Some(path_and_query) = req.uri().path_and_query() else {
 		return Ok(());
 	};
+	let embedding = gemini_embedding_path(path_and_query.path())
+		.map(|(_, _, method)| method == "batchEmbedContents");
 	let Some(path) = rewrite_path_model(path_and_query.path(), target) else {
+		if embedding.is_some() {
+			return Err(Box::new(llm_error_response(
+				::http::StatusCode::BAD_REQUEST,
+				"Invalid Gemini embedding model",
+				"invalid_model",
+			)));
+		}
 		return Ok(());
 	};
 	let original = crate::llm::types::detect::extract_model_from_path(path_and_query.path());
@@ -1267,11 +1388,28 @@ pub(crate) fn rewrite_uri_model(req: &mut Request, target: &str) -> RouterResult
 	if let Some(original) = original {
 		OriginalModel::record(req.extensions_mut(), original.to_string());
 	}
+	if let Some(batch) = embedding {
+		let model = target.strip_prefix("models/").unwrap_or(target);
+		rewrite_cached_json(req, |body| set_gemini_embedding_model(body, model, batch))?;
+	}
 	Ok(())
 }
 
 pub(crate) fn rewrite_path_model(path: &str, target: &str) -> Option<String> {
 	if let Some((prefix, _, method)) = llm::types::detect::vertex_publisher_model_path(path) {
+		return Some(format!(
+			"{prefix}/models/{}:{method}",
+			encode_model_path_segment(target)
+		));
+	}
+	if let Some((prefix, _, method)) = gemini_embedding_path(path) {
+		let target = target.strip_prefix("models/").unwrap_or(target);
+		if !agent_llm::model_path::is_safe_resource_name(target)
+			|| target.contains(':')
+			|| target.starts_with("models/")
+		{
+			return None;
+		}
 		return Some(format!(
 			"{prefix}/models/{}:{method}",
 			encode_model_path_segment(target)
@@ -2318,7 +2456,10 @@ mod tests {
 			None
 		);
 		assert_eq!(
-			rewrite_path_model("/v1beta/models/virtual:embedContent", "gemini-2.5-flash"),
+			rewrite_path_model(
+				"/v1beta/models/virtual:asyncBatchEmbedContent",
+				"gemini-2.5-flash"
+			),
 			None
 		);
 	}
@@ -2668,6 +2809,91 @@ mod tests {
 				Bytes::from_static(body),
 				"{uri}"
 			);
+		}
+	}
+
+	#[tokio::test]
+	async fn gemini_embedding_routes_use_the_path_model() {
+		for (method, body) in [
+			("embedContent", r#"{"content":{"parts":[{"text":"a"}]}}"#),
+			(
+				"embedContent",
+				r#"{"model":"models/alias","content":{"parts":[{"text":"a"}]}}"#,
+			),
+			(
+				"batchEmbedContents",
+				r#"{"requests":[{"model":"models/alias","content":{"parts":[{"text":"a"}]}}]}"#,
+			),
+		] {
+			for version in ["v1", "v1beta"] {
+				let path = format!("/{version}/models/alias:{method}");
+				assert_eq!(classify_route(&path), Some(llm::RouteType::Detect));
+				assert_eq!(
+					classify_operation(&path),
+					Some(llm::DetectedOperation::Embeddings)
+				);
+				let mut req = ::http::Request::post(format!("{path}?alt=json"))
+					.body(http::Body::from(body))
+					.unwrap();
+				validate_gemini_embedding_request(&mut req).await.unwrap();
+				let requested = requested_model(&mut req).await.unwrap();
+				assert_eq!(requested.model, "alias");
+				assert!(matches!(requested.location, RequestedModelLocation::Path));
+				rewrite_uri_model(&mut req, "models/real").unwrap();
+				assert_eq!(req.uri().path(), format!("/{version}/models/real:{method}"));
+				assert_eq!(req.uri().query(), Some("alt=json"));
+				assert_eq!(original_model(&req), Some("alias"));
+				let expected: Value =
+					serde_json::from_str(&body.replace("models/alias", "models/real")).unwrap();
+				assert_eq!(json_body(&mut req).await.unwrap(), &expected);
+				let bytes = http::read_body_with_limit(req.into_body(), 1024)
+					.await
+					.unwrap();
+				assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), expected);
+			}
+		}
+	}
+
+	#[tokio::test]
+	async fn gemini_embedding_rejects_invalid_requests_before_model_selection() {
+		let router = ModelRouter::new(vec![], vec![]);
+		let client = crate::test_helpers::policy_client();
+		let catalog = llm::catalog::ModelCatalog::default();
+		for (endpoint, body) in [
+			(
+				"alias:embedContent",
+				r#"{"model":"models/other","content":{}}"#,
+			),
+			("alias:embedContent", r#"{"model":42,"content":{}}"#),
+			("alias:embedContent", r#"{"model":"models/alias"}"#),
+			("alias:batchEmbedContents", r#"{"requests":[]}"#),
+			(
+				"alias:batchEmbedContents",
+				r#"{"requests":[{"content":{}}]}"#,
+			),
+			(
+				"alias:batchEmbedContents",
+				r#"{"requests":[{"model":"models/alias"}]}"#,
+			),
+			(
+				"alias:batchEmbedContents",
+				r#"{"requests":[{"model":"models/alias","content":{}},{"model":"models/other","content":{}}]}"#,
+			),
+			(
+				"alias:batchEmbedContents",
+				r#"{"model":"other","requests":[{"model":"models/alias","content":{}}]}"#,
+			),
+		] {
+			let mut req = ::http::Request::post(format!("/v1beta/models/{endpoint}"))
+				.body(http::Body::from(body))
+				.unwrap();
+			let ResolveResult::Rejected(_, resp) = router.resolve(&mut req, &catalog, &client).await
+			else {
+				panic!("expected invalid request for {body}")
+			};
+			assert_eq!(resp.status(), ::http::StatusCode::BAD_REQUEST, "{body}");
+			let error: Value = crate::json::from_response_body(resp).await.unwrap();
+			assert_eq!(error["error"]["code"], "invalid_request_body", "{body}");
 		}
 	}
 

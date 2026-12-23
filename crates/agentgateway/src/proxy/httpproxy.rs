@@ -3147,6 +3147,15 @@ async fn send_backend_call(
 				model_route_type,
 				req.uri().path(),
 			);
+			if model_route_type.is_none()
+				&& route_type == RouteType::Detect
+				&& let Err(resp) = model_router::validate_gemini_embedding_request(&mut req).await
+			{
+				return Err(ProxyError::direct_response_from(
+					ProxyResponseReason::InvalidRequest,
+					*resp,
+				));
+			}
 			if matches!(route_type, RouteType::Detect | RouteType::Passthrough)
 				&& let Some(provider_model) = llm.provider.override_model()
 			{

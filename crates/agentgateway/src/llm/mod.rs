@@ -2428,6 +2428,8 @@ impl AIProvider {
 			let mut uri = parts.uri.clone().into_parts();
 			Self::set_path_and_query(&mut uri, &path).map_err(|_| AIError::UnsupportedModel)?;
 			parts.uri = ::http::Uri::from_parts(uri).map_err(|_| AIError::UnsupportedModel)?;
+		} else if types::detect::gemini_embedding_path(parts.uri.path()).is_some() {
+			return Err(AIError::UnsupportedModel);
 		}
 		Ok(true)
 	}
@@ -2458,13 +2460,16 @@ impl AIProvider {
 
 		let path_model = Self::mutate_path_model(policies, &mut parts, log)?;
 
-		let mut req = if is_json {
-			match cached {
+		let embedding = types::detect::gemini_embedding_path(parts.uri.path())
+			.map(|(_, _, method)| method == "batchEmbedContents");
+		let req = if is_json || embedding.is_some() {
+			let parsed = match cached {
 				Some(json::ParsedJson(value)) => Ok(value),
 				None => serde_json::from_slice(bytes.as_ref())
 					.map_err(|err| AIError::RequestParsing(InputFormat::Detect(None), err)),
 			}
 			.and_then(|mut value| {
+				let body_had_model = embedding.is_some() && value.get("model").is_some();
 				// The provider model and body mutations may rewrite the model, so record the client's
 				// first. A path model takes precedence over the body's and was recorded by
 				// mutate_path_model.
@@ -2477,13 +2482,28 @@ impl AIProvider {
 				{
 					*model = provider_model.as_str().into();
 				}
-				match policies {
-					Some(p) => p.apply_request_body_mutations(value, log),
-					None => Ok(value),
+				if let Some(p) = policies {
+					value = p.apply_request_body_mutations(value, log)?;
 				}
+				if path_model && let Some(body) = value.as_object_mut() {
+					if let Some(batch) = embedding
+						&& (batch || body_had_model)
+					{
+						let model = types::detect::extract_model_from_path(parts.uri.path())
+							.ok_or(AIError::UnsupportedModel)?;
+						model_router::set_gemini_embedding_model(body, &model, batch);
+					} else {
+						body.remove("model");
+					}
+				}
+				Ok(value)
 			})
-			.map(types::detect::Request::Json)
-			.unwrap_or_else(|_| types::detect::Request::new_raw(bytes))
+			.map(types::detect::Request::Json);
+			if embedding.is_some() {
+				parsed?
+			} else {
+				parsed.unwrap_or_else(|_| types::detect::Request::new_raw(bytes))
+			}
 		} else if let Some(boundary) = multipart_boundary {
 			// Multipart bodies (e.g. audio transcriptions, image edits) are forwarded as-is, but we still
 			// read `model` so it can be logged and transformed like a JSON request's.
@@ -2518,13 +2538,6 @@ impl AIProvider {
 		} else {
 			types::detect::Request::new_raw(bytes)
 		};
-		// The model lives in the path, so body mutations must not add it to the body.
-		if path_model
-			&& let types::detect::Request::Json(body) = &mut req
-			&& let Some(body) = body.as_object_mut()
-		{
-			body.remove("model");
-		}
 
 		self
 			.process_non_chat_request(

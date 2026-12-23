@@ -168,8 +168,24 @@ pub fn vertex_publisher_model_path(path: &str) -> Option<(&str, &str, &str)> {
 	Some((prefix, model, method))
 }
 
+pub fn gemini_embedding_path(path: &str) -> Option<(&str, &str, &str)> {
+	let (prefix, rest) = path.split_once("/models/")?;
+	let (model, method) = rest.split_once(':')?;
+	if matches!(prefix, "/v1" | "/v1beta")
+		&& !model.is_empty()
+		&& !model.contains('/')
+		&& matches!(method, "embedContent" | "batchEmbedContents")
+	{
+		Some((prefix, model, method))
+	} else {
+		None
+	}
+}
+
 pub fn extract_model_from_path(path: &str) -> Option<Strng> {
 	let model = if let Some((_, model, _)) = vertex_publisher_model_path(path) {
+		Some(model)
+	} else if let Some((_, model, _)) = gemini_embedding_path(path) {
 		Some(model)
 	} else if path.ends_with(":streamGenerateContent")
 		|| path.ends_with(":generateContent")
