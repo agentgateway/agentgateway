@@ -1577,7 +1577,9 @@ fn gen_ai_operation_name(input_format: InputFormat) -> &'static str {
 		InputFormat::Realtime => "realtime",
 		InputFormat::Rerank => "rerank",
 		InputFormat::Decisions | InputFormat::SystemOne => "decisions",
-		InputFormat::CountTokens | InputFormat::GeminiCountTokens => "count_tokens",
+		InputFormat::CountTokens
+		| InputFormat::ResponsesTokenCount
+		| InputFormat::GeminiCountTokens => "count_tokens",
 		InputFormat::Detect(Some(operation)) => match operation {
 			DetectedOperation::Chat => "chat",
 			DetectedOperation::TextCompletion => "text_completion",
@@ -2198,6 +2200,14 @@ impl Drop for DropOnLog {
 					llm_response
 						.as_ref()
 						.and_then(|l| l.reasoning_tokens)
+						.map(Into::into),
+				),
+				// Separate from input tokens, as counting does not consume them.
+				(
+					"agw.ai.usage.count_tokens",
+					llm_response
+						.as_ref()
+						.and_then(|l| l.count_tokens)
 						.map(Into::into),
 				),
 				(
@@ -3569,6 +3579,7 @@ mod tests {
 			(InputFormat::Rerank, "rerank"),
 			(InputFormat::Decisions, "decisions"),
 			(InputFormat::CountTokens, "count_tokens"),
+			(InputFormat::ResponsesTokenCount, "count_tokens"),
 			(InputFormat::GeminiCountTokens, "count_tokens"),
 			(InputFormat::Detect(None), "unknown"),
 			(InputFormat::Detect(Some(DetectedOperation::Chat)), "chat"),

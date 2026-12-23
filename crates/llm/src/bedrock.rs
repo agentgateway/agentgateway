@@ -78,6 +78,7 @@ impl Provider {
 		match route_type {
 			RT::Embeddings
 			| RT::GeminiCountTokens
+			| RT::ResponsesTokenCount
 			| RT::Rerank
 			| RT::Decisions
 			| RT::SystemOne
@@ -713,6 +714,7 @@ mod tests {
 			Messages,
 			Responses,
 			AnthropicTokenCount,
+			ResponsesTokenCount,
 			Models,
 			Embeddings,
 			Realtime,
@@ -730,7 +732,7 @@ mod tests {
 					BedrockEndpoint::Mantle
 				},
 				Embeddings | Realtime | Rerank | Decisions | SystemOne | GeminiCountTokens
-				| GenerateContent | Detect | Passthrough => BedrockEndpoint::Runtime,
+				| ResponsesTokenCount | GenerateContent | Detect | Passthrough => BedrockEndpoint::Runtime,
 			};
 			assert_eq!(
 				mantle.resolve_endpoint(rt, Some("m"), None),

@@ -2670,6 +2670,13 @@ async fn process_llm_request(
 			.await
 			.map_err(ProxyError::AIRequest)?
 		},
+		RouteType::ResponsesTokenCount => Box::pin(
+			llm
+				.provider
+				.process_responses_count_tokens_request(backend_info, policies, req, log),
+		)
+		.await
+		.map_err(ProxyError::AIRequest)?,
 		RouteType::GenerateContent => Box::pin(llm.provider.process_gemini_request(
 			backend_info,
 			policies,
@@ -3183,6 +3190,7 @@ async fn send_backend_call(
 				| RouteType::AnthropicTokenCount
 				| RouteType::GenerateContent
 				| RouteType::GeminiCountTokens
+				| RouteType::ResponsesTokenCount
 				| RouteType::Embeddings
 				| RouteType::Rerank
 				| RouteType::Decisions
@@ -3251,10 +3259,12 @@ async fn send_backend_call(
 						.map_err(ProxyError::Processing)?;
 
 					// Apply all policies (rate limits, prompt guards, enrichment)
-					// count_tokens skips policies (no tokens generated, no prompts to manipulate)
+					// count_tokens skips these policies, as it generates no tokens.
 					let response_policies = if matches!(
 						route_type,
-						RouteType::AnthropicTokenCount | RouteType::GeminiCountTokens
+						RouteType::AnthropicTokenCount
+							| RouteType::GeminiCountTokens
+							| RouteType::ResponsesTokenCount
 					) {
 						LLMResponsePolicies::default()
 					} else {

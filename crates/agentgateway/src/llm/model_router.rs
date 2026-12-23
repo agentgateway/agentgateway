@@ -102,6 +102,11 @@ static SERVING_ENDPOINTS: LazyLock<Vec<ServingEndpoint>> = LazyLock::new(|| {
 		("/v1/completions", Some(Detect), Some(Op::TextCompletion)),
 		("/v1/messages", Some(Messages), Some(Op::Chat)),
 		("/v1/responses", Some(Responses), Some(Op::Chat)),
+		(
+			"/v1/responses/input_tokens",
+			Some(ResponsesTokenCount),
+			Some(Op::CountTokens),
+		),
 		("/v1/responses/compact", Some(Detect), Some(Op::Compaction)),
 		("/v1/images/generations", Some(Detect), Some(Op::Image)),
 		("/v1/images/edits", Some(Detect), Some(Op::Image)),
@@ -2762,6 +2767,10 @@ mod tests {
 		assert_eq!(
 			classify("/v1/projects/p/locations/us/publishers/anthropic/models/count-tokens:rawPredict"),
 			llm::RouteType::AnthropicTokenCount
+		);
+		assert_eq!(
+			classify("/v1/responses/input_tokens"),
+			llm::RouteType::ResponsesTokenCount
 		);
 		assert_eq!(classify("/v1/messages"), llm::RouteType::Messages);
 		assert_eq!(
