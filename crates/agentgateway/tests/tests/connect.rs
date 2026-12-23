@@ -594,16 +594,17 @@ async fn connect_tunnel_terminates_outer_tls() {
 			.with_route(basic_route(*mock.address()));
 		t.attach_frontend_policy(json!({
 			"networkAuthorization": { "rules": [if network_allowed {
-				"destination.port == 18083 && source.connectHeaders[\"host\"] == \"inner.local:18083\""
+				"destination.port == 18083 && source.connectHeaders[\"host\"] == \"inner.local:18083\" && source.connectAuthority == \"inner.local:18083\" && !has(source.tls) && !has(destination.hostname)"
 			} else { "false" }] }
 		}))
 		.await;
 		// Authorize the inner request only when the custom header carried on the
-		// (TLS-encrypted) CONNECT survived termination + re-entry, and the inner
+		// (TLS-encrypted) CONNECT survived termination + re-entry, the outer TLS
+		// handshake did not leak onto the inner plaintext stream, and the inner
 		// plaintext request keeps the http scheme despite the outer TLS.
 		t.attach_route_policy(json!({
 			"authorization": {
-				"rules": ["source.connectHeaders[\"x-custom-header\"] == \"custom-value\" && request.scheme == \"http\""],
+				"rules": ["source.connectHeaders[\"x-custom-header\"] == \"custom-value\" && source.connectAuthority == \"inner.local:18083\" && !has(source.tls) && request.scheme == \"http\""],
 			},
 		}))
 		.await;
@@ -1553,4 +1554,397 @@ async fn incoming_connect_snapshots_request_for_cel_logging() {
 		log["backend"].is_object(),
 		"backend CEL context should be populated"
 	);
+}
+
+#[cfg(feature = "crypto-aws-lc")]
+#[rstest::rstest]
+#[case(false)]
+#[case(true)]
+#[tokio::test]
+async fn connect_tunnel_dynamic_ca_exposes_connect_authority_and_tls_sni_to_cel(
+	#[case] http2: bool,
+) {
+	let _ = rustls::crypto::CryptoProvider::install_default(Arc::unwrap_or_clone(
+		agentgateway::transport::tls::provider(),
+	));
+
+	let mock = simple_mock().await;
+	let mock_addr = *mock.address();
+
+	let ca_key = rcgen::KeyPair::generate().expect("generate CA key");
+	let mut ca_params = rcgen::CertificateParams::default();
+	ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+	let ca_cert = ca_params.self_signed(&ca_key).expect("generate CA cert");
+	let ca_cert_pem = ca_cert.pem().into_bytes();
+
+	let tls_config = agentgateway::types::agent::ServerTLSConfig::dynamic_ca_with_profile(
+		ca_cert_pem.clone(),
+		ca_key.serialize_pem().into_bytes(),
+		vec![b"http/1.1".to_vec()],
+		None,
+		None,
+		None,
+		None,
+		Default::default(),
+	)
+	.expect("build dynamic CA TLS config");
+
+	let mut outer = simple_bind();
+	outer.key = strng::literal!("outer");
+	outer.address = "127.0.0.1:15019".parse().unwrap();
+	outer.tunnel_protocol = TunnelProtocol::Connect;
+
+	let inner = BindSnapshot::new(
+		Bind {
+			key: BIND_KEY,
+			address: "0.0.0.0:18089".parse().unwrap(),
+			protocol: BindProtocol::tls,
+			tunnel_protocol: Default::default(),
+			mode: Default::default(),
+		},
+		ListenerSet::from_list([Listener {
+			key: LISTENER_KEY,
+			name: Default::default(),
+			hostname: Default::default(),
+			protocol: ListenerProtocol::HTTPS(tls_config),
+			..Default::default()
+		}]),
+	);
+
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_backend(mock_addr)
+		.with_bind(outer)
+		.with_bind(inner)
+		.with_route(basic_route(mock_addr));
+
+	// Enforce three-layer alignment in CEL: outer CONNECT authority == TLS SNI + ":18089" == inner HTTP Host.
+	t.attach_route_policy(json!({
+		"authorization": {
+			"rules": [
+				r#"has(source.connectAuthority) && has(source.tls.sni) && source.connectAuthority == source.tls.sni + ":18089" && request.host == source.connectAuthority"#
+			]
+		}
+	}))
+	.await;
+
+	async fn send_tunneled(
+		t: &TestBind,
+		ca_pem: &[u8],
+		http2: bool,
+		connect_authority: &str,
+		sni: &str,
+		inner_host: &str,
+	) -> StatusCode {
+		let raw = t.serve_tunnel(strng::literal!("outer"));
+		let mut h2_driver = None;
+		let io: agentgateway::transport::stream::SocketType = if http2 {
+			let (mut sender, driver) =
+				hyper::client::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new())
+					.handshake(TokioIo::new(raw))
+					.await
+					.unwrap();
+			h2_driver = Some(tokio::spawn(driver));
+			let mut response = sender
+				.send_request(
+					::http::Request::builder()
+						.method(Method::CONNECT)
+						.uri(connect_authority)
+						.body(Body::empty())
+						.unwrap(),
+				)
+				.await
+				.unwrap();
+			assert_eq!(response.status(), StatusCode::OK);
+			agentgateway::transport::stream::SocketType::Upgraded(TokioIo::new(
+				hyper::upgrade::on(&mut response).await.unwrap(),
+			))
+		} else {
+			let mut raw = raw;
+			// Send a disagreeing Host header to prove `source.connectAuthority` comes from the
+			// CONNECT request target authority rather than `source.connectHeaders["host"]`.
+			let connect = format!(
+				"CONNECT {connect_authority} HTTP/1.1\r\nHost: unrelated.example.test:8080\r\n\r\n"
+			);
+			raw.write_all(connect.as_bytes()).await.unwrap();
+
+			let mut response = Vec::new();
+			loop {
+				let mut chunk = [0; 1024];
+				let n = raw.read(&mut chunk).await.unwrap();
+				assert!(n > 0, "CONNECT response unexpectedly closed");
+				response.extend_from_slice(&chunk[..n]);
+				if response.windows(4).any(|w| w == b"\r\n\r\n") {
+					break;
+				}
+			}
+			assert!(
+				String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200 OK\r\n"),
+				"unexpected CONNECT response: {}",
+				String::from_utf8_lossy(&response),
+			);
+			agentgateway::transport::stream::SocketType::Memory(raw)
+		};
+
+		let client_tls: agentgateway::http::backendtls::BackendTLS =
+			agentgateway::http::backendtls::ResolvedBackendTLS {
+				root: Some(ca_pem.to_vec()),
+				hostname: Some(sni.to_string()),
+				alpn: Some(vec!["http/1.1".to_string()]),
+				..Default::default()
+			}
+			.try_into()
+			.unwrap();
+		let tls = TlsConnector::from(client_tls.base_config().config)
+			.connect(ServerName::try_from(sni.to_string()).unwrap(), io)
+			.await
+			.expect("inner TLS handshake should succeed");
+
+		let (mut sender, conn) = http1::handshake(TokioIo::new(tls)).await.unwrap();
+		let conn = tokio::spawn(conn);
+		let res = sender
+			.send_request(
+				::http::Request::builder()
+					.method(Method::GET)
+					.uri("/check")
+					.header(header::HOST, inner_host)
+					.header(header::CONNECTION, "close")
+					.body(Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		let status = res.status();
+		conn.abort();
+		if let Some(d) = h2_driver {
+			d.abort();
+		}
+		status
+	}
+
+	// 1. Aligned CONNECT authority, TLS SNI, and inner HTTP Host -> 200 OK.
+	assert_eq!(
+		send_tunneled(
+			&t,
+			&ca_cert_pem,
+			http2,
+			"gitlab.example.test:18089",
+			"gitlab.example.test",
+			"gitlab.example.test:18089",
+		)
+		.await,
+		StatusCode::OK,
+	);
+
+	// 2. Same-host cross-port inner Host override -> 403 Forbidden.
+	assert_eq!(
+		send_tunneled(
+			&t,
+			&ca_cert_pem,
+			http2,
+			"gitlab.example.test:18089",
+			"gitlab.example.test",
+			"gitlab.example.test:18090",
+		)
+		.await,
+		StatusCode::FORBIDDEN,
+	);
+
+	// 3. Domain fronting (inner Host differs from aligned CONNECT + SNI) -> 403 Forbidden.
+	assert_eq!(
+		send_tunneled(
+			&t,
+			&ca_cert_pem,
+			http2,
+			"gitlab.example.test:18089",
+			"gitlab.example.test",
+			"other.example.test:18089",
+		)
+		.await,
+		StatusCode::FORBIDDEN,
+	);
+
+	// 4. Isolated connectAuthority mismatch (SNI and inner Host agree, CONNECT authority differs) -> 403 Forbidden.
+	assert_eq!(
+		send_tunneled(
+			&t,
+			&ca_cert_pem,
+			http2,
+			"gitlab.example.test:18089",
+			"other.example.test",
+			"other.example.test:18089",
+		)
+		.await,
+		StatusCode::FORBIDDEN,
+	);
+
+	// 5. Isolated TLS SNI mismatch (CONNECT authority and inner Host agree, SNI differs) -> 403 Forbidden.
+	assert_eq!(
+		send_tunneled(
+			&t,
+			&ca_cert_pem,
+			http2,
+			"gitlab.example.test:18089",
+			"other.example.test",
+			"gitlab.example.test:18089",
+		)
+		.await,
+		StatusCode::FORBIDDEN,
+	);
+
+	// 6. Outer mTLS identity + outer TLS metadata on the CONNECT socket: outer `spiffeId`
+	// survives re-entry while outer `server_name` / `handshake` are replaced by the inner
+	// DynamicCA handshake (`source.tls.sni == "gitlab.example.test"`).
+	t.attach_route_policy(json!({
+		"authorization": {
+			"rules": [
+				r#"source.spiffeId == "spiffe://example.test/ns/default/sa/client" && source.tls.sni == "gitlab.example.test" && source.connectAuthority == "gitlab.example.test:18089" && request.host == source.connectAuthority"#
+			]
+		}
+	}))
+	.await;
+	let outer_tls_info = agentgateway::transport::stream::TLSConnectionInfo {
+		src_identity: Some(agentgateway::transport::tls::TlsInfo {
+			spiffe_id: Some(strng::literal!(
+				"spiffe://example.test/ns/default/sa/client"
+			)),
+			..Default::default()
+		}),
+		server_name: Some("outer-proxy.example.test".to_string()),
+		negotiated_alpn: Some(agentgateway::transport::stream::Alpn::Http11),
+		handshake: None,
+	};
+	let mut raw = t.serve_tunnel_with_tls_info(strng::literal!("outer"), Some(outer_tls_info));
+	raw
+		.write_all(b"CONNECT gitlab.example.test:18089 HTTP/1.1\r\n\r\n")
+		.await
+		.unwrap();
+	let mut response = Vec::new();
+	loop {
+		let mut chunk = [0; 256];
+		let n = raw.read(&mut chunk).await.unwrap();
+		assert!(n > 0);
+		response.extend_from_slice(&chunk[..n]);
+		if response.windows(4).any(|w| w == b"\r\n\r\n") {
+			break;
+		}
+	}
+	assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200 OK\r\n"));
+	let client_tls: agentgateway::http::backendtls::BackendTLS =
+		agentgateway::http::backendtls::ResolvedBackendTLS {
+			root: Some(ca_cert_pem.clone()),
+			hostname: Some("gitlab.example.test".to_string()),
+			alpn: Some(vec!["http/1.1".to_string()]),
+			..Default::default()
+		}
+		.try_into()
+		.unwrap();
+	let tls = TlsConnector::from(client_tls.base_config().config)
+		.connect(
+			ServerName::try_from("gitlab.example.test".to_string()).unwrap(),
+			raw,
+		)
+		.await
+		.unwrap();
+	let (mut sender, conn) = http1::handshake(TokioIo::new(tls)).await.unwrap();
+	let conn = tokio::spawn(conn);
+	let res = sender
+		.send_request(
+			::http::Request::builder()
+				.method(Method::GET)
+				.uri("/check")
+				.header(header::HOST, "gitlab.example.test:18089")
+				.header(header::CONNECTION, "close")
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(res.status(), StatusCode::OK);
+	conn.abort();
+}
+
+#[tokio::test]
+async fn connect_tunnel_tcp_reentry_exposes_connect_authority_to_cel() {
+	let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let echo_addr = tcp_listener.local_addr().unwrap();
+	let echo_task = tokio::spawn(async move {
+		while let Ok((mut stream, _)) = tcp_listener.accept().await {
+			tokio::spawn(async move {
+				let mut buf = [0u8; 64];
+				if let Ok(n) = stream.read(&mut buf).await
+					&& n > 0
+				{
+					let _ = stream.write_all(&buf[..n]).await;
+				}
+			});
+		}
+	});
+
+	let mut outer = simple_bind();
+	outer.key = strng::literal!("outer");
+	outer.address = "127.0.0.1:15029".parse().unwrap();
+	outer.tunnel_protocol = TunnelProtocol::Connect;
+
+	let inner = BindSnapshot::new(
+		Bind {
+			key: BIND_KEY,
+			address: "0.0.0.0:18099".parse().unwrap(),
+			protocol: BindProtocol::tcp,
+			tunnel_protocol: Default::default(),
+			mode: Default::default(),
+		},
+		ListenerSet::from_list([Listener {
+			key: LISTENER_KEY,
+			name: Default::default(),
+			hostname: Default::default(),
+			protocol: ListenerProtocol::TCP,
+			..Default::default()
+		}]),
+	);
+
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_backend(echo_addr)
+		.with_bind(outer)
+		.with_bind(inner)
+		.with_tcp_route(basic_named_tcp_route(strng::format!("/{echo_addr}")));
+	t.attach_frontend_policy(json!({
+		"networkAuthorization": {
+			"rules": [r#"source.connectAuthority == "allowed.tcp.test:18099""#]
+		}
+	}))
+	.await;
+
+	async fn probe_tcp(t: &TestBind, authority: &str) -> Vec<u8> {
+		let mut io = t.serve_tunnel(strng::literal!("outer"));
+		let connect = format!("CONNECT {authority} HTTP/1.1\r\n\r\n");
+		io.write_all(connect.as_bytes()).await.unwrap();
+		let mut resp = Vec::new();
+		loop {
+			let mut chunk = [0; 256];
+			let n = io.read(&mut chunk).await.unwrap();
+			assert!(n > 0);
+			resp.extend_from_slice(&chunk[..n]);
+			if resp.windows(4).any(|w| w == b"\r\n\r\n") {
+				break;
+			}
+		}
+		assert!(String::from_utf8_lossy(&resp).starts_with("HTTP/1.1 200 OK\r\n"));
+		if io.write_all(b"PING").await.is_err() {
+			return Vec::new();
+		}
+		let mut buf = [0u8; 16];
+		match tokio::time::timeout(Duration::from_secs(2), io.read(&mut buf))
+			.await
+			.expect("tcp read timeout")
+		{
+			Ok(n) => buf[..n].to_vec(),
+			Err(_) => Vec::new(),
+		}
+	}
+
+	assert_eq!(probe_tcp(&t, "allowed.tcp.test:18099").await, b"PING");
+	assert!(probe_tcp(&t, "denied.tcp.test:18099").await.is_empty());
+	echo_task.abort();
 }

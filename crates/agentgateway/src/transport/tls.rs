@@ -1156,6 +1156,11 @@ pub struct TlsInfo {
 #[apply(schema!)]
 #[derive(cel::DynamicType, Default, Eq, PartialEq)]
 pub struct TlsHandshakeInfo {
+	/// The server name (SNI) the client sent in its ClientHello, when present.
+	/// Unlike `destination.hostname`, which HTTP processing replaces with the normalized HTTP
+	/// authority host, this retains the TLS handshake server name for request-phase policies.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sni: Option<Strng>,
 	/// The negotiated protocol version: `1.3` or `1.2`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub version: Option<Strng>,
@@ -1186,6 +1191,7 @@ impl TlsHandshakeInfo {
 	/// Records what the client offered, from its ClientHello, before the handshake completes.
 	pub fn offered(client_hello: &rustls::server::ClientHello<'_>) -> Self {
 		Self {
+			sni: client_hello.server_name().map(strng::new),
 			offered_cipher_suites: client_hello
 				.cipher_suites()
 				.iter()

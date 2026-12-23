@@ -969,6 +969,9 @@ impl Gateway {
 		if let Some(ch) = stream.ext_mut().remove::<ConnectHeaders>() {
 			src.connect_headers = ch.0;
 		}
+		src.connect_authority = stream
+			.ext::<ConnectAuthority>()
+			.map(|ca| strng::new(ca.0.as_str()));
 		if let Some(network_authorization) = policies.network_authorization.as_ref()
 			&& let Err(e) = network_authorization.apply(&crate::cel::Executor::new_tcp(Some(&src), &dst))
 		{
@@ -1221,6 +1224,14 @@ impl Gateway {
 		} else if let Some(existing) = stream.ext::<crate::cel::SourceContext>() {
 			source.connect_headers = existing.connect_headers.clone();
 		}
+		source.connect_authority = stream
+			.ext::<ConnectAuthority>()
+			.map(|ca| strng::new(ca.0.as_str()))
+			.or_else(|| {
+				stream
+					.ext::<crate::cel::SourceContext>()
+					.and_then(|existing| existing.connect_authority.clone())
+			});
 		stream.ext_mut().insert(source);
 		let target_address = stream.target_address();
 		let proxy = super::tcpproxy::TCPProxy {
