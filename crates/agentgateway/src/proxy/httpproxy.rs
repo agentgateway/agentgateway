@@ -355,7 +355,7 @@ async fn apply_request_policies(
 	rp.ext_proc = pol
 		.ext_proc
 		.select("ext proc", req)
-		.map(|p| p.build(c.clone()));
+		.map(|p| Box::new(p.build(c.clone())));
 	if let Some(x) = rp.ext_proc.as_mut() {
 		x.mutate_request(req)
 			.assert_size::<{ EXT_PROC_REQUEST_FUTURE_SIZE }>()
@@ -600,7 +600,7 @@ async fn apply_gateway_policies(
 	let mut ext_proc = policies
 		.ext_proc
 		.select("gateway ext proc", req)
-		.map(|p| p.build(client.clone()));
+		.map(|p| Box::new(p.build(client.clone())));
 	if let Some(x) = ext_proc.as_mut() {
 		x.mutate_request(req)
 			.assert_size::<{ EXT_PROC_REQUEST_FUTURE_SIZE }>()
@@ -5319,8 +5319,9 @@ struct ResponsePolicies {
 	response_headers: HeaderMap,
 	// Headers from allowed rate-limit checks, skipped when a later check denies.
 	rate_limit_headers: HeaderMap,
-	ext_proc: Option<ExtProcRequest>,
-	gateway_ext_proc: Option<ExtProcRequest>,
+	// Boxed since it is large and rarely used, and this is part of every request's future.
+	ext_proc: Option<Box<ExtProcRequest>>,
+	gateway_ext_proc: Option<Box<ExtProcRequest>>,
 	// Applied after every response policy, see `ResponseCompressor::apply`.
 	response_compressor: Option<http::compression::ResponseCompressor>,
 	// Populated by the standard request-policy flow after conditional rate-limit policies are
