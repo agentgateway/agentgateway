@@ -1,0 +1,12 @@
+{
+  "requests": [
+    {
+      "model": "models/alias",
+      "content": {"parts": [{"text": "alpha"}]}
+    },
+    {
+      "model": "models/alias",
+      "content": {"parts": [{"text": "beta"}]}
+    }
+  ]
+}
