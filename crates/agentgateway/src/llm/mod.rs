@@ -3062,7 +3062,10 @@ impl AIProvider {
 				response_prompt_guard_headers(&parts.headers, rate_limit.request_traceparent.as_ref());
 
 			// Apply response prompt guard
-			if req.input_format.supports_prompt_guard() && !rate_limit.prompt_guard.is_empty() {
+			if req.input_format.supports_prompt_guard()
+				&& !rate_limit.prompt_guard.is_empty()
+				&& (error_status.is_none() || log_content.completion || log_content.tool_calls)
+			{
 				let llm = Box::new(LLMContext::from_llm_info(
 					LLMInfo::new(
 						req.clone(),
@@ -3084,19 +3087,16 @@ impl AIProvider {
 					warn!("failed to apply response prompt guard: {e}");
 					AIError::PromptWebhookError
 				});
-				match rejection {
-					Ok(None) => {},
+				if error_status.is_some() {
 					// The client only receives the error, so the output is just kept out of logs.
-					Ok(Some(_)) | Err(_) if error_status.is_some() => {
+					if !matches!(rejection, Ok(None)) {
 						log_content = LogContentFields::default();
-					},
-					Ok(Some(dr)) => {
-						return Ok(dr.map(|replacement| {
-							managed_body.replace_content(replacement.into_boxed().into());
-							managed_body
-						}));
-					},
-					Err(e) => return Err(e),
+					}
+				} else if let Some(dr) = rejection? {
+					return Ok(dr.map(|replacement| {
+						managed_body.replace_content(replacement.into_boxed().into());
+						managed_body
+					}));
 				}
 			}
 

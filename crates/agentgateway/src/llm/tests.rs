@@ -3252,6 +3252,7 @@ async fn guard_messages_reply(
 	stop_reason: &str,
 	guard: Value,
 	webhook: (u16, Value),
+	content: LogContentFields,
 ) -> (
 	Result<Response, AIError>,
 	LLMLogging,
@@ -3278,10 +3279,7 @@ async fn guard_messages_reply(
 		})
 		.unwrap();
 	let logging = LLMLogging {
-		content: LogContentFields {
-			completion: true,
-			tool_calls: true,
-		},
+		content,
 		..Default::default()
 	};
 	let mut req = llm_request_with_tokens(Some(45));
@@ -3316,6 +3314,11 @@ async fn guard_messages_reply(
 		.await;
 	(resp, logging, rate_limit)
 }
+
+const LOG_ALL: LogContentFields = LogContentFields {
+	completion: true,
+	tool_calls: true,
+};
 
 fn ssn_guard(action: &str) -> Value {
 	json!({
@@ -3363,7 +3366,7 @@ async fn schema_failure_is_guarded_only_in_logs(
 	#[case] logged: Option<(&str, &str)>,
 ) {
 	let (resp, logging, rate_limit) =
-		guard_messages_reply("schema_enforcement_failed", guard, webhook).await;
+		guard_messages_reply("schema_enforcement_failed", guard, webhook, LOG_ALL).await;
 
 	let resp = resp.expect("the guard outcome does not replace the schema error");
 	assert_eq!(resp.status(), ::http::StatusCode::BAD_REQUEST);
@@ -3411,9 +3414,46 @@ async fn schema_failure_is_guarded_only_in_logs(
 	assert!(rate_limit.charge_tokens(Some(10), &exec).is_ok());
 }
 
+#[rstest::rstest]
+#[case::nothing_logged(false, false, None)]
+#[case::completion_logged(true, false, Some(GuardrailAction::Reject))]
+#[case::tool_calls_logged(false, true, Some(GuardrailAction::Reject))]
+#[tokio::test]
+async fn schema_failure_is_guarded_only_when_content_is_logged(
+	#[case] completion: bool,
+	#[case] tool_calls: bool,
+	#[case] action: Option<GuardrailAction>,
+) {
+	let content = LogContentFields {
+		completion,
+		tool_calls,
+	};
+	let (resp, logging, _) = guard_messages_reply(
+		"schema_enforcement_failed",
+		ssn_guard("reject"),
+		(200, json!({})),
+		content,
+	)
+	.await;
+	assert_eq!(resp.unwrap().status(), ::http::StatusCode::BAD_REQUEST);
+
+	let response = logging.response.take().unwrap().response;
+	assert_eq!(response.output_tokens, Some(10));
+	assert!(response.completion.is_none());
+	assert!(response.output_messages.is_none());
+	let guardrails = logging.guardrails.take().unwrap_or_default();
+	assert_eq!(guardrails.first().map(|g| g.action), action);
+}
+
 #[tokio::test]
 async fn guard_outcome_replaces_other_replies() {
-	let (resp, ..) = guard_messages_reply("tool_use", ssn_guard("reject"), (200, json!({}))).await;
+	let (resp, ..) = guard_messages_reply(
+		"tool_use",
+		ssn_guard("reject"),
+		(200, json!({})),
+		LogContentFields::default(),
+	)
+	.await;
 	let resp = resp.unwrap();
 	assert_eq!(resp.status(), ::http::StatusCode::FORBIDDEN);
 	assert_eq!(
@@ -3421,7 +3461,13 @@ async fn guard_outcome_replaces_other_replies() {
 		"blocked"
 	);
 
-	let (resp, ..) = guard_messages_reply("tool_use", json!({"webhook": {}}), (503, json!({}))).await;
+	let (resp, ..) = guard_messages_reply(
+		"tool_use",
+		json!({"webhook": {}}),
+		(503, json!({})),
+		LogContentFields::default(),
+	)
+	.await;
 	assert!(matches!(resp, Err(AIError::PromptWebhookError)));
 }
 
