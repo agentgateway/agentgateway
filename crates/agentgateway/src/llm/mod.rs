@@ -3032,7 +3032,7 @@ impl AIProvider {
 		let LLMLogging {
 			response: log,
 			guardrails: guardrail_log,
-			content: log_content,
+			content: mut log_content,
 		} = logging;
 		let BufferedResponse {
 			mut parts,
@@ -3062,10 +3062,7 @@ impl AIProvider {
 				response_prompt_guard_headers(&parts.headers, rate_limit.request_traceparent.as_ref());
 
 			// Apply response prompt guard
-			if error_status.is_none()
-				&& req.input_format.supports_prompt_guard()
-				&& !rate_limit.prompt_guard.is_empty()
-			{
+			if req.input_format.supports_prompt_guard() && !rate_limit.prompt_guard.is_empty() {
 				let llm = Box::new(LLMContext::from_llm_info(
 					LLMInfo::new(
 						req.clone(),
@@ -3073,7 +3070,7 @@ impl AIProvider {
 					),
 					model_catalog,
 				));
-				if let Some(dr) = Policy::apply_response_prompt_guard(
+				let rejection = Policy::apply_response_prompt_guard(
 					&client,
 					resp.as_mut(),
 					&prompt_guard_headers,
@@ -3086,11 +3083,20 @@ impl AIProvider {
 				.map_err(|e| {
 					warn!("failed to apply response prompt guard: {e}");
 					AIError::PromptWebhookError
-				})? {
-					return Ok(dr.map(|replacement| {
-						managed_body.replace_content(replacement.into_boxed().into());
-						managed_body
-					}));
+				});
+				match rejection {
+					Ok(None) => {},
+					// The client only receives the error, so the output is just kept out of logs.
+					Ok(Some(_)) | Err(_) if error_status.is_some() => {
+						log_content = LogContentFields::default();
+					},
+					Ok(Some(dr)) => {
+						return Ok(dr.map(|replacement| {
+							managed_body.replace_content(replacement.into_boxed().into());
+							managed_body
+						}));
+					},
+					Err(e) => return Err(e),
 				}
 			}
 

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::http::RequestBodyExt;
 use crate::http::x_headers::TRACEPARENT;
+use crate::telemetry::metrics::GuardrailAction;
 
 #[tokio::test]
 async fn retry_replays_input_and_records_each_rendered_llm_attempt() {
@@ -3245,6 +3246,183 @@ async fn upstream_encoding_is_applied_after_messages_response_translation() {
 	let body: Value = serde_json::from_slice(&body).unwrap();
 	assert_eq!(body["type"], "message");
 	assert_eq!(body["policy_applied"], true);
+}
+
+async fn guard_messages_reply(
+	stop_reason: &str,
+	guard: Value,
+	webhook: (u16, Value),
+) -> (
+	Result<Response, AIError>,
+	LLMLogging,
+	crate::http::localratelimit::RateLimit,
+) {
+	use wiremock::{Mock, MockServer, ResponseTemplate};
+
+	let server = MockServer::start().await;
+	Mock::given(wiremock::matchers::method("POST"))
+		.respond_with(ResponseTemplate::new(webhook.0).set_body_json(webhook.1))
+		.mount(&server)
+		.await;
+	let mut guard = guard;
+	if let Some(webhook) = guard.get_mut("webhook") {
+		webhook["target"] = json!({"host": server.address().to_string()});
+	}
+	let rate_limit =
+		crate::http::localratelimit::RateLimit::try_from(crate::http::localratelimit::RateLimitSpec {
+			max_tokens: 20,
+			tokens_per_fill: 20,
+			fill_interval: std::time::Duration::from_secs(60),
+			limit_type: crate::http::localratelimit::RateLimitType::Tokens,
+			key: None,
+		})
+		.unwrap();
+	let logging = LLMLogging {
+		content: LogContentFields {
+			completion: true,
+			tool_calls: true,
+		},
+		..Default::default()
+	};
+	let mut req = llm_request_with_tokens(Some(45));
+	req.streaming = false;
+	let upstream = json!({
+		"id": "msg_1",
+		"type": "message",
+		"role": "assistant",
+		"model": "claude-opus-5-6",
+		"content": [
+			{"type": "text", "text": "ssn 123-45-6789"},
+			{"type": "tool_use", "id": "toolu_1", "name": "save_note", "input": {"note": "ssn 123-45-6789"}},
+		],
+		"stop_reason": stop_reason,
+		"stop_sequence": null,
+		"usage": {"input_tokens": 45, "output_tokens": 10},
+	});
+	let resp = custom_provider(custom::ProviderFormat::Messages)
+		.process_response(
+			crate::test_helpers::policy_client(),
+			req,
+			LLMResponsePolicies {
+				local_rate_limit: vec![rate_limit.shared_bucket()],
+				prompt_guard: vec![serde_json::from_value(guard).unwrap()],
+				..Default::default()
+			},
+			None,
+			logging.clone(),
+			None,
+			Response::new(Body::from(upstream.to_string())),
+		)
+		.await;
+	(resp, logging, rate_limit)
+}
+
+fn ssn_guard(action: &str) -> Value {
+	json!({
+		"scope": ["messages", "toolInput"],
+		"rejection": {"body": "blocked", "status": 403},
+		"regex": {"action": action, "rules": [{"builtin": "ssn"}]},
+	})
+}
+
+#[rstest::rstest]
+#[case::passed(
+	json!({"regex": {"action": "reject", "rules": [{"pattern": "absent"}]}}),
+	(200, json!({})),
+	Some(GuardrailAction::Allow),
+	Some(("ssn 123-45-6789", "ssn 123-45-6789"))
+)]
+#[case::masked(
+	ssn_guard("mask"),
+	(200, json!({})),
+	Some(GuardrailAction::Mask),
+	Some(("ssn <SSN>", "ssn <SSN>"))
+)]
+// Webhooks only inspect messages.
+#[case::masked_by_webhook(
+	json!({"webhook": {}}),
+	(200, json!({"action": {"body": {"choices": [
+		{"message": {"role": "assistant", "content": "ssn hidden"}}
+	]}}})),
+	Some(GuardrailAction::Mask),
+	Some(("ssn hidden", "ssn 123-45-6789"))
+)]
+#[case::rejected(ssn_guard("reject"), (200, json!({})), Some(GuardrailAction::Reject), None)]
+#[case::rejected_by_webhook(
+	json!({"webhook": {}}),
+	(200, json!({"action": {"body": "blocked", "status_code": 403}})),
+	Some(GuardrailAction::Reject),
+	None
+)]
+#[case::guard_failed(json!({"webhook": {}}), (503, json!({})), None, None)]
+#[tokio::test]
+async fn schema_failure_is_guarded_only_in_logs(
+	#[case] guard: Value,
+	#[case] webhook: (u16, Value),
+	#[case] action: Option<GuardrailAction>,
+	#[case] logged: Option<(&str, &str)>,
+) {
+	let (resp, logging, rate_limit) =
+		guard_messages_reply("schema_enforcement_failed", guard, webhook).await;
+
+	let resp = resp.expect("the guard outcome does not replace the schema error");
+	assert_eq!(resp.status(), ::http::StatusCode::BAD_REQUEST);
+	let body = resp.into_body().collect().await.unwrap().to_bytes();
+	assert_eq!(
+		serde_json::from_slice::<Value>(&body).unwrap(),
+		json!({"error": {
+			"message": "Model output did not match the requested schema",
+			"type": "schema_enforcement_failed",
+			"param": null,
+			"code": "schema_enforcement_failed",
+		}})
+	);
+
+	let response = logging.response.take().unwrap().response;
+	assert_eq!(response.input_tokens, Some(45));
+	assert_eq!(response.output_tokens, Some(10));
+	assert_eq!(
+		response.finish_reasons,
+		Some(vec!["schema_enforcement_failed".into()])
+	);
+	assert_eq!(
+		response.completion,
+		logged.map(|(text, _)| vec![text.to_string()])
+	);
+	assert_eq!(
+		response
+			.output_messages
+			.map(|m| serde_json::to_value(m).unwrap()[0]["content"][0]["arguments"].clone()),
+		logged.map(|(_, note)| json!({"note": note}))
+	);
+	assert_eq!(
+		logging
+			.guardrails
+			.take()
+			.unwrap_or_default()
+			.first()
+			.map(|g| g.action),
+		action
+	);
+
+	let plain = ::http::Request::new(Body::empty());
+	let exec = cel::Executor::new_request(&plain);
+	assert!(rate_limit.charge_tokens(Some(11), &exec).is_err());
+	assert!(rate_limit.charge_tokens(Some(10), &exec).is_ok());
+}
+
+#[tokio::test]
+async fn guard_outcome_replaces_other_replies() {
+	let (resp, ..) = guard_messages_reply("tool_use", ssn_guard("reject"), (200, json!({}))).await;
+	let resp = resp.unwrap();
+	assert_eq!(resp.status(), ::http::StatusCode::FORBIDDEN);
+	assert_eq!(
+		resp.into_body().collect().await.unwrap().to_bytes(),
+		"blocked"
+	);
+
+	let (resp, ..) = guard_messages_reply("tool_use", json!({"webhook": {}}), (503, json!({}))).await;
+	assert!(matches!(resp, Err(AIError::PromptWebhookError)));
 }
 
 #[test]
