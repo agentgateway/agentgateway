@@ -190,10 +190,7 @@ impl Gateway {
 		let drain = self.drain.clone();
 		let subdrain = self.drain.clone();
 		let mut js = JoinSet::new();
-		let mut binds = {
-			let mut binds = self.pi.stores.binds.write();
-			binds.subscribe()
-		};
+		let mut binds = self.pi.stores.binds.subscribe();
 		let mut active: HashMap<BindKey, ActiveBind> = HashMap::new();
 		let mut handle_bind = |js: &mut JoinSet<anyhow::Result<()>>, b: BindEvent| {
 			let (bind_key, bind, listeners) = match b {

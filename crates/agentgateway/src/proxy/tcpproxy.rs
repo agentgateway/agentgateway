@@ -587,9 +587,7 @@ mod tests {
 		}
 		Stores {
 			discovery: crate::store::DiscoveryStoreUpdater::new(Arc::new(RwLock::new(discovery_store))),
-			binds: crate::store::BindStoreUpdater::new(Arc::new(RwLock::new(
-				crate::store::BindStore::with_ipv6_enabled(true),
-			))),
+			binds: crate::store::BindStoreUpdater::new(crate::store::BindStore::with_ipv6_enabled(true)),
 		}
 	}
 
