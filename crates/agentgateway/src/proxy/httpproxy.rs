@@ -755,7 +755,8 @@ impl HTTPProxy {
 			.is_some_and(|l| l.protocol.is_https())
 	}
 
-	pub async fn proxy(&self, connection: Arc<Extension>, mut req: Request) -> Response {
+	/// `req` is borrowed by every step, since a future would reserve space for each copy.
+	pub async fn proxy(&self, connection: Arc<Extension>, req: &mut Request) -> Response {
 		let start = agent_core::Timestamp::now();
 
 		dtrace::trace(|f| f.request_started());
@@ -803,7 +804,7 @@ impl HTTPProxy {
 		// Setup ResponsePolicies outside of proxy_internal, so we have can unconditionally run them even on errors
 		// or direct responses
 		let mut response_policies = ResponsePolicies::default();
-		let is_grpc_request = http::is_grpc_request(&req);
+		let is_grpc_request = http::is_grpc_request(req);
 		let ret = self
 			.proxy_internal(req, log.as_mut().unwrap(), &mut response_policies)
 			.await
@@ -893,13 +894,11 @@ impl HTTPProxy {
 	#[allow(clippy::result_large_err)]
 	async fn proxy_internal(
 		&self,
-		mut req: Request,
+		req: &mut Request,
 		log: &mut RequestLog,
 		response_policies: &mut ResponsePolicies,
 	) -> Result<Response, SnapshottedProxyError> {
-		let bind = self
-			.prepare_request(&mut req, log)
-			.snapshot_on_err(log, &mut req)?;
+		let bind = self.prepare_request(req, log).snapshot_on_err(log, req)?;
 		let selected_listener = self.selected_listener.clone();
 		let inputs = self.inputs.clone();
 		let bind_name = self.bind_name.clone();
@@ -911,12 +910,12 @@ impl HTTPProxy {
 		let substrate_upgrade = req
 			.extensions()
 			.get::<ActorIdentity>()
-			.map(|_| crate::http::substrate::reject_upgrade(&req));
-		let mut req_upgrade = hop_by_hop_headers(&mut req);
+			.map(|_| crate::http::substrate::reject_upgrade(req));
+		let mut req_upgrade = hop_by_hop_headers(req);
 
-		let host = http::get_host(&req)
+		let host = http::get_host(req)
 			.map(|s| s.to_string())
-			.snapshot_on_err(log, &mut req)?;
+			.snapshot_on_err(log, req)?;
 		log.host = Some(host.clone());
 		log.server_port = req.uri().port_u16();
 		log.scheme = req.uri().scheme().cloned();
@@ -933,8 +932,8 @@ impl HTTPProxy {
 			},
 		);
 		log.version = Some(req.version());
-		http::session::apply(self.inputs.cfg.logging.session.load().as_deref(), &mut req);
-		dtrace::snapshot!(Request, "initial request", &req);
+		http::session::apply(self.inputs.cfg.logging.session.load().as_deref(), req);
+		dtrace::snapshot!(Request, "initial request", req);
 
 		// Now check if we actually have a listener - fail after tracing is set up
 		let selected_listener = selected_listener
@@ -944,7 +943,7 @@ impl HTTPProxy {
 			Ok(l) => {
 				debug!(bind=%bind_name, listener=%l.key, "selected listener");
 				log.listener_name = Some(l.name.clone());
-				cel::ProxyContext::mutate(&mut req, |ctx| {
+				cel::ProxyContext::mutate(req, |ctx| {
 					ctx.gateway = Some(cel::ProxyGatewayContext {
 						namespace: l.name.gateway_namespace.clone(),
 						name: l.name.gateway_name.clone(),
@@ -963,11 +962,11 @@ impl HTTPProxy {
 				);
 
 				self
-					.handle_frontend_policies(&frontend_policies, log, &mut req)
+					.handle_frontend_policies(&frontend_policies, log, req)
 					.await
-					.snapshot_on_err(log, &mut req)?;
+					.snapshot_on_err(log, req)?;
 				if let Some(result) = substrate_upgrade {
-					result.snapshot_on_err(log, &mut req)?;
+					result.snapshot_on_err(log, req)?;
 				}
 				if req.method() == ::http::Method::CONNECT {
 					let mode = frontend_policies
@@ -977,7 +976,7 @@ impl HTTPProxy {
 						.unwrap_or(frontend::ConnectMode::Deny);
 					match mode {
 						frontend::ConnectMode::Deny | frontend::ConnectMode::Tunnel => {
-							return Err(ProxyError::MethodNotAllowed).snapshot_on_err(log, &mut req);
+							return Err(ProxyError::MethodNotAllowed).snapshot_on_err(log, req);
 						},
 						frontend::ConnectMode::Route => {},
 					}
@@ -990,10 +989,10 @@ impl HTTPProxy {
 					.read_binds()
 					.frontend_policies(self.inputs.cfg.gateway_port_ref(bind.address.port()));
 				self
-					.handle_frontend_policies(&frontend_policies, log, &mut req)
+					.handle_frontend_policies(&frontend_policies, log, req)
 					.await
-					.snapshot_on_err(log, &mut req)?;
-				return Err(e).snapshot_on_err(log, &mut req);
+					.snapshot_on_err(log, req)?;
+				return Err(e).snapshot_on_err(log, req);
 			},
 		};
 
@@ -1009,7 +1008,7 @@ impl HTTPProxy {
 			)
 		};
 		if let Some(e) = listener_error {
-			return Err(ProxyError::InvalidListener(e)).snapshot_on_err(log, &mut req);
+			return Err(ProxyError::InvalidListener(e)).snapshot_on_err(log, req);
 		}
 		gateway_policies.register_cel_expressions(log.cel.ctx());
 		// This is unfortunate but we record the request twice possibly; we want to record it as early as possible
@@ -1017,26 +1016,26 @@ impl HTTPProxy {
 		log
 			.cel
 			.ctx()
-			.maybe_buffer_request_body(&mut req)
+			.maybe_buffer_request_body(req)
 			.await
-			.snapshot_on_err(log, &mut req)?;
+			.snapshot_on_err(log, req)?;
 
 		apply_gateway_policies(
 			&gateway_policies,
-			self.policy_client().with_parent(&req),
+			self.policy_client().with_parent(req),
 			log,
-			&mut req,
+			req,
 			response_policies,
 		)
 		.await
-		.snapshot_on_err(log, &mut req)?;
-		dtrace::snapshot!(Request, "gateway policies", &req);
+		.snapshot_on_err(log, req)?;
+		dtrace::snapshot!(Request, "gateway policies", req);
 
-		Self::detect_misdirected(&bind, &req, &selected_listener).snapshot_on_err(log, &mut req)?;
+		Self::detect_misdirected(&bind, req, &selected_listener).snapshot_on_err(log, req)?;
 
 		let selected_route_chain =
-			select_route_chain(&inputs, self.target_address, &selected_listener, &req)
-				.snapshot_on_err(log, &mut req)?;
+			select_route_chain(&inputs, self.target_address, &selected_listener, req)
+				.snapshot_on_err(log, req)?;
 		let selected_route = selected_route_chain
 			.routes
 			.last()
@@ -1057,7 +1056,7 @@ impl HTTPProxy {
 			PathMatch::Regex(r) => PathMatch::regex_pattern(r).into(),
 			PathMatch::Invalid => strng::literal!("<invalid>"),
 		});
-		cel::ProxyContext::mutate(&mut req, |ctx| {
+		cel::ProxyContext::mutate(req, |ctx| {
 			ctx.route = Some(cel::ProxyRouteContext {
 				namespace: selected_route.name.namespace.clone(),
 				name: selected_route.name.name.clone(),
@@ -1103,7 +1102,7 @@ impl HTTPProxy {
 			.as_ref()
 			.ok()
 			.and_then(Option::as_ref)
-			.map(|backend| classify_request_protocol(&mut req, &backend.backend.backend))
+			.map(|backend| classify_request_protocol(req, &backend.backend.backend))
 			.unwrap_or(RequestProtocol::Http);
 		if request_protocol == RequestProtocol::AI {
 			req
@@ -1113,9 +1112,9 @@ impl HTTPProxy {
 		log
 			.cel
 			.ctx()
-			.maybe_buffer_request_body(&mut req)
+			.maybe_buffer_request_body(req)
 			.await
-			.snapshot_on_err(log, &mut req)?;
+			.snapshot_on_err(log, req)?;
 		if let Ok(Some(selected_backend)) = selected_backend.as_ref() {
 			let backend = &selected_backend.backend.backend;
 			let info = backend.backend_info();
@@ -1127,24 +1126,24 @@ impl HTTPProxy {
 					.backend_protocol()
 					.unwrap_or(cel::BackendProtocol::http),
 			});
-			set_protocol_cel_context(&mut req, request_protocol, backend, log.cel.ctx())
+			set_protocol_cel_context(req, request_protocol, backend, log.cel.ctx())
 				.await
-				.snapshot_on_err(log, &mut req)?;
+				.snapshot_on_err(log, req)?;
 		}
 
-		let policy_client = self.policy_client().with_parent(&req);
+		let policy_client = self.policy_client().with_parent(req);
 		let route_retry = apply_request_policies(
 			&route_policies,
 			&policy_client,
 			log,
-			&mut req,
+			req,
 			request_protocol,
 			response_policies,
 		)
 		.await;
-		let route_retry = mcp::maybe_convert_mcp_error(route_retry, request_protocol, &mut req).await;
-		let route_retry = route_retry.snapshot_on_err(log, &mut req)?;
-		dtrace::snapshot!(Request, "route policies", &req);
+		let route_retry = mcp::maybe_convert_mcp_error(route_retry, request_protocol, req).await;
+		let route_retry = route_retry.snapshot_on_err(log, req)?;
+		dtrace::snapshot!(Request, "route policies", req);
 		// With no explicit retry policy, Substrate only retries stale actor assignments.
 		let substrate_default_retry = !explicit_route_retry
 			&& req
@@ -1154,9 +1153,9 @@ impl HTTPProxy {
 
 		// No policy terminated the request, so forwarding now requires a valid backend.
 		let selected_backend = selected_backend
-			.snapshot_on_err(log, &mut req)?
+			.snapshot_on_err(log, req)?
 			.ok_or(ProxyError::NoValidBackends)
-			.snapshot_on_err(log, &mut req)?;
+			.snapshot_on_err(log, req)?;
 		let backend_policies = Arc::new(get_backend_policies(
 			self.inputs.as_ref(),
 			&selected_backend.backend,
@@ -1172,19 +1171,19 @@ impl HTTPProxy {
 		// Backend-policy expressions are registered only after route policies run, which may also
 		// have changed the request, so refresh the protocol context.
 		set_protocol_cel_context(
-			&mut req,
+			req,
 			request_protocol,
 			&selected_backend.backend.backend,
 			log.cel.ctx(),
 		)
 		.await
-		.snapshot_on_err(log, &mut req)?;
+		.snapshot_on_err(log, req)?;
 		log
 			.cel
 			.ctx()
-			.maybe_buffer_request_body(&mut req)
+			.maybe_buffer_request_body(req)
 			.await
-			.snapshot_on_err(log, &mut req)?;
+			.snapshot_on_err(log, req)?;
 		log.health_policy = backend_policies.health.clone();
 		log.backend_info = Some(selected_backend.backend.backend.backend_info());
 		if let Some(bp) = selected_backend.backend.backend.backend_protocol() {
@@ -1194,9 +1193,9 @@ impl HTTPProxy {
 		if req.method() == ::http::Method::CONNECT {
 			let connect_upgrade = connect_upgrade
 				.ok_or_else(|| ProxyError::ProcessingString("CONNECT missing upgrade".to_string()))
-				.snapshot_on_err(log, &mut req)?;
+				.snapshot_on_err(log, req)?;
 			if matches!(&selected_backend.backend.backend, Backend::LLMRouter(_, _)) {
-				return Err(ProxyError::InvalidBackendType).snapshot_on_err(log, &mut req);
+				return Err(ProxyError::InvalidBackendType).snapshot_on_err(log, req);
 			}
 			return self
 				.connect_tunnel(
@@ -1205,21 +1204,21 @@ impl HTTPProxy {
 					&selected_backend,
 					backend_policies,
 					response_policies,
-					&mut req,
+					req,
 				)
 				.assert_size::<{ CONNECT_TUNNEL_FUTURE_SIZE }>()
 				.await
-				.snapshot_on_err(log, &mut req);
+				.snapshot_on_err(log, req);
 		}
 
 		// Backend mirrors are sent from apply_backend_policies, after backend authorization.
-		if let Some(mirrors) = route_policies.request_mirror.select("request mirror", &req) {
-			spawn_mirrors(&inputs, &self.policy_client(), &mirrors, &req);
+		if let Some(mirrors) = route_policies.request_mirror.select("request mirror", req) {
+			spawn_mirrors(&inputs, &self.policy_client(), &mirrors, req);
 		}
-		let route_llm = route_policies.llm.select("llm", &req);
+		let route_llm = route_policies.llm.select("llm", req);
 		// Bodies up to the request buffer limit can be retried; `precondition` can opt out sooner.
-		let max_buffered_bytes = http::buffer_limit(&req);
-		let (head, body) = req.into_parts();
+		let max_buffered_bytes = http::buffer_limit(req);
+		let (head, body) = std::mem::take(req).into_parts();
 		let retries = route_retry;
 
 		// LLM token rate limiting reuses the rate-limit policy selected above in the normal
@@ -1265,7 +1264,7 @@ impl HTTPProxy {
 			Err(body) => {
 				trace!("no retries");
 				// no retries at all, just send the request as normal
-				let req = Request::from_parts(head, body);
+				let mut req = Some(Request::from_parts(head, body));
 				let response = self
 					.attempt_upstream(
 						log,
@@ -1275,7 +1274,7 @@ impl HTTPProxy {
 						backend_policies,
 						Some(route_path.clone()),
 						response_policies,
-						req,
+						&mut req,
 						&mut substrate_state,
 					)
 					.await
@@ -1322,7 +1321,7 @@ impl HTTPProxy {
 				.as_ref()
 				.expect("retry state is initialized")
 				.wrap(http::RawBody::new(this));
-			let req = Request::from_parts(head, body);
+			let mut req = Some(Request::from_parts(head, body));
 			let mut res = self
 				.attempt_upstream(
 					log,
@@ -1332,7 +1331,7 @@ impl HTTPProxy {
 					backend_policies.clone(),
 					Some(route_path.clone()),
 					response_policies,
-					req,
+					&mut req,
 					&mut substrate_state,
 				)
 				.await
@@ -1659,20 +1658,20 @@ impl HTTPProxy {
 		backend_policies: Arc<BackendPolicies>,
 		route_path: Option<RoutePath<'_>>,
 		response_policies: &mut ResponsePolicies,
-		mut req: Request,
+		req: &mut Option<Request>,
 		substrate_state: &mut Option<http::substrate::SubstrateRequestState>,
 	) -> Result<Response, ProxyError> {
+		let mut snapshot = MustSnapshot::new(req);
 		if let Some(backend_timeout) = response_policies
 			.timeout
 			.as_ref()
 			.and_then(|t| t.backend_request_timeout)
 		{
-			req
+			snapshot
 				.extensions_mut()
 				.insert(BackendRequestTimeout(backend_timeout));
 		}
-		let upgrade_req_headers = req_upgrade.is_some().then(|| req.headers().clone());
-		let mut req_opt = Some(req);
+		let upgrade_req_headers = req_upgrade.is_some().then(|| snapshot.headers().clone());
 		let timeout = response_policies
 			.timeout
 			.as_ref()
@@ -1684,7 +1683,7 @@ impl HTTPProxy {
 			&selected_backend.backend.backend,
 			backend_policies,
 			route_path,
-			MustSnapshot::new(&mut req_opt),
+			snapshot,
 			Some(log),
 			response_policies,
 			substrate_state,
@@ -1702,7 +1701,7 @@ impl HTTPProxy {
 
 		// Any path that sent the request upstream took (and snapshotted) it. If it is still here,
 		// the response was generated locally (error, timeout, or direct response); snapshot it now.
-		if let Some(mut req) = req_opt.take() {
+		if let Some(mut req) = req.take() {
 			log.request_snapshot = log
 				.cel
 				.cel_context

@@ -48,7 +48,7 @@ const CONNECTION_TASK_SIZE: usize = 4 * 1024;
 const HTTP_CONNECTION_FUTURE_SIZE: usize = 4 * 1024;
 // Hyper HTTP/1 reserves the service future even when idle. Only active requests pay for the box.
 const HTTP_SERVICE_FUTURE_SIZE: usize = 128;
-const PROXY_REQUEST_FUTURE_SIZE: usize = 16 * 1024;
+const PROXY_REQUEST_FUTURE_SIZE: usize = 12 * 1024;
 
 #[cfg(test)]
 #[path = "gateway_test.rs"]
@@ -1069,11 +1069,16 @@ impl Gateway {
 				};
 
 				let request = async move {
-					let mut response =
-						telemetry::request_scope(dtrace::DebugTracer::maybe_scope(req, |req| async move {
-							proxy.proxy(connection, req).map(Ok::<_, Infallible>).await
-						}))
-						.await?;
+					let mut response = telemetry::request_scope(dtrace::DebugTracer::maybe_scope(
+						req,
+						|mut req| async move {
+							proxy
+								.proxy(connection, &mut req)
+								.map(Ok::<_, Infallible>)
+								.await
+						},
+					))
+					.await?;
 					close_if_draining(
 						is_http1,
 						drain_observer.as_ref(),
