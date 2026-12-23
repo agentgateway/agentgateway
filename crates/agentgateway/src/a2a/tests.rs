@@ -814,6 +814,72 @@ async fn test_apply_to_response_keeps_already_public_interface_path() {
 	);
 }
 
+#[tokio::test]
+async fn test_rewrite_agent_card_interface_queries() {
+	for (query, interface, expected) in [
+		("", "/bot?lang=zh", "/bot?lang=zh"),
+		("?rev=2", "/bot/rpc", "/bot/rpc?rev=2"),
+		("?rev=2", "/bot/rpc?lang=zh", "/bot/rpc?rev=2&lang=zh"),
+		(
+			"?next=/bot/.well-known/agent-card.json",
+			"/bot/r%2Fpc/?x=a+b%26c&x=%3d",
+			"/bot/r%2Fpc/?next=/bot/.well-known/agent-card.json&x=a+b%26c&x=%3d",
+		),
+	] {
+		let card = json!({"supportedInterfaces": [{"url": format!("http://backend{interface}")}]});
+		let body = rewrite_agent_card(
+			Body::from(card.to_string()),
+			1024,
+			format!("https://gateway/bot/.well-known/agent-card.json{query}")
+				.parse()
+				.unwrap(),
+			"/bot/.well-known/agent-card.json".into(),
+			None,
+		)
+		.await
+		.unwrap();
+		let card: Value = serde_json::from_slice(&body).unwrap();
+		assert_eq!(
+			card["supportedInterfaces"][0]["url"],
+			format!("https://gateway{expected}")
+		);
+	}
+}
+
+#[tokio::test]
+async fn test_rewrite_agent_card_prefix_queries() {
+	let card = json!({"supportedInterfaces": [
+		{"url": "http://backend/svc?lang=zh"},
+		{"url": "http://backend/svc/?lang=zh"},
+		{"url": "http://backend/gw/bot?x=1"},
+		{"url": "http://backend/svc-v2/rpc?x=2"},
+	]});
+	let body = rewrite_agent_card(
+		Body::from(card.to_string()),
+		1024,
+		"https://gateway/gw/bot/.well-known/agent-card.json?rev=2"
+			.parse()
+			.unwrap(),
+		"/svc/bot/.well-known/agent-card.json".into(),
+		Some(filters::AppliedUrlRewrite {
+			path: Some(crate::types::agent::PathRedirect::Prefix("/svc".into())),
+			path_match: crate::types::agent::PathMatch::PathPrefix("/gw".into()),
+		}),
+	)
+	.await
+	.unwrap();
+	let card: Value = serde_json::from_slice(&body).unwrap();
+	assert_eq!(
+		card["supportedInterfaces"],
+		json!([
+			{"url": "https://gateway/gw?rev=2&lang=zh"},
+			{"url": "https://gateway/gw/?rev=2&lang=zh"},
+			{"url": "https://gateway/gw/bot?rev=2&x=1"},
+			{"url": "https://gateway/gw/bot/svc-v2/rpc?rev=2&x=2"},
+		])
+	);
+}
+
 #[test]
 fn test_strip_complete_path_prefix_normalizes_trailing_slashes() {
 	assert_eq!(
@@ -826,7 +892,10 @@ fn test_strip_complete_path_prefix_normalizes_trailing_slashes() {
 #[test]
 fn test_replace_path_changes_only_the_path() {
 	assert_eq!(
-		replace_path("https://gateway.example/?redirect=/", "/gw/svc/agent"),
+		replace_path(
+			&"https://gateway.example/?redirect=/".parse().unwrap(),
+			"/gw/svc/agent".into()
+		),
 		"https://gateway.example/gw/svc/agent?redirect=/"
 	);
 }
