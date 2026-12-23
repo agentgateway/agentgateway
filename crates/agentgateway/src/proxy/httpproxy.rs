@@ -61,6 +61,7 @@ use crate::{ProxyInputs, store, *};
 // Inline-awaited futures here can enlarge callers up to the per-request future; boxed ones
 // allocate on every call. A larger future usually means some value is now held across an await.
 const MAKE_BACKEND_CALL_FUTURE_SIZE: usize = 7 * 1024;
+const SEND_BACKEND_CALL_FUTURE_SIZE: usize = 5 * 1024;
 const CONNECT_TUNNEL_FUTURE_SIZE: usize = 11 * 1024;
 const EXT_PROC_REQUEST_FUTURE_SIZE: usize = 4 * 1024;
 const EXT_PROC_RESPONSE_FUTURE_SIZE: usize = 4 * 1024;
@@ -3076,21 +3077,24 @@ async fn make_backend_call(
 	)
 	.await?;
 
-	Box::pin(send_backend_call(
-		inputs,
-		route_policies,
-		backend,
-		backend_call,
-		maybe_inference,
-		req,
-		log,
-		response_policies,
-		policy_client,
-		hbone_source,
-		callout,
-		model_route_type,
-		backend_info,
-	))
+	Box::pin(
+		send_backend_call(
+			inputs,
+			route_policies,
+			backend,
+			backend_call,
+			maybe_inference,
+			req,
+			log,
+			response_policies,
+			policy_client,
+			hbone_source,
+			callout,
+			model_route_type,
+			&backend_info,
+		)
+		.assert_size::<{ SEND_BACKEND_CALL_FUTURE_SIZE }>(),
+	)
 	.await
 }
 
@@ -3108,7 +3112,7 @@ async fn send_backend_call(
 	hbone_source: Option<HboneSourceRole>,
 	callout: bool,
 	model_route_type: Option<RouteType>,
-	backend_info: auth::BackendInfo,
+	backend_info: &auth::BackendInfo,
 ) -> Result<Response, ProxyError> {
 	// For Dynamic backends, re-resolve the target from the (now potentially transformed)
 	// request URI (or re-evaluate the target expression, if any dynamic metadata it reads
@@ -3195,7 +3199,7 @@ async fn send_backend_call(
 					let r = process_llm_request(
 						llm,
 						route_type,
-						&backend_info,
+						backend_info,
 						llm_request_policies.llm.as_deref(),
 						req,
 						&mut log,
