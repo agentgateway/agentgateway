@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::net::SocketAddr;
-use std::ops::{Deref, DerefMut};
+use std::ops::{ControlFlow, Deref, DerefMut};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
@@ -84,6 +84,30 @@ struct SelectedRouteChain {
 	routes: Vec<Arc<Route>>,
 	path_match: PathMatch,
 	backend: Option<RouteBackendReference>,
+}
+
+/// What is needed to send a request upstream, once its policies are applied.
+struct SelectedUpstream {
+	listener: Arc<Listener>,
+	routes: Vec<Arc<Route>>,
+	backend: RouteBackend,
+	backend_policies: Arc<BackendPolicies>,
+	llm_request_policies: Arc<store::LLMRequestPolicies>,
+	req_upgrade: Option<RequestUpgrade>,
+	retries: Option<Arc<retry::Policy>>,
+	substrate_default_retry: bool,
+}
+
+fn route_path<'a>(listener: &'a Listener, routes: &'a [Arc<Route>]) -> RoutePath<'a> {
+	RoutePath {
+		listener: &listener.name,
+		service: routes.last().and_then(|route| route.service_key.as_ref()),
+		routes: routes.iter().map(|route| &route.name).collect(),
+		route_inlines: routes
+			.iter()
+			.map(|route| route.inline_policies.as_slice())
+			.collect(),
+	}
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -849,9 +873,14 @@ impl HTTPProxy {
 				return ProxyError::UpgradeFailed(None, None).into_response_with_grpc(is_grpc_request);
 			};
 			let realtime_guard_context = resp.extensions_mut().remove::<RealtimeGuardContext>();
-			handle_upgrade(req_upgrade, resp, log, realtime_guard_context)
-				.await
-				.unwrap_or_else(|e| e.into_response_with_grpc(is_grpc_request))
+			Box::pin(handle_upgrade(
+				req_upgrade,
+				resp,
+				log,
+				realtime_guard_context,
+			))
+			.await
+			.unwrap_or_else(|e| e.into_response_with_grpc(is_grpc_request))
 		} else {
 			resp.map(move |body| body.with_observer(log))
 		}
@@ -891,13 +920,15 @@ impl HTTPProxy {
 		Ok(bind)
 	}
 
+	/// Selects the route and backend of a request and applies its policies. Returns a response if that
+	/// already answers the request.
 	#[allow(clippy::result_large_err)]
-	async fn proxy_internal(
+	async fn select_upstream(
 		&self,
 		req: &mut Request,
 		log: &mut RequestLog,
 		response_policies: &mut ResponsePolicies,
-	) -> Result<Response, SnapshottedProxyError> {
+	) -> Result<ControlFlow<Response, SelectedUpstream>, SnapshottedProxyError> {
 		let bind = self.prepare_request(req, log).snapshot_on_err(log, req)?;
 		let selected_listener = self.selected_listener.clone();
 		let inputs = self.inputs.clone();
@@ -911,7 +942,7 @@ impl HTTPProxy {
 			.extensions()
 			.get::<ActorIdentity>()
 			.map(|_| crate::http::substrate::reject_upgrade(req));
-		let mut req_upgrade = hop_by_hop_headers(req);
+		let req_upgrade = hop_by_hop_headers(req);
 
 		let host = http::get_host(req)
 			.map(|s| s.to_string())
@@ -1068,24 +1099,7 @@ impl HTTPProxy {
 
 		debug!(bind=%bind_name, listener=%selected_listener.key, route=%selected_route.key, "selected route");
 
-		let route_inlines = selected_route_chain
-			.routes
-			.iter()
-			.map(|route| route.inline_policies.as_slice())
-			.collect();
-		let route_path = RoutePath {
-			listener: &selected_listener.name,
-			service: selected_route_chain
-				.routes
-				.last()
-				.and_then(|route| route.service_key.as_ref()),
-			routes: selected_route_chain
-				.routes
-				.iter()
-				.map(|route| &route.name)
-				.collect(),
-			route_inlines,
-		};
+		let route_path = route_path(&selected_listener, &selected_route_chain.routes);
 		let route_policies = inputs.stores.read_binds().route_policies(&route_path);
 		// Register all expressions
 		route_policies.register_cel_expressions(log.cel.ctx());
@@ -1208,7 +1222,8 @@ impl HTTPProxy {
 				)
 				.assert_size::<{ CONNECT_TUNNEL_FUTURE_SIZE }>()
 				.await
-				.snapshot_on_err(log, req);
+				.snapshot_on_err(log, req)
+				.map(ControlFlow::Break);
 		}
 
 		// Backend mirrors are sent from apply_backend_policies, after backend authorization.
@@ -1216,82 +1231,123 @@ impl HTTPProxy {
 			spawn_mirrors(&inputs, &self.policy_client(), &mirrors, req);
 		}
 		let route_llm = route_policies.llm.select("llm", req);
-		// Bodies up to the request buffer limit can be retried; `precondition` can opt out sooner.
-		let max_buffered_bytes = http::buffer_limit(req);
-		let (head, body) = std::mem::take(req).into_parts();
-		let retries = route_retry;
 
 		// LLM token rate limiting reuses the rate-limit policy selected above in the normal
 		// request-policy flow. Conditional rate-limit expressions are evaluated only once there;
 		// the LLM path must not re-run conditions against the provider-specific rewritten request.
 		let mut llm_request_policies = std::mem::take(&mut response_policies.llm_request_policies);
 		llm_request_policies.llm = route_llm;
-		let llm_request_policies = Arc::new(llm_request_policies);
+		Ok(ControlFlow::Continue(SelectedUpstream {
+			backend: selected_backend,
+			backend_policies,
+			llm_request_policies: Arc::new(llm_request_policies),
+			req_upgrade,
+			retries: route_retry,
+			substrate_default_retry,
+			routes: selected_route_chain.routes,
+			listener: selected_listener,
+		}))
+	}
 
-		let max_retries = if substrate_default_retry {
+	#[allow(clippy::result_large_err)]
+	async fn proxy_internal(
+		&self,
+		req: &mut Request,
+		log: &mut RequestLog,
+		response_policies: &mut ResponsePolicies,
+	) -> Result<Response, SnapshottedProxyError> {
+		// Boxed so that the policies and other state are freed before waiting for the backend.
+		let mut upstream = match Box::pin(self.select_upstream(req, log, response_policies)).await? {
+			ControlFlow::Continue(upstream) => upstream,
+			ControlFlow::Break(response) => return Ok(response),
+		};
+
+		// Bodies up to the request buffer limit can be retried; `precondition` can opt out sooner.
+		let max_buffered_bytes = http::buffer_limit(req);
+		let (head, body) = std::mem::take(req).into_parts();
+		let max_retries = if upstream.substrate_default_retry {
 			2
 		} else {
-			retries.as_ref().map(|r| r.attempts).unwrap_or(0)
+			upstream.retries.as_ref().map(|r| r.attempts).unwrap_or(0)
 		};
-		let retry_backoff = retries
+		if max_retries > 0 && http_body::Body::size_hint(&body).lower() <= max_buffered_bytes as u64 {
+			// If we are going to attempt a retry we will need to track the incoming bytes for replay
+			let (content, state) = body.into_replay_parts();
+			let body = http::retry::ReplayBody::try_new(content, max_buffered_bytes)
+				.expect("body size was checked before separating replay state");
+			// Boxed since it is large and retries are rarely configured.
+			return Box::pin(self.attempt_with_retries(
+				log,
+				upstream,
+				response_policies,
+				head,
+				body,
+				state,
+				max_retries,
+			))
+			.await;
+		}
+		if max_retries > 0 {
+			debug!("initial body is too large to retry, disabling retries");
+		}
+		let mut substrate_state = None;
+		trace!("no retries");
+		// no retries at all, just send the request as normal
+		let mut req = Some(Request::from_parts(head, body));
+		let response = self
+			.attempt_upstream(
+				log,
+				&mut upstream.req_upgrade,
+				upstream.llm_request_policies,
+				&upstream.backend,
+				upstream.backend_policies,
+				Some(route_path(&upstream.listener, &upstream.routes)),
+				response_policies,
+				&mut req,
+				&mut substrate_state,
+			)
+			.await
+			// attempt_upstream always snapshots
+			.explicitly_skip_snapshot();
+		// The body cannot be retried, but future requests must not reuse this assignment.
+		let stale_assignment = is_stale_assignment(&response);
+		if stale_assignment && let Some(state) = substrate_state.as_mut() {
+			state.evict();
+		}
+		if stale_assignment && substrate_state.is_some() {
+			Ok(http::substrate::stale_assignment_unavailable())
+		} else {
+			response
+		}
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	#[allow(clippy::result_large_err)]
+	async fn attempt_with_retries(
+		&self,
+		log: &mut RequestLog,
+		mut upstream: SelectedUpstream,
+		response_policies: &mut ResponsePolicies,
+		head: ::http::request::Parts,
+		body: http::retry::ReplayBody,
+		replay_state: agent_http::ReplayBodyState,
+		max_retries: u8,
+	) -> Result<Response, SnapshottedProxyError> {
+		let retry_backoff = upstream
+			.retries
 			.as_ref()
 			.and_then(|r| r.backoff)
-			.or_else(|| substrate_default_retry.then_some(std::time::Duration::from_millis(100)));
+			.or_else(|| {
+				upstream
+					.substrate_default_retry
+					.then_some(std::time::Duration::from_millis(100))
+			});
 		let request_timeout = response_policies
 			.timeout
 			.as_ref()
 			.and_then(|t| t.request_timeout);
-		let mut replay_state = None;
-		let body = if max_retries > 0
-			&& http_body::Body::size_hint(&body).lower() <= max_buffered_bytes as u64
-		{
-			// If we are going to attempt a retry we will need to track the incoming bytes for replay
-			let (content, state) = body.into_replay_parts();
-			replay_state = Some(state);
-			Ok(
-				http::retry::ReplayBody::try_new(content, max_buffered_bytes)
-					.expect("body size was checked before separating replay state"),
-			)
-		} else {
-			if max_retries > 0 {
-				debug!("initial body is too large to retry, disabling retries");
-			}
-			Err(body)
-		};
-		let mut substrate_state = None;
-		let mut next = match body {
-			Ok(retry) => Some(retry),
-			Err(body) => {
-				trace!("no retries");
-				// no retries at all, just send the request as normal
-				let mut req = Some(Request::from_parts(head, body));
-				let response = self
-					.attempt_upstream(
-						log,
-						&mut req_upgrade,
-						llm_request_policies,
-						&selected_backend,
-						backend_policies,
-						Some(route_path.clone()),
-						response_policies,
-						&mut req,
-						&mut substrate_state,
-					)
-					.await
-					// attempt_upstream always snapshots
-					.explicitly_skip_snapshot();
-				// The body cannot be retried, but future requests must not reuse this assignment.
-				let stale_assignment = is_stale_assignment(&response);
-				if stale_assignment && let Some(state) = substrate_state.as_mut() {
-					state.evict();
-				}
-				return if stale_assignment && substrate_state.is_some() {
-					Ok(http::substrate::stale_assignment_unavailable())
-				} else {
-					response
-				};
-			},
-		};
+		let mut substrate_state: Option<http::substrate::SubstrateRequestState> = None;
+		let mut next = Some(body);
 		let mut last_res: Option<Result<Response, SnapshottedProxyError>> = None;
 		for n in 0..=max_retries {
 			let last = n == max_retries;
@@ -1317,19 +1373,16 @@ impl HTTPProxy {
 					HeaderValue::try_from(format!("{n}")).expect("number is always a valid header value"),
 				);
 			}
-			let body = replay_state
-				.as_ref()
-				.expect("retry state is initialized")
-				.wrap(http::RawBody::new(this));
+			let body = replay_state.wrap(http::RawBody::new(this));
 			let mut req = Some(Request::from_parts(head, body));
 			let mut res = self
 				.attempt_upstream(
 					log,
-					&mut req_upgrade,
-					llm_request_policies.clone(),
-					&selected_backend,
-					backend_policies.clone(),
-					Some(route_path.clone()),
+					&mut upstream.req_upgrade,
+					upstream.llm_request_policies.clone(),
+					&upstream.backend,
+					upstream.backend_policies.clone(),
+					Some(route_path(&upstream.listener, &upstream.routes)),
 					response_policies,
 					&mut req,
 					&mut substrate_state,
@@ -1343,12 +1396,12 @@ impl HTTPProxy {
 				state.evict();
 			}
 			let retryable = !last
-				&& if substrate_default_retry {
+				&& if upstream.substrate_default_retry {
 					stale_assignment
 				} else {
 					should_retry(
 						&res,
-						retries.as_ref().unwrap(),
+						upstream.retries.as_ref().unwrap(),
 						log.request_snapshot.as_deref(),
 					)
 				};
@@ -2855,9 +2908,11 @@ async fn make_backend_call(
 				..Default::default()
 			};
 			if let Some(provider_backend) = &provider.provider_backend {
-				let provider_policies = provider_defaults
-					.merge(policies.as_ref().clone())
-					.merge(sub_backend_policies);
+				let provider_policies = Box::new(
+					provider_defaults
+						.merge(policies.as_ref().clone())
+						.merge(sub_backend_policies),
+				);
 				log.add(|l| {
 					l.delegated_provider_health_policy = provider_policies.health.clone();
 					provider_policies.register_cel_expressions(l.cel.ctx());
