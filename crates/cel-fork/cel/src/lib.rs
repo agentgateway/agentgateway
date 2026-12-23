@@ -200,7 +200,7 @@ impl Program {
 		source: &str,
 		t: T,
 	) -> Result<Program, ParseErrors> {
-		Ok(Self::compile(source)?.optimized_with(t))
+		Ok(Self::compile_unoptimized(source)?.optimized_with(t))
 	}
 	pub fn compile(source: &str) -> Result<Program, ParseErrors> {
 		Ok(Self::compile_unoptimized(source)?.optimized())
