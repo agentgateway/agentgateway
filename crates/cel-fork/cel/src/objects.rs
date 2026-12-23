@@ -54,7 +54,7 @@ pub enum Value<'a> {
 	Timestamp(chrono::DateTime<chrono::FixedOffset>),
 
 	/// User-defined object values implementing [`Opaque`].
-	Object(OpaqueValue),
+	Object(OpaqueValue<'a>),
 	Dynamic(DynamicValue<'a>),
 
 	String(StringValue<'a>),
@@ -613,9 +613,11 @@ impl<'a> Value<'a> {
 				ListValue::PartiallyOwned(items) => Value::List(ListValue::Owned(
 					items.iter().map(|v| v.as_static()).collect(),
 				)),
+				ListValue::Shared(items) => Value::List(ListValue::Owned(Arc::clone(items))),
 				ListValue::Owned(items) => Value::List(ListValue::Owned(items.clone())),
 			},
 			Value::Map(m) => match m {
+				MapValue::Shared(map) => Value::Map(MapValue::Owned(Arc::clone(map))),
 				MapValue::Owned(map) => Value::Map(MapValue::Owned(map.clone())),
 				MapValue::Borrow(_) => Value::Map(MapValue::Owned(Arc::new(m.iter_owned().collect()))),
 			},
@@ -623,7 +625,7 @@ impl<'a> Value<'a> {
 			Value::UInt(u) => Value::UInt(*u),
 			Value::Float(f) => Value::Float(*f),
 			Value::Bool(b) => Value::Bool(*b),
-			Value::Object(obj) => Value::Object(obj.clone()),
+			Value::Object(obj) => Value::Object(obj.as_static()),
 			Value::Dynamic(d) => d.materialize().as_static(),
 
 			Value::Duration(d) => Value::Duration(*d),
@@ -632,6 +634,7 @@ impl<'a> Value<'a> {
 			Value::Type(t) => Value::Type(t.clone()),
 			Value::String(s) => match s {
 				StringValue::Borrowed(str_ref) => Value::String(StringValue::Owned(Arc::from(*str_ref))),
+				StringValue::Shared(owned) => Value::String(StringValue::Owned(Arc::clone(owned))),
 				StringValue::Owned(owned) => Value::String(StringValue::Owned(owned.clone())),
 			},
 			Value::Bytes(b) => match b {
@@ -640,6 +643,19 @@ impl<'a> Value<'a> {
 				BytesValue::Bytes(bytes) => Value::Bytes(BytesValue::Bytes(bytes.clone())),
 			},
 			Value::Null => Value::Null,
+		}
+	}
+
+	/// Returns `value` without cloning what it points to. Threads that evaluate the same expression
+	/// share its constants, and would contend on their reference counts.
+	pub fn shared(value: &'a Value<'static>) -> Value<'a> {
+		match value {
+			Value::String(StringValue::Owned(s)) => Value::String(StringValue::Shared(s)),
+			Value::List(ListValue::Owned(l)) => Value::List(ListValue::Shared(l)),
+			Value::Map(MapValue::Owned(m)) => Value::Map(MapValue::Shared(m)),
+			Value::Object(o) => Value::Object(o.shared()),
+			Value::Bytes(BytesValue::Owned(b)) => Value::Bytes(BytesValue::Borrowed(b)),
+			v => v.clone(),
 		}
 	}
 
@@ -671,7 +687,7 @@ impl<'a> Value<'a> {
 				None => resolve(original),
 			},
 			Expr::Literal(val) => Ok(val.clone().into()),
-			Expr::Inline(val) => Ok(val.clone()),
+			Expr::Inline(val) => Ok(Value::shared(val)),
 			Expr::Call(call) => Self::resolve_call(call, ctx, resolver),
 			Expr::Ident(name) => {
 				if let Some(v) = resolver.resolve(name) {

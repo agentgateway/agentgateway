@@ -10,7 +10,7 @@ impl_conversions!(
 		f64 => Value::Float,
 		StringValue<'a> => Value::String,
 		BytesValue<'a> => Value::Bytes,
-		OpaqueValue => Value::Object,
+		OpaqueValue<'a> => Value::Object,
 		bool => Value::Bool,
 		ListValue<'a> => Value::List,
 );

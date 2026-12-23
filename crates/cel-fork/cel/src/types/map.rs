@@ -13,30 +13,42 @@ pub type IndexMap<K, V> = indexmap::IndexMap<K, V, hashbrown::DefaultHashBuilder
 
 #[derive(Debug, Clone)]
 pub enum MapValue<'a> {
+	Shared(&'a Arc<IndexMap<Key, Value<'static>>>),
 	Owned(Arc<IndexMap<Key, Value<'static>>>),
 	Borrow(vector_map::VecMap<KeyRef<'a>, Value<'a>>),
 }
 
 impl<'a> MapValue<'a> {
-	pub fn iter_keys(&self) -> impl Iterator<Item = KeyRef<'a>> + use<'a, '_> {
+	fn entries(
+		&self,
+	) -> itertools::Either<&IndexMap<Key, Value<'static>>, &vector_map::VecMap<KeyRef<'a>, Value<'a>>>
+	{
 		use itertools::Either;
 		match self {
-			MapValue::Owned(m) => Either::Left(m.keys().map(|k| KeyRef::from(k.clone()))),
-			MapValue::Borrow(m) => Either::Right(m.keys().cloned()),
+			MapValue::Shared(m) => Either::Left(m),
+			MapValue::Owned(m) => Either::Left(m),
+			MapValue::Borrow(m) => Either::Right(m),
+		}
+	}
+	pub fn iter_keys(&self) -> impl Iterator<Item = KeyRef<'a>> + use<'a, '_> {
+		use itertools::Either;
+		match self.entries() {
+			Either::Left(m) => Either::Left(m.keys().map(|k| KeyRef::from(k.clone()))),
+			Either::Right(m) => Either::Right(m.keys().cloned()),
 		}
 	}
 	pub fn iter(&self) -> impl Iterator<Item = (KeyRef<'a>, &Value<'a>)> + use<'a, '_> {
 		use itertools::Either;
-		match self {
-			MapValue::Owned(m) => Either::Left(m.iter().map(|(k, v)| (KeyRef::from(k.clone()), v))),
-			MapValue::Borrow(m) => Either::Right(m.iter().map(|(k, v)| (k.clone(), v))),
+		match self.entries() {
+			Either::Left(m) => Either::Left(m.iter().map(|(k, v)| (KeyRef::from(k.clone()), v))),
+			Either::Right(m) => Either::Right(m.iter().map(|(k, v)| (k.clone(), v))),
 		}
 	}
 	pub fn iter_owned(&'a self) -> impl Iterator<Item = (Key, Value<'static>)> + use<'a> {
 		use itertools::Either;
-		match self {
-			MapValue::Owned(m) => Either::Left(m.iter().map(|(k, v)| (k.clone(), v.clone()))),
-			MapValue::Borrow(m) => Either::Right(m.iter().map(|(k, v)| (Key::from(k), v.as_static()))),
+		match self.entries() {
+			Either::Left(m) => Either::Left(m.iter().map(|(k, v)| (k.clone(), v.clone()))),
+			Either::Right(m) => Either::Right(m.iter().map(|(k, v)| (Key::from(k), v.as_static()))),
 		}
 	}
 	pub fn is_empty(&self) -> bool {
@@ -44,18 +56,21 @@ impl<'a> MapValue<'a> {
 	}
 	pub fn len(&self) -> usize {
 		match self {
+			MapValue::Shared(m) => m.len(),
 			MapValue::Owned(m) => m.len(),
 			MapValue::Borrow(m) => m.len(),
 		}
 	}
 	pub fn contains_key(&self, key: &KeyRef) -> bool {
 		match self {
+			MapValue::Shared(m) => m.contains_key(key),
 			MapValue::Owned(m) => m.contains_key(key),
 			MapValue::Borrow(m) => m.contains_key(key),
 		}
 	}
 	fn get_raw<'r>(&'r self, key: &KeyRef<'r>) -> Option<&'r Value<'a>> {
 		match self {
+			MapValue::Shared(m) => m.get(key),
 			MapValue::Owned(m) => m.get(key),
 			MapValue::Borrow(m) => m.get(key),
 		}

@@ -236,12 +236,17 @@ pub fn split<'a>(
 			});
 		},
 	};
-	let items = match &this {
-		StringValue::Borrowed(s) => split_parts(s, &sep, limit)
+	let borrowed = match &this {
+		StringValue::Borrowed(s) => Some(*s),
+		StringValue::Shared(s) => Some(&***s),
+		StringValue::Owned(_) => None,
+	};
+	let items = match borrowed {
+		Some(s) => split_parts(s, &sep, limit)
 			.into_iter()
 			.map(Value::from)
 			.collect(),
-		StringValue::Owned(s) => split_parts(s, &sep, limit)
+		None => split_parts(&this, &sep, limit)
 			.into_iter()
 			.map(|part| Value::String(Arc::<str>::from(part).into()))
 			.collect(),

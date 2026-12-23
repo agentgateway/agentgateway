@@ -6,6 +6,7 @@ use crate::Value;
 #[derive(Debug)]
 pub enum ListValue<'a> {
 	Borrowed(&'a [Value<'a>]),
+	Shared(&'a Arc<[Value<'static>]>),
 	PartiallyOwned(Arc<[Value<'a>]>),
 	Owned(Arc<[Value<'static>]>),
 }
@@ -18,6 +19,7 @@ impl<'a> ListValue<'a> {
 	pub fn len(&self) -> usize {
 		match self {
 			ListValue::Borrowed(items) => items.len(),
+			ListValue::Shared(items) => items.len(),
 			ListValue::PartiallyOwned(items) => items.len(),
 			ListValue::Owned(items) => items.len(),
 		}
@@ -38,6 +40,7 @@ impl<'a> Clone for ListValue<'a> {
 	fn clone(&self) -> Self {
 		match self {
 			ListValue::Borrowed(items) => ListValue::Borrowed(items),
+			ListValue::Shared(items) => ListValue::Shared(items),
 			ListValue::PartiallyOwned(items) => ListValue::PartiallyOwned(items.clone()),
 			ListValue::Owned(items) => ListValue::Owned(items.clone()),
 		}
@@ -48,6 +51,7 @@ impl<'a> AsRef<[Value<'a>]> for ListValue<'a> {
 	fn as_ref(&self) -> &[Value<'a>] {
 		match self {
 			ListValue::Borrowed(a) => a,
+			ListValue::Shared(a) => a.as_ref(),
 			ListValue::PartiallyOwned(a) => a.as_ref(),
 			ListValue::Owned(a) => a.as_ref(),
 		}
