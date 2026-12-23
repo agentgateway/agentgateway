@@ -5238,10 +5238,10 @@ mod rejection_body_expression {
 
 		let (status, headers, body) = reject(
 			webhook.clone(),
-			r#"toJson({"type": "error", "error": {
+			r#"{"type": "error", "error": {
 				"type": "permission_error",
 				"reason": guardrails[0].actionReason,
-				"model": llmRequest.model}})"#,
+				"model": llmRequest.model}}"#,
 		)
 		.await;
 

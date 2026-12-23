@@ -17,7 +17,7 @@ spec:
               headers:
                 - name: content-type
                   value: application/json
-              bodyExpression: 'toJson({"error": {"message": guardrails[0].actionReason}})'
+              bodyExpression: '{"error": {"message": guardrails[0].actionReason}}'
             regex:
               action: Reject
               builtins:
@@ -47,7 +47,7 @@ output:
                 rules:
                 - builtin: CREDIT_CARD
               rejection:
-                bodyExpression: 'toJson({"error": {"message": guardrails[0].actionReason}})'
+                bodyExpression: '{"error": {"message": guardrails[0].actionReason}}'
                 headers:
                   add:
                   - name: content-type
