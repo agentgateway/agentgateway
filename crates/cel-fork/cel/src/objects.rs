@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use std::convert::{TryFrom, TryInto};
 use std::fmt::{Debug, Display, Formatter};
 use std::ops;
-use std::ops::Deref;
+use std::ops::{ControlFlow, Deref};
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -1161,19 +1161,18 @@ impl<'a> Value<'a> {
 		ctx: &'vars Context,
 		resolver: &'rf dyn VariableResolver<'vars>,
 	) -> ResolveResult<'a> {
-		let accu_init = Value::resolve(&comprehension.accu_init, ctx, resolver)?;
-		let iter = Value::resolve_materialized(&comprehension.iter_range, ctx, resolver)?;
-		let mut accu = accu_init;
+		let mut accu = Value::resolve(&comprehension.accu_init, ctx, resolver)?;
+		let range = Value::resolve(&comprehension.iter_range, ctx, resolver)?;
 		if let Some((cond, elems)) = append_step(comprehension)
 			&& let Value::List(init) = &accu
 		{
 			let mut out = init.as_ref().to_vec();
-			let mut step = |item: Value<'vars>| -> Result<(), ExecutionError> {
+			range.for_each_item(|item| {
 				let with_iter = SingleVarResolver::new(resolver, &comprehension.iter_var, item);
 				if let Some(cond) = cond
 					&& !Value::resolve(cond, ctx, &with_iter)?.to_bool()?
 				{
-					return Ok(());
+					return Ok(ControlFlow::Continue(()));
 				}
 				match &elems.expr {
 					Expr::List(l) => {
@@ -1186,13 +1185,8 @@ impl<'a> Value<'a> {
 						_ => return Err(ExecutionError::NoSuchOverload),
 					},
 				}
-				Ok(())
-			};
-			match iter {
-				Value::List(items) => items.as_ref().iter().try_for_each(|i| step(i.clone()))?,
-				Value::Map(map) => map.iter_keys().try_for_each(|k| step(Value::from(k)))?,
-				_ => return Err(crate::ExecutionError::NoSuchOverload),
-			}
+				Ok(ControlFlow::Continue(()))
+			})?;
 			let comp_resolver = SingleVarResolver::new(
 				resolver,
 				&comprehension.accu_var,
@@ -1205,54 +1199,57 @@ impl<'a> Value<'a> {
 				SingleVarResolver::new(resolver, &comprehension.accu_var, Value::Bool(!deciding));
 			// As in cel-go, an error only surfaces if no element decides the result.
 			let mut pending = None;
-			let mut decides = |item: Value<'vars>| {
+			let mut decided = false;
+			range.for_each_item(|item| {
 				let with_iter = SingleVarResolver::new(&with_accu, &comprehension.iter_var, item);
 				match Value::resolve_materialized(predicate, ctx, &with_iter) {
-					Ok(Value::Bool(b)) => return b == deciding,
+					Ok(Value::Bool(b)) if b == deciding => {
+						decided = true;
+						return Ok(ControlFlow::Break(()));
+					},
+					Ok(Value::Bool(_)) => {},
 					Ok(_) => pending = Some(ExecutionError::NoSuchOverload),
 					Err(err) => pending = Some(err),
 				}
-				false
-			};
-			let decided = match iter {
-				Value::List(items) => items.as_ref().iter().any(|i| decides(i.clone())),
-				Value::Map(map) => map.iter_keys().any(|k| decides(Value::from(k))),
-				_ => return Err(crate::ExecutionError::NoSuchOverload),
-			};
+				Ok(ControlFlow::Continue(()))
+			})?;
 			return match pending {
 				Some(err) if !decided => Err(err),
 				_ => Ok(Value::Bool(decided == deciding)),
 			};
 		}
-		match iter {
-			Value::List(items) => {
-				for item in items.as_ref() {
-					let comp_resolver =
-						SingleVarResolver::new(resolver, &comprehension.accu_var, accu.clone());
-					if !Value::resolve(&comprehension.loop_cond, ctx, &comp_resolver)?.to_bool()? {
-						break;
-					}
-					let with_iter =
-						SingleVarResolver::new(&comp_resolver, &comprehension.iter_var, item.clone());
-					accu = Value::resolve(&comprehension.loop_step, ctx, &with_iter)?;
-				}
-			},
-			Value::Map(map) => {
-				for key in map.iter_keys() {
-					let comp_resolver =
-						SingleVarResolver::new(resolver, &comprehension.accu_var, accu.clone());
-					if !Value::resolve(&comprehension.loop_cond, ctx, &comp_resolver)?.to_bool()? {
-						break;
-					}
-					let kv = Value::from(key);
-					let with_iter = SingleVarResolver::new(&comp_resolver, &comprehension.iter_var, kv);
-					accu = Value::resolve(&comprehension.loop_step, ctx, &with_iter)?;
-				}
-			},
-			_ => return Err(crate::ExecutionError::NoSuchOverload),
-		}
+		range.for_each_item(|item| {
+			let comp_resolver = SingleVarResolver::new(resolver, &comprehension.accu_var, accu.clone());
+			if !Value::resolve(&comprehension.loop_cond, ctx, &comp_resolver)?.to_bool()? {
+				return Ok(ControlFlow::Break(()));
+			}
+			let with_iter = SingleVarResolver::new(&comp_resolver, &comprehension.iter_var, item);
+			accu = Value::resolve(&comprehension.loop_step, ctx, &with_iter)?;
+			Ok(ControlFlow::Continue(()))
+		})?;
 		let comp_resolver = SingleVarResolver::new(resolver, &comprehension.accu_var, accu);
 		Value::resolve(&comprehension.result, ctx, &comp_resolver)
+	}
+
+	/// Calls `f` for the items of a list, or for the keys of a map.
+	fn for_each_item(
+		self,
+		mut f: impl FnMut(Value<'a>) -> Result<ControlFlow<()>, ExecutionError>,
+	) -> Result<(), ExecutionError> {
+		let mut visit = |items: &mut dyn Iterator<Item = Value<'a>>| {
+			for item in items {
+				if f(item)?.is_break() {
+					break;
+				}
+			}
+			Ok(())
+		};
+		match self.always_materialize_owned() {
+			Value::List(ListValue::Shared(items)) => visit(&mut items.iter().map(Value::shared)),
+			Value::List(items) => visit(&mut items.as_ref().iter().cloned()),
+			Value::Map(map) => visit(&mut map.iter_keys().map(Value::from)),
+			_ => Err(ExecutionError::NoSuchOverload),
+		}
 	}
 
 	fn maybe_optional(is_optional: bool, result: Result<Value, ExecutionError>) -> ResolveResult {
