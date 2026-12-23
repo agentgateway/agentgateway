@@ -265,7 +265,7 @@ fn visit_tool_item_text(value: &mut Value, f: &mut dyn FnMut(ContentScope, &mut 
 		) => {},
 		other => tracing::debug!(
 			item_type = other.unwrap_or("<none>"),
-			"unrecognized input item; not scanned by prompt guards"
+			"unrecognized item; not scanned by prompt guards"
 		),
 	}
 }
@@ -698,7 +698,7 @@ pub struct RequestVendorExtensions {
 pub struct Response {
 	pub id: String,
 	pub status: String,
-	pub output: Vec<OutputItem>,
+	pub output: Vec<ResponseOutputItem>,
 	pub model: String,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub service_tier: Option<String>,
@@ -706,6 +706,47 @@ pub struct Response {
 	pub usage: Option<Usage>,
 	#[serde(flatten, default)]
 	pub rest: serde_json::Value,
+}
+
+/// An output item, kept as raw JSON when it does not match a known shape.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum ResponseOutputItem {
+	Typed(Box<OutputItem>),
+	Raw(Value),
+}
+
+impl ResponseOutputItem {
+	fn as_typed(&self) -> Option<&OutputItem> {
+		match self {
+			Self::Typed(item) => Some(item),
+			Self::Raw(_) => None,
+		}
+	}
+
+	fn as_typed_mut(&mut self) -> Option<&mut OutputItem> {
+		match self {
+			Self::Typed(item) => Some(item),
+			Self::Raw(_) => None,
+		}
+	}
+}
+
+impl<'de> Deserialize<'de> for ResponseOutputItem {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		let value = Value::deserialize(deserializer)?;
+		match OutputItem::deserialize(&value) {
+			Ok(item) => Ok(Self::Typed(Box::new(item))),
+			// Guards and webhooks only read typed messages, so a malformed one must not pass through.
+			Err(e) => match value.get("type").and_then(Value::as_str) {
+				None | Some("message") => Err(serde::de::Error::custom(e)),
+				Some(item_type) => {
+					tracing::debug!(item_type, error = %e, "keeping unrecognized output item as raw JSON");
+					Ok(Self::Raw(value))
+				},
+			},
+		}
+	}
 }
 
 #[derive(Debug, Deserialize, Clone, Serialize)]
@@ -1202,6 +1243,7 @@ fn extract_output_messages(resp: &Response) -> Option<Vec<OutputMessage>> {
 	let content: Vec<_> = resp
 		.output
 		.iter()
+		.filter_map(ResponseOutputItem::as_typed)
 		.filter_map(output_item_tool_call_part)
 		.collect();
 
@@ -1351,7 +1393,7 @@ impl ResponseType for Response {
 					self
 						.output
 						.iter()
-						.filter_map(|o| match o {
+						.filter_map(|o| match o.as_typed()? {
 							OutputItem::Message(msg) => Some(msg),
 							_ => None,
 						})
@@ -1377,7 +1419,7 @@ impl ResponseType for Response {
 		self
 			.output
 			.iter()
-			.filter_map(|o| match o {
+			.filter_map(|o| match o.as_typed()? {
 				OutputItem::Message(msg) => {
 					// Extract text from message content
 					let content = msg
@@ -1410,7 +1452,7 @@ impl ResponseType for Response {
 		let message_outputs: Vec<_> = self
 			.output
 			.iter_mut()
-			.filter_map(|o| match o {
+			.filter_map(|o| match o.as_typed_mut()? {
 				OutputItem::Message(msg) => Some(msg),
 				_ => None,
 			})
@@ -1437,6 +1479,13 @@ impl ResponseType for Response {
 
 	fn visit_text_mut(&mut self, f: &mut dyn FnMut(crate::types::ResponseText, &mut String)) {
 		for o in &mut self.output {
+			let o = match o {
+				ResponseOutputItem::Typed(item) => item.as_mut(),
+				ResponseOutputItem::Raw(item) => {
+					visit_tool_item_text(item, &mut |scope, text| f(scope.into(), text));
+					continue;
+				},
+			};
 			if let OutputItem::Program(program) = o {
 				f(
 					crate::types::ResponseText {
@@ -1586,7 +1635,10 @@ mod tests {
 		Response {
 			id: "resp_123".to_string(),
 			status: "completed".to_string(),
-			output,
+			output: output
+				.into_iter()
+				.map(|item| ResponseOutputItem::Typed(Box::new(item)))
+				.collect(),
 			model: "gpt-4.1".to_string(),
 			service_tier: None,
 			usage: None,
@@ -1675,5 +1727,65 @@ mod tests {
 		let llm_response = response.to_llm_response(crate::LogContentFields::default());
 
 		assert!(llm_response.output_messages.is_none());
+	}
+
+	fn parse_output(output: Value) -> serde_json::Result<Response> {
+		serde_json::from_value(serde_json::json!({
+			"id": "resp_123", "status": "completed", "model": "gpt-5.4-mini", "output": output,
+		}))
+	}
+
+	fn shell_call_output() -> Value {
+		serde_json::json!({
+			"type": "shell_call_output", "id": "sho_1", "call_id": "call_1", "status": "completed",
+			"max_output_length": null,
+			"output": [{
+				"stdout": "secret out", "stderr": "secret err",
+				"outcome": {"type": "exit", "exit_code": 0},
+			}],
+		})
+	}
+
+	#[test]
+	fn unmatched_output_items_round_trip() {
+		let output = serde_json::json!([
+			{
+				"type": "computer_call", "id": "cu_1", "call_id": "call_1", "status": "completed",
+				"actions": [{"type": "screenshot"}],
+			},
+			shell_call_output(),
+			{"type": "brand_new_call", "id": "x_1", "payload": {"nested": [1, 2.5, null]}},
+		]);
+		let response = parse_output(output.clone()).unwrap();
+		assert_eq!(serde_json::to_value(&response).unwrap()["output"], output);
+	}
+
+	#[test]
+	fn malformed_messages_and_untyped_items_are_rejected() {
+		for item in [
+			serde_json::json!({"type": "message", "content": "secret"}),
+			serde_json::json!({"content": "secret"}),
+			serde_json::json!("secret"),
+		] {
+			assert!(parse_output(serde_json::json!([item])).is_err());
+		}
+	}
+
+	#[test]
+	fn guards_mask_raw_shell_output() {
+		let mut response = parse_output(serde_json::json!([shell_call_output()])).unwrap();
+		assert!(matches!(response.output[0], ResponseOutputItem::Raw(_)));
+		response.visit_text_mut(&mut |content, text| {
+			assert_eq!(content.scope, ContentScope::ToolOutput);
+			assert!(!content.signed);
+			*text = text.replace("secret", "<masked>");
+		});
+		let mut expected = shell_call_output();
+		expected["output"][0]["stdout"] = "<masked> out".into();
+		expected["output"][0]["stderr"] = "<masked> err".into();
+		assert_eq!(
+			serde_json::to_value(&response).unwrap()["output"][0],
+			expected
+		);
 	}
 }
