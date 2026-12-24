@@ -262,7 +262,7 @@ impl StreamReader {
 		{
 			emit(Event::Signature(signature.into()), state);
 		}
-		if let Some(text) = delta.content.as_deref().filter(|text| !text.is_empty()) {
+		if let Some(text) = delta.content.as_deref() {
 			emit(Event::Text(text.into()), state);
 		}
 		for call in delta.tool_calls.iter().flatten() {

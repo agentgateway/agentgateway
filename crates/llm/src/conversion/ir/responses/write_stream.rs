@@ -31,6 +31,7 @@ pub struct StreamWriter {
 	sequence_number: u64,
 	next_output_index: u32,
 	message: Message,
+	saw_empty_text: bool,
 	reasoning: Option<Reasoning>,
 	calls: HashMap<u32, Call>,
 	/// The item the provider is still writing, which a cut reply leaves unfinished.
@@ -96,6 +97,7 @@ impl StreamWriter {
 				text_opened: false,
 				text: String::new(),
 			},
+			saw_empty_text: false,
 			reasoning: None,
 			calls: HashMap::new(),
 			open_item: None,
@@ -147,6 +149,10 @@ impl WriteEvents for StreamWriter {
 				true
 			},
 			// Each message holds one text part, so refusal text joins it.
+			Event::Text(delta) if delta.is_empty() => {
+				self.saw_empty_text = true;
+				false
+			},
 			Event::Text(delta) | Event::Refusal(delta) => {
 				self.ensure_response_open();
 				let index = self.open_message();
@@ -475,7 +481,9 @@ impl StreamWriter {
 
 	/// The signature's reasoning item carries the call's ID so the client can send both back.
 	fn open_call(&mut self, call_index: u32, name: String, signature: Option<String>) {
-		self.open_message();
+		if !self.saw_empty_text {
+			self.open_message();
+		}
 		let id = item_id("call");
 		self.held_bytes += crate::conversion::HELD_ITEM_BYTES + name.len();
 		if let Some(signature) = signature {
@@ -573,7 +581,7 @@ impl StreamWriter {
 
 	fn close_output(&mut self, add_missing_message: bool) {
 		self.finish_reasoning(None);
-		if add_missing_message && self.message.index.is_none() {
+		if add_missing_message && self.message.index.is_none() && self.calls.is_empty() {
 			let index = self.next_output_index();
 			self.message.index = Some(index);
 			self.queued_events.push_back(Closing::MessageAdded(index));
