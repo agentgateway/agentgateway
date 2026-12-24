@@ -947,27 +947,33 @@ impl Handler {
 			}
 		}
 
+		request
+			.extensions_mut()
+			.insert(crate::proxy::httpproxy::OpenApiResponseTransformation);
 		let response = self.http_client.call(request).await?;
+		Self::tool_result(name, response).await
+	}
 
-		// Read response body
+	async fn tool_result(
+		name: &str,
+		response: crate::http::Response,
+	) -> Result<CallToolResult, UpstreamError> {
 		let status = response.status();
+		let lim = crate::http::response_buffer_limit(&response);
+		let content_encoding = response.headers().typed_get::<headers::ContentEncoding>();
+		let content_type = response
+			.headers()
+			.typed_get::<headers::ContentType>()
+			.map(headers::Mime::from);
+		let (_, body_bytes) = crate::http::compression::to_bytes_with_decompression(
+			response.into_body(),
+			content_encoding.as_ref(),
+			lim,
+		)
+		.await
+		.map_err(|e| UpstreamError::OpenAPIError(e.into()))?;
 
 		if !status.is_server_error() {
-			let lim = crate::http::response_buffer_limit(&response);
-			let content_encoding = response.headers().typed_get::<headers::ContentEncoding>();
-			let content_type = response
-				.headers()
-				.typed_get::<headers::ContentType>()
-				.map(headers::Mime::from);
-			let body_bytes = crate::http::compression::to_bytes_with_decompression(
-				response.into_body(),
-				content_encoding.as_ref(),
-				lim,
-			)
-			.await
-			.map_err(|e| UpstreamError::OpenAPIError(e.into()))?
-			.1;
-
 			if body_bytes.is_empty() {
 				let mut result = CallToolResult::success(vec![]);
 				result.is_error = Some(status.is_client_error());
@@ -1006,14 +1012,8 @@ impl Handler {
 			result.is_error = Some(status.is_client_error());
 			Ok(result)
 		} else {
-			let lim = crate::http::response_buffer_limit(&response);
-			let body = String::from_utf8(
-				crate::http::read_body_with_limit(response.into_body(), lim)
-					.await
-					.map_err(|e| UpstreamError::OpenAPIError(e.into()))?
-					.to_vec(),
-			)
-			.map_err(|e| UpstreamError::OpenAPIError(e.into()))?;
+			let body = String::from_utf8(body_bytes.to_vec())
+				.map_err(|e| UpstreamError::OpenAPIError(e.into()))?;
 			Err(UpstreamError::OpenAPIError(anyhow::anyhow!(
 				"Upstream API call for tool '{}' failed with status {}: {}",
 				name,
