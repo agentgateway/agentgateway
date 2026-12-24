@@ -374,19 +374,33 @@ pub(crate) fn global_resource_defaults() -> Option<&'static GlobalResourceDefaul
 /// Config-derived values take precedence over env vars, which in turn take
 /// precedence over the compiled-in defaults.
 pub fn set_resource_defaults_from_config(cfg: &crate::Config) {
+	let defaults = resource_defaults_from_config(
+		cfg,
+		std::env::var("OTEL_RESOURCE_ATTRIBUTES").ok().as_deref(),
+		std::env::var("OTEL_SERVICE_NAME").ok().as_deref(),
+	);
+	let _ = GLOBAL_RESOURCE_DEFAULTS.set(defaults);
+}
+
+fn resource_defaults_from_config(
+	cfg: &crate::Config,
+	env_attributes: Option<&str>,
+	env_service_name: Option<&str>,
+) -> GlobalResourceDefaults {
 	let pm = &cfg.proxy_metadata;
 	let mut attrs: Vec<KeyValue> = Vec::new();
 
 	// Start with attributes from OTEL_RESOURCE_ATTRIBUTES (lowest precedence).
 	// Format: key1=value1,key2=value2
-	if let Ok(env_attrs) = std::env::var("OTEL_RESOURCE_ATTRIBUTES") {
+	if let Some(env_attrs) = env_attributes {
 		for pair in env_attrs.split(',') {
 			let pair = pair.trim();
 			if let Some((k, v)) = pair.split_once('=') {
-				let k = k.trim();
-				let v = v.trim();
+				// Per the OTel spec, ',' and '=' in keys/values are percent-encoded.
+				let k = percent_encoding::percent_decode_str(k.trim()).decode_utf8_lossy();
+				let v = percent_encoding::percent_decode_str(v.trim()).decode_utf8_lossy();
 				if !k.is_empty() {
-					attrs.push(KeyValue::new(k.to_string(), v.to_string()));
+					attrs.push(KeyValue::new(k.into_owned(), v.into_owned()));
 				}
 			}
 		}
@@ -429,19 +443,26 @@ pub fn set_resource_defaults_from_config(cfg: &crate::Config) {
 		attrs.push(KeyValue::new("service.namespace", service_namespace));
 	}
 
-	// Resolve service name: config > OTEL_SERVICE_NAME env > default
+	// Resolve service name: config > OTEL_SERVICE_NAME > service.name in OTEL_RESOURCE_ATTRIBUTES.
 	let resolved_service_name = if service_name.is_empty() {
-		std::env::var("OTEL_SERVICE_NAME")
-			.ok()
+		env_service_name
 			.filter(|s| !s.is_empty())
+			.map(str::to_string)
+			.or_else(|| {
+				attrs
+					.iter()
+					.find(|kv| kv.key.as_str() == "service.name")
+					.map(|kv| kv.value.as_str().into_owned())
+					.filter(|s| !s.is_empty())
+			})
 	} else {
 		Some(service_name)
 	};
 
-	let _ = GLOBAL_RESOURCE_DEFAULTS.set(GlobalResourceDefaults {
+	GlobalResourceDefaults {
 		service_name: resolved_service_name,
 		attrs,
-	});
+	}
 }
 
 mod traceparent {
@@ -583,6 +604,49 @@ mod tests {
 	};
 	use crate::telemetry::metrics::Metrics;
 	use crate::transport::stream::TCPConnectionInfo;
+
+	fn standalone_config() -> crate::Config {
+		crate::config::parse_config("{}".to_string(), None).unwrap()
+	}
+
+	#[test]
+	fn resource_defaults_service_name_from_env_attributes() {
+		let cfg = standalone_config();
+		let defaults = resource_defaults_from_config(&cfg, Some("service.name=my-gw,team=infra"), None);
+		assert_eq!(defaults.service_name.as_deref(), Some("my-gw"));
+	}
+
+	#[test]
+	fn resource_defaults_service_name_env_var_precedence() {
+		let cfg = standalone_config();
+		// OTEL_SERVICE_NAME wins over service.name in OTEL_RESOURCE_ATTRIBUTES.
+		let defaults =
+			resource_defaults_from_config(&cfg, Some("service.name=from-attrs"), Some("from-env"));
+		assert_eq!(defaults.service_name.as_deref(), Some("from-env"));
+		// Empty values fall through to the compiled-in default (None here).
+		let defaults = resource_defaults_from_config(&cfg, Some("service.name=,team=infra"), Some(""));
+		assert_eq!(defaults.service_name, None);
+	}
+
+	#[test]
+	fn resource_defaults_percent_decodes_env_attributes() {
+		let cfg = standalone_config();
+		let defaults = resource_defaults_from_config(
+			&cfg,
+			Some("team=a%2Cb,expr=x%3Dy,label=%E4%B8%AD%E6%96%87"),
+			None,
+		);
+		let get = |key: &str| {
+			defaults
+				.attrs
+				.iter()
+				.find(|kv| kv.key.as_str() == key)
+				.map(|kv| kv.value.as_str().into_owned())
+		};
+		assert_eq!(get("team").as_deref(), Some("a,b"));
+		assert_eq!(get("expr").as_deref(), Some("x=y"));
+		assert_eq!(get("label").as_deref(), Some("中文"));
+	}
 
 	#[test]
 	fn to_otel_exports_string_sequences_as_arrays() {
