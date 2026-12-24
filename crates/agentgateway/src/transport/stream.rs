@@ -291,6 +291,21 @@ impl Socket {
 				..tcp
 			});
 		}
+		// Preserve any client identity authenticated by an outer TLS connection
+		// (e.g. an mTLS CONNECT listener), while clearing the outer TLS handshake,
+		// SNI, and ALPN so they do not leak onto a plaintext or raw-TCP inner stream.
+		// If the inner bind subsequently terminates TLS, `from_tls_with_identity`
+		// preserves `src_identity` and populates the inner handshake metadata.
+		if let Some(tls) = ext.get::<TLSConnectionInfo>() {
+			if let Some(src_identity) = tls.src_identity.clone() {
+				ext.insert(TLSConnectionInfo {
+					src_identity: Some(src_identity),
+					..Default::default()
+				});
+			} else {
+				ext.remove::<TLSConnectionInfo>();
+			}
+		}
 
 		Socket {
 			ext,
@@ -570,6 +585,16 @@ impl Default for Extension {
 	}
 }
 
+struct Masked<T>(std::marker::PhantomData<fn() -> T>);
+
+impl<T> Clone for Masked<T> {
+	fn clone(&self) -> Self {
+		*self
+	}
+}
+
+impl<T> Copy for Masked<T> {}
+
 impl Extension {
 	pub fn new() -> Self {
 		Extension::Single(http::Extensions::new())
@@ -581,14 +606,27 @@ impl Extension {
 	pub fn remove<T: Clone + Send + Sync + 'static>(&mut self) -> Option<T> {
 		match self {
 			Extension::Single(extensions) => extensions.remove(),
-			Extension::Wrapped(extensions, _) => extensions.remove(),
+			Extension::Wrapped(extensions, inner) => {
+				let prev = extensions.remove::<T>().or_else(|| {
+					if extensions.get::<Masked<T>>().is_none() {
+						inner.get::<T>().cloned()
+					} else {
+						None
+					}
+				});
+				extensions.insert(Masked::<T>(std::marker::PhantomData));
+				prev
+			},
 		}
 	}
 
 	pub fn insert<T: Clone + Send + Sync + 'static>(&mut self, val: T) -> Option<T> {
 		match self {
 			Extension::Single(extensions) => extensions.insert(val),
-			Extension::Wrapped(extensions, _) => extensions.insert(val),
+			Extension::Wrapped(extensions, _) => {
+				extensions.remove::<Masked<T>>();
+				extensions.insert(val)
+			},
 		}
 	}
 
@@ -598,6 +636,8 @@ impl Extension {
 			Extension::Wrapped(extensions, inner) => {
 				if let Some(got) = extensions.get::<T>() {
 					Some(got)
+				} else if extensions.get::<Masked<T>>().is_some() {
+					None
 				} else {
 					inner.get::<T>()
 				}

@@ -310,9 +310,9 @@ pub struct SourceContext {
 	#[dynamic(flatten)]
 	pub tls_info: Option<crate::transport::tls::TlsInfo>,
 	/// The TLS handshake of the downstream connection, when agentgateway terminated TLS on it:
-	/// the cipher suites and key exchange groups the client offered, and the version, cipher suite
-	/// and key exchange group that were negotiated. Absent on a plaintext connection and on TLS
-	/// passed through to the backend.
+	/// the server name (SNI), cipher suites, and key exchange groups the client offered, and the
+	/// version, cipher suite, and key exchange group that were negotiated. Absent on a plaintext
+	/// connection and on TLS passed through to the backend.
 	#[serde(default, rename = "tls", skip_serializing_if = "Option::is_none")]
 	#[dynamic(rename = "tls")]
 	pub tls_handshake: Option<Arc<crate::transport::tls::TlsHandshakeInfo>>,
@@ -344,6 +344,19 @@ pub struct SourceContext {
 	)]
 	#[dynamic(rename = "connectHeaders", with_value = "connect_headers_to_value")]
 	pub connect_headers: http::HeaderMap,
+	/// HTTP CONNECT target authority (`host:port`), when this stream originated from a CONNECT
+	/// tunnel. Absent otherwise. Prefer this over `source.connectHeaders["host"]` because HTTP/2
+	/// CONNECT requests carry the target in `:authority` without a `Host` header.
+	///
+	/// Like `source.connectHeaders`, this value is client-requested at the CONNECT layer rather
+	/// than an authenticated upstream identity.
+	#[serde(
+		default,
+		rename = "connectAuthority",
+		skip_serializing_if = "Option::is_none"
+	)]
+	#[dynamic(rename = "connectAuthority")]
+	pub connect_authority: Option<Strng>,
 }
 
 #[apply(schema!)]
@@ -392,6 +405,7 @@ impl SourceContext {
 			tls_handshake: None,
 			unverified_workload,
 			connect_headers: http::HeaderMap::new(),
+			connect_authority: None,
 		}
 	}
 }
@@ -2587,6 +2601,7 @@ pub fn full_example_executor() -> ExecutorSerde {
 				certificate: Default::default(),
 			}),
 			tls_handshake: Some(Arc::new(crate::transport::tls::TlsHandshakeInfo {
+				sni: Some("example.com".into()),
 				version: Some("1.3".into()),
 				cipher_suite: Some("TLS13_AES_256_GCM_SHA384".into()),
 				key_exchange_group: Some("X25519_MLKEM768".into()),
@@ -2605,6 +2620,7 @@ pub fn full_example_executor() -> ExecutorSerde {
 				http::HeaderName::from_static("x-custom-header"),
 				http::HeaderValue::from_static("custom-value"),
 			)]),
+			connect_authority: Some("example.com:443".into()),
 		}),
 		destination: Some(DestinationContext {
 			address: "10.0.0.1".parse().unwrap(),
