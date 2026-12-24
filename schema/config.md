@@ -590,6 +590,7 @@
 |`binds[].listeners[].routes[].policies.extProc.conditional[].processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`binds[].listeners[].routes[].policies.extProc.conditional[].processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`binds[].listeners[].routes[].policies.extProc.conditional[].processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`binds[].listeners[].routes[].policies.extProc.conditional[].processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`binds[].listeners[].routes[].policies.extProc.service`|object|Service reference. Service must be defined in the top level services list.|
 |`binds[].listeners[].routes[].policies.extProc.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
 |`binds[].listeners[].routes[].policies.extProc.service.port`|integer|Port on the target Service to route to.|
@@ -608,6 +609,7 @@
 |`binds[].listeners[].routes[].policies.extProc.processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`binds[].listeners[].routes[].policies.extProc.processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`binds[].listeners[].routes[].policies.extProc.processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`binds[].listeners[].routes[].policies.extProc.processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`binds[].listeners[].routes[].policies.substrateIngress`|object|Resolve Substrate actor hostnames for dynamic route backends on ingress.|
 |`binds[].listeners[].routes[].policies.substrateIngress.service`|object|Service reference. Service must be defined in the top level services list.|
 |`binds[].listeners[].routes[].policies.substrateIngress.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
@@ -1559,6 +1561,7 @@
 |`binds[].listeners[].policies.extProc.conditional[].processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`binds[].listeners[].policies.extProc.conditional[].processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`binds[].listeners[].policies.extProc.conditional[].processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`binds[].listeners[].policies.extProc.conditional[].processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`binds[].listeners[].policies.extProc.service`|object|Service reference. Service must be defined in the top level services list.|
 |`binds[].listeners[].policies.extProc.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
 |`binds[].listeners[].policies.extProc.service.port`|integer|Port on the target Service to route to.|
@@ -1577,6 +1580,7 @@
 |`binds[].listeners[].policies.extProc.processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`binds[].listeners[].policies.extProc.processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`binds[].listeners[].policies.extProc.processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`binds[].listeners[].policies.extProc.processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`binds[].listeners[].policies.cors`|object|Handle CORS preflight requests and append configured CORS headers to applicable requests.|
 |`binds[].listeners[].policies.cors.allowCredentials`|boolean|Add `Access-Control-Allow-Credentials: true` on allowed CORS responses.|
 |`binds[].listeners[].policies.cors.allowHeaders`|[]string|Values to return in `Access-Control-Allow-Headers` for allowed preflight requests.|
@@ -2238,6 +2242,7 @@
 |`policies[].policy.extProc.conditional[].processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`policies[].policy.extProc.conditional[].processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`policies[].policy.extProc.conditional[].processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`policies[].policy.extProc.conditional[].processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`policies[].policy.extProc.service`|object|Service reference. Service must be defined in the top level services list.|
 |`policies[].policy.extProc.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
 |`policies[].policy.extProc.service.port`|integer|Port on the target Service to route to.|
@@ -2256,6 +2261,7 @@
 |`policies[].policy.extProc.processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`policies[].policy.extProc.processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`policies[].policy.extProc.processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`policies[].policy.extProc.processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`policies[].policy.substrateIngress`|object|Resolve Substrate actor hostnames for dynamic route backends on ingress.|
 |`policies[].policy.substrateIngress.service`|object|Service reference. Service must be defined in the top level services list.|
 |`policies[].policy.substrateIngress.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
@@ -3410,6 +3416,7 @@
 |`routeGroups[].routes[].policies.extProc.conditional[].processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`routeGroups[].routes[].policies.extProc.conditional[].processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`routeGroups[].routes[].policies.extProc.conditional[].processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`routeGroups[].routes[].policies.extProc.conditional[].processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`routeGroups[].routes[].policies.extProc.service`|object|Service reference. Service must be defined in the top level services list.|
 |`routeGroups[].routes[].policies.extProc.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
 |`routeGroups[].routes[].policies.extProc.service.port`|integer|Port on the target Service to route to.|
@@ -3428,6 +3435,7 @@
 |`routeGroups[].routes[].policies.extProc.processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`routeGroups[].routes[].policies.extProc.processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`routeGroups[].routes[].policies.extProc.processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`routeGroups[].routes[].policies.extProc.processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`routeGroups[].routes[].policies.substrateIngress`|object|Resolve Substrate actor hostnames for dynamic route backends on ingress.|
 |`routeGroups[].routes[].policies.substrateIngress.service`|object|Service reference. Service must be defined in the top level services list.|
 |`routeGroups[].routes[].policies.substrateIngress.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
@@ -4339,6 +4347,7 @@
 |`gateways.*.listeners[].extProc.conditional[].processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`gateways.*.listeners[].extProc.conditional[].processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`gateways.*.listeners[].extProc.conditional[].processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`gateways.*.listeners[].extProc.conditional[].processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`gateways.*.listeners[].extProc.service`|object|Service reference. Service must be defined in the top level services list.|
 |`gateways.*.listeners[].extProc.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
 |`gateways.*.listeners[].extProc.service.port`|integer|Port on the target Service to route to.|
@@ -4357,6 +4366,7 @@
 |`gateways.*.listeners[].extProc.processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`gateways.*.listeners[].extProc.processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`gateways.*.listeners[].extProc.processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`gateways.*.listeners[].extProc.processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`gateways.*.listeners[].cors`|object|Handle CORS preflight requests and append configured CORS headers to applicable requests.|
 |`gateways.*.listeners[].cors.allowCredentials`|boolean|Add `Access-Control-Allow-Credentials: true` on allowed CORS responses.|
 |`gateways.*.listeners[].cors.allowHeaders`|[]string|Values to return in `Access-Control-Allow-Headers` for allowed preflight requests.|
@@ -4756,6 +4766,7 @@
 |`gateways.*.extProc.conditional[].processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`gateways.*.extProc.conditional[].processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`gateways.*.extProc.conditional[].processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`gateways.*.extProc.conditional[].processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`gateways.*.extProc.service`|object|Service reference. Service must be defined in the top level services list.|
 |`gateways.*.extProc.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
 |`gateways.*.extProc.service.port`|integer|Port on the target Service to route to.|
@@ -4774,6 +4785,7 @@
 |`gateways.*.extProc.processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`gateways.*.extProc.processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`gateways.*.extProc.processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`gateways.*.extProc.processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`gateways.*.cors`|object|Handle CORS preflight requests and append configured CORS headers to applicable requests.|
 |`gateways.*.cors.allowCredentials`|boolean|Add `Access-Control-Allow-Credentials: true` on allowed CORS responses.|
 |`gateways.*.cors.allowHeaders`|[]string|Values to return in `Access-Control-Allow-Headers` for allowed preflight requests.|
@@ -5262,6 +5274,7 @@
 |`routes[].policies.extProc.conditional[].processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`routes[].policies.extProc.conditional[].processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`routes[].policies.extProc.conditional[].processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`routes[].policies.extProc.conditional[].processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`routes[].policies.extProc.service`|object|Service reference. Service must be defined in the top level services list.|
 |`routes[].policies.extProc.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
 |`routes[].policies.extProc.service.port`|integer|Port on the target Service to route to.|
@@ -5280,6 +5293,7 @@
 |`routes[].policies.extProc.processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`routes[].policies.extProc.processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`routes[].policies.extProc.processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`routes[].policies.extProc.processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`routes[].policies.substrateIngress`|object|Resolve Substrate actor hostnames for dynamic route backends on ingress.|
 |`routes[].policies.substrateIngress.service`|object|Service reference. Service must be defined in the top level services list.|
 |`routes[].policies.substrateIngress.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
@@ -6476,6 +6490,7 @@
 |`llm.policies.extProc.conditional[].processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`llm.policies.extProc.conditional[].processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`llm.policies.extProc.conditional[].processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`llm.policies.extProc.conditional[].processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`llm.policies.extProc.service`|object|Service reference. Service must be defined in the top level services list.|
 |`llm.policies.extProc.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
 |`llm.policies.extProc.service.port`|integer|Port on the target Service to route to.|
@@ -6494,6 +6509,7 @@
 |`llm.policies.extProc.processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`llm.policies.extProc.processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`llm.policies.extProc.processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`llm.policies.extProc.processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`llm.policies.cors`|object|Handle CORS preflight requests and append configured CORS headers to applicable requests.|
 |`llm.policies.cors.allowCredentials`|boolean|Add `Access-Control-Allow-Credentials: true` on allowed CORS responses.|
 |`llm.policies.cors.allowHeaders`|[]string|Values to return in `Access-Control-Allow-Headers` for allowed preflight requests.|
@@ -7046,6 +7062,7 @@
 |`mcp.policies.extProc.conditional[].processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`mcp.policies.extProc.conditional[].processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`mcp.policies.extProc.conditional[].processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`mcp.policies.extProc.conditional[].processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`mcp.policies.extProc.service`|object|Service reference. Service must be defined in the top level services list.|
 |`mcp.policies.extProc.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
 |`mcp.policies.extProc.service.port`|integer|Port on the target Service to route to.|
@@ -7064,6 +7081,7 @@
 |`mcp.policies.extProc.processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`mcp.policies.extProc.processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`mcp.policies.extProc.processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`mcp.policies.extProc.processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`mcp.policies.substrateIngress`|object|Resolve Substrate actor hostnames for dynamic route backends on ingress.|
 |`mcp.policies.substrateIngress.service`|object|Service reference. Service must be defined in the top level services list.|
 |`mcp.policies.substrateIngress.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
@@ -7592,6 +7610,7 @@
 |`mcp.endpoints[].policies.extProc.conditional[].processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`mcp.endpoints[].policies.extProc.conditional[].processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`mcp.endpoints[].policies.extProc.conditional[].processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`mcp.endpoints[].policies.extProc.conditional[].processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`mcp.endpoints[].policies.extProc.service`|object|Service reference. Service must be defined in the top level services list.|
 |`mcp.endpoints[].policies.extProc.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
 |`mcp.endpoints[].policies.extProc.service.port`|integer|Port on the target Service to route to.|
@@ -7610,6 +7629,7 @@
 |`mcp.endpoints[].policies.extProc.processingOptions.requestTrailerMode`|enum|Whether request trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`mcp.endpoints[].policies.extProc.processingOptions.responseTrailerMode`|enum|Whether response trailers are sent to the external processing service.<br>Possible values: `send`, `skip`.|
 |`mcp.endpoints[].policies.extProc.processingOptions.allowModeOverride`|boolean|Whether the external processing service can change processing modes during a request.|
+|`mcp.endpoints[].policies.extProc.processingOptions.requireResponseProcessing`|boolean|Whether the external processing service must complete response processing.<br>If it closes its stream before then, the response is aborted instead of passed<br>through unprocessed: before the response headers are sent, the client gets an error,<br>and after that, the response stream is reset.|
 |`mcp.endpoints[].policies.substrateIngress`|object|Resolve Substrate actor hostnames for dynamic route backends on ingress.|
 |`mcp.endpoints[].policies.substrateIngress.service`|object|Service reference. Service must be defined in the top level services list.|
 |`mcp.endpoints[].policies.substrateIngress.service.name`|string|Name of the target Service, as defined in the top-level `services` list.|
