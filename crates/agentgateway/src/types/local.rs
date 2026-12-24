@@ -1913,16 +1913,17 @@ impl LocalBackend {
 			LocalBackend::Internal(tgt) => vec![Backend::Internal(name, tgt.clone()).into()],
 			LocalBackend::Dynamic { target } => vec![Backend::Dynamic(name, target.clone()).into()],
 			LocalBackend::MCP(tgt) => {
-				if tgt.targets.len() <= 1 && tgt.targets.iter().any(|target| target.condition.is_some()) {
-					bail!("mcp target condition requires at least two configured targets");
-				}
 				if let Some(dup) = tgt
 					.targets
 					.iter()
 					.map(|t| t.name.as_str())
 					.duplicates()
-					.next()
-				{
+					.find(|name| {
+						tgt
+							.targets
+							.iter()
+							.any(|target| target.name.as_str() == *name && target.condition.is_none())
+					}) {
 					bail!("duplicate mcp target name {dup:?}");
 				}
 				let mut targets = vec![];

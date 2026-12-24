@@ -1714,8 +1714,8 @@ mcp:
 }
 
 #[tokio::test]
-async fn test_local_mcp_target_condition_requires_multiplexing() {
-	let err = normalize_test_yaml(
+async fn test_local_mcp_target_condition_can_disable_only_target() {
+	normalize_test_yaml(
 		r#"
 mcp:
   targets:
@@ -1726,13 +1726,23 @@ mcp:
 "#,
 	)
 	.await
-	.expect_err("a condition on a single MCP target should be rejected");
-	assert!(
-		err
-			.to_string()
-			.contains("mcp target condition requires at least two configured targets"),
-		"{err:?}"
-	);
+	.expect("a condition may disable the only MCP target");
+	normalize_test_yaml(
+		r#"
+mcp:
+  targets:
+  - name: tools
+    condition: 'source.address == "127.0.0.1"'
+    stdio:
+      cmd: one
+  - name: tools
+    condition: 'source.address != "127.0.0.1"'
+    stdio:
+      cmd: two
+"#,
+	)
+	.await
+	.expect("conditions may select between targets with the same client-visible name");
 }
 
 #[tokio::test]
