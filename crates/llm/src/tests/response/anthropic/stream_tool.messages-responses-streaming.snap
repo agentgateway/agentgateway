@@ -21,13 +21,13 @@ event: event
 data: {"type":"response.function_call_arguments.delta","sequence_number":6,"item_id":"","output_index":1,"delta":"\"San Francisco\"}"}
 
 event: event
-data: {"type":"response.function_call_arguments.done","name":"get_weather","sequence_number":7,"item_id":"","output_index":1,"arguments":"{\"location\":\"San Francisco\"}"}
+data: {"type":"response.output_item.done","sequence_number":7,"output_index":0,"item":{"type":"message","content":[],"id":"","role":"assistant","status":"completed"}}
 
 event: event
-data: {"type":"response.output_item.done","sequence_number":8,"output_index":1,"item":{"type":"function_call","arguments":"{\"location\":\"San Francisco\"}","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"}}
+data: {"type":"response.function_call_arguments.done","name":"get_weather","sequence_number":8,"item_id":"","output_index":1,"arguments":"{\"location\":\"San Francisco\"}"}
 
 event: event
-data: {"type":"response.output_item.done","sequence_number":9,"output_index":0,"item":{"type":"message","content":[],"id":"","role":"assistant","status":"completed"}}
+data: {"type":"response.output_item.done","sequence_number":9,"output_index":1,"item":{"type":"function_call","arguments":"{\"location\":\"San Francisco\"}","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"}}
 
 event: event
 data: {"type":"response.completed","sequence_number":10,"response":{"created_at":123,"id":"","model":"claude-haiku-4-5-20251001","object":"response","output":[{"type":"message","content":[],"id":"","role":"assistant","status":"completed"},{"type":"function_call","arguments":"{\"location\":\"San Francisco\"}","call_id":"call_xxx","name":"get_weather","id":"","status":"completed"}],"status":"completed","usage":{"input_tokens":15,"input_tokens_details":{"cached_tokens":0},"output_tokens":12,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":27}}}
