@@ -121,7 +121,7 @@ async fn test_hbone_gateway_accepts_service_hostname() -> anyhow::Result<()> {
 	agent_core::telemetry::testing::setup_test_logging();
 
 	let ca_addr = start_mock_ca_server().await?;
-	let app_port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
+	let app_port = 8080;
 	let backend_port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
 
 	let gw_config = format!(
@@ -150,6 +150,7 @@ binds:
       backends:
         - host: 127.0.0.1:{backend_port}
 - port: {app_port}
+  mode: internal
   listeners:
   - name: app
     protocol: TCP
