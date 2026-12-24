@@ -80,10 +80,138 @@ pub fn default_standalone_config(database_url: &str) -> serde_json::Value {
 #[path = "local_tests.rs"]
 mod tests;
 
+fn is_block_scalar_header(code: &str) -> bool {
+	let trimmed = code.trim();
+	if trimmed.is_empty() {
+		return false;
+	}
+	let after_dash = trimmed
+		.strip_prefix('-')
+		.and_then(|rest| {
+			rest
+				.strip_prefix([' ', '\t'])
+				.or_else(|| rest.is_empty().then_some(""))
+		})
+		.unwrap_or(trimmed)
+		.trim_start();
+
+	let value = match after_dash.rsplit_once(':') {
+		Some((_, rest)) if rest.is_empty() || rest.starts_with([' ', '\t']) => rest.trim(),
+		_ => after_dash,
+	};
+
+	let Some(rest) = value.strip_prefix(['|', '>']) else {
+		return false;
+	};
+	let mut seen_chomp = false;
+	let mut seen_digit = false;
+	for ch in rest.chars() {
+		match ch {
+			'-' | '+' if !seen_chomp => seen_chomp = true,
+			'1'..='9' if !seen_digit => seen_digit = true,
+			_ => return false,
+		}
+	}
+	true
+}
+
+fn block_scalar_parent_indent(line: &str, indent: usize) -> usize {
+	let trimmed = &line[indent..];
+	if let Some(after_dash) = trimmed.strip_prefix('-') {
+		let extra_spaces = after_dash.bytes().take_while(|&b| b == b' ').count();
+		if extra_spaces > 0 {
+			let after_ws = &after_dash[extra_spaces..];
+			if !after_ws.starts_with(['|', '>']) {
+				return indent + 1 + extra_spaces;
+			}
+		}
+	}
+	indent
+}
+
+fn strip_yaml_comments(input: &str) -> String {
+	let mut out = String::with_capacity(input.len());
+	let mut in_single = false;
+	let mut in_double = false;
+	let mut block_parent_indent: Option<usize> = None;
+
+	for raw_line in input.split_inclusive('\n') {
+		let (line, newline) = if let Some(stripped) = raw_line.strip_suffix("\r\n") {
+			(stripped, "\r\n")
+		} else if let Some(stripped) = raw_line.strip_suffix('\n') {
+			(stripped, "\n")
+		} else {
+			(raw_line, "")
+		};
+
+		let indent = line.bytes().take_while(|&b| b == b' ').count();
+
+		if let Some(parent_indent) = block_parent_indent {
+			if line.trim().is_empty() || indent > parent_indent {
+				out.push_str(line);
+				out.push_str(newline);
+				continue;
+			}
+			block_parent_indent = None;
+		}
+
+		let mut comment_start = None;
+		let mut escaped = false;
+		let mut prev_is_ws = true;
+		let mut prev_can_open_quote = true;
+		let mut chars = line.char_indices().peekable();
+
+		while let Some((idx, ch)) = chars.next() {
+			if in_double {
+				if escaped {
+					escaped = false;
+				} else if ch == '\\' {
+					escaped = true;
+				} else if ch == '"' {
+					in_double = false;
+				}
+			} else if in_single {
+				if ch == '\'' {
+					if matches!(chars.peek(), Some(&(_, '\''))) {
+						chars.next();
+					} else {
+						in_single = false;
+					}
+				}
+			} else {
+				match ch {
+					'"' if prev_can_open_quote => in_double = true,
+					'\'' if prev_can_open_quote => in_single = true,
+					'#' if prev_is_ws => {
+						comment_start = Some(idx);
+						break;
+					},
+					_ => {},
+				}
+			}
+			prev_is_ws = ch == ' ' || ch == '\t';
+			prev_can_open_quote = prev_is_ws || matches!(ch, '[' | '{' | ',' | ':');
+		}
+
+		let code = match comment_start {
+			Some(idx) => &line[..idx],
+			None => line,
+		};
+
+		if !in_single && !in_double && is_block_scalar_header(code) {
+			block_parent_indent = Some(block_scalar_parent_indent(line, indent));
+		}
+
+		out.push_str(code);
+		out.push_str(newline);
+	}
+
+	out
+}
+
 pub fn expand_env(s: &str) -> anyhow::Result<String> {
-	// Avoid shell expanding the comment for schema. Probably there are better ways to do this!
-	let s = s.replace("# yaml-language-server: $schema", "#");
-	Ok(shellexpand::full(&s)?.into_owned())
+	let stripped = strip_yaml_comments(s);
+	Ok(shellexpand::full(&stripped)?.into_owned())
 }
 
 impl NormalizedLocalConfig {
@@ -6863,5 +6991,105 @@ impl<'de> Deserialize<'de> for crate::types::agent::RetryableBackendPolicies {
 			CalloutLocalBackendPolicies::deserialize(deserializer)?;
 		let policies = translate_simple_backend_policies(simple).map_err(serde::de::Error::custom)?;
 		Ok(Self::new(policies, retry.map(Arc::new)))
+	}
+}
+
+#[cfg(test)]
+mod expand_env_tests {
+	use super::{expand_env, strip_yaml_comments};
+
+	struct ScopedEnvVar(&'static str);
+
+	impl ScopedEnvVar {
+		fn set(key: &'static str, value: &str) -> Self {
+			unsafe {
+				std::env::set_var(key, value);
+			}
+			Self(key)
+		}
+
+		fn unset(key: &'static str) -> Self {
+			unsafe {
+				std::env::remove_var(key);
+			}
+			Self(key)
+		}
+	}
+
+	impl Drop for ScopedEnvVar {
+		fn drop(&mut self) {
+			unsafe {
+				std::env::remove_var(self.0);
+			}
+		}
+	}
+
+	#[test]
+	fn skips_full_line_and_inline_yaml_comments() {
+		let yaml = "\
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+# apiKey: \"$AGENTGATEWAY_UNSET_COMMENT_VAR\"
+llm:
+  port: 3000 # fallback: $AGENTGATEWAY_UNSET_INLINE_VAR
+  note: don't break # $AGENTGATEWAY_UNSET_APOSTROPHE_VAR
+";
+		let expanded = expand_env(yaml).expect("comments with unset vars should not fail");
+		assert!(!expanded.contains("AGENTGATEWAY_UNSET"));
+		assert!(expanded.contains("port: 3000"));
+		assert!(expanded.contains("note: don't break"));
+	}
+
+	#[test]
+	fn preserves_hash_in_quotes_urls_and_block_scalars() {
+		let _guard = crate::config::lock_env_for_tests();
+		let _var = ScopedEnvVar::set("AGENTGATEWAY_TEST_SET_VAR", "ok");
+		let yaml = "\
+a: \"prefix # $AGENTGATEWAY_TEST_SET_VAR \\\"quoted\\\"\" # $AGENTGATEWAY_UNSET_AFTER_DOUBLE
+b: 'it''s # $AGENTGATEWAY_TEST_SET_VAR' # $AGENTGATEWAY_UNSET_AFTER_SINGLE
+url: http://127.0.0.1:9001/v1#frag
+body: | # $AGENTGATEWAY_UNSET_HEADER_COMMENT
+  # literal hash inside block scalar: $AGENTGATEWAY_TEST_SET_VAR
+items:
+  - body: |
+      # sequence block scalar: $AGENTGATEWAY_TEST_SET_VAR
+    other: 1 # $AGENTGATEWAY_UNSET_SIBLING
+next: 1 # $AGENTGATEWAY_UNSET_AFTER_BLOCK
+";
+		let expanded = expand_env(yaml).expect("valid env expansion should succeed");
+		assert!(expanded.contains("a: \"prefix # ok \\\"quoted\\\"\""));
+		assert!(expanded.contains("b: 'it''s # ok'"));
+		assert!(expanded.contains("url: http://127.0.0.1:9001/v1#frag"));
+		assert!(expanded.contains("  # literal hash inside block scalar: ok"));
+		assert!(expanded.contains("      # sequence block scalar: ok"));
+		assert!(expanded.contains("    other: 1 "));
+		assert!(!expanded.contains("AGENTGATEWAY_UNSET"));
+	}
+
+	#[test]
+	fn errors_on_uncommented_unset_env_var() {
+		let _guard = crate::config::lock_env_for_tests();
+		let _var = ScopedEnvVar::unset("AGENTGATEWAY_UNSET_REAL_VAR");
+		let yaml = "config:\n  network: \"$AGENTGATEWAY_UNSET_REAL_VAR\"\n";
+		let err = expand_env(yaml).expect_err("uncommented unset env var should still fail");
+		assert!(
+			err.to_string().contains("environment variable not found"),
+			"unexpected error: {err}"
+		);
+	}
+
+	#[test]
+	fn parse_config_ignores_unset_vars_in_comments() {
+		let yaml = "\
+# Example: apiKey: \"$AGENTGATEWAY_UNSET_PARSE_CONFIG_VAR\"
+config: {}
+";
+		crate::config::parse_config(yaml.to_string(), None)
+			.expect("parse_config should ignore unset env vars inside YAML comments");
+	}
+
+	#[test]
+	fn preserves_crlf_line_endings() {
+		let input = "# $UNSET\r\nport: 3000 # $UNSET2\r\n";
+		assert_eq!(strip_yaml_comments(input), "\r\nport: 3000 \r\n");
 	}
 }

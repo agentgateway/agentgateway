@@ -77,9 +77,7 @@ pub fn parse_config(
 	contents: String,
 	local_config_source: Option<ConfigSource>,
 ) -> anyhow::Result<Config> {
-	// Shellexpend before parsing it
-	let contents = contents.replace("# yaml-language-server: $schema", "#");
-	let contents = shellexpand::full(&contents)?;
+	let contents = types::local::expand_env(&contents)?;
 	let nested: NestedRawConfig = serdes::yaml::from_str(&contents).ctx("invalid config")?;
 	let mut raw = nested.config.unwrap_or_default();
 	raw.backend.dynamic_backend_blocked_cidrs = parse_dynamic_backend_blocked_cidrs()?;
