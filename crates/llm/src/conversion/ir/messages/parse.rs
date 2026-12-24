@@ -487,7 +487,13 @@ fn document_source(source: Value) -> Result<Source, &'static str> {
 				},
 				_ => return Err("messages content document source content must be text or an array"),
 			};
-			Source::Text(text)
+			if text.is_empty() {
+				// Keep an empty content source unsupported for destinations that cannot
+				// represent it, including the shared refusal behavior.
+				Source::Other("content".to_string())
+			} else {
+				Source::Text(text)
+			}
 		},
 		_ => Source::Other(kind),
 	})
