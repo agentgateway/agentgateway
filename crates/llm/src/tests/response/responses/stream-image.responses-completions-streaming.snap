@@ -2,9 +2,7 @@
 source: crates/llm/src/golden_tests.rs
 description: src/tests/response/responses/stream-image.json
 ---
-data: {"id":"","choices":[{"index":0,"delta":{"content":"","role":"assistant"}}],"created":123,"model":"gpt-5-2025-08-07","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
-
-data: {"id":"","choices":[{"index":0,"delta":{"content":null},"finish_reason":"stop"}],"created":123,"model":"gpt-5-2025-08-07","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":{"prompt_tokens":1755,"completion_tokens":1314,"total_tokens":3069,"completion_tokens_details":{"reasoning_tokens":1152}}}
+data: {"id":"","choices":[{"index":0,"delta":{"content":null,"role":"assistant"},"finish_reason":"stop"}],"created":123,"model":"gpt-5-2025-08-07","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":{"prompt_tokens":1755,"completion_tokens":1314,"total_tokens":3069,"completion_tokens_details":{"reasoning_tokens":1152}}}
 
 data: [DONE]
 
