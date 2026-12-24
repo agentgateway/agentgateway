@@ -161,6 +161,7 @@ impl Writer<'_> {
 				},
 			}
 		}
+		merge_assistant_content(&mut out);
 		Ok(out)
 	}
 
@@ -480,7 +481,7 @@ impl Writer<'_> {
 					if message_count == 1
 						&& let Some(text) = plain_text(plain, &mut parts)
 					{
-						plain_content = Some(text);
+						plain_content = (!text.is_empty()).then_some(text);
 						continue;
 					}
 					for (location, part) in parts {
@@ -743,6 +744,33 @@ impl Writer<'_> {
 			self.dropped.unsupported(display.path);
 		}
 		rendered
+	}
+}
+
+fn merge_assistant_content(messages: &mut Vec<completions::RequestMessage>) {
+	let mut index = 1;
+	while index < messages.len() {
+		let should_merge = matches!(
+			(&messages[index - 1], &messages[index]),
+			(
+				completions::RequestMessage::Assistant(previous),
+				completions::RequestMessage::Assistant(current),
+			) if previous.tool_calls.is_some()
+				&& previous.content.is_none()
+				&& current.content.is_some()
+		);
+		if should_merge {
+			let current = messages.remove(index);
+			let completions::RequestMessage::Assistant(current) = current else {
+				unreachable!("the preceding match checked the assistant message variant");
+			};
+			let completions::RequestMessage::Assistant(previous) = &mut messages[index - 1] else {
+				unreachable!("the preceding match checked the assistant message variant");
+			};
+			previous.content = current.content;
+		} else {
+			index += 1;
+		}
 	}
 }
 

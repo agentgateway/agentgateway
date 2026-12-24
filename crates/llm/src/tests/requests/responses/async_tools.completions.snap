@@ -80,6 +80,7 @@ info:
       },
       {
         "role": "assistant",
+        "content": "The tests are running.",
         "tool_calls": [
           {
             "type": "function",
@@ -90,10 +91,6 @@ info:
             }
           }
         ]
-      },
-      {
-        "role": "assistant",
-        "content": "The tests are running."
       },
       {
         "role": "assistant",

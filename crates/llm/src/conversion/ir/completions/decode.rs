@@ -123,7 +123,7 @@ impl Reader<'_> {
 		if !text.is_empty() || !signature.is_empty() {
 			parts.push(ReplyPart::Reasoning { text, signature });
 		}
-		if let Some(text) = message.content {
+		if let Some(text) = message.content.filter(|text| !text.is_empty()) {
 			parts.push(ReplyPart::Text {
 				text,
 				citations: Vec::new(),
