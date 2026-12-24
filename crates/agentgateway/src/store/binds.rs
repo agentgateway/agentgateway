@@ -4483,6 +4483,7 @@ mod tests {
 						tls_info: None,
 						tls_handshake: None,
 						unverified_workload: None,
+						substrate: None,
 						connect_headers: http::HeaderMap::new(),
 					}
 				))
@@ -4499,6 +4500,7 @@ mod tests {
 						tls_info: None,
 						tls_handshake: None,
 						unverified_workload: None,
+						substrate: None,
 						connect_headers: http::HeaderMap::new(),
 					}
 				))
@@ -4515,6 +4517,7 @@ mod tests {
 						tls_info: None,
 						tls_handshake: None,
 						unverified_workload: None,
+						substrate: None,
 						connect_headers: http::HeaderMap::new(),
 					}
 				))

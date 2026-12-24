@@ -1657,11 +1657,25 @@ async fn actor_ingress_uses_backend_tunnel_for_connect() {
 	atunnel.abort();
 }
 
-fn actor_certificate(uri: &str) -> String {
+fn actor_certificate(uri: &str, actor_uid: &str) -> String {
 	let mut params = rcgen::CertificateParams::default();
 	params
 		.subject_alt_names
 		.push(rcgen::SanType::URI(uri.try_into().unwrap()));
+	let mut segments = uri.rsplit('/');
+	let actor_name = segments.next().unwrap();
+	let atespace = segments.next().unwrap();
+	params
+		.custom_extensions
+		.push(rcgen::CustomExtension::from_oid_content(
+			&[1, 3, 6, 1, 4, 1, 11129, 2, 12, 2],
+			serde_json::to_vec(&json!({
+				"Atespace": atespace,
+				"ActorName": actor_name,
+				"ActorUid": actor_uid,
+			}))
+			.unwrap(),
+		));
 	params
 		.self_signed(&rcgen::KeyPair::generate().unwrap())
 		.unwrap()
@@ -1671,17 +1685,20 @@ fn actor_certificate(uri: &str) -> String {
 async fn substrate_egress_connect_status(
 	handler: EgressHandler,
 	certificate_uri: &str,
+	certificate_actor_uid: &str,
 	payload: &[u8],
 ) -> StatusCode {
 	let api = ateapimock::AteApiMock::new(move || handler.clone())
 		.spawn()
 		.await;
-	substrate_egress_connect_status_at(api.address, certificate_uri, payload).await
+	substrate_egress_connect_status_at(api.address, certificate_uri, certificate_actor_uid, payload)
+		.await
 }
 
 async fn substrate_egress_connect_status_at(
 	api_address: std::net::SocketAddr,
 	certificate_uri: &str,
+	certificate_actor_uid: &str,
 	payload: &[u8],
 ) -> StatusCode {
 	let upstream = simple_mock().await;
@@ -1711,7 +1728,7 @@ async fn substrate_egress_connect_status_at(
 		strng::literal!("outer"),
 		Some(TLSConnectionInfo {
 			src_identity: Some(TlsInfo {
-				certificate: Some(actor_certificate(certificate_uri).into()),
+				certificate: Some(actor_certificate(certificate_uri, certificate_actor_uid).into()),
 				..Default::default()
 			}),
 			..Default::default()
@@ -1813,7 +1830,11 @@ async fn substrate_egress_actor_resolution_refreshes_on_long_lived_tunnel() {
 		Some(TLSConnectionInfo {
 			src_identity: Some(TlsInfo {
 				certificate: Some(
-					actor_certificate("spiffe://substrate-actor.local/worker-for-actor/demo/my-actor").into(),
+					actor_certificate(
+						"spiffe://substrate-actor.local/worker-for-actor/demo/my-actor",
+						"uid-1",
+					)
+					.into(),
 				),
 				..Default::default()
 			}),
@@ -1875,7 +1896,7 @@ async fn open_actor_egress_tunnel_protocol(
 	port: u16,
 	http2: bool,
 ) -> tokio_util::either::Either<tokio::io::DuplexStream, TokioIo<hyper::upgrade::Upgraded>> {
-	open_named_actor_egress_tunnel(gateway, port, http2, "my-actor").await
+	open_named_actor_egress_tunnel(gateway, port, http2, "my-actor", "uid-1").await
 }
 
 async fn open_named_actor_egress_tunnel(
@@ -1883,15 +1904,17 @@ async fn open_named_actor_egress_tunnel(
 	port: u16,
 	http2: bool,
 	actor: &str,
+	actor_uid: &str,
 ) -> tokio_util::either::Either<tokio::io::DuplexStream, TokioIo<hyper::upgrade::Upgraded>> {
 	let mut io = gateway.serve_tunnel_with_tls_info(
 		strng::literal!("outer"),
 		Some(TLSConnectionInfo {
 			src_identity: Some(TlsInfo {
 				certificate: Some(
-					actor_certificate(&format!(
-						"spiffe://substrate-actor.local/worker-for-actor/demo/{actor}"
-					))
+					actor_certificate(
+						&format!("spiffe://substrate-actor.local/worker-for-actor/demo/{actor}"),
+						actor_uid,
+					)
 					.into(),
 				),
 				..Default::default()
@@ -2622,7 +2645,7 @@ async fn substrate_egress_presents_selected_client_certificate(
 	let connector = tokio_rustls::TlsConnector::from(downstream_tls.base_config().config);
 
 	let exchange = async |actor: &str| {
-		let io = open_named_actor_egress_tunnel(&gateway, original_port, false, actor).await;
+		let io = open_named_actor_egress_tunnel(&gateway, original_port, false, actor, actor).await;
 		let io = connector
 			.connect("localhost".try_into().unwrap(), io)
 			.await
@@ -3590,7 +3613,11 @@ async fn substrate_egress_propagates_trace_context_to_policy_and_credential_call
 		Some(TLSConnectionInfo {
 			src_identity: Some(TlsInfo {
 				certificate: Some(
-					actor_certificate("spiffe://substrate-actor.local/worker-for-actor/demo/my-actor").into(),
+					actor_certificate(
+						"spiffe://substrate-actor.local/worker-for-actor/demo/my-actor",
+						"uid-1",
+					)
+					.into(),
 				),
 				..Default::default()
 			}),
@@ -3689,6 +3716,7 @@ async fn substrate_egress_rejects_invalid_or_unavailable_actors_at_connect_time(
 				error: Some(tonic::Code::NotFound)
 			},
 			"spiffe://substrate-actor.local/worker-for-actor/demo/my-actor",
+			"uid-1",
 			b"",
 		)
 		.await,
@@ -3706,6 +3734,7 @@ async fn substrate_egress_rejects_invalid_or_unavailable_actors_at_connect_time(
 					error: None
 				},
 				uri,
+				"uid-1",
 				b"",
 			)
 			.await,
@@ -3721,6 +3750,7 @@ async fn substrate_egress_rejects_invalid_or_unavailable_actors_at_connect_time(
 				error: Some(tonic::Code::Unavailable)
 			},
 			"spiffe://substrate-actor.local/worker-for-actor/demo/my-actor",
+			"uid-1",
 			b"",
 		)
 		.await,
@@ -3735,6 +3765,7 @@ async fn substrate_egress_reports_an_unreachable_actor_service_as_unavailable() 
 		substrate_egress_connect_status_at(
 			closed,
 			"spiffe://substrate-actor.local/worker-for-actor/demo/my-actor",
+			"uid-1",
 			b"",
 		)
 		.await,
@@ -3764,6 +3795,7 @@ async fn substrate_egress_rejects_actor_states_without_worker_placement(
 				error: None,
 			},
 			"spiffe://substrate-actor.local/worker-for-actor/demo/my-actor",
+			"uid-1",
 			b"",
 		)
 		.await,
@@ -3791,12 +3823,31 @@ async fn substrate_egress_accepts_valid_actor_connect_before_protocol_detection(
 					error: None
 				},
 				"spiffe://substrate-actor.local/worker-for-actor/demo/my-actor",
+				"uid-1",
 				payload,
 			)
 			.await,
 			StatusCode::OK,
 		);
 	}
+}
+
+#[tokio::test]
+async fn substrate_egress_rejects_a_certificate_for_a_recreated_actor() {
+	assert_eq!(
+		substrate_egress_connect_status(
+			EgressHandler {
+				uid: "uid-2",
+				state: Some(ActorState::Running as i32),
+				error: None,
+			},
+			"spiffe://substrate-actor.local/worker-for-actor/demo/my-actor",
+			"uid-1",
+			b"",
+		)
+		.await,
+		StatusCode::FORBIDDEN,
+	);
 }
 
 /// Serves an actor's egress policy that the test replaces between requests.
@@ -3862,7 +3913,11 @@ async fn actor_tunnel(gateway: &TestBind, outer_bind: &str, port: u16) -> tokio:
 		Some(TLSConnectionInfo {
 			src_identity: Some(TlsInfo {
 				certificate: Some(
-					actor_certificate("spiffe://substrate-actor.local/worker-for-actor/demo/my-actor").into(),
+					actor_certificate(
+						"spiffe://substrate-actor.local/worker-for-actor/demo/my-actor",
+						"uid-1",
+					)
+					.into(),
 				),
 				..Default::default()
 			}),
@@ -3979,11 +4034,112 @@ routes:
 	assert_eq!(body, "plain");
 }
 
+#[tokio::test]
+async fn substrate_doh_authenticates_the_actor_without_filtering_dns_names() {
+	const EGRESS_BIND: &str = "bind/15050";
+	let policy = Arc::new(StdMutex::new(EgressPolicy {
+		rules: vec![protos::ateapi::EgressRule {
+			http: Some(protos::ateapi::HttpRule {
+				hostnames: vec!["localhost".to_owned()],
+				..Default::default()
+			}),
+			..Default::default()
+		}],
+		..Default::default()
+	}));
+	let api = ateapimock::AteApiMock::new({
+		let policy = policy.clone();
+		move || ReplaceablePolicyHandler {
+			policy: policy.clone(),
+		}
+	})
+	.spawn()
+	.await;
+	let gateway = crate::tests::llm::setup_local_llm_config(&format!(
+		r#"
+frontendPolicies:
+  connect:
+    mode: tunnel
+  substrateEgressActorResolution:
+    host: {api}
+gateways:
+  egress:
+    port: 15050
+    bindAddress: 127.0.0.1
+"#,
+		api = api.address,
+	))
+	.await;
+
+	let mut query = hickory_resolver::proto::op::Message::query();
+	query.metadata.id = 0;
+	query.add_query(hickory_resolver::proto::op::Query::query(
+		hickory_resolver::proto::rr::Name::from_ascii("localhost.").unwrap(),
+		hickory_resolver::proto::rr::RecordType::A,
+	));
+	let query_bytes = query.to_vec().unwrap();
+	let request = || {
+		::http::Request::builder()
+			.method(Method::POST)
+			.uri("/dns-query")
+			.header(header::HOST, "egress.internal")
+			.header(header::CONTENT_TYPE, "application/dns-message")
+			.body(Body::from(query_bytes.clone()))
+			.unwrap()
+	};
+	let actor_io = || {
+		gateway.serve_tunnel_with_tls_info(
+			strng::new(EGRESS_BIND),
+			Some(TLSConnectionInfo {
+				src_identity: Some(TlsInfo {
+					certificate: Some(
+						actor_certificate(
+							"spiffe://substrate-actor.local/worker-for-actor/demo/my-actor",
+							"uid-1",
+						)
+						.into(),
+					),
+					..Default::default()
+				}),
+				..Default::default()
+			}),
+		)
+	};
+
+	let (status, headers, body) = actor_exchange(actor_io(), request()).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(headers[header::CONTENT_TYPE], "application/dns-message");
+	let answer = hickory_resolver::proto::op::Message::from_vec(&body).unwrap();
+	assert_eq!(answer.metadata.id, 0);
+	assert_eq!(answer.queries, query.queries);
+	assert_eq!(
+		answer.metadata.response_code,
+		hickory_resolver::proto::op::ResponseCode::NoError
+	);
+	assert!(!answer.answers.is_empty());
+
+	policy.lock().unwrap().rules.clear();
+	let (status, headers, body) = actor_exchange(actor_io(), request()).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(headers[header::CONTENT_TYPE], "application/dns-message");
+	let unfiltered = hickory_resolver::proto::op::Message::from_vec(&body).unwrap();
+	assert_eq!(unfiltered.metadata.id, 0);
+	assert_eq!(unfiltered.queries, query.queries);
+	assert_eq!(
+		unfiltered.metadata.response_code,
+		hickory_resolver::proto::op::ResponseCode::NoError
+	);
+	assert!(!unfiltered.answers.is_empty());
+
+	let (status, _, _) =
+		actor_exchange(gateway.serve_tunnel(strng::new(EGRESS_BIND)), request()).await;
+	assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
 /// The config has the shape of the catalog additions merged into
 /// Substrate's egress gateway config, without TLS and with test addresses.
 ///
-/// The egress policy's host rule for `llm.internal` is the only gate. Nothing here limits which
-/// of the gateway's models an actor may call.
+/// The egress policy gates the internal host and the model's authorization gates its actor.
 #[tokio::test]
 async fn substrate_egress_serves_gateway_models_to_actors_allowed_the_model_host() {
 	const EGRESS_BIND: &str = "bind/15031";
@@ -4041,6 +4197,9 @@ llm:
   models:
   - name: gpt-5
     provider: openAI
+    authorization:
+      rules:
+      - 'source.substrate.actor.uid == "uid-1" && source.substrate.actor.name == "my-actor" && source.substrate.actor.atespace == "demo"'
     params:
       baseUrl: http://{provider}/v1
       apiKey: gateway-provider-key

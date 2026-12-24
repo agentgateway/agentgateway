@@ -610,6 +610,14 @@ fn check_dynamic_backend_resolution(
 }
 
 impl Client {
+	pub(crate) async fn dns_lookup(
+		&self,
+		name: hickory_resolver::proto::rr::Name,
+		record_type: hickory_resolver::proto::rr::RecordType,
+	) -> Result<hickory_resolver::proto::op::Message, hickory_resolver::net::NetError> {
+		self.connector.resolver.lookup(name, record_type).await
+	}
+
 	pub fn new(
 		cfg: &Config,
 		hbone_pool: Option<agent_hbone::pool::WorkloadHBONEPool<hbone::WorkloadKey>>,

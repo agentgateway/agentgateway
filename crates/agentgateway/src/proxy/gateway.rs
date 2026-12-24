@@ -790,6 +790,17 @@ impl Gateway {
 					if let Some(buffer) = buffer {
 						req.extensions_mut().insert(BufferLimit::new(buffer));
 					}
+					if req.uri().path() == "/dns-query" {
+						let response = match substrate_egress_actor_resolution.as_ref() {
+							Some(policy) => {
+								crate::http::substrate::serve_doh(&inputs, connection.as_ref(), policy, req)
+									.await
+									.unwrap_or_else(|error| error.into_response_with_grpc(false))
+							},
+							None => ProxyError::MethodNotAllowed.into_response_with_grpc(false),
+						};
+						return Ok::<_, Infallible>(response);
+					}
 					if req.method() != ::http::Method::CONNECT {
 						return Ok::<_, Infallible>(
 							ProxyError::MethodNotAllowed.into_response_with_grpc(false),
@@ -959,6 +970,15 @@ impl Gateway {
 			tls.and_then(|t| t.src_identity.clone()),
 			unverified_workload,
 		);
+		if let Some(identity) = stream.ext::<ActorIdentity>() {
+			src.substrate = Some(Arc::new(crate::cel::SubstrateSourceContext {
+				actor: crate::cel::SubstrateActorContext {
+					uid: identity.actor_uid.as_deref().map(Into::into),
+					name: identity.actor_name.as_str().into(),
+					atespace: identity.atespace.as_str().into(),
+				},
+			}));
+		}
 		src.tls_handshake = tls.and_then(|t| t.handshake.clone());
 		let mut dst = crate::cel::DestinationContext::from_tcp_connection(tcp);
 		dst.hostname = tls.and_then(|t| t.server_name.as_deref()).map(strng::new);
@@ -1215,6 +1235,15 @@ impl Gateway {
 			tls.and_then(|tls| tls.src_identity.clone()),
 			unverified_workload,
 		);
+		if let Some(identity) = stream.ext::<ActorIdentity>() {
+			source.substrate = Some(Arc::new(crate::cel::SubstrateSourceContext {
+				actor: crate::cel::SubstrateActorContext {
+					uid: identity.actor_uid.as_deref().map(Into::into),
+					name: identity.actor_name.as_str().into(),
+					atespace: identity.atespace.as_str().into(),
+				},
+			}));
+		}
 		source.tls_handshake = tls.and_then(|tls| tls.handshake.clone());
 		if let Some(headers) = stream.ext_mut().remove::<ConnectHeaders>() {
 			source.connect_headers = headers.0;

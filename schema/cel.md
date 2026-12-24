@@ -176,6 +176,11 @@
 |`source.unverifiedWorkload.name`|string|The pod name of the source workload.|
 |`source.unverifiedWorkload.namespace`|string|The namespace of the source workload.|
 |`source.unverifiedWorkload.serviceAccount`|string|The service account of the source workload.|
+|`source.substrate`|object||
+|`source.substrate.actor`|object||
+|`source.substrate.actor.uid`|string||
+|`source.substrate.actor.name`|string||
+|`source.substrate.actor.atespace`|string||
 |`source.connectHeaders`|object|HTTP CONNECT request headers, when this stream originated from a CONNECT<br>tunnel. Empty otherwise. Exposed in CEL as `source.connectHeaders`, which<br>supports the same accessors as `request.headers` (indexing, `join()`,<br>`split()`, etc.).<br><br>CONNECT headers are client-supplied and unauthenticated at the transport<br>layer, so trust decisions should validate the values (e.g. signature or<br>issuer checks) rather than trusting header presence alone.|
 |`destination`|object|`destination` contains attributes about the downstream request destination at agentgateway.|
 |`destination.address`|string|The IP address of the downstream request destination at agentgateway.|
