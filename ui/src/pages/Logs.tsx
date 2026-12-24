@@ -1690,7 +1690,13 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 		window.requestAnimationFrame(() => {
 			document.getElementById(anchorId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 			const hash = `#${anchorId}`;
-			if (window.location.hash !== hash) window.history.pushState(null, '', hash);
+			if (window.location.hash !== hash) {
+				window.history.pushState(
+					window.history.state,
+					'',
+					`${window.location.pathname}${window.location.search}${hash}`
+				);
+			}
 		});
 	}
 
@@ -1935,7 +1941,7 @@ function LogTrajectory(props: {
 				</span>
 				{selectedEvent ? (
 					<a
-						href={`#${selectedEvent.anchorId}`}
+						href={`${window.location.pathname}${window.location.search}#${selectedEvent.anchorId}`}
 						onClick={event => {
 							event.preventDefault();
 							props.onJump(selectedEvent.anchorId);
