@@ -4579,6 +4579,58 @@ async fn authorization_deny_specific_tool_filters_only_that_tool() {
 	);
 }
 
+#[rstest::rstest]
+#[case::streamable(false)]
+#[case::sse(true)]
+#[tokio::test]
+async fn open_session_sees_mcp_authorization_revoke(#[case] legacy_sse: bool) {
+	let mock = if legacy_sse {
+		mock_sse_server().await
+	} else {
+		mock_streamable_http_server(true).await
+	};
+	let (t, io) = setup_proxy_policies(&mock, true, legacy_sse, vec![]).await;
+	let client = mcp_streamable_client(io).await;
+	let call_echo = || {
+		client.call_tool(
+			rmcp::model::CallToolRequestParams::new("echo").with_arguments(
+				serde_json::json!({"hi": "world"})
+					.as_object()
+					.cloned()
+					.unwrap(),
+			),
+		)
+	};
+	let lists_echo =
+		|tools: rmcp::model::ListToolsResult| tools.tools.iter().any(|tool| tool.name == "echo");
+
+	assert!(lists_echo(client.list_tools(None).await.unwrap()));
+	call_echo().await.unwrap();
+
+	let deny_echo = McpAuthorization::new(RuleSet::new(PolicySet::new(
+		vec![],
+		vec![Arc::new(
+			cel::Expression::new_strict(r#"mcp.tool.name == "echo""#).unwrap(),
+		)],
+		vec![],
+	)));
+	let _t = t.with_mcp_backend_policies(
+		mock.addr,
+		true,
+		legacy_sse,
+		vec![BackendTrafficPolicy::McpAuthorization(deny_echo)],
+	);
+
+	assert!(
+		!lists_echo(client.list_tools(None).await.unwrap()),
+		"echo is still listed on the open session after the revoke"
+	);
+	match call_echo().await.unwrap_err() {
+		rmcp::ServiceError::McpError(e) => assert_eq!(e.code.0, -32602, "{e:?}"),
+		other => panic!("expected an MCP error after the revoke, got {other:?}"),
+	}
+}
+
 #[tokio::test]
 async fn resource_scoped_listen_preserves_global_filters_for_other_backends() {
 	use wiremock::{Mock, ResponseTemplate};
