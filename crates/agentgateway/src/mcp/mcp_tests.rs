@@ -3207,10 +3207,10 @@ async fn legacy_session_keeps_ping_and_unknown_methods_do_not_return_404() {
 		.send()
 		.await
 		.unwrap();
-	assert_eq!(
-		response.status(),
-		reqwest::StatusCode::INTERNAL_SERVER_ERROR
-	);
+	assert_eq!(response.status(), reqwest::StatusCode::OK);
+	let message = read_response_message(response).await;
+	assert_eq!(message["id"], 3);
+	assert_eq!(message["error"]["code"], -32601);
 }
 
 #[tokio::test]
