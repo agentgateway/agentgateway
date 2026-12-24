@@ -9,9 +9,8 @@ info:
       content:
         - type: document
           source:
-            type: text
-            media_type: text/plain
-            data: omitted
+            type: url
+            url: "https://example.com/omitted.pdf"
           cache_control:
             type: ephemeral
         - type: text
@@ -20,9 +19,8 @@ info:
       content:
         - type: document
           source:
-            type: text
-            media_type: text/plain
-            data: omitted
+            type: url
+            url: "https://example.com/omitted.pdf"
           cache_control:
             type: ephemeral
     - role: user
@@ -88,7 +86,10 @@ info:
         "role": "user",
         "parts": [
           {
-            "text": "omitted"
+            "fileData": {
+              "mimeType": "application/pdf",
+              "fileUri": "https://example.com/omitted.pdf"
+            }
           },
           {
             "text": "No preceding content to cache"

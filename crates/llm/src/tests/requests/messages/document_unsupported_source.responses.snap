@@ -17,7 +17,27 @@ info:
           text: Summarize the document.
 ---
 {
-  "error": "unsupported conversion: messages document source cannot be represented by responses",
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "A custom-content document."
+          },
+          {
+            "type": "input_text",
+            "text": "Summarize the document."
+          }
+        ]
+      }
+    ],
+    "model": "claude-opus-4-6",
+    "max_output_tokens": 1024,
+    "stream": false
+  },
   "parsed": {
     "input_format": "Messages",
     "cache_convention": "InputIncludesCache",

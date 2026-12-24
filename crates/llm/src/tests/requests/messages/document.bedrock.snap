@@ -92,6 +92,15 @@ info:
             }
           },
           {
+            "document": {
+              "format": "txt",
+              "name": "document [2]",
+              "source": {
+                "bytes": "UGF5bWVudCBpcyBkdWUgaW4gMzAgZGF5cy4="
+              }
+            }
+          },
+          {
             "text": "Compare these documents, then fetch report r-1."
           }
         ]
@@ -181,7 +190,6 @@ info:
   "translation": {
     "unsupported": [
       "messages[0].content[2]",
-      "messages[0].content[3]",
       "messages[2].content[0].content[1]"
     ]
   }
