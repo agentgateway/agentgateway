@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use agent_core::strng;
+use base64::Engine;
 use serde_json::{Map, Value, json};
 
 use crate::AIError;
@@ -549,18 +550,26 @@ impl Writer<'_> {
 				if citations.is_some() {
 					self.dropped.unsupported(|| format!("{location}.citations"));
 				}
-				let Source::Base64 { media_type, data } = source else {
-					self.dropped.unsupported(path);
-					insert_cache_point_on_retained_prefix(
-						content,
-						messages,
-						system,
-						cache,
-						&mut self.cache_points_used,
-					);
-					return Ok(());
+				let (format, data) = match source {
+					Source::Base64 { media_type, data } => (
+						derive_doc_format(Some(&media_type), title.as_deref())?,
+						data,
+					),
+					// Bedrock Converse accepts inline document bytes, not Anthropic's text/content
+					// document source shapes. Encode textual documents as base64 `txt` bytes.
+					Source::Text(text) => ("txt", base64::prelude::BASE64_STANDARD.encode(text)),
+					_ => {
+						self.dropped.unsupported(path);
+						insert_cache_point_on_retained_prefix(
+							content,
+							messages,
+							system,
+							cache,
+							&mut self.cache_points_used,
+						);
+						return Ok(());
+					},
 				};
-				let format = derive_doc_format(Some(&media_type), title.as_deref())?;
 				content.push(self.document(format, title.as_deref(), data));
 				maybe_insert_cache_point(content, cache, &mut self.cache_points_used);
 			},

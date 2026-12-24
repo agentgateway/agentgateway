@@ -458,6 +458,43 @@ fn document_source(source: Value) -> Result<Source, &'static str> {
 			"data",
 			"messages text document source missing data",
 		)?),
+		"content" => {
+			let content = source
+				.remove("content")
+				.ok_or("messages content document source missing content")?;
+			let text = match content {
+				Value::String(text) => text,
+				Value::Array(blocks) => {
+					let mut texts = Vec::with_capacity(blocks.len());
+					for block in blocks {
+						let mut block =
+							source_object(block, "messages content document block must be an object")?;
+						let kind = take_field(
+							&mut block,
+							"type",
+							"messages content document block missing type",
+						)?;
+						if kind != "text" {
+							return Err("messages content document block must be text");
+						}
+						texts.push(take_field(
+							&mut block,
+							"text",
+							"messages content document text block missing text",
+						)?);
+					}
+					texts.join("\n\n")
+				},
+				_ => return Err("messages content document source content must be text or an array"),
+			};
+			if text.is_empty() {
+				// Keep an empty content source unsupported for destinations that cannot
+				// represent it, including the shared refusal behavior.
+				Source::Other("content".to_string())
+			} else {
+				Source::Text(text)
+			}
+		},
 		_ => Source::Other(kind),
 	})
 }
