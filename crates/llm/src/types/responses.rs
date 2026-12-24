@@ -906,6 +906,86 @@ impl Request {
 	}
 }
 
+/// A `/v1/responses/input_tokens` body: a Responses request whose `input` is optional.
+#[derive(Debug, Clone)]
+pub struct CountTokensRequest {
+	request: Request,
+	input_omitted: bool,
+}
+
+impl<'de> Deserialize<'de> for CountTokensRequest {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		use serde::de::Error;
+		let mut value = Value::deserialize(deserializer)?;
+		let body = value
+			.as_object_mut()
+			.ok_or_else(|| D::Error::custom("request must be an object"))?;
+		let input_omitted = body.get("input").is_none_or(Value::is_null);
+		if input_omitted {
+			body.insert("input".to_string(), Value::Array(Vec::new()));
+		}
+		Ok(Self {
+			request: serde_json::from_value(value).map_err(D::Error::custom)?,
+			input_omitted,
+		})
+	}
+}
+
+impl RequestType for CountTokensRequest {
+	fn input_format() -> crate::InputFormat {
+		crate::InputFormat::ResponsesTokenCount
+	}
+	fn body_is_json(&self) -> bool {
+		true
+	}
+	fn model(&mut self) -> &mut Option<String> {
+		self.request.model()
+	}
+
+	fn to_value(&self) -> serde_json::Result<Value> {
+		let mut value = self.request.to_value()?;
+		if self.input_omitted
+			&& matches!(&self.request.input, RequestInput::Items(items) if items.is_empty())
+			&& let Some(body) = value.as_object_mut()
+		{
+			body.remove("input");
+		}
+		Ok(value)
+	}
+
+	fn prepend_prompts(&mut self, prompts: Vec<SimpleChatCompletionMessage>) {
+		self.request.prepend_prompts(prompts);
+	}
+
+	fn append_prompts(&mut self, prompts: Vec<SimpleChatCompletionMessage>) {
+		self.request.append_prompts(prompts);
+	}
+
+	fn to_llm_request(&self, provider: Strng, tokenize: bool) -> Result<LLMRequest, AIError> {
+		Ok(LLMRequest {
+			input_format: InputFormat::ResponsesTokenCount,
+			streaming: false,
+			..self.request.to_llm_request(provider, tokenize)?
+		})
+	}
+
+	fn get_messages(&self) -> Vec<SimpleChatCompletionMessage> {
+		self.request.get_messages()
+	}
+
+	fn get_messages_v2(&self) -> Vec<NormalizedMessage> {
+		self.request.get_messages_v2()
+	}
+
+	fn set_messages(&mut self, messages: Vec<SimpleChatCompletionMessage>) {
+		self.request.set_messages(messages);
+	}
+
+	fn visit_text_mut(&mut self, f: &mut dyn FnMut(RequestText, &mut String)) {
+		self.request.visit_text_mut(f);
+	}
+}
+
 impl RequestType for Request {
 	fn input_format() -> crate::InputFormat {
 		crate::InputFormat::Responses

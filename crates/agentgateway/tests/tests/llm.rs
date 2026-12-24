@@ -667,6 +667,129 @@ llm:
 }
 
 #[tokio::test]
+async fn llm_responses_input_tokens() {
+	let count = br#"{"object":"response.input_tokens","input_tokens":11}"#;
+	let mock = body_mock(count).await;
+	let config = format!(
+		r#"
+llm:
+  port: 0
+  models:
+  - name: my-alias
+    provider: openAI
+    params:
+      model: gpt-5.4-mini
+      baseUrl: http://{address}/v1
+    guardrails: &guardrails
+      request:
+      - regex:
+          action: reject
+          rules:
+          - pattern: FORBIDDEN
+        rejection:
+          status: 403
+          body: blocked
+      - regex:
+          action: mask
+          rules:
+          - pattern: SECRET
+  - name: custom
+    provider:
+      custom:
+        formats:
+        - type: responses
+    params:
+      baseUrl: http://{address}/v1
+    guardrails: *guardrails
+  - name: count-only
+    provider:
+      custom:
+        formats:
+        - type: responsesTokenCount
+          path: /count
+    params:
+      baseUrl: http://{address}/v1
+    guardrails: *guardrails
+  - name: claude
+    provider: anthropic
+    params:
+      baseUrl: http://{address}/v1
+"#,
+		address = mock.address(),
+	);
+	let t = setup_local_llm_config(&config).await;
+	let io = t.serve_http(strng::literal!("bind/0"));
+	let url = "http://lo/v1/responses/input_tokens";
+	let send = async |body: Value| {
+		let response = RequestBuilder::new(Method::POST, url)
+			.header(header::CONTENT_TYPE, "application/json")
+			.body(Body::from(body.to_string()))
+			.send(io.clone())
+			.await
+			.unwrap();
+		let status = response.status();
+		(status, read_body_raw(response.into_body()).await)
+	};
+
+	let (status, body) =
+		send(json!({"model": "my-alias", "input": "a SECRET", "instructions": "SECRET too"})).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(body.as_ref(), count);
+	let (status, _) = send(json!({"model": "my-alias", "previous_response_id": "resp_1"})).await;
+	assert_eq!(status, StatusCode::OK);
+	for model in ["my-alias", "custom", "count-only"] {
+		let (status, body) = send(json!({"model": model, "input": "FORBIDDEN"})).await;
+		assert_eq!(status, StatusCode::FORBIDDEN, "{model}");
+		assert_eq!(body.as_ref(), b"blocked");
+	}
+	for model in ["custom", "count-only"] {
+		let (status, body) = send(json!({"model": model, "input": "hello"})).await;
+		assert_eq!(status, StatusCode::OK, "{model}");
+		assert_eq!(body.as_ref(), count);
+	}
+	let (status, body) = send(json!({"model": "claude", "input": "hello"})).await;
+	assert!(status.is_client_error(), "{status} {body:?}");
+
+	let response = RequestBuilder::new(Method::POST, &format!("{url}?trace=count"))
+		.header(header::CONTENT_TYPE, "application/json")
+		.body(Body::from(
+			json!({"model": "my-alias", "input": "hello"}).to_string(),
+		))
+		.send(io.clone())
+		.await
+		.unwrap();
+	let _ = read_body_raw(response.into_body()).await;
+	let log = agent_core::telemetry::testing::eventually_find(&[
+		("scope", "request"),
+		("http.path", "/v1/responses/input_tokens?trace=count"),
+	])
+	.await
+	.unwrap();
+	let want = json!({
+		"gen_ai.operation.name": "count_tokens",
+		"gen_ai.provider.name": "openai",
+		"gen_ai.request.model": "gpt-5.4-mini",
+		"agw.ai.original_model": "my-alias",
+		"agw.ai.usage.count_tokens": 11
+	});
+	assert!(is_json_subset(&want, &log), "want={want:#?} got={log:#?}");
+	assert_eq!(log.get("gen_ai.usage.input_tokens"), None);
+
+	let upstream = mock.received_requests().await.unwrap();
+	let paths: Vec<_> = upstream.iter().map(|r| r.url.path()).collect();
+	let standard = "/v1/responses/input_tokens";
+	assert_eq!(paths, [standard, standard, standard, "/count", standard]);
+	let masked: Value = serde_json::from_slice(&upstream[0].body).unwrap();
+	assert_eq!(masked["model"], "gpt-5.4-mini");
+	assert!(!masked.to_string().contains("SECRET"), "{masked}");
+	let without_input: Value = serde_json::from_slice(&upstream[1].body).unwrap();
+	assert_eq!(
+		without_input,
+		json!({"model": "gpt-5.4-mini", "previous_response_id": "resp_1"})
+	);
+}
+
+#[tokio::test]
 async fn llm_attached_rejection_is_stored_in_log_database() {
 	let _guard = agentgateway::telemetry::log_store::setup(&agentgateway::database::DatabaseConfig {
 		url: "sqlite::memory:".to_string(),

@@ -56,6 +56,7 @@ Attributes on the request span with `otelAttributeNames: latest`. An attribute i
 | `agw.ai.usage.cost.pages` | — | — |
 | `agw.ai.usage.cost.reasoning` | — | — |
 | `agw.ai.usage.cost.total` | — | — |
+| `agw.ai.usage.count_tokens` | — | — |
 | `gen_ai.embeddings.dimension.count` | — | — |
 | `gen_ai.operation.name` | — | — |
 | `gen_ai.provider.name` | — | — |

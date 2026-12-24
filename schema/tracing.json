@@ -165,6 +165,10 @@
           "type": "string"
         },
         {
+          "name": "agw.ai.usage.count_tokens",
+          "type": "int"
+        },
+        {
           "name": "gen_ai.embeddings.dimension.count",
           "type": "int"
         },

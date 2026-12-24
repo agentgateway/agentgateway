@@ -1153,6 +1153,7 @@ impl AIProvider {
 			AIProvider::OpenAI(_) => vec![
 				Completions,
 				Responses,
+				ResponsesTokenCount,
 				Embeddings,
 				Realtime,
 				Rerank,
@@ -1343,6 +1344,13 @@ impl AIProvider {
 			InputFormat::Embeddings => Embeddings,
 			InputFormat::Realtime => Realtime,
 			InputFormat::CountTokens => AnthropicTokenCount,
+			InputFormat::ResponsesTokenCount => {
+				// A custom provider that only declares Responses is assumed to count tokens too.
+				let supported = self.supports_format(ResponsesTokenCount, request_model)
+					|| (matches!(self, AIProvider::Custom(_))
+						&& self.supports_format(Responses, request_model));
+				return supported.then_some(ResponsesTokenCount);
+			},
 			InputFormat::GeminiCountTokens => GeminiCountTokens,
 			InputFormat::Rerank => Rerank,
 			InputFormat::Decisions => {
@@ -2360,6 +2368,36 @@ impl AIProvider {
 			.await
 	}
 
+	pub async fn process_responses_count_tokens_request(
+		&self,
+		backend_info: &crate::http::auth::BackendInfo,
+		policies: Option<&Policy>,
+		req: Request,
+		log: &mut Option<&mut RequestLog>,
+	) -> Result<RequestResult, AIError> {
+		let (parts, managed_body, mut req) = self
+			.read_body_and_default_model::<types::responses::CountTokensRequest>(policies, req, log)
+			.await?;
+		self.apply_model_alias(policies, &mut req);
+
+		self
+			.process_non_chat_request(
+				backend_info,
+				policies,
+				InputFormat::ResponsesTokenCount,
+				req,
+				parts,
+				managed_body,
+				false,
+				log,
+				|_, req, _, _| {
+					let body = req.to_value().map_err(AIError::RequestMarshal)?;
+					serde_json::to_vec(&body).map_err(AIError::RequestMarshal)
+				},
+			)
+			.await
+	}
+
 	pub async fn process_gemini_count_tokens_request(
 		&self,
 		backend_info: &crate::http::auth::BackendInfo,
@@ -2960,7 +2998,7 @@ impl AIProvider {
 		let buffered = Self::buffer_response(resp).await?;
 
 		match req.input_format {
-			InputFormat::CountTokens => {
+			InputFormat::CountTokens | InputFormat::ResponsesTokenCount => {
 				self.process_count_tokens_response(req, buffered, model_catalog, &logging.response)
 			},
 			InputFormat::GeminiCountTokens => {
@@ -3218,6 +3256,9 @@ impl AIProvider {
 			));
 		}
 		let (bytes, count) = match self {
+			_ if req.input_format == InputFormat::ResponsesTokenCount => {
+				types::count_tokens::Response::translate_response(bytes)?
+			},
 			AIProvider::Anthropic(_) | AIProvider::Vertex(_) => {
 				types::count_tokens::Response::translate_response(bytes)?
 			},
@@ -3830,7 +3871,7 @@ impl AIProvider {
 				// the Google shape the client expects.
 				Ok(bytes.clone())
 			},
-			(_, InputFormat::CountTokens) => Ok(bytes.clone()),
+			(_, InputFormat::CountTokens | InputFormat::ResponsesTokenCount) => Ok(bytes.clone()),
 			(AIProvider::Bedrock(_), InputFormat::Embeddings) => {
 				conversion::bedrock::from_embeddings::translate_error(bytes)
 			},

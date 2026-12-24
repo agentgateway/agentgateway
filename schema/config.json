@@ -7250,6 +7250,11 @@
           "const": "anthropicTokenCount"
         },
         {
+          "description": "OpenAI /v1/responses/input_tokens",
+          "type": "string",
+          "const": "responsesTokenCount"
+        },
+        {
           "description": "Gemini models/{model}:generateContent and models/{model}:streamGenerateContent",
           "type": "string",
           "const": "generateContent"
@@ -11175,6 +11180,7 @@
         "responses",
         "embeddings",
         "anthropicTokenCount",
+        "responsesTokenCount",
         "generateContent",
         "geminiCountTokens",
         "realtime",

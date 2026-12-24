@@ -171,6 +171,8 @@ pub enum RouteType {
 	Realtime,
 	/// Anthropic /v1/messages/count_tokens
 	AnthropicTokenCount,
+	/// OpenAI /v1/responses/input_tokens
+	ResponsesTokenCount,
 	/// Gemini models/{model}:generateContent and models/{model}:streamGenerateContent
 	GenerateContent,
 	/// Gemini models/{model}:countTokens
@@ -193,6 +195,8 @@ pub enum InputFormat {
 	Realtime,
 	/// Anthropic-shaped /v1/messages/count_tokens body
 	CountTokens,
+	/// Responses-shaped /v1/responses/input_tokens body
+	ResponsesTokenCount,
 	/// Forwarded as-is, with usage inspected from the response. The operation is what the model
 	/// router recognizes the request path as, if anything.
 	Detect(Option<DetectedOperation>),
@@ -227,6 +231,7 @@ impl InputFormat {
 			InputFormat::Realtime => false,
 			InputFormat::Embeddings => false,
 			InputFormat::CountTokens => false,
+			InputFormat::ResponsesTokenCount => true,
 			InputFormat::GeminiCountTokens => false,
 			InputFormat::Detect(_) => false,
 			InputFormat::Rerank => false,

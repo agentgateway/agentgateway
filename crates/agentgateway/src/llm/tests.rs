@@ -2078,8 +2078,11 @@ fn gemini_count_tokens_response_reports_total_tokens() {
 	assert!(resp.headers().get(header::CONTENT_LENGTH).is_none());
 }
 
+#[rstest::rstest]
+#[case::anthropic(InputFormat::CountTokens)]
+#[case::responses(InputFormat::ResponsesTokenCount)]
 #[tokio::test]
-async fn anthropic_count_tokens_preserves_upstream_errors() {
+async fn count_tokens_preserves_upstream_errors(#[case] input_format: InputFormat) {
 	let provider = AIProvider::bedrock(bedrock::Provider {
 		model_override: None,
 		region: strng::new("us-east-1"),
@@ -2088,7 +2091,7 @@ async fn anthropic_count_tokens_preserves_upstream_errors() {
 		endpoint_preference: Default::default(),
 	});
 	let req = LLMRequest {
-		input_format: InputFormat::CountTokens,
+		input_format,
 		cache_convention: CacheTokenConvention::pending(),
 		request_model: "us.anthropic.claude-haiku-4-5-20251001-v1:0".into(),
 		provider: "aws.bedrock".into(),
