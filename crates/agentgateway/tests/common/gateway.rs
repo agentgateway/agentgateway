@@ -74,7 +74,7 @@ impl AgentGateway {
 		info!("starting agent...");
 
 		let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-		let (port_tx, port_rx) = tokio::sync::oneshot::channel::<u16>();
+		let (port_tx, port_rx) = tokio::sync::oneshot::channel::<anyhow::Result<u16>>();
 
 		let task = tokio::task::spawn(async move {
 			let config = Arc::new(
@@ -95,15 +95,19 @@ impl AgentGateway {
 			} else {
 				None
 			};
-			let app = agentgateway::app::run(config, config_resource_store)
-				.await
-				.unwrap();
+			let app = match agentgateway::app::run(config, config_resource_store).await {
+				Ok(app) => app,
+				Err(e) => {
+					let _ = port_tx.send(Err(e));
+					return;
+				},
+			};
 
 			// A hybrid config can also load other gateways from the database.
 			let address = app
 				.bind_address("bind/0")
 				.expect("config has a gateway on $PORT");
-			let _ = port_tx.send(address.port());
+			let _ = port_tx.send(Ok(address.port()));
 
 			// Wait for either shutdown signal or termination
 			tokio::select! {
@@ -116,7 +120,7 @@ impl AgentGateway {
 			}
 		});
 
-		let port = port_rx.await?;
+		let port = port_rx.await??;
 		info!("waiting for agent...");
 		wait_for_port(port).await?;
 		info!("agent ready!...");
