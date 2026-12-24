@@ -89,6 +89,7 @@ type AgentgatewayPolicySpec struct {
 	// +kubebuilder:validation:XValidation:rule="self.all(r, (r.kind == 'Service' && r.group == '') || (r.kind == 'AgentgatewayBackend' && r.group == 'agentgateway.dev') || (r.kind in ['Gateway', 'HTTPRoute', 'GRPCRoute'] && r.group == 'gateway.networking.k8s.io') || (r.kind == 'ListenerSet' && r.group == 'gateway.networking.k8s.io') || (r.kind == 'InferencePool' && r.group == 'inference.networking.k8s.io'))",message="targetRefs may only reference Gateway, HTTPRoute, GRPCRoute, ListenerSet, Service, AgentgatewayBackend, or InferencePool resources"
 	// +kubebuilder:validation:XValidation:message="Only one Kind of targetRef can be set on one policy",rule="self.all(l1, !self.exists(l2, l1.kind != l2.kind))"
 	// +optional
+	// +listType=atomic
 	TargetSelectors []LocalPolicyTargetSelectorWithSectionName `json:"targetSelectors,omitempty"`
 
 	// Policy merge and conflict resolution strategy.
@@ -613,6 +614,7 @@ type BackendTLS struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
+	// +listType=atomic
 	VerifySubjectAltNames []ShortString `json:"verifySubjectAltNames,omitempty"`
 
 	// ALPN protocols for the TLS handshake. Defaults to `["h2", "http/1.1"]`.
@@ -620,11 +622,13 @@ type BackendTLS struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
+	// +listType=atomic
 	AlpnProtocols *[]TinyString `json:"alpnProtocols,omitempty"`
 
 	// Ordered list of key exchange groups for a TLS connection.
 	// For example: `X25519_MLKEM768,X25519`.
 	// +optional
+	// +listType=atomic
 	KeyExchangeGroups []KeyExchangeGroup `json:"keyExchangeGroups,omitempty"`
 }
 
@@ -896,6 +900,7 @@ type FrontendTLS struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
+	// +listType=atomic
 	AlpnProtocols *[]TinyString `json:"alpnProtocols,omitempty"`
 
 	// Minimum TLS version to support.
@@ -911,11 +916,13 @@ type FrontendTLS struct {
 	// `TLS13_AES_256_GCM_SHA384,TLS13_AES_128_GCM_SHA256`.
 	// Use this in the TLS options field of a TLS listener.
 	// +optional
+	// +listType=atomic
 	CipherSuites []CipherSuite `json:"cipherSuites,omitempty"`
 
 	// Ordered list of key exchange groups for a TLS listener.
 	// For example: `X25519_MLKEM768,X25519`.
 	// +optional
+	// +listType=atomic
 	KeyExchangeGroups []KeyExchangeGroup `json:"keyExchangeGroups,omitempty"`
 
 	// TODO: mirror the tuneables on BackendTLS
@@ -1171,6 +1178,7 @@ type DirectResponseOrConditional struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:XValidation:message="conditional entries without condition must be last",rule="self.filter(e, !has(e.condition)).size() <= 1 && (!self.exists(e, !has(e.condition)) || !has(self[size(self) - 1].condition))"
+	// +listType=atomic
 	Conditional []DirectResponseConditional `json:"conditional,omitempty"`
 }
 
@@ -1258,6 +1266,7 @@ type JWTAuthentication struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +required
+	// +listType=atomic
 	Providers []JWTProvider `json:"providers"`
 
 	// Where JWT credentials are read from.
@@ -1290,6 +1299,7 @@ type JWTProvider struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
+	// +listType=atomic
 	Audiences []string `json:"audiences,omitempty"`
 	// JSON Web Key Set used to validate the signature of the
 	// JWT.
@@ -1591,6 +1601,7 @@ type BasicAuthentication struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=256
 	// +optional
+	// +listType=atomic
 	Users []string `json:"users,omitempty"`
 
 	// Credential (a `Secret` by default) holding a complete `.htaccess` file under `.htaccess`, or
@@ -2023,18 +2034,21 @@ type CrossAppAccessAuth struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
+	// +listType=atomic
 	Resources []string `json:"resources,omitempty"`
 
 	// Scopes requested when obtaining the ID-JAG from the identity provider.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
+	// +listType=atomic
 	Scopes []string `json:"scopes,omitempty"`
 
 	// Scopes requested when exchanging the ID-JAG for an access token.
 	// When omitted, defaults to Scopes. Set to an empty list to omit scope.
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
+	// +listType=atomic
 	AccessTokenScopes *[]string `json:"accessTokenScopes,omitempty"`
 
 	// Subject token sent to the identity provider. Defaults to an OpenID Connect
@@ -2109,18 +2123,21 @@ type OAuthTokenExchange struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
+	// +listType=atomic
 	Audiences []ShortString `json:"audiences,omitempty"`
 
 	// Scopes sent to the token endpoint.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
+	// +listType=atomic
 	Scopes []string `json:"scopes,omitempty"`
 
 	// Resources sent to the token endpoint.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
+	// +listType=atomic
 	Resources []string `json:"resources,omitempty"`
 
 	// RFC 8693 requested_token_type. Unlike subject/actor token types, only the
@@ -2172,18 +2189,21 @@ type OAuthClientCredentials struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
+	// +listType=atomic
 	Audiences []ShortString `json:"audiences,omitempty"`
 
 	// Scopes sent to the token endpoint.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
+	// +listType=atomic
 	Scopes []string `json:"scopes,omitempty"`
 
 	// Resources sent to the token endpoint.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
+	// +listType=atomic
 	Resources []string `json:"resources,omitempty"`
 
 	// Extra form params; values are CEL expressions over the incoming request.
@@ -2387,6 +2407,7 @@ type JwtSignAuth struct {
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k in ['iat', 'exp', 'nbf']))",message="requiredClaims may not list reserved claims iat, exp, or nbf"
 	// +optional
+	// +listType=atomic
 	RequiredClaims []string `json:"requiredClaims,omitempty"`
 
 	// Token lifetime used for exp. Defaults to 300s.
@@ -2551,6 +2572,7 @@ type AzureAuth struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
+	// +listType=atomic
 	Scopes []string `json:"scopes,omitempty"`
 
 	// Credential source for Azure credentials, defaulting to a Kubernetes
@@ -2619,11 +2641,15 @@ type BackendAI struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
+	// +listType=map
+	// +listMapKey=field
 	Defaults []FieldDefault `json:"defaults,omitempty"`
 	// Overrides to merge with user input fields. If the field is already set, the field is overwritten.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
+	// +listType=map
+	// +listMapKey=field
 	Overrides []FieldDefault `json:"overrides,omitempty"`
 	// CEL transformations to compute and set fields in the request body.
 	// The expression result overwrites any existing value for that field.
@@ -2771,6 +2797,7 @@ type MCPGuardrails struct {
 	// +required
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
+	// +listType=atomic
 	Processors []MCPGuardrailsProcessor `json:"processors"`
 }
 
@@ -2875,6 +2902,7 @@ type MCPAuthentication struct {
 	// If unset, any audience is allowed.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
 	// +optional
 	Audiences []string `json:"audiences,omitempty"`
 
@@ -3016,6 +3044,7 @@ type TransformationOrConditional struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:XValidation:message="conditional entries without condition must be last",rule="self.filter(e, !has(e.condition)).size() <= 1 && (!self.exists(e, !has(e.condition)) || !has(self[size(self) - 1].condition))"
+	// +listType=atomic
 	Conditional []TransformationConditional `json:"conditional,omitempty"`
 }
 
@@ -3262,6 +3291,7 @@ type ExtProcOrConditional struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:XValidation:message="conditional entries without condition must be last",rule="self.filter(e, !has(e.condition)).size() <= 1 && (!self.exists(e, !has(e.condition)) || !has(self[size(self) - 1].condition))"
+	// +listType=atomic
 	Conditional []ExtProcConditional `json:"conditional,omitempty"`
 }
 
@@ -3316,6 +3346,7 @@ type ExtAuthOrConditional struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:XValidation:message="conditional entries without condition must be last",rule="self.filter(e, !has(e.condition)).size() <= 1 && (!self.exists(e, !has(e.condition)) || !has(self[size(self) - 1].condition))"
+	// +listType=atomic
 	Conditional []ExtAuthConditional `json:"conditional,omitempty"`
 }
 
@@ -3391,6 +3422,7 @@ type ExtAuthCache struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +required
+	// +listType=atomic
 	Key []CELExpression `json:"key"`
 
 	// Duration string, such as `5m`, or a CEL expression that
@@ -3436,6 +3468,7 @@ type AgentExtAuthHTTP struct {
 	//
 	// +optional
 	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
 	AllowedRequestHeaders []ShortString `json:"allowedRequestHeaders,omitempty"`
 
 	// Additional headers to add to the
@@ -3452,6 +3485,7 @@ type AgentExtAuthHTTP struct {
 	//
 	// +optional
 	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
 	AllowedResponseHeaders []ShortString `json:"allowedResponseHeaders,omitempty"`
 
 	// Metadata fields to construct
@@ -3498,6 +3532,7 @@ type RateLimits struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
+	// +listType=atomic
 	Local []LocalRateLimit `json:"local,omitempty"`
 
 	// Global rate limiting policy using an external service.
@@ -3509,6 +3544,7 @@ type RateLimits struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
+	// +listType=atomic
 	Concurrency []ConcurrencyLimit `json:"concurrency,omitempty"`
 }
 
@@ -3528,6 +3564,7 @@ type RateLimitsOrConditional struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
+	// +listType=atomic
 	Local []LocalRateLimit `json:"local,omitempty"`
 
 	// Global rate limiting policy using an external service.
@@ -3539,6 +3576,7 @@ type RateLimitsOrConditional struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
+	// +listType=atomic
 	Concurrency []ConcurrencyLimit `json:"concurrency,omitempty"`
 
 	// Conditional policy execution. Set this or the top-level rateLimit fields.
@@ -3549,6 +3587,7 @@ type RateLimitsOrConditional struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:XValidation:message="conditional entries without condition must be last",rule="self.filter(e, !has(e.condition)).size() <= 1 && (!self.exists(e, !has(e.condition)) || !has(self[size(self) - 1].condition))"
+	// +listType=atomic
 	Conditional []RateLimitsConditional `json:"conditional,omitempty"`
 }
 
@@ -3592,6 +3631,7 @@ type GlobalRateLimit struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +required
+	// +listType=atomic
 	Descriptors []RateLimitDescriptor `json:"descriptors"`
 }
 
@@ -3609,6 +3649,7 @@ type RateLimitDescriptor struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +required
+	// +listType=atomic
 	Entries []RateLimitDescriptorEntry `json:"entries"`
 	// Cost unit. If unspecified,
 	// `Requests` is used.
@@ -3725,6 +3766,7 @@ type CSRF struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
+	// +listType=atomic
 	AdditionalOrigins []ShortString `json:"additionalOrigins,omitempty"`
 }
 
@@ -3873,6 +3915,7 @@ type LogTracingAttributes struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=32
 	// +optional
+	// +listType=atomic
 	Remove []TinyString `json:"remove,omitempty"`
 	// Additional key-value pairs to add to each entry.
 	// The value is a CEL expression. If the CEL expression fails to evaluate,
@@ -3880,6 +3923,7 @@ type LogTracingAttributes struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:maxItems=64
 	// +optional
+	// +listType=atomic
 	Add []AttributeAdd `json:"add,omitempty"`
 }
 
@@ -3952,6 +3996,7 @@ type Tracing struct {
 	// Entity producing telemetry and resources
 	// resources to be included in the trace.
 	// +optional
+	// +listType=atomic
 	Resources []ResourceAdd `json:"resources,omitempty"`
 
 	// Expression that determines the amount of random

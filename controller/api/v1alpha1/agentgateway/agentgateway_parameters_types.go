@@ -139,6 +139,7 @@ type AgentgatewayParametersConfigs struct {
 	// session key `Secret`.
 	//
 	// +optional
+	// +listType=atomic
 	Env []corev1.EnvVar `json:"env,omitempty"`
 
 	// Compute resources required by this container. See
@@ -183,6 +184,7 @@ type AgentgatewayParametersConfigs struct {
 // ModelCatalogSpec configures model cost catalog sources for the agentgateway proxy.
 type ModelCatalogSpec struct {
 	// +optional
+	// +listType=atomic
 	Sources []ModelCatalogSource `json:"sources,omitempty"`
 }
 
@@ -223,6 +225,7 @@ type IstioSpec struct {
 	// The local trust domain is always implicitly included.
 	//
 	// +optional
+	// +listType=atomic
 	AdditionalTrustDomains []string `json:"additionalTrustDomains,omitempty"`
 	// ID of the cluster this gateway runs in. If unset, defaults to `Kubernetes`.
 	//
