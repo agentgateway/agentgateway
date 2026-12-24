@@ -1,0 +1,18 @@
+upstreams:
+  primary: {}
+requests:
+- body:
+    model: chat
+    messages:
+    - role: user
+      content: hi
+  expect:
+    status: 200
+    body:
+      choices:
+      - message:
+          content: Sorry, I couldn't find the name of the LLM provider. Could you please provide more information or context?
+    upstream: primary
+    upstreamHeaders:
+      openai-organization: org-e2e
+      x-team: e2e
