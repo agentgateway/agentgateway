@@ -37,6 +37,7 @@ span more than one agentgateway traffic type.
 * [llm-basic](llm-basic/README.md): proxy LLM requests to OpenAI and Anthropic with provider-specific model prefixes.
 * [llm-context-compression](llm-context-compression/README.md): shrink LLM request context with Headroom through external authorization.
 * [llm-cost-routing](llm-cost-routing/README.md): classify LLM requests with CEL and route the same public model name to different upstream models.
+* [llm-gemini-embeddings](llm-gemini-embeddings/README.md): routing for native Gemini Developer API single and synchronous batch embeddings.
 * [llm-ollama-postgres](llm-ollama-postgres/README.md): proxy local Ollama models and store request logs in Postgres.
 * [llm-keyed-rate-limit](llm-keyed-rate-limit/README.md): give every caller its own local rate limit buckets, keyed by JWT claims and the requested model.
 * [llm-prompt-enrichment](llm-prompt-enrichment/README.md): append or prepend prompts to agentgateway AI requests.

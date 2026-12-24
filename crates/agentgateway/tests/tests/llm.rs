@@ -1008,6 +1008,69 @@ llm:
 }
 
 #[tokio::test]
+async fn llm_gemini_embedding_batch_rewrites_virtual_and_pinned_models() {
+	let reply = br#"{"embeddings":[{"values":[0.5]},{"values":[0.25]}],"usageMetadata":{"promptTokenCount":7}}"#;
+	let mock = body_mock(reply).await;
+	let t = setup_local_llm_config(&format!(
+		r#"
+llm:
+  port: 0
+  models:
+  - name: models/alias
+    provider: gemini
+    params:
+      baseUrl: http://{addr}
+      model: models/gemini-embedding-2
+  - name: alias
+    provider: gemini
+    authorization:
+      rules: ['false']
+    params:
+      baseUrl: http://{addr}
+  virtualModels:
+  - name: virtual
+    routing:
+      weighted:
+        targets:
+        - model: models/alias
+          weight: 1
+"#,
+		addr = mock.address(),
+	))
+	.await;
+	let io = t.serve_http(strng::literal!("bind/0"));
+	let batch = |model: &str| {
+		json!({"requests": [
+			{"model":format!("models/{model}"),"content":{"parts":[{"text":"a"}]}},
+			{"model":format!("models/{model}"),"content":{"parts":[{"text":"b"}]},"outputDimensionality":32}
+		]})
+	};
+	let send = async |model: &str| {
+		send_request_body(
+			io.clone(),
+			Method::POST,
+			&format!("http://lo/v1beta/models/{model}:batchEmbedContents?alt=json"),
+			&serde_json::to_vec(&batch(model)).unwrap(),
+		)
+		.await
+	};
+	assert_eq!(send("alias").await.status(), StatusCode::FORBIDDEN);
+	let res = send("virtual").await;
+	assert_eq!(res.status(), StatusCode::OK);
+	assert_eq!(read_body_raw(res.into_body()).await.as_ref(), reply);
+	let request = single_upstream_request(&mock).await;
+	assert_eq!(
+		request.url.path(),
+		"/v1beta/models/gemini-embedding-2:batchEmbedContents"
+	);
+	assert_eq!(request.url.query(), Some("alt=json"));
+	assert_eq!(
+		serde_json::from_slice::<Value>(&request.body).unwrap(),
+		batch("gemini-embedding-2")
+	);
+}
+
+#[tokio::test]
 async fn llm_local_router_handles_models_virtual_model_and_missing_model() {
 	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
 	let config = format!(

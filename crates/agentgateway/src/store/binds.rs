@@ -3195,6 +3195,7 @@ mod tests {
 		let route = routes.iter().find(|route| route.key == route_key).unwrap();
 		let matches_path = |path: &str| {
 			let request = ::http::Request::builder()
+				.method("POST")
 				.uri(path)
 				.body(crate::http::Body::empty())
 				.unwrap();
@@ -3212,6 +3213,8 @@ mod tests {
 			"/v1beta/models/gemini:generateContent",
 			"/v1beta/models/gemini:streamGenerateContent?alt=sse",
 			"/v1beta/models/gemini:countTokens",
+			"/v1beta/models/gemini:embedContent",
+			"/v1beta/models/gemini:batchEmbedContents",
 			"/v1/projects/p/locations/global/publishers/google/models/gemini:generateContent",
 			"/v1/projects/p/locations/global/publishers/google/models/gemini:streamGenerateContent",
 			"/v1/projects/p/locations/global/publishers/google/models/gemini:countTokens",
@@ -3231,6 +3234,9 @@ mod tests {
 			"/other/v1beta/models/gemini:generateContent",
 			"/v1beta/models/gemini:generateContent/extra",
 			"/v1beta/models/gemini:unsupported",
+			"/v1beta/models/gemini:asyncBatchEmbedContent",
+			"/v1beta/models/gemini:embedContent/extra",
+			"/custom/v1beta/models/gemini:batchEmbedContents",
 			"/other/v1/projects/p/locations/us/publishers/anthropic/models/claude:rawPredict",
 			"/v1/projects/p/locations/us/publishers/anthropic/models/claude:rawPredict/extra",
 		] {

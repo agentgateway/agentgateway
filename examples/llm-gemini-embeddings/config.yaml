@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+config:
+  statsAddr: 127.0.0.1:15020
+  readinessAddr: 127.0.0.1:15021
+
+gateways:
+  default:
+    bindAddress: 127.0.0.1
+    port: 4000
+
+llm:
+  gateways: default
+  models:
+  - name: alias
+    provider: gemini
+    params:
+      model: gemini-embedding-2
