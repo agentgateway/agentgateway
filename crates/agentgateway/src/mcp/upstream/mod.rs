@@ -339,6 +339,9 @@ impl Upstream {
 		ctx: &IncomingRequestContext,
 	) -> Result<mergestream::Messages, UpstreamError> {
 		let method = request.request.method().to_string();
+		if method.starts_with("events/") && !matches!(self, Upstream::McpStreamable(_)) {
+			return Err(UpstreamError::InvalidMethod(method));
+		}
 		let (operation_target, tool_name) = match &request.request {
 			ClientRequest::CallToolRequest(request) => {
 				let name = request.params.name.as_ref();
@@ -669,6 +672,11 @@ impl UpstreamGroup {
 		request: JsonRpcRequest<ClientRequest>,
 		ctx: &IncomingRequestContext,
 	) -> Result<mergestream::Messages, UpstreamError> {
+		// Modern requests have no session. For a merged list, discover support per
+		// target under the current caller before sending any extension requests.
+		if self.is_multiplexing && request.request.method() == mcp::events::LIST {
+			return Box::pin(mcp::events::list_target(target_name, con, request, ctx)).await;
+		}
 		match self.list_cache(target_name).filter(|cache| cache.enabled) {
 			Some(cache) => cache.stream(target_name, con, request, ctx).await,
 			None => con.generic_stream(target_name, request, ctx).await,
