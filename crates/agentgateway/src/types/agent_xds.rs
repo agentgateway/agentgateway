@@ -122,6 +122,7 @@ fn provider_preset_from_proto(
 		ProviderPreset::Typesafe => Ok(llm::custom::ProviderPreset::Typesafe),
 		ProviderPreset::Nebius => Ok(llm::custom::ProviderPreset::Nebius),
 		ProviderPreset::Coreweave => Ok(llm::custom::ProviderPreset::Coreweave),
+		ProviderPreset::Workersai => Ok(llm::custom::ProviderPreset::Workersai),
 		ProviderPreset::Unspecified => Err(ProtoError::Generic(format!(
 			"AI backend provider at index {provider_idx} requires a provider preset"
 		))),
@@ -185,7 +186,12 @@ fn resolve_provider_connection(
 		});
 	}
 	if let Some(preset) = preset {
-		return provider_connection_from_url(preset.base_url(), provider_idx);
+		let Some(base_url) = preset.base_url() else {
+			return Err(ProtoError::Generic(format!(
+				"AI backend provider preset at index {provider_idx} requires baseUrl"
+			)));
+		};
+		return provider_connection_from_url(base_url, provider_idx);
 	}
 	Ok(ProviderConnection {
 		host_override: None,
@@ -7342,6 +7348,29 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
 				None,
 				None,
 				true,
+				0,
+			)
+			.is_err()
+		);
+		let workersai = resolve_provider_connection(
+			Some(llm::custom::ProviderPreset::Workersai),
+			Some("https://api.cloudflare.com/client/v4/accounts/acct/ai/v1"),
+			None,
+			None,
+			false,
+			0,
+		)?;
+		assert_eq!(
+			workersai.path_prefix.as_deref(),
+			Some("/client/v4/accounts/acct/ai/v1")
+		);
+		assert!(
+			resolve_provider_connection(
+				Some(llm::custom::ProviderPreset::Workersai),
+				None,
+				None,
+				None,
+				false,
 				0,
 			)
 			.is_err()

@@ -14346,7 +14346,8 @@
         "perplexity",
         "typesafe",
         "nebius",
-        "coreweave"
+        "coreweave",
+        "workersai"
       ]
     },
     "LocalLLMProviderDefaults": {

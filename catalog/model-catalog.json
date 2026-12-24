@@ -51270,6 +51270,1024 @@
         }
       }
     },
+    "workersai": {
+      "models": {
+        "@cf/aisingapore/gemma-sea-lion-v4-27b-it": {
+          "name": "Gemma Sea Lion V4 27B It",
+          "released": "2025-09-23",
+          "rates": {
+            "input": "0.351",
+            "output": "0.555"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 128000
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": false,
+            "toolCall": false,
+            "temperature": true
+          }
+        },
+        "@cf/baai/bge-base-en-v1.5": {
+          "name": "BGE Base EN v1.5",
+          "released": "2023-09-12",
+          "endpoints": [
+            "/embeddings"
+          ],
+          "rates": {
+            "input": "0.0666",
+            "output": "0"
+          },
+          "limits": {
+            "context": 512
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "embedding"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": false,
+            "temperature": false
+          }
+        },
+        "@cf/baai/bge-large-en-v1.5": {
+          "name": "BGE Large EN v1.5",
+          "released": "2023-09-12",
+          "endpoints": [
+            "/embeddings"
+          ],
+          "rates": {
+            "input": "0.204",
+            "output": "0"
+          },
+          "limits": {
+            "context": 512
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "embedding"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": false,
+            "temperature": false
+          }
+        },
+        "@cf/baai/bge-m3": {
+          "name": "BGE M3",
+          "released": "2024-01-30",
+          "endpoints": [
+            "/embeddings"
+          ],
+          "rates": {
+            "input": "0.0118",
+            "output": "0"
+          },
+          "limits": {
+            "context": 8192
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "embedding"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": false,
+            "temperature": false
+          }
+        },
+        "@cf/baai/bge-reranker-base": {
+          "name": "BGE Reranker Base",
+          "released": "2023-09-12",
+          "endpoints": [
+            "/rerank"
+          ],
+          "rates": {
+            "input": "0.00311",
+            "output": "0"
+          },
+          "limits": {
+            "context": 512
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "reranking"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": false,
+            "temperature": false
+          }
+        },
+        "@cf/baai/bge-small-en-v1.5": {
+          "name": "BGE Small EN v1.5",
+          "released": "2023-09-12",
+          "endpoints": [
+            "/embeddings"
+          ],
+          "rates": {
+            "input": "0.0202",
+            "output": "0"
+          },
+          "limits": {
+            "context": 512
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "embedding"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": false,
+            "temperature": false
+          }
+        },
+        "@cf/cloudflare/clairic": {
+          "name": "Clairic",
+          "status": "beta",
+          "released": "2026-10-14",
+          "endpoints": [],
+          "rates": {
+            "input": "0.24",
+            "output": "0"
+          },
+          "limits": {
+            "context": 65536,
+            "output": 65536
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "pdf"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": true,
+            "toolCall": false,
+            "temperature": true
+          }
+        },
+        "@cf/cloudflare/clairic-flash": {
+          "name": "Clairic Flash",
+          "status": "beta",
+          "released": "2026-10-29",
+          "endpoints": [],
+          "rates": {
+            "input": "0.1",
+            "output": "0"
+          },
+          "limits": {
+            "context": 65536,
+            "output": 65536
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "pdf"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": true,
+            "toolCall": false,
+            "temperature": true
+          }
+        },
+        "@cf/cloudflare/clef": {
+          "name": "Clef",
+          "released": "2026-09-29",
+          "endpoints": [],
+          "rates": {
+            "input": "0.24",
+            "output": "0"
+          },
+          "limits": {
+            "context": 65536,
+            "output": 65536
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": true,
+            "toolCall": false,
+            "temperature": true
+          }
+        },
+        "@cf/cloudflare/clef-2": {
+          "name": "Clef 2",
+          "released": "2026-12-11",
+          "endpoints": [],
+          "rates": {
+            "input": "0.24",
+            "output": "0"
+          },
+          "limits": {
+            "context": 65536,
+            "output": 65536
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": true,
+            "toolCall": false,
+            "temperature": true
+          }
+        },
+        "@cf/cloudflare/clef-flash": {
+          "name": "Clef Flash",
+          "released": "2026-09-29",
+          "endpoints": [],
+          "rates": {
+            "input": "0.038",
+            "output": "0"
+          },
+          "limits": {
+            "context": 24576,
+            "output": 24576
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": true,
+            "toolCall": false,
+            "temperature": true
+          }
+        },
+        "@cf/cloudflare/clef-omni": {
+          "name": "Clef Omni",
+          "released": "2026-10-09",
+          "endpoints": [],
+          "rates": {
+            "input": "0.15",
+            "output": "0"
+          },
+          "limits": {
+            "context": 65536,
+            "output": 65536
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "audio",
+              "video"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": true,
+            "toolCall": false,
+            "temperature": true
+          }
+        },
+        "@cf/daily-co/phonellm-mini-alpha-2": {
+          "name": "PhoneLLM Mini Alpha 2",
+          "released": "2026-10-15",
+          "rates": {
+            "input": "0.06",
+            "output": "0.24"
+          },
+          "limits": {
+            "context": 262140,
+            "output": 262140
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "@cf/deepgram/nova-3": {
+          "name": "Nova-3",
+          "released": "2025-02-12",
+          "endpoints": [
+            "/audio/transcriptions"
+          ],
+          "rates": {
+            "perAudioMinute": "0.0052"
+          },
+          "modalities": {
+            "input": [
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": false,
+            "temperature": false
+          }
+        },
+        "@cf/deepseek-ai/deepseek-v4.1-flash-1017": {
+          "name": "DeepSeek V4.1 Flash 1017",
+          "released": "2026-10-17",
+          "rates": {
+            "input": "0.3",
+            "output": "1.2",
+            "cacheRead": "0.006"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 384000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        },
+        "@cf/deepseek-ai/deepseek-v4.1-flash-1214": {
+          "name": "DeepSeek V4.1 Flash 1214",
+          "released": "2026-12-14",
+          "rates": {
+            "input": "0.3",
+            "output": "1.2",
+            "cacheRead": "0.006"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 384000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        },
+        "@cf/google/embeddinggemma-2": {
+          "name": "EmbeddingGemma 2",
+          "released": "2026-10-06",
+          "endpoints": [
+            "/embeddings"
+          ],
+          "rates": {
+            "input": "0.0017",
+            "output": "0"
+          },
+          "limits": {
+            "context": 8192
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image",
+              "audio",
+              "video"
+            ],
+            "output": [
+              "embedding"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": false,
+            "temperature": false
+          }
+        },
+        "@cf/google/gemma-4-26b-a4b-it": {
+          "name": "Gemma 4 26B A4B IT",
+          "released": "2026-04-02",
+          "rates": {
+            "input": "0.1",
+            "output": "0.3",
+            "cacheRead": "0.05"
+          },
+          "limits": {
+            "context": 256000,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "toggle": true
+          }
+        },
+        "@cf/ibm-granite/granite-4.0-h-micro": {
+          "name": "Granite 4.0 H Micro",
+          "released": "2025-10-02",
+          "rates": {
+            "input": "0.017",
+            "output": "0.112"
+          },
+          "limits": {
+            "context": 131000,
+            "output": 131000
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": false,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "@cf/meta/llama-3.2-11b-vision-instruct": {
+          "name": "Llama 3.2 11B Vision Instruct",
+          "released": "2024-09-25",
+          "rates": {
+            "input": "0.0485",
+            "output": "0.676"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 128000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": false,
+            "toolCall": false,
+            "temperature": true
+          }
+        },
+        "@cf/meta/llama-3.3-70b-instruct-fp8-fast": {
+          "name": "Llama 3.3 70B Instruct fp8 Fast",
+          "released": "2024-12-06",
+          "rates": {
+            "input": "0.293",
+            "output": "2.253"
+          },
+          "limits": {
+            "context": 24000,
+            "output": 24000
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": false,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "@cf/meta/llama-4-scout-17b-16e-instruct": {
+          "name": "Llama 4 Scout 17B 16E Instruct",
+          "released": "2025-04-05",
+          "rates": {
+            "input": "0.27",
+            "output": "0.85"
+          },
+          "limits": {
+            "context": 131000,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": false,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "@cf/meta/llama-guard-3-8b": {
+          "name": "Llama Guard 3 8B",
+          "released": "2024-07-23",
+          "rates": {
+            "input": "0.484",
+            "output": "0.03"
+          },
+          "limits": {
+            "context": 131072,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": false,
+            "toolCall": false,
+            "temperature": true
+          }
+        },
+        "@cf/mistralai/mistral-small-3.1-24b-instruct": {
+          "name": "Mistral Small 3.1 24B Instruct",
+          "released": "2025-03-17",
+          "rates": {
+            "input": "0.351",
+            "output": "0.555"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 128000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": false,
+            "toolCall": true,
+            "temperature": true
+          }
+        },
+        "@cf/moondream/moondream3.1-9B-A2B": {
+          "name": "Moondream 3.1",
+          "released": "2026-07-07",
+          "rates": {
+            "input": "0.3",
+            "output": "1"
+          },
+          "limits": {
+            "context": 32768,
+            "output": 28672
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "toolCall": false,
+            "temperature": true
+          },
+          "reasoning": {
+            "toggle": true
+          }
+        },
+        "@cf/openai/gpt-oss-120b": {
+          "name": "GPT OSS 120B",
+          "released": "2025-08-05",
+          "rates": {
+            "input": "0.35",
+            "output": "0.75"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "@cf/openai/gpt-oss-20b": {
+          "name": "GPT OSS 20B",
+          "released": "2025-08-05",
+          "rates": {
+            "input": "0.2",
+            "output": "0.3"
+          },
+          "limits": {
+            "context": 128000,
+            "output": 16384
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        },
+        "@cf/openai/whisper-large-v3-turbo": {
+          "name": "Whisper Large v3 Turbo",
+          "released": "2024-10-01",
+          "endpoints": [
+            "/audio/transcriptions"
+          ],
+          "rates": {
+            "perAudioMinute": "0.000513"
+          },
+          "limits": {
+            "context": 448,
+            "output": 448
+          },
+          "modalities": {
+            "input": [
+              "audio"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": false,
+            "temperature": true
+          }
+        },
+        "@cf/pfnet/plamo-embedding-1b": {
+          "name": "PLaMo Embedding 1B",
+          "released": "2025-04-11",
+          "endpoints": [
+            "/embeddings"
+          ],
+          "rates": {
+            "input": "0.0186",
+            "output": "0"
+          },
+          "limits": {
+            "context": 4096
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "embedding"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": false,
+            "temperature": false
+          }
+        },
+        "@cf/qwen/qwen2.5-coder-32b-instruct": {
+          "name": "Qwen2.5 Coder 32B Instruct",
+          "released": "2024-11-12",
+          "rates": {
+            "input": "0.66",
+            "output": "1"
+          },
+          "limits": {
+            "context": 32768,
+            "output": 32768
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "structuredOutput": false,
+            "toolCall": false,
+            "temperature": true
+          }
+        },
+        "@cf/qwen/qwen3-embedding-0.6b": {
+          "name": "Qwen3 Embedding 0.6B",
+          "released": "2025-06-05",
+          "endpoints": [
+            "/embeddings"
+          ],
+          "rates": {
+            "input": "0.0118",
+            "output": "0"
+          },
+          "limits": {
+            "context": 8192
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "embedding"
+            ]
+          },
+          "capabilities": {
+            "reasoning": false,
+            "toolCall": false,
+            "temperature": false
+          }
+        },
+        "@cf/qwen/qwen3.8-27b": {
+          "name": "Qwen3.8 27B",
+          "released": "2026-08-14",
+          "rates": {
+            "input": "0.45",
+            "output": "3.2",
+            "cacheRead": "0.05"
+          },
+          "limits": {
+            "context": 262144,
+            "output": 262144
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "toggle": true,
+            "effort": [
+              "low",
+              "medium",
+              "xhigh"
+            ]
+          }
+        },
+        "@cf/thinkingmachines/inkling-2-small": {
+          "name": "Inkling 2 Small",
+          "released": "2026-11-05",
+          "rates": {
+            "input": "0.3",
+            "output": "1",
+            "cacheRead": "0.1"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 1048576
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "max"
+            ]
+          }
+        },
+        "@cf/zai-org/glm-4.7-flash": {
+          "name": "GLM-4.7-Flash",
+          "released": "2026-01-19",
+          "rates": {
+            "input": "0.0605",
+            "output": "0.4"
+          },
+          "limits": {
+            "context": 131072,
+            "output": 131072
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "toggle": true
+          }
+        },
+        "@cf/zai-org/glm-5.3": {
+          "name": "Glm 5.3",
+          "released": "2026-08-14",
+          "rates": {
+            "input": "1.4",
+            "output": "4.4",
+            "cacheRead": "0.26"
+          },
+          "limits": {
+            "context": 1048576,
+            "output": 1048576
+          },
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "capabilities": {
+            "reasoning": true,
+            "structuredOutput": true,
+            "toolCall": true,
+            "temperature": true
+          },
+          "reasoning": {
+            "effort": [
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        }
+      }
+    },
     "xai": {
       "models": {
         "grok-4.20-0309-non-reasoning": {
