@@ -282,4 +282,10 @@ status:
         reason: Attached
         status: "True"
         type: Attached
+      - lastTransitionTime: fake
+        message: spec.backend.mcp.authentication is deprecated. Use spec.traffic.jwtAuthentication.mcp
+          on an AgentgatewayPolicy instead.
+        reason: DeprecatedMCPAuthentication
+        status: "True"
+        type: Deprecated
       controllerName: agentgateway.dev/agentgateway
