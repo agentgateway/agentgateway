@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -32,7 +33,6 @@ const (
 	conditionalPolicyMarker   = "kubebuilder:validation:ConditionalPolicy"
 	ifThenOnlyFieldsMarker    = "kubebuilder:validation:IfThenOnlyFields"
 	overrideXValidationMarker = "kubebuilder:validation:OverrideXValidation"
-	controllerGenVersion      = "v0.20.0"
 )
 
 type pathList []string
@@ -1454,11 +1454,28 @@ func overrideValidationRule(existing apiextensionsv1.ValidationRule, override Ov
 	return result, nil
 }
 
+// controllerToolsVersion returns the controller-tools version recorded in the
+// build info, so the CRD annotation tracks the library actually used.
+func controllerToolsVersion(bi *debug.BuildInfo) string {
+	if bi != nil {
+		for _, dep := range bi.Deps {
+			if dep.Path == "sigs.k8s.io/controller-tools" {
+				if dep.Replace != nil {
+					return dep.Replace.Version
+				}
+				return dep.Version
+			}
+		}
+	}
+	return "unknown"
+}
+
 func addAttribution(crd *apiextensionsv1.CustomResourceDefinition) {
 	if crd.ObjectMeta.Annotations == nil {
 		crd.ObjectMeta.Annotations = map[string]string{}
 	}
-	crd.ObjectMeta.Annotations["controller-gen.kubebuilder.io/version"] = controllerGenVersion
+	bi, _ := debug.ReadBuildInfo()
+	crd.ObjectMeta.Annotations["controller-gen.kubebuilder.io/version"] = controllerToolsVersion(bi)
 }
 
 func removeDescriptionFromMetadata(crd *apiextensionsv1.CustomResourceDefinition) {
