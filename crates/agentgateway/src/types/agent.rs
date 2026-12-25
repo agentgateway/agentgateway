@@ -859,6 +859,9 @@ pub struct Route {
 	#[serde(flatten)]
 	// User facing name of the route
 	pub name: RouteName,
+	/// Human-readable description of this route, shown in the admin API.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub description: Option<Strng>,
 	/// Can be a wildcard
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub hostnames: Vec<Strng>,
@@ -3739,6 +3742,7 @@ mod tests {
 			service_key: None,
 			service_port: 0,
 			name: RouteName::default(),
+			description: None,
 			hostnames: hostnames.into_iter().map(strng::new).collect(),
 			matches,
 			backends: vec![],

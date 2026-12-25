@@ -4253,6 +4253,7 @@ mod connect_authority_mutation {
 				rule_name: None,
 				kind: None,
 			},
+			description: None,
 			hostnames: Default::default(),
 			matches: vec![RouteMatch {
 				headers: vec![],

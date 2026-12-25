@@ -2475,6 +2475,74 @@ binds:
 }
 
 #[tokio::test]
+async fn mcp_routes_include_only_mcp_backends_and_preserve_descriptions() {
+	let config = normalize_test_yaml(
+		r#"
+binds:
+- port: 3000
+  mode: internal
+  listeners:
+  - name: tools
+    routes:
+    - name: ordinary
+      backends:
+      - host: example.com:80
+    - name: empty
+      backends:
+      - mcp: {}
+    - name: catalog
+      description: Search the catalog
+      matches:
+      - path: { regex: /search/.* }
+      - path: { exact: /items }
+      - path: { pathPrefix: /items }
+      backends:
+      - mcp:
+          targets:
+          - name: zeta
+            mcp: { host: "http://example.com/z" }
+          - name: alpha
+            mcp: { host: "http://example.com/a" }
+      - mcp:
+          targets:
+          - name: alpha
+            mcp: { host: "http://example.com/b" }
+"#,
+	)
+	.await
+	.unwrap();
+	let stores = crate::store::Stores::default();
+	stores
+		.binds
+		.sync_local(
+			config.binds,
+			config.listener_routes,
+			config.listener_tcp_routes,
+			config.listener_udp_routes,
+			config.policies,
+			config.backends,
+			config.route_groups,
+			Default::default(),
+		)
+		.unwrap();
+	let routes = stores.read_binds().mcp_routes();
+	assert_eq!(
+		serde_json::to_value(routes).unwrap(),
+		serde_json::json!([
+			{
+				"name": "catalog", "port": 3000, "listener": "ns/name/bind/3000/tools",
+				"description": "Search the catalog",
+				"paths": ["/items", "/search/.*"], "targets": ["alpha", "zeta"]
+			},
+			{
+				"name": "empty", "port": 3000, "listener": "ns/name/bind/3000/tools",
+				"paths": ["/"], "targets": []
+			}
+		])
+	);
+}
+
+#[tokio::test]
 async fn test_mcp_named_backend_reference_reuses_existing_backend() {
 	let normalized = normalize_test_yaml(
 		r#"

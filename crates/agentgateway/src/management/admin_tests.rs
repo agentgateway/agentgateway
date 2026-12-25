@@ -62,6 +62,20 @@ config:
 }
 
 #[tokio::test]
+async fn test_admin_mcp_routes_empty() {
+	let (addr, _drain_tx) = spawn_admin("config:\n  adminAddr: localhost:0").await;
+	let resp = reqwest::get(format!("http://{addr}/mcp_routes"))
+		.await
+		.unwrap();
+	assert_eq!(resp.status(), reqwest::StatusCode::OK);
+	assert_eq!(resp.headers()[CONTENT_TYPE], "application/json");
+	assert_eq!(
+		resp.json::<serde_json::Value>().await.unwrap(),
+		serde_json::json!({ "routes": [] })
+	);
+}
+
+#[tokio::test]
 async fn trace_sse_stream_does_not_repoll_after_eof() {
 	let stream = trace_sse_stream(crate::proxy::dtrace::TraceReceiver::closed_for_test());
 	let mut body = crate::http::Body::from_stream(stream);

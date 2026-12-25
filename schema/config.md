@@ -183,6 +183,7 @@
 |`binds[].listeners[].routes[].name`|string|Name identifying this route.|
 |`binds[].listeners[].routes[].namespace`|string|Namespace scoping this route.|
 |`binds[].listeners[].routes[].ruleName`|string|Specific rule within this route.|
+|`binds[].listeners[].routes[].description`|string|Human-readable description of this route, shown in the admin API.|
 |`binds[].listeners[].routes[].hostnames`|[]string|Can be a wildcard|
 |`binds[].listeners[].routes[].matches`|[]object|Conditions (path, method, headers, query) that select this route.|
 |`binds[].listeners[].routes[].matches[].headers`|[]object|HTTP headers that must match for this route to apply.|
@@ -3003,6 +3004,7 @@
 |`routeGroups[].routes[].name`|string|Name identifying this route.|
 |`routeGroups[].routes[].namespace`|string|Namespace scoping this route.|
 |`routeGroups[].routes[].ruleName`|string|Specific rule within this route.|
+|`routeGroups[].routes[].description`|string|Human-readable description of this route, shown in the admin API.|
 |`routeGroups[].routes[].hostnames`|[]string|Can be a wildcard|
 |`routeGroups[].routes[].matches`|[]object|Conditions (path, method, headers, query) that select this route.|
 |`routeGroups[].routes[].matches[].headers`|[]object|HTTP headers that must match for this route to apply.|
@@ -4855,6 +4857,7 @@
 |`routes[].name`|string|Name identifying this route.|
 |`routes[].namespace`|string|Namespace scoping this route.|
 |`routes[].ruleName`|string|Specific rule within this route.|
+|`routes[].description`|string|Human-readable description of this route, shown in the admin API.|
 |`routes[].hostnames`|[]string|Can be a wildcard|
 |`routes[].matches`|[]object|Conditions (path, method, headers, query) that select this route.|
 |`routes[].matches[].headers`|[]object|HTTP headers that must match for this route to apply.|
