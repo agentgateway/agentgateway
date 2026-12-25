@@ -992,6 +992,36 @@ pub(crate) async fn authorize_tls(
 	Ok(Some(mode))
 }
 
+/// Returns:
+///
+/// - `Ok(Some(target))` for an authorized raw TCP destination.
+/// - `Ok(None)` when the caller should continue normal protocol detection.
+/// - `Err(error)` when the CONNECT request must be rejected.
+pub(crate) async fn authorize_tcp(
+	client: &PolicyClient,
+	policy: &EgressActorResolution,
+	identity: &ActorIdentity,
+	authority: &::http::uri::Authority,
+) -> Result<Option<Target>, ProxyError> {
+	let hostname = authority
+		.host()
+		.strip_suffix('.')
+		.unwrap_or(authority.host());
+	let hostname = hostname.to_ascii_lowercase();
+	if !valid_hostname(&hostname) {
+		return Ok(None);
+	}
+	let Some(port) = authority.port_u16() else {
+		return Ok(None);
+	};
+	let policy = fetch_policy(&policy.target, client, identity).await?;
+	Ok(
+		matching_destination_rule(&policy, &hostname, port, MatchPhase::Connect)
+			.is_some_and(|rule| rule.tcp.is_some())
+			.then(|| Target::from((hostname.as_str(), port))),
+	)
+}
+
 fn tls_mode(
 	policy: &protos::ateapi::EgressPolicy,
 	sni: &str,
@@ -1020,6 +1050,7 @@ enum MatchPhase {
 	HttpRequest,
 	HttpsRequest,
 	ClientHello,
+	Connect,
 }
 
 fn matching_rule<'a>(
@@ -1060,35 +1091,71 @@ fn matching_destination_rule<'a>(
 	phase: MatchPhase,
 ) -> Option<&'a protos::ateapi::EgressRule> {
 	let mut best = None;
+	let mut tied = false;
 	for rule in &policy.rules {
 		// These fields form an API union. An invalid union cannot authorize traffic.
-		let (hostnames, ports, default_port) =
-			match (phase, &rule.http, &rule.https, &rule.tls_passthrough) {
-				(MatchPhase::HttpRequest, Some(http), None, None) => {
-					(&http.hostnames, http.ports.as_ref(), 80)
-				},
-				(MatchPhase::HttpsRequest | MatchPhase::ClientHello, None, Some(https), None) => {
-					(&https.hostnames, https.ports.as_ref(), 443)
-				},
-				(MatchPhase::ClientHello, None, None, Some(tls)) => (&tls.hostnames, tls.ports.as_ref(), 0),
-				_ => continue,
-			};
+		let (hostnames, ports, default_port, exact_names) = match (
+			phase,
+			&rule.http,
+			&rule.https,
+			&rule.tls_passthrough,
+			&rule.tcp,
+		) {
+			(MatchPhase::HttpRequest, Some(http), None, None, None) => {
+				(&http.hostnames, http.ports.as_ref(), 80, false)
+			},
+			(MatchPhase::HttpsRequest | MatchPhase::ClientHello, None, Some(https), None, None) => {
+				(&https.hostnames, https.ports.as_ref(), 443, false)
+			},
+			(MatchPhase::ClientHello, None, None, Some(tls), None) => {
+				(&tls.hostnames, tls.ports.as_ref(), 0, false)
+			},
+			(MatchPhase::Connect, Some(http), None, None, None) => {
+				(&http.hostnames, http.ports.as_ref(), 80, false)
+			},
+			(MatchPhase::Connect, None, Some(https), None, None) => {
+				(&https.hostnames, https.ports.as_ref(), 443, false)
+			},
+			(MatchPhase::Connect, None, None, Some(tls), None) => {
+				(&tls.hostnames, tls.ports.as_ref(), 0, false)
+			},
+			(MatchPhase::Connect, None, None, None, Some(tcp)) => {
+				(&tcp.hostnames, tcp.ports.as_ref(), 0, true)
+			},
+			_ => continue,
+		};
 		let Some(port_rank) = port_rank(ports, port, default_port) else {
 			continue;
 		};
 		let Some(name_rank) = hostnames
 			.iter()
-			.filter_map(|pattern| hostname_rank(pattern, hostname))
+			.filter_map(|pattern| {
+				if exact_names && pattern != hostname {
+					None
+				} else {
+					hostname_rank(pattern, hostname)
+				}
+			})
 			.min()
 		else {
 			continue;
 		};
 		let rank = (name_rank, port_rank);
-		if best.is_none_or(|(_, best_rank)| rank < best_rank) {
-			best = Some((rule, rank));
+		match best {
+			None => best = Some((rule, rank)),
+			Some((_, best_rank)) if rank < best_rank => {
+				best = Some((rule, rank));
+				tied = false;
+			},
+			Some((_, best_rank)) if rank == best_rank => tied = true,
+			_ => {},
 		}
 	}
-	best.map(|(rule, _)| rule)
+	if matches!(phase, MatchPhase::Connect) && tied {
+		None
+	} else {
+		best.map(|(rule, _)| rule)
+	}
 }
 
 fn port_rank(ports: Option<&protos::ateapi::Ports>, port: u16, default_port: u16) -> Option<u8> {
@@ -1732,6 +1799,49 @@ mod tests {
 				"{pattern}: {hostname}"
 			);
 		}
+	}
+
+	#[test]
+	fn tcp_connect_rules_require_an_exact_untied_match() {
+		let tcp = |hostname: &str, ports| protos::ateapi::EgressRule {
+			tcp: Some(protos::ateapi::TcpRule {
+				hostnames: vec![hostname.to_owned()],
+				ports,
+			}),
+			..Default::default()
+		};
+		let matched = |rules| {
+			let policy = protos::ateapi::EgressPolicy {
+				rules,
+				..Default::default()
+			};
+			matching_destination_rule(&policy, "db.example.com", 5432, MatchPhase::Connect)
+				.map(|rule| rule.tcp.is_some())
+		};
+		let allowed = tcp("db.example.com", ports(&[5432]));
+		assert_eq!(matched(vec![allowed.clone()]), Some(true));
+		assert_eq!(matched(vec![tcp("*", ports(&[5432]))]), None);
+		assert_eq!(matched(vec![tcp("db.example.com", None)]), None);
+		assert_eq!(matched(vec![allowed.clone(), allowed.clone()]), None);
+		assert_eq!(
+			matched(vec![
+				allowed.clone(),
+				rule(
+					EgressRequestProtocol::Https,
+					&["db.example.com"],
+					ports(&[5432]),
+				),
+			]),
+			None
+		);
+		let mut invalid_union = allowed;
+		invalid_union.https = rule(
+			EgressRequestProtocol::Https,
+			&["db.example.com"],
+			ports(&[5432]),
+		)
+		.https;
+		assert_eq!(matched(vec![invalid_union]), None);
 	}
 
 	#[test]

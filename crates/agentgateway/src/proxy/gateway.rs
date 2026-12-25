@@ -857,6 +857,24 @@ impl Gateway {
 					} else {
 						None
 					};
+					let tcp_target = if let (Some(policy), Some(identity)) = (
+						substrate_egress_actor_resolution.as_ref(),
+						actor_identity.as_ref(),
+					) {
+						match substrate::authorize_tcp(
+							&super::httpproxy::PolicyClient::new(inputs.clone()),
+							policy,
+							identity,
+							&authority,
+						)
+						.await
+						{
+							Ok(target) => target,
+							Err(error) => return Ok(error.into_response_with_grpc(false)),
+						}
+					} else {
+						None
+					};
 					if let Some(identity) = actor_identity.as_ref() {
 						debug!(
 							bind = %bind.key,
@@ -885,12 +903,20 @@ impl Gateway {
 						if let Some(policy) = substrate_egress_actor_resolution {
 							downstream.ext_mut().insert(policy);
 						}
+						let protocol = if let Some(target) = tcp_target {
+							downstream
+								.ext_mut()
+								.insert(super::httpproxy::DynamicBackendOverride(target));
+							BindProtocol::tcp
+						} else {
+							bind.protocol
+						};
 						downstream.ext_mut().insert(ConnectHeaders(connect_headers));
 						downstream.ext_mut().insert(ConnectAuthority(authority));
 						if let Some(buffer) = buffer {
 							downstream.ext_mut().insert(BufferLimit::new(buffer));
 						}
-						Self::proxy_bind(bind.key.clone(), bind.protocol, downstream, inputs, drain).await;
+						Self::proxy_bind(bind.key.clone(), protocol, downstream, inputs, drain).await;
 					});
 
 					Ok(
@@ -1167,6 +1193,9 @@ impl Gateway {
 	) {
 		if stream.ext::<ActorIdentity>().is_some()
 			&& stream.ext::<EgressTlsMode>() != Some(&EgressTlsMode::Passthrough)
+			&& stream
+				.ext::<super::httpproxy::DynamicBackendOverride>()
+				.is_none()
 		{
 			debug!(bind=%bind_name, "actor egress denied unsupported protocol");
 			return;
