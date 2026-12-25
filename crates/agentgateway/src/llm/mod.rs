@@ -2394,8 +2394,9 @@ impl AIProvider {
 			.await
 	}
 
-	/// A model in the path (Bedrock, Vertex, Gemini) is mutated like a multipart `model`: against a
-	/// stand-in object holding only `model`, with the result written back to the path.
+	/// A model in the path (Bedrock, Vertex, Gemini, Azure deployments) is mutated like a multipart
+	/// `model`: against a stand-in object holding only `model`, with the result written back to the
+	/// path.
 	/// Returns whether the request has a model in the path.
 	fn mutate_path_model(
 		policies: Option<&Policy>,
