@@ -1,4 +1,7 @@
 //! `subscriptions/listen` notification filtering.
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use agent_core::strng::Strng;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
@@ -6,11 +9,128 @@ use rmcp::model::{
 	ErrorCode, GetMeta, RequestId, ServerJsonRpcMessage, ServerNotification, SubscriptionFilter,
 	SubscriptionsAcknowledgedNotification, SubscriptionsAcknowledgedNotificationParams,
 };
+use tokio::sync::watch;
 use tracing::warn;
 
 use crate::mcp::handler::rewrite_resource_messages;
 use crate::mcp::mergestream::Messages;
 use crate::mcp::{ClientError, FailureMode};
+use crate::types::agent::RouteKey;
+
+#[derive(Clone, Debug)]
+pub(crate) struct McpRoute(RouteKey);
+
+// Captures the matched named route at request-routing time so the subscription can still be
+// bound to that route when registered later, even if the route is deleted in between.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct AppliedRoutePolicies(Arc<HashMap<RouteKey, Option<serde_json::Value>>>);
+
+impl AppliedRoutePolicies {
+	pub(crate) fn matched(&self, key: &RouteKey) -> Option<McpRoute> {
+		self.0.contains_key(key).then(|| McpRoute(key.clone()))
+	}
+}
+
+pub(crate) type RouteAuthorizationPolicies = HashMap<RouteKey, (bool, Option<serde_json::Value>)>;
+
+#[derive(Debug)]
+struct RouteWatch {
+	changes: watch::Sender<()>,
+	pending: bool,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct RouteToolLists {
+	pub(crate) applied: AppliedRoutePolicies,
+	watches: HashMap<RouteKey, RouteWatch>,
+}
+
+impl RouteToolLists {
+	pub(crate) fn route_applied(
+		&mut self,
+		key: &RouteKey,
+		policy: Option<(bool, Option<serde_json::Value>)>,
+	) {
+		if let Some((notify, rules)) = policy {
+			let changed = self.applied.0.get(key) != Some(&rules);
+			if let Some(watch) = self.watches.get_mut(key) {
+				watch.pending = notify && (watch.pending || changed);
+			}
+			if changed {
+				Arc::make_mut(&mut self.applied.0).insert(key.clone(), rules);
+			}
+		} else {
+			// Clears the cached policy state while keeping active subscriber channels so existing
+			// connections still receive a refresh notification if a route with the same name
+			// is restored with identical rules.
+			if self.applied.0.contains_key(key) {
+				Arc::make_mut(&mut self.applied.0).remove(key);
+			}
+			if let Some(watch) = self.watches.get_mut(key) {
+				watch.pending = false;
+			}
+		}
+	}
+
+	pub(crate) fn reload_succeeded(&mut self) {
+		self.watches.retain(|_, watch| {
+			if watch.changes.receiver_count() == 0 {
+				return false;
+			}
+			if std::mem::take(&mut watch.pending) {
+				watch.changes.send_replace(());
+			}
+			true
+		});
+	}
+
+	pub(crate) fn subscribe(&mut self, route: &McpRoute) -> watch::Receiver<()> {
+		let watch = self
+			.watches
+			.entry(route.0.clone())
+			.or_insert_with(|| RouteWatch {
+				changes: watch::channel(()).0,
+				pending: false,
+			});
+		watch.changes.subscribe()
+	}
+}
+
+fn tool_list_invalidation(id: &RequestId) -> ServerJsonRpcMessage {
+	let mut notification = ServerNotification::ToolListChangedNotification(Default::default());
+	notification.get_meta_mut().set_subscription_id(id.clone());
+	ServerJsonRpcMessage::notification(notification)
+}
+
+pub(super) fn with_route_changes(
+	upstream: crate::mcp::mergestream::MergeStream,
+	changes: Option<watch::Receiver<()>>,
+	id: RequestId,
+) -> impl futures_core::Stream<Item = Result<ServerJsonRpcMessage, ClientError>> + Send {
+	futures_util::stream::unfold(
+		(upstream, changes, id),
+		|(mut upstream, mut changes, id)| async move {
+			let message = loop {
+				let Some(rx) = &mut changes else {
+					break upstream.next().await?;
+				};
+				tokio::select! {
+					message = upstream.next() => break message?,
+					change = rx.changed() => {
+						if change.is_ok() {
+							break Ok(tool_list_invalidation(&id));
+						}
+						changes = None;
+					}
+				}
+			};
+			if matches!(message, Err(_) | Ok(ServerJsonRpcMessage::Error(_))) {
+				changes = None;
+			}
+			Some((message, (upstream, changes, id)))
+		},
+	)
+}
 
 /// Stamps the subscription id on every forwarded listen notification.
 fn tag_listen_notification(
@@ -309,6 +429,105 @@ mod tests {
 	use crate::mcp::FailureMode;
 	use crate::mcp::handler::messages_to_response;
 	use crate::mcp::mergestream::{MergeStream, Messages};
+
+	#[test]
+	fn authorization_updates_only_invalidate_the_opted_in_changed_route() {
+		let mut routes = RouteToolLists::default();
+		let route: RouteKey = "tools".into();
+		let other: RouteKey = "other".into();
+		let policy = |notify, rule: &str| Some((notify, Some(serde_json::json!([rule]))));
+		routes.route_applied(&other, Some((true, None)));
+		routes.route_applied(&route, policy(false, "a"));
+		routes.reload_succeeded();
+		let matched = routes.applied.matched(&route).unwrap();
+		let mut alice = routes.subscribe(&matched);
+		let bob = routes.subscribe(&matched);
+		let unaffected = routes.subscribe(&routes.applied.matched(&other).unwrap());
+		routes.route_applied(&route, policy(false, "b"));
+		routes.reload_succeeded();
+		routes.route_applied(&route, policy(true, "b"));
+		routes.reload_succeeded();
+		assert!(!alice.has_changed().unwrap());
+
+		routes.route_applied(&route, policy(true, "c"));
+		routes.reload_succeeded();
+		assert!(alice.has_changed().unwrap());
+		assert!(bob.has_changed().unwrap());
+		assert!(!unaffected.has_changed().unwrap());
+		alice.borrow_and_update();
+		routes.route_applied(&route, policy(true, "c"));
+		routes.reload_succeeded();
+		assert!(!alice.has_changed().unwrap());
+
+		routes.route_applied(&route, None);
+		routes.reload_succeeded();
+		assert!(!alice.has_changed().unwrap());
+		assert!(routes.applied.matched(&route).is_none());
+	}
+
+	#[tokio::test]
+	async fn mcp_tool_list_restored_route_refreshes_the_original_listen_stream() {
+		use futures_util::FutureExt;
+		let key: RouteKey = "tools".into();
+		let rules = |rule: &str| Some((true, Some(serde_json::Value::from(rule))));
+		let mut routes = RouteToolLists::default();
+		routes.route_applied(&key, rules("a"));
+		routes.reload_succeeded();
+		let rx = routes.subscribe(&routes.applied.matched(&key).unwrap());
+		let merged = MergeStream::new_without_merge(
+			vec![("upstream".into(), Messages::pending())],
+			FailureMode::FailClosed,
+		);
+		let stream = with_route_changes(merged, Some(rx), RequestId::Number(42));
+		futures_util::pin_mut!(stream);
+		routes.route_applied(&key, None);
+		routes.reload_succeeded();
+		assert!(stream.next().now_or_never().is_none());
+
+		for rule in ["a", "b"] {
+			routes.route_applied(&key, rules(rule));
+			routes.reload_succeeded();
+			let frame = stream
+				.next()
+				.now_or_never()
+				.expect("original stream must receive the update")
+				.unwrap()
+				.unwrap();
+			let frame = serde_json::to_value(frame).unwrap();
+			assert_eq!(frame["method"], "notifications/tools/list_changed");
+			assert_eq!(
+				frame["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+				42
+			);
+			assert!(stream.next().now_or_never().is_none());
+		}
+	}
+
+	#[tokio::test]
+	async fn route_invalidation_uses_listen_id_and_ends_with_upstream() {
+		let id = RequestId::Number(7);
+		let (tx, rx) = watch::channel(());
+		let (upstream, upstream_rx) = tokio::sync::mpsc::channel(1);
+		let merged = MergeStream::new_without_merge(
+			vec![("svc".into(), upstream_rx.into())],
+			FailureMode::FailClosed,
+		);
+		let messages = with_route_changes(merged, Some(rx), id);
+		futures_util::pin_mut!(messages);
+		tx.send_replace(());
+		let frame = serde_json::to_value(messages.next().await.unwrap().unwrap()).unwrap();
+		assert_eq!(frame["method"], "notifications/tools/list_changed");
+		assert_eq!(
+			frame["params"],
+			serde_json::json!({
+				"_meta": {"io.modelcontextprotocol/subscriptionId": 7}
+			})
+		);
+		drop(upstream);
+		assert!(messages.next().await.unwrap().is_err());
+		let _ = tx.send(());
+		assert!(messages.next().await.is_none());
+	}
 
 	fn list_changed(notification: ServerNotification) -> ServerJsonRpcMessage {
 		ServerJsonRpcMessage::notification(notification)
