@@ -668,10 +668,16 @@ llm:
 
 #[tokio::test]
 async fn llm_attached_rejection_is_stored_in_log_database() {
-	let _guard = agentgateway::telemetry::log_store::setup(&agentgateway::database::DatabaseConfig {
-		url: "sqlite::memory:".to_string(),
-		max_connections: Some(1),
-	})
+	let config = agentgateway::config::parse_config("{}".to_string(), None).unwrap();
+	let client = agentgateway::client::Client::new(&config.dns, None, Default::default(), None);
+	let _guard = agentgateway::telemetry::log_store::setup(
+		&agentgateway::database::DatabaseConfig {
+			url: "sqlite::memory:".to_string(),
+			max_connections: Some(1),
+			auth: None,
+		},
+		&client,
+	)
 	.await
 	.unwrap();
 	let t = setup_local_llm_config(

@@ -49,17 +49,21 @@ impl RequestLogStore {
 	}
 }
 
-pub async fn setup(cfg: &DatabaseConfig) -> anyhow::Result<RequestLogStoreGuard> {
-	setup_with_pool(cfg, None).await
+pub async fn setup(
+	cfg: &DatabaseConfig,
+	client: &crate::client::Client,
+) -> anyhow::Result<RequestLogStoreGuard> {
+	setup_with_pool(cfg, None, client).await
 }
 
 pub async fn setup_with_pool(
 	cfg: &DatabaseConfig,
 	pool: Option<crate::database::DatabasePool>,
+	client: &crate::client::Client,
 ) -> anyhow::Result<RequestLogStoreGuard> {
 	let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
 	let (ready_tx, ready_rx) = oneshot::channel();
-	let writer = LogStoreWorker::new(rx, cfg.clone(), pool, ready_tx)
+	let writer = LogStoreWorker::new(rx, cfg.clone(), pool, client.clone(), ready_tx)
 		.worker_thread("request-log-db-writer".to_string())?;
 	ready_rx
 		.await
@@ -180,6 +184,7 @@ struct LogStoreWorker {
 	receiver: UnboundedReceiver<LogStoreMsg>,
 	cfg: DatabaseConfig,
 	pool: Option<crate::database::DatabasePool>,
+	client: crate::client::Client,
 	ready_tx: Option<oneshot::Sender<anyhow::Result<()>>>,
 }
 
@@ -188,12 +193,14 @@ impl LogStoreWorker {
 		receiver: UnboundedReceiver<LogStoreMsg>,
 		cfg: DatabaseConfig,
 		pool: Option<crate::database::DatabasePool>,
+		client: crate::client::Client,
 		ready_tx: oneshot::Sender<anyhow::Result<()>>,
 	) -> Self {
 		Self {
 			receiver,
 			cfg,
 			pool,
+			client,
 			ready_tx: Some(ready_tx),
 		}
 	}
@@ -235,7 +242,7 @@ impl LogStoreWorker {
 				return;
 			},
 		};
-		let backend = match Backend::connect(&self.cfg, self.pool.take()).await {
+		let backend = match Backend::connect(&self.cfg, self.pool.take(), &self.client).await {
 			Ok(backend) => backend,
 			Err(err) => {
 				self.notify_ready(Err(err));
@@ -1034,13 +1041,11 @@ impl Backend {
 	async fn connect(
 		cfg: &DatabaseConfig,
 		pool: Option<crate::database::DatabasePool>,
+		client: &crate::client::Client,
 	) -> anyhow::Result<Self> {
 		let pool = match pool {
 			Some(pool) => pool,
-			None => {
-				crate::database::DatabasePool::connect_with_max_connections(&cfg.url, cfg.max_connections)
-					.await?
-			},
+			None => crate::database::DatabasePool::connect_with_config(cfg, client).await?,
 		};
 		match pool {
 			crate::database::DatabasePool::Sqlite(pool) => {
