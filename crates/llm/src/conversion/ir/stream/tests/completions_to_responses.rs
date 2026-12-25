@@ -184,13 +184,13 @@ fn calls_follow_message_and_keep_their_ids() {
 	assert_eq!(
 		output.after[6][..6],
 		[
-			json!({"type": "response.function_call_arguments.done", "name": "get_weather", "sequence_number": 10,
+			json!({"type": "response.output_item.done", "sequence_number": 10, "output_index": 0, "item": message}),
+			json!({"type": "response.function_call_arguments.done", "name": "get_weather", "sequence_number": 11,
 			"item_id": a, "output_index": 1, "arguments": "{\"city\":\"Lima\"}"}),
-			json!({"type": "response.output_item.done", "sequence_number": 11, "output_index": 1, "item": call_a}),
-			json!({"type": "response.function_call_arguments.done", "name": "get_time", "sequence_number": 12,
+			json!({"type": "response.output_item.done", "sequence_number": 12, "output_index": 1, "item": call_a}),
+			json!({"type": "response.function_call_arguments.done", "name": "get_time", "sequence_number": 13,
 			"item_id": b, "output_index": 2, "arguments": "{\"tz\":\"UTC\"}"}),
-			json!({"type": "response.output_item.done", "sequence_number": 13, "output_index": 2, "item": call_b}),
-			json!({"type": "response.output_item.done", "sequence_number": 14, "output_index": 0, "item": message}),
+			json!({"type": "response.output_item.done", "sequence_number": 14, "output_index": 2, "item": call_b}),
 			output.after[6][5].clone(),
 		]
 	);
@@ -199,6 +199,27 @@ fn calls_follow_message_and_keep_their_ids() {
 		output.terminal()["response"]["output"],
 		json!([message, call_a, call_b])
 	);
+}
+
+#[test]
+fn message_closes_before_tool_calls() {
+	let output = run(vec![
+		text("Checking the weather."),
+		call(
+			0,
+			Some("provider_a"),
+			Some("get_weather"),
+			Some("{\"city\":\"Lima\"}"),
+		),
+		finish("tool_calls"),
+		usage(5, 8, 13),
+	]);
+	let done_types: Vec<&str> = output
+		.of_type("response.output_item.done")
+		.iter()
+		.map(|e| e["item"]["type"].as_str().unwrap())
+		.collect();
+	assert_eq!(done_types, ["message", "function_call"]);
 }
 
 #[test]
@@ -308,14 +329,15 @@ fn call_stays_open_across_text_and_reasoning() {
 		["response.function_call_arguments.delta 1"]
 	);
 	assert_eq!(
-		shape(&output.after[5])[..6],
+		shape(&output.after[5])[..7],
 		[
 			"response.reasoning_text.done 2",
 			"response.output_item.done 2",
-			"response.function_call_arguments.done 1",
-			"response.output_item.done 1",
 			"response.output_text.done 0",
 			"response.content_part.done 0",
+			"response.output_item.done 0",
+			"response.function_call_arguments.done 1",
+			"response.output_item.done 1",
 		]
 	);
 	assert_eq!(
@@ -414,7 +436,7 @@ fn restores_call_namespace(#[case] ending: Vec<Piece>) {
 		output.of_type("response.function_call_arguments.done")[0]["name"],
 		"js"
 	);
-	let done = &output.of_type("response.output_item.done")[0]["item"];
+	let done = &output.of_type("response.output_item.done")[1]["item"];
 	assert_eq!(
 		(&done["namespace"], &done["name"]),
 		(&json!("kernel"), &json!("js"))
