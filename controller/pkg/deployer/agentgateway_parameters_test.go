@@ -961,3 +961,11 @@ func horizontalPodAutoscalersFromDeployObjects(objs []common.KubeObject) []*auto
 	}
 	return hpas
 }
+
+func TestManagedKeyOutsideResourceNamespaces(t *testing.T) {
+	client := k8sfake.NewClientset()
+	keys := NewSessionKeys(collectionSecrets{namespaces: []string{"allowed"}, systemNamespace: "ctrl"}, client)
+	_, err := keys.Get(t.Context(), &gwv1.Gateway{Name: "gw", Namespace: "other"})
+	require.ErrorContains(t, err, "outside discovery.resourceNamespaces")
+	require.Empty(t, client.Actions())
+}
