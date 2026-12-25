@@ -26,9 +26,9 @@ use prometheus_client::encoding::{EncodeLabelValue, LabelValueEncoder};
 pub use rbac::{McpAuthorization, McpAuthorizationSet, ResourceId, ResourceType};
 use rmcp::model::{
 	CallToolRequestMethod, CallToolResult, CancelTaskMethod, CancelledNotificationMethod,
-	CompleteRequestMethod, ConstString, ContentBlock, DiscoverRequestMethod, ErrorCode, ErrorData,
-	GetPromptRequestMethod, GetSkillRequestMethod, GetTaskMethod, InitializeResultMethod,
-	InitializedNotificationMethod, JsonRpcError, ListPromptsRequestMethod,
+	ClientJsonRpcMessage, CompleteRequestMethod, ConstString, ContentBlock, DiscoverRequestMethod,
+	ErrorCode, ErrorData, GetMeta, GetPromptRequestMethod, GetSkillRequestMethod, GetTaskMethod,
+	InitializeResultMethod, InitializedNotificationMethod, JsonRpcError, ListPromptsRequestMethod,
 	ListResourceTemplatesRequestMethod, ListResourcesRequestMethod, ListSkillsRequestMethod,
 	ListToolsRequestMethod, PingRequestMethod, ProgressNotificationMethod, ProtocolVersion,
 	ReadResourceDirectoryRequestMethod, ReadResourceRequestMethod, RequestId,
@@ -41,6 +41,7 @@ pub(crate) use upstream::{OpenAPITools, openapi_server_prefix, parse_openapi_sch
 
 use crate::http::SyncResponse;
 use crate::proxy::ProxyError;
+use crate::telemetry::trc::TraceParent;
 use crate::{apply, schema};
 
 #[apply(schema!)]
@@ -63,6 +64,18 @@ pub(crate) const DEFAULT_SESSION_IDLE_TTL: Duration = Duration::from_mins(30);
 pub(crate) struct CachedRequest(pub rmcp::model::ClientJsonRpcMessage);
 
 impl agent_http::BodyExtension for CachedRequest {}
+
+pub(crate) fn meta_trace_context(
+	message: &ClientJsonRpcMessage,
+) -> Option<(TraceParent, Option<&str>)> {
+	let meta = match message {
+		ClientJsonRpcMessage::Request(r) => &r.request.get_meta().0,
+		ClientJsonRpcMessage::Notification(n) => &n.notification.get_meta().0,
+		_ => return None,
+	};
+	let traceparent = TraceParent::try_from(meta.get_traceparent()?).ok()?;
+	Some((traceparent, meta.get_tracestate()))
+}
 
 /// Application-defined "over quota" code (MCP defines none); shared with the guardrail mapping.
 pub(crate) const RESOURCE_EXHAUSTED: ErrorCode = ErrorCode(-32003);
