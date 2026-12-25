@@ -700,10 +700,17 @@ impl RequestPolicyTrait for SubstrateIngress {
 		log: &mut RequestLog,
 		req: &mut Request,
 	) -> Result<PolicyResponse, ProxyError> {
+		// The CONNECT target, either from a terminated tunnel carrying this request
+		// or from a CONNECT request routed as-is.
 		let connect_authority = req
 			.extensions()
 			.get::<crate::transport::stream::ConnectAuthority>()
-			.map(|authority| authority.0.as_str());
+			.map(|authority| authority.0.as_str())
+			.or_else(|| {
+				(req.method() == ::http::Method::CONNECT)
+					.then(|| req.uri().authority().map(|authority| authority.as_str()))
+					.flatten()
+			});
 		let from_connect_tunnel = connect_authority.is_some();
 		// The application request authority is forwarded unchanged. Its port only
 		// selects an actor port for CONNECT traffic; regular HTTP addresses port 80.
