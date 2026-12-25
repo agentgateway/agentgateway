@@ -355,6 +355,7 @@ dependencies = [
  "rustls-native-certs",
  "rustls-pki-types",
  "rustls-symcrypt",
+ "same-file",
  "schemars 1.2.1",
  "secrecy",
  "serde",
