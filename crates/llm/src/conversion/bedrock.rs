@@ -561,7 +561,7 @@ pub mod from_completions {
 			},
 		)?;
 		if let Some(caching) = prompt_caching {
-			helpers::apply_prompt_caching(&mut converse, caching);
+			helpers::apply_prompt_caching(&mut converse, caching, catalog);
 		}
 		Ok((converse, tool_names))
 	}
@@ -907,7 +907,7 @@ pub mod from_messages {
 			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Messages, err))?;
 		let (mut xlated, tool_name_map) = translate_internal(typed, provider, headers, catalog)?;
 		if let Some(caching) = prompt_caching {
-			helpers::apply_prompt_caching(&mut xlated, caching);
+			helpers::apply_prompt_caching(&mut xlated, caching, catalog);
 		}
 		let body = serde_json::to_vec(&xlated).map_err(AIError::RequestMarshal)?;
 		Ok(super::BedrockRequest {
@@ -1415,7 +1415,7 @@ pub mod from_responses {
 			},
 		)?;
 		if let Some(caching) = prompt_caching {
-			helpers::apply_prompt_caching(&mut converse, caching);
+			helpers::apply_prompt_caching(&mut converse, caching, catalog);
 		}
 		Ok((converse, tool_names))
 	}
@@ -2262,8 +2262,12 @@ pub(super) mod helpers {
 	}
 
 	pub fn create_cache_point() -> bedrock::CachePointBlock {
+		create_cache_point_with_ttl(None)
+	}
+
+	fn create_cache_point_with_ttl(ttl: Option<&str>) -> bedrock::CachePointBlock {
 		bedrock::CachePointBlock {
-			ttl: None,
+			ttl: ttl.map(str::to_string),
 			r#type: bedrock::CachePointType::Default,
 		}
 	}
@@ -2356,9 +2360,28 @@ pub(super) mod helpers {
 			|| tools.any(|t| matches!(t, bedrock::Tool::CachePoint(_)))
 	}
 
+	fn set_cache_point_ttl(req: &mut bedrock::ConverseRequest, ttl: &str) {
+		for block in req.system.iter_mut().flatten() {
+			if let bedrock::SystemContentBlock::CachePoint { cache_point } = block {
+				cache_point.ttl = Some(ttl.to_string());
+			}
+		}
+		for block in req.messages.iter_mut().flat_map(|m| &mut m.content) {
+			if let bedrock::ContentBlock::CachePoint(cache_point) = block {
+				cache_point.ttl = Some(ttl.to_string());
+			}
+		}
+		for tool in req.tool_config.iter_mut().flat_map(|t| &mut t.tools) {
+			if let bedrock::Tool::CachePoint(cache_point) = tool {
+				cache_point.ttl = Some(ttl.to_string());
+			}
+		}
+	}
+
 	pub fn apply_prompt_caching(
 		req: &mut bedrock::ConverseRequest,
 		caching: &crate::PromptCachingConfig,
+		catalog: crate::model_catalog::Catalog<'_>,
 	) {
 		let support = prompt_caching_support(&req.model_id);
 		tracing::debug!(
@@ -2367,8 +2390,15 @@ pub(super) mod helpers {
 			?support,
 			"prompt caching policy"
 		);
+		if support == CachingSupport::None {
+			return;
+		}
+		let ttl = crate::model_catalog::resolve_cache_ttl(caching, &req.model_id, catalog);
 		// Client cache points take precedence over the policy.
-		if support == CachingSupport::None || has_cache_point(req) {
+		if has_cache_point(req) {
+			if let Some(ttl) = ttl {
+				set_cache_point_ttl(req, ttl);
+			}
 			return;
 		}
 		let mut cache_points_used = 0;
@@ -2378,7 +2408,11 @@ pub(super) mod helpers {
 				.min_tokens
 				.is_none_or(|min| estimate_system_tokens(system) >= min)
 		{
-			maybe_insert_cache_point(system, create_cache_point(), &mut cache_points_used);
+			maybe_insert_cache_point(
+				system,
+				create_cache_point_with_ttl(ttl),
+				&mut cache_points_used,
+			);
 		}
 		// Cache the conversation history, not the current turn; the offset moves the point further
 		// back, clamped to the first message.
@@ -2388,7 +2422,7 @@ pub(super) mod helpers {
 			let idx = idx.saturating_sub(caching.cache_message_offset);
 			insert_cache_point_on_prefix(
 				&mut req.messages[idx].content,
-				create_cache_point(),
+				create_cache_point_with_ttl(ttl),
 				&mut cache_points_used,
 			);
 		}
@@ -2399,7 +2433,7 @@ pub(super) mod helpers {
 		{
 			maybe_insert_cache_point(
 				&mut tool_config.tools,
-				create_cache_point(),
+				create_cache_point_with_ttl(ttl),
 				&mut cache_points_used,
 			);
 		}

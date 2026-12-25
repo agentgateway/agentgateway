@@ -7197,6 +7197,13 @@
           "format": "uint",
           "minimum": 0,
           "default": 0
+        },
+        "ttl": {
+          "description": "TTL written on every cache marker, the client's included, for models whose catalog prices\nthat TTL; unset keeps today's behavior.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
