@@ -170,8 +170,8 @@ type ModelPolicies struct {
 }
 
 // ModelBackendAuth configures credentials for a model provider.
-// +kubebuilder:validation:AtMostOneOf=key;secretRef;passthrough;aws;azure;gcp;oauthTokenExchange;oauthClientCredentials
-// +kubebuilder:validation:XValidation:rule="has(self.credentials) || has(self.key) || has(self.secretRef) || has(self.passthrough) || has(self.aws) || has(self.azure) || has(self.gcp) || has(self.oauthTokenExchange) || has(self.oauthClientCredentials)",message="must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/oauthClientCredentials (credentials may be combined with a primary auth kind)"
+// +kubebuilder:validation:AtMostOneOf=key;secretRef;passthrough;aws;azure;gcp;oauthTokenExchange;oauthClientCredentials;anthropicWorkloadIdentity
+// +kubebuilder:validation:XValidation:rule="has(self.credentials) || has(self.key) || has(self.secretRef) || has(self.passthrough) || has(self.aws) || has(self.azure) || has(self.gcp) || has(self.oauthTokenExchange) || has(self.oauthClientCredentials) || has(self.anthropicWorkloadIdentity)",message="must specify credentials, or at most one of key/secretRef/passthrough/aws/azure/gcp/oauthTokenExchange/oauthClientCredentials/anthropicWorkloadIdentity (credentials may be combined with a primary auth kind)"
 // +kubebuilder:validation:XValidation:rule="has(self.location) ? has(self.key) || has(self.secretRef) || has(self.passthrough) : true",message="location may only be set for key, secretRef, or passthrough auth"
 type ModelBackendAuth struct {
 	// Inline key to use as the value of the `Authorization` header. This option
@@ -216,6 +216,11 @@ type ModelBackendAuth struct {
 	// +optional
 	OAuthClientCredentials *OAuthClientCredentials `json:"oauthClientCredentials,omitempty"`
 
+	// Exchanges the gateway's own workload identity token for a short-lived
+	// Anthropic access token (Anthropic Workload Identity Federation).
+	// +optional
+	AnthropicWorkloadIdentity *AnthropicWorkloadIdentityAuth `json:"anthropicWorkloadIdentity,omitempty"`
+
 	// Where backend credentials are inserted. If omitted, credentials are
 	// written to the `Authorization` header with the `Bearer ` prefix. This
 	// applies to `key`, `secretRef`, and `passthrough`. Entries in
@@ -239,16 +244,17 @@ func (a *ModelBackendAuth) BackendAuth() *BackendAuth {
 		return nil
 	}
 	return &BackendAuth{
-		InlineKey:              a.InlineKey,
-		SecretRef:              a.SecretRef,
-		Passthrough:            a.Passthrough,
-		AWS:                    a.AWS,
-		Azure:                  a.Azure,
-		GCP:                    a.GCP,
-		OAuthTokenExchange:     a.OAuthTokenExchange,
-		OAuthClientCredentials: a.OAuthClientCredentials,
-		Location:               a.Location,
-		Credentials:            a.Credentials,
+		InlineKey:                 a.InlineKey,
+		SecretRef:                 a.SecretRef,
+		Passthrough:               a.Passthrough,
+		AWS:                       a.AWS,
+		Azure:                     a.Azure,
+		GCP:                       a.GCP,
+		OAuthTokenExchange:        a.OAuthTokenExchange,
+		OAuthClientCredentials:    a.OAuthClientCredentials,
+		AnthropicWorkloadIdentity: a.AnthropicWorkloadIdentity,
+		Location:                  a.Location,
+		Credentials:               a.Credentials,
 	}
 }
 
