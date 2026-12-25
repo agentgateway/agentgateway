@@ -2611,3 +2611,108 @@ spec:
           assertionAudience: https://idp.example.com/token
         method: ClientSecretPost
       redirectURI: https://app.example.com/oauth/callback
+---
+_err: 'profile: Unsupported value'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-cross-app-access-unknown-profile
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: dummy
+  backend:
+    auth:
+      crossAppAccess:
+        profile: Wag
+        identityProvider:
+          url: https://idp.example.com/token
+          clientAuth:
+            clientId: gateway
+            method: ClientSecretPost
+        resourceAuthorizationServer:
+          url: https://resource.example.com/token
+          clientAuth:
+            clientId: gateway
+            method: ClientSecretPost
+        audience: https://resource.example.com
+---
+_err: 'tokenType wag is not supported by workloadAuthorizationGrant'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-workload-authorization-grant-wag-subject-token
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: dummy
+  backend:
+    auth:
+      workloadAuthorizationGrant:
+        workloadIdentityProvider:
+          url: https://wip.example.com/token
+        authorizationServer:
+          url: https://as.example.com/token
+        audience: https://as.example.com
+        subjectToken:
+          tokenType: urn:ietf:params:oauth:token-type:wag
+---
+_err: 'at most one of the fields in'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-workload-authorization-grant-and-cross-app-access
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: dummy
+  backend:
+    auth:
+      workloadAuthorizationGrant:
+        workloadIdentityProvider:
+          url: https://wip.example.com/token
+        authorizationServer:
+          url: https://as.example.com/token
+        audience: https://as.example.com
+      crossAppAccess:
+        identityProvider:
+          url: https://idp.example.com/token
+          clientAuth:
+            clientId: gateway
+            method: ClientSecretPost
+        resourceAuthorizationServer:
+          url: https://resource.example.com/token
+          clientAuth:
+            clientId: gateway
+            method: ClientSecretPost
+        audience: https://resource.example.com
+---
+_err: 'additionalParams may not override a reserved OAuth parameter'
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-cross-app-access-reserved-additional-param
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: dummy
+  backend:
+    auth:
+      crossAppAccess:
+        identityProvider:
+          url: https://idp.example.com/token
+          clientAuth:
+            clientId: gateway
+            method: ClientSecretPost
+        resourceAuthorizationServer:
+          url: https://resource.example.com/token
+          clientAuth:
+            clientId: gateway
+            method: ClientSecretPost
+          additionalParams:
+            Assertion: "'x'"
+        audience: https://resource.example.com
