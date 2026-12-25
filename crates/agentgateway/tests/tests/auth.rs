@@ -808,6 +808,10 @@ async fn local_ratelimit(#[case] direct_response: bool) {
 	assert_eq!(res.hdr("x-ratelimit-limit"), "1");
 	assert_eq!(res.hdr("x-ratelimit-remaining"), "0");
 	assert_eq!(res.hdr("retry-after"), "1");
+	// Non-LLM routes keep the plaintext error body; JSON errors are only for LLM routes.
+	if !direct_response {
+		assert_eq!(res.hdr("content-type"), "text/plain");
+	}
 }
 
 #[tokio::test]

@@ -838,6 +838,86 @@ fn rate_limit_exceeded_maps_to_429() {
 	);
 }
 
+fn over_limit_response(
+	headers: Vec<proto::HeaderValue>,
+	raw_body: &[u8],
+) -> proto::RateLimitResponse {
+	proto::RateLimitResponse {
+		overall_code: proto::rate_limit_response::Code::OverLimit as i32,
+		statuses: vec![],
+		response_headers_to_add: headers,
+		request_headers_to_add: vec![],
+		raw_body: raw_body.to_vec(),
+		dynamic_metadata: None,
+		quota: None,
+	}
+}
+
+/// On an LLM route (`ErrorFormat::OpenAI`) an RLS denial with no body gets the JSON error, keeping
+/// the headers the RLS asked for.
+#[tokio::test]
+async fn rate_limit_denial_without_body_is_openai_json_on_llm_routes() {
+	use ::http::StatusCode;
+
+	use crate::http::tests_common::request_for_uri;
+	use crate::proxy::error_format::ErrorFormat;
+
+	let mut req = request_for_uri("http://example.com/test");
+	let response = over_limit_response(
+		vec![proto::HeaderValue {
+			key: "retry-after".to_string(),
+			value: "60".to_string(),
+			raw_value: vec![],
+		}],
+		b"",
+	);
+	let err = RemoteRateLimit::apply(&mut req, response).unwrap_err();
+
+	// Default (non-LLM) rendering is unchanged: no body, no content-type.
+	let plain = RemoteRateLimit::apply(
+		&mut request_for_uri("http://example.com/test"),
+		over_limit_response(vec![], b""),
+	)
+	.unwrap_err()
+	.into_response_with_grpc(false);
+	assert!(!plain.headers().contains_key("content-type"));
+
+	let direct = err.into_response_with_format(false, ErrorFormat::OpenAI);
+	assert_eq!(direct.status(), StatusCode::TOO_MANY_REQUESTS);
+	assert_eq!(direct.headers()["content-type"], "application/json");
+	assert_eq!(direct.headers()["retry-after"], "60");
+	let body = crate::test_helpers::proxymock::read_body_raw(direct.into_body()).await;
+	let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+	assert_eq!(body["error"]["type"], "rate_limit_error");
+	assert_eq!(body["error"]["code"], "rate_limit_exceeded");
+}
+
+/// A body supplied by the rate limit service is never replaced.
+#[tokio::test]
+async fn rate_limit_denial_custom_body_untouched_on_llm_routes() {
+	use ::http::StatusCode;
+
+	use crate::http::tests_common::request_for_uri;
+	use crate::proxy::error_format::ErrorFormat;
+
+	let mut req = request_for_uri("http://example.com/test");
+	let response = over_limit_response(
+		vec![proto::HeaderValue {
+			key: "x-custom".to_string(),
+			value: "kept".to_string(),
+			raw_value: vec![],
+		}],
+		b"slow down",
+	);
+	let err = RemoteRateLimit::apply(&mut req, response).unwrap_err();
+	let direct = err.into_response_with_format(false, ErrorFormat::OpenAI);
+	assert_eq!(direct.status(), StatusCode::TOO_MANY_REQUESTS);
+	assert_eq!(direct.headers()["x-custom"], "kept");
+	assert!(!direct.headers().contains_key("content-type"));
+	let body = crate::test_helpers::proxymock::read_body_raw(direct.into_body()).await;
+	assert_eq!(body.as_ref(), b"slow down");
+}
+
 // --- Config deserialization tests ---
 
 #[test]

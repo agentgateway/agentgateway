@@ -141,3 +141,61 @@ async fn zero_response_idle_timeout_disables_the_timeout() {
 	);
 	assert_eq!(body, "onetwothree");
 }
+
+/// A request timeout on an LLM route is reported as an OpenAI-style JSON error, not plaintext.
+#[tokio::test]
+async fn llm_request_timeout_504_is_openai_json() {
+	use agentgateway::llm::{AIProvider, openai};
+
+	let mock = MockServer::start().await;
+	Mock::given(wiremock::matchers::path_regex("/.*"))
+		.respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(2)))
+		.mount(&mock)
+		.await;
+	let (_mock, mut bind, io) = setup_llm_mock(
+		mock,
+		AIProvider::OpenAI(openai::Provider {
+			model_override: None,
+			moderation: None,
+		}),
+		false,
+		"{}",
+	);
+	bind
+		.attach_route_policy(json!({"timeout": {"requestTimeout": "100ms"}}))
+		.await;
+	let res = send_request_body(
+		io,
+		Method::POST,
+		"http://lo",
+		br#"{"model":"replaceme","messages":[{"role":"user","content":"hi"}]}"#,
+	)
+	.await;
+	assert_eq!(res.status(), StatusCode::GATEWAY_TIMEOUT);
+	assert_eq!(res.hdr("content-type"), "application/json");
+	let body: Value = serde_json::from_slice(&read_body_raw(res.into_body()).await).unwrap();
+	assert_eq!(body["error"]["type"], "timeout_error", "{body}");
+	assert_eq!(body["error"]["code"], "request_timeout", "{body}");
+}
+
+/// The same timeout on a non-LLM route keeps the plaintext body.
+#[tokio::test]
+async fn non_llm_request_timeout_504_stays_plaintext() {
+	let mock = MockServer::start().await;
+	Mock::given(wiremock::matchers::path_regex("/.*"))
+		.respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(2)))
+		.mount(&mock)
+		.await;
+	let mut bind = setup_proxy_test("{}")
+		.unwrap()
+		.with_backend(*mock.address())
+		.with_bind(simple_bind())
+		.with_route(basic_route(*mock.address()));
+	bind
+		.attach_route_policy(json!({"timeout": {"requestTimeout": "100ms"}}))
+		.await;
+	let io = bind.serve_http(BIND_KEY);
+	let res = send_request(io, Method::GET, "http://lo/").await;
+	assert_eq!(res.status(), StatusCode::GATEWAY_TIMEOUT);
+	assert_eq!(res.hdr("content-type"), "text/plain");
+}
