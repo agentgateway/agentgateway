@@ -420,6 +420,12 @@ pub struct OtlpLoggingConfig {
 	pub export: Option<crate::telemetry::otlp::OtlpExport>,
 }
 
+impl OtlpLoggingConfig {
+	pub fn validate(&self) -> anyhow::Result<()> {
+		crate::telemetry::otlp::validate(&self.target, self.protocol, &self.path)
+	}
+}
+
 fn default_logs_path() -> String {
 	"/v1/logs".to_string()
 }

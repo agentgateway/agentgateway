@@ -1464,6 +1464,26 @@ spec:
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:
+  name: frontend-otlp-custom-paths
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: dummy
+  frontend:
+    accessLog:
+      otlp:
+        url: http://otel.example.com:4318
+        protocol: HTTP
+        path: /api/v1/logs?tenant=a%20b
+    tracing:
+      url: http://otel.example.com:4318
+      protocol: HTTP
+      path: /api/v1/traces
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
   name: frontend-otlp-retry-export
 spec:
   targetRefs:

@@ -235,6 +235,7 @@ impl<S: Signal> OtlpProcessor<S> {
 		resource: &opentelemetry_sdk::Resource,
 		runtime: tokio::runtime::Handle,
 	) -> anyhow::Result<Self> {
+		validate(target, protocol, path)?;
 		let grpc = protocol == TracingProtocol::Grpc;
 		let uri: ::http::Uri = match (grpc, S::SIGNAL) {
 			(true, TelemetrySignal::logs) => {
@@ -249,11 +250,6 @@ impl<S: Signal> OtlpProcessor<S> {
 			TelemetrySignal::logs => "agentgateway.access",
 			TelemetrySignal::traces => "agentgateway",
 		};
-		if let Some(r) = target.policies.retry()
-			&& (r.precondition.is_some() || r.condition.is_some())
-		{
-			anyhow::bail!("retry precondition and condition are not supported for OTLP export");
-		}
 		let env_signal = match S::SIGNAL {
 			TelemetrySignal::logs => "LOGS",
 			TelemetrySignal::traces => "TRACES",
@@ -356,6 +352,28 @@ impl<S: Signal> OtlpProcessor<S> {
 			_ => Ok(()),
 		}
 	}
+}
+
+/// Checks OTLP export settings so an invalid config is refused when it is loaded.
+pub(crate) fn validate(
+	target: &RetryableBackend,
+	protocol: TracingProtocol,
+	path: &str,
+) -> anyhow::Result<()> {
+	if protocol == TracingProtocol::Http {
+		if !path.starts_with('/') {
+			anyhow::bail!("invalid OTLP path {path:?}: must start with /");
+		}
+		path
+			.parse::<::http::Uri>()
+			.map_err(|e| anyhow::anyhow!("invalid OTLP path {path:?}: {e}"))?;
+	}
+	if let Some(r) = target.policies.retry()
+		&& (r.precondition.is_some() || r.condition.is_some())
+	{
+		anyhow::bail!("retry precondition and condition are not supported for OTLP export");
+	}
+	Ok(())
 }
 
 impl opentelemetry_sdk::trace::SpanProcessor for OtlpProcessor<Traces> {
