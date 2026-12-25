@@ -34,10 +34,10 @@ import { apiBase } from '@/api/base';
 import type { RuntimeUser } from '@/api/runtimeApi';
 import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
-import { buildVersionLabel } from '@/buildVersion';
 import { preloadEditors } from '@/components/lazyEditor';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
 import { useConfigDumpMode, useRuntimeInfo } from '@/hooks';
+import { productVersion } from '@/productVersion';
 import { useTheme } from '@/theme';
 
 type NavItemConfig = {
@@ -66,6 +66,9 @@ const projectLinks = [
 	}
 ] as const;
 
+// Module level, so remounts and StrictMode log the version once per page load.
+let versionLogged = false;
+
 export function Shell() {
 	const router = useRouterState();
 	const navigate = useNavigate();
@@ -74,7 +77,15 @@ export function Shell() {
 	const dumpMode = mode.data?.mode === 'dump';
 	const sections = runtime.data?.config;
 	const { theme, toggleTheme } = useTheme();
+	const build = runtime.data?.build;
+	const version = build ? productVersion(build.version, build.gitRevision) : null;
+	const logLine = version?.logLine;
 	useEffect(preloadEditors, []);
+	useEffect(() => {
+		if (!logLine || versionLogged) return;
+		versionLogged = true;
+		console.info(logLine);
+	}, [logLine]);
 	const navGroups = navigationGroups({
 		hasLlm: !dumpMode && (sections?.llm ?? true),
 		hasMcp: !dumpMode && (sections?.mcp ?? true),
@@ -110,15 +121,23 @@ export function Shell() {
 	return (
 		<Layout className="app-shell">
 			<aside className="sidebar">
-				<Link to="/" className="brand" aria-label="agentgateway home">
-					<img className="brand-logo brand-logo-light" src={logoLight} alt="agentgateway" />
-					<img className="brand-logo brand-logo-dark" src={logoDark} alt="agentgateway" />
-					{runtime.data?.build.version && (
-						<small title={runtime.data.build.gitRevision}>
-							{buildVersionLabel(runtime.data.build.version)}
-						</small>
+				<div className="brand">
+					<Link to="/" aria-label="agentgateway home">
+						<img className="brand-logo brand-logo-light" src={logoLight} alt="agentgateway" />
+						<img className="brand-logo brand-logo-dark" src={logoDark} alt="agentgateway" />
+					</Link>
+					{version ? (
+						<Link
+							to="/settings/about"
+							className="brand-version"
+							title={version.tag ? `Version: ${version.tag}` : `Commit: ${version.commit} (local)`}
+						>
+							{version.value}
+						</Link>
+					) : (
+						<span className="brand-version" />
 					)}
-				</Link>
+				</div>
 				<nav className="nav-list" aria-label="Primary">
 					<Menu
 						mode="inline"

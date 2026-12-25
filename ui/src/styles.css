@@ -217,16 +217,36 @@ a {
 	padding: 0 8px 12px;
 }
 
-.brand small {
-	width: 150px;
+/* Centred under the logo, with a fixed height so loading doesn't move it. */
+.brand-version {
+	position: relative;
+	left: 75px;
+	max-width: 150px;
+	height: 16px;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	margin-top: -6px;
+	transform: translateX(-50%);
 	color: var(--muted);
-	text-align: center;
 	font-size: 11px;
-	font-weight: 400;
+	line-height: 16px;
+}
+
+a.brand-version:hover {
+	color: var(--text);
+	text-decoration: underline;
+}
+
+a.brand-version:active {
+	color: var(--primary);
+	text-decoration: underline;
+}
+
+a.brand-version:focus-visible {
+	outline: 2px solid var(--primary);
+	outline-offset: 1px;
+	border-radius: 2px;
 }
 
 .brand-logo {
@@ -282,6 +302,65 @@ a {
 	width: 32px;
 	height: 32px;
 	color: var(--muted);
+}
+
+.about {
+	max-width: 680px;
+}
+
+.about-caption {
+	margin: 0 0 8px;
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.about-card {
+	padding: 0 16px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--surface);
+}
+
+.about-row {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	min-height: 48px;
+	padding: 8px 0;
+}
+
+.about-row + .about-row {
+	border-top: 1px solid var(--line);
+}
+
+.about-row-label {
+	width: 120px;
+	flex-shrink: 0;
+	color: var(--muted);
+}
+
+.about-row-value {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+/* Fixed width, so "Copied" and "Copy failed" never move anything. */
+.about-row > .ant-btn {
+	width: 120px;
+	flex-shrink: 0;
+}
+
+.about-release-notes.ant-btn {
+	margin-top: 12px;
+}
+
+/* Hover is the pressed shade at half strength; repeated classes outrank antd's variant vars. */
+.about-row > .ant-btn.ant-btn.ant-btn-variant-outlined,
+.about-release-notes.ant-btn.ant-btn.ant-btn-variant-outlined {
+	--ant-btn-bg-color-hover: color-mix(in srgb, var(--text) 5%, var(--surface));
+	--ant-btn-bg-color-active: color-mix(in srgb, var(--text) 10%, var(--surface));
 }
 
 .app-shell .main-area {
