@@ -191,6 +191,10 @@ spec:
             - name: AGW_ENABLE_X_BACKEND
               value: "true"
             {{- end }}
+            {{- if not .Values.gatewayClassSupportedFeatures.enabled }}
+            - name: AGW_DISABLE_GATEWAY_CLASS_SUPPORTED_FEATURES
+              value: "true"
+            {{- end }}
             - name: AGW_XDS_MODE
               value: {{ .Values.controller.xds.mode | quote }}
             {{- if .Values.gatewayClassName }}

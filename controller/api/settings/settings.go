@@ -183,6 +183,11 @@ type Settings struct {
 	// EnableXBackend enables the experimental Gateway API XBackend resource.
 	EnableXBackend bool `split_words:"true" default:"false"`
 
+	// DisableGatewayClassSupportedFeatures skips populating GatewayClass status.supportedFeatures.
+	// Escape hatch for clusters running Istio <1.24 (e.g. GKE ASM), whose istiod cannot parse the
+	// Gateway API v1.2+ object format and fails on it. Disabling breaks conformance feature reporting.
+	DisableGatewayClassSupportedFeatures bool `split_words:"true" default:"false"`
+
 	// ProxyImageRegistry is the default image registry to use for the proxy image.
 	ProxyImageRegistry string `split_words:"true" default:"cr.agentgateway.dev"`
 	// ProxyImageRepository is the default image repository to use for the proxy image.

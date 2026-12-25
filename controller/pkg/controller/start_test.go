@@ -5,10 +5,13 @@ import (
 	"testing"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	apisettings "github.com/agentgateway/agentgateway/controller/api/settings"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/testutils"
 	"github.com/agentgateway/agentgateway/controller/pkg/controller"
+	"github.com/agentgateway/agentgateway/controller/pkg/deployer"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 
@@ -23,6 +26,39 @@ func TestNewControllerBuilderErrorsWhenJWKSLookupIsNil(t *testing.T) {
 	if err.Error() != "jwks lookup is not configured" {
 		t.Fatalf("unexpected error: %v", err)
 	}
+}
+
+func TestGetDefaultClassInfoSupportedFeatures(t *testing.T) {
+	const (
+		className      = "agentgateway"
+		controllerName = "agentgateway.dev/agentgateway"
+	)
+
+	t.Run("populated by default", func(t *testing.T) {
+		infos := controller.GetDefaultClassInfo(&apisettings.Settings{}, className, controllerName, nil, false)
+		if len(infos[className].SupportedFeatures) == 0 {
+			t.Fatal("expected supportedFeatures to be populated by default")
+		}
+	})
+
+	t.Run("omitted when disabled", func(t *testing.T) {
+		settings := &apisettings.Settings{DisableGatewayClassSupportedFeatures: true}
+		infos := controller.GetDefaultClassInfo(settings, className, controllerName, nil, false)
+		if infos[className].SupportedFeatures != nil {
+			t.Fatalf("expected nil supportedFeatures when disabled, got %v", infos[className].SupportedFeatures)
+		}
+	})
+
+	t.Run("disabled does not strip additional class features", func(t *testing.T) {
+		settings := &apisettings.Settings{DisableGatewayClassSupportedFeatures: true}
+		extra := map[string]*deployer.GatewayClassInfo{
+			"extra": {SupportedFeatures: []gwv1.SupportedFeature{{Name: "HTTPRoute"}}},
+		}
+		infos := controller.GetDefaultClassInfo(settings, className, controllerName, extra, false)
+		if len(infos["extra"].SupportedFeatures) != 1 {
+			t.Fatalf("expected additional class features to be preserved, got %v", infos["extra"].SupportedFeatures)
+		}
+	})
 }
 
 func TestPluginsRegistersJWKSAwareBuiltins(t *testing.T) {

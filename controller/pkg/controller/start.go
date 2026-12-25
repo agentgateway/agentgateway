@@ -275,12 +275,16 @@ func GetDefaultClassInfo(
 	refOverrides := globalSettings.GatewayClassParametersRefs
 	// Only enable agentgateway gateway class if it's enabled in the settings
 	logger.Info("enabling agentgateway gateway class")
+	var supportedFeatures []gwv1.SupportedFeature
+	if !globalSettings.DisableGatewayClassSupportedFeatures {
+		supportedFeatures = deployer.GetSupportedFeaturesForAgentGateway(clusterTrustBundles)
+	}
 	classInfos[agwClassName] = &deployer.GatewayClassInfo{
 		Description:       "Specialized class for agentgateway.",
 		Labels:            map[string]string{},
 		Annotations:       map[string]string{},
 		ControllerName:    agwControllerName,
-		SupportedFeatures: deployer.GetSupportedFeaturesForAgentGateway(clusterTrustBundles),
+		SupportedFeatures: supportedFeatures,
 	}
 	applyGatewayClassParametersRef(classInfos[agwClassName], agwClassName, refOverrides)
 	maps.Copy(classInfos, additionalClassInfos)

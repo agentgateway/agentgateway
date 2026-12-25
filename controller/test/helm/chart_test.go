@@ -157,6 +157,36 @@ func TestUnsafeAdminBindAddress(t *testing.T) {
 	}
 }
 
+func TestGatewayClassSupportedFeaturesEnv(t *testing.T) {
+	t.Parallel()
+	chartPath, err := filepath.Abs(filepath.Join("..", "..", "install", "helm", "agentgateway"))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		setArgs []string
+		wantEnv bool
+	}{
+		{name: "default keeps reporting"},
+		{
+			name:    "disabled sets opt-out env",
+			setArgs: []string{"--set", "gatewayClassSupportedFeatures.enabled=false"},
+			wantEnv: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			args := append([]string{"template", "test-release", chartPath}, tc.setArgs...)
+			output, err := helmCommand(t, args...).CombinedOutput()
+			require.NoError(t, err, "%s", output)
+			if tc.wantEnv {
+				require.Contains(t, string(output), "- name: AGW_DISABLE_GATEWAY_CLASS_SUPPORTED_FEATURES\n              value: \"true\"")
+			} else {
+				require.NotContains(t, string(output), "AGW_DISABLE_GATEWAY_CLASS_SUPPORTED_FEATURES")
+			}
+		})
+	}
+}
+
 // extractImageLines extracts lines containing "image:" from the output for debugging
 func extractImageLines(output string) string {
 	var lines []string

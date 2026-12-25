@@ -235,6 +235,13 @@ xBackend:
   # -- Enable XBackend support in the agentgateway controller.
   enabled: false
 
+# -- Configure GatewayClass status.supportedFeatures reporting (GEP-2162).
+gatewayClassSupportedFeatures:
+  # -- Populate GatewayClass status.supportedFeatures. Set to false on clusters running Istio <1.24
+  # (e.g. GKE ASM), whose istiod cannot parse the Gateway API v1.2+ object format.
+  # Disabling breaks conformance feature reporting.
+  enabled: true
+
 # -- List of namespace selectors (OR'ed): each entry can use 'matchLabels' or 'matchExpressions' (AND'ed within each entry if used together). Agentgateway includes the selected namespaces in config discovery. For more information, see the docs https://agentgateway.dev/docs/kubernetes/latest/documentation/install/advanced/#namespace-discovery.
 discoveryNamespaceSelectors: []
 
