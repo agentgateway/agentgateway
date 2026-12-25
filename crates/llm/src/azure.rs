@@ -46,9 +46,10 @@ impl Provider {
 		model.to_ascii_lowercase().starts_with("claude")
 	}
 
-	pub fn get_path_for_model(&self, route: RouteType, model: &str) -> Strng {
+	/// `None` when the path carries `model` as its deployment segment and `model` is not one segment.
+	pub fn get_path_for_model(&self, route: RouteType, model: &str) -> Option<Strng> {
 		match self.resource_type {
-			AzureResourceType::Foundry => self.foundry_path(route, model),
+			AzureResourceType::Foundry => Some(self.foundry_path(route, model)),
 			AzureResourceType::OpenAI => self.openai_path(route, model),
 		}
 	}
@@ -74,21 +75,24 @@ impl Provider {
 		strng::format!("/api/projects/{project}/openai/v1/{suffix}")
 	}
 
-	fn openai_path(&self, route: RouteType, model: &str) -> Strng {
+	fn openai_path(&self, route: RouteType, model: &str) -> Option<Strng> {
 		if route == RouteType::Decisions {
-			return strng::literal!("/openai/v1/decisions");
+			return Some(strng::literal!("/openai/v1/decisions"));
 		}
 		let suffix = Self::openai_suffix(route);
-		match self.api_version() {
+		Some(match self.api_version() {
 			"v1" => strng::format!("/openai/v1/{suffix}"),
 			"preview" => strng::format!("/openai/v1/{suffix}?api-version=preview"),
 			version if route == RouteType::Responses => {
 				strng::format!("/openai/responses?api-version={version}")
 			},
 			version => {
+				if !crate::model_path::is_safe_segment(model) {
+					return None;
+				}
 				strng::format!("/openai/deployments/{model}/{suffix}?api-version={version}")
 			},
-		}
+		})
 	}
 
 	fn openai_suffix(route: RouteType) -> Strng {
@@ -243,7 +247,10 @@ mod tests {
 	) {
 		let mut p = make_provider("my-resource", resource_type);
 		p.project_name = project_name.map(strng::new);
-		assert_eq!(p.get_path_for_model(route, model).as_str(), expected);
+		assert_eq!(
+			p.get_path_for_model(route, model).as_deref(),
+			Some(expected)
+		);
 	}
 
 	#[rstest::rstest]
@@ -294,6 +301,9 @@ mod tests {
 		let mut p = make_provider("my-resource", AzureResourceType::OpenAI);
 		p.api_version = Some(strng::new(api_version));
 		p.model_override = Some(strng::new("configured-model-before-transformation"));
-		assert_eq!(p.get_path_for_model(route, model).as_str(), expected);
+		assert_eq!(
+			p.get_path_for_model(route, model).as_deref(),
+			Some(expected)
+		);
 	}
 }

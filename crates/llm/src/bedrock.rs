@@ -300,9 +300,7 @@ impl Provider {
 			}
 		}
 
-		const MODEL_SEGMENT: &percent_encoding::AsciiSet =
-			&percent_encoding::CONTROLS.add(b'/').add(b'%');
-		let model = percent_encoding::utf8_percent_encode(model, MODEL_SEGMENT);
+		let model = crate::model_path::encode_segment(model, crate::model_path::SEGMENT);
 		match route_type {
 			super::RouteType::Embeddings => strng::format!("/model/{model}/invoke"),
 			// Rerank uses the agent-runtime Rerank action (model goes in the body as an ARN).

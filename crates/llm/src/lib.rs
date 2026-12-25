@@ -35,8 +35,8 @@ pub trait Provider {
 /// (`models/x`, `tunedModels/x`, a Bedrock inference-profile ARN) or an attempt to choose the
 /// upstream path. Deciding that here keeps extraction and every path builder on the same answer.
 pub mod model_path {
-	/// One path segment: not a separator, not a dot segment, and nothing that changes meaning when
-	/// the URL we build is parsed again upstream.
+	/// One printable ASCII path segment: not a separator, not a dot segment, and nothing that
+	/// changes meaning when the URL we build is parsed again upstream.
 	pub fn is_safe_segment(segment: &str) -> bool {
 		!segment.is_empty()
 			&& segment != "."
@@ -44,11 +44,45 @@ pub mod model_path {
 			&& !segment.contains([
 				'/', '\\', '%', '?', '#', '<', '>', '"', '`', '{', '}', '|', '^',
 			])
-			&& !segment.chars().any(|c| c.is_control() || c.is_whitespace())
+			&& segment.chars().all(|c| c.is_ascii_graphic())
 	}
 
 	pub fn is_safe_resource_name(model: &str) -> bool {
 		!model.is_empty() && model.split('/').all(is_safe_segment)
+	}
+
+	pub const SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+		.add(b' ')
+		.add(b'/')
+		.add(b'\\')
+		.add(b'%')
+		.add(b'?')
+		.add(b'#')
+		.add(b'<')
+		.add(b'>')
+		.add(b'"')
+		.add(b'`')
+		.add(b'{')
+		.add(b'}')
+		.add(b'|')
+		.add(b'^');
+
+	/// [`SEGMENT`] plus `:`, which opens the `:{method}` suffix of a Google model path and never
+	/// appears in a Google model id.
+	pub const GOOGLE_SEGMENT: &percent_encoding::AsciiSet = &SEGMENT.add(b':');
+
+	/// Escapes an id that fills one path segment but may legitimately contain `/` (a Bedrock
+	/// inference-profile ARN, a tuned model), so it can never open a segment, query or fragment
+	/// of its own, nor be a dot segment.
+	pub fn encode_segment<'a>(
+		id: &'a str,
+		set: &'static percent_encoding::AsciiSet,
+	) -> std::borrow::Cow<'a, str> {
+		match id {
+			"." => "%2E".into(),
+			".." => "%2E%2E".into(),
+			_ => percent_encoding::utf8_percent_encode(id, set).into(),
+		}
 	}
 
 	#[cfg(test)]
@@ -92,6 +126,211 @@ pub mod model_path {
 				"gemini-2.5-flash<x",
 			] {
 				assert!(!is_safe_resource_name(model), "{model}");
+			}
+		}
+
+		const VERTEX_ANTHROPIC: &str = "vertex anthropic";
+		const VERTEX_GEMINI: &str = "vertex gemini";
+		const VERTEX_COUNT_TOKENS: &str = "vertex countTokens";
+		const AZURE: &str = "azure";
+		const BEDROCK: &str = "bedrock";
+		/// These escape the model rather than validate it, so they always build a path.
+		const ESCAPING: [&str; 3] = ["vertex embeddings", "gemini", BEDROCK];
+
+		/// The model's segment in the path each builder makes from it, or `None` when the builder
+		/// refuses the model or falls back to a fixed path.
+		fn model_segments(model: &str) -> Vec<(&'static str, Option<String>)> {
+			use crate::RouteType;
+			use agent_core::strng;
+			const VERTEX_FALLBACK: &str =
+				"/v1/projects/p/locations/global/endpoints/openapi/chat/completions";
+			const ANTHROPIC: (&str, &str) = (
+				"/v1/projects/p/locations/global/publishers/anthropic/models/",
+				":rawPredict",
+			);
+			const GOOGLE: &str = "/v1/projects/p/locations/global/publishers/google/models/";
+			let vertex = crate::vertex::Provider {
+				model_override: None,
+				region: None,
+				project_id: strng::new("p"),
+			};
+			let azure = crate::azure::Provider {
+				model_override: None,
+				resource_name: strng::new("r"),
+				resource_type: crate::azure::AzureResourceType::OpenAI,
+				api_version: Some(strng::new("2024-10-21")),
+				project_name: None,
+			};
+			let bedrock = crate::bedrock::Provider {
+				model_override: None,
+				region: strng::new("us-east-1"),
+				guardrail_identifier: None,
+				guardrail_version: None,
+				endpoint_preference: Default::default(),
+			};
+			let segment = |path: &str, templates: &[(&str, &str)]| {
+				(path != VERTEX_FALLBACK).then(|| {
+					templates
+						.iter()
+						.find_map(|&(prefix, suffix)| path.strip_prefix(prefix)?.strip_suffix(suffix))
+						.unwrap_or_else(|| panic!("{model:?} built {path:?}, outside its template"))
+						.to_string()
+				})
+			};
+			let vertex_path = |route, native| vertex.get_path_for_model(route, model, false, native);
+			vec![
+				(
+					VERTEX_ANTHROPIC,
+					segment(
+						vertex_path(RouteType::Completions, false).as_str(),
+						&[ANTHROPIC],
+					),
+				),
+				(
+					VERTEX_GEMINI,
+					segment(
+						vertex_path(RouteType::Completions, true).as_str(),
+						&[ANTHROPIC, (GOOGLE, ":generateContent")],
+					),
+				),
+				(
+					VERTEX_COUNT_TOKENS,
+					segment(
+						vertex_path(RouteType::GeminiCountTokens, false).as_str(),
+						&[ANTHROPIC, (GOOGLE, ":countTokens")],
+					),
+				),
+				(
+					ESCAPING[0],
+					segment(
+						vertex_path(RouteType::Embeddings, false).as_str(),
+						&[(GOOGLE, ":predict"), (GOOGLE, ":embedContent")],
+					),
+				),
+				(
+					AZURE,
+					azure
+						.get_path_for_model(RouteType::Completions, model)
+						.and_then(|path| {
+							segment(
+								path.as_str(),
+								&[(
+									"/openai/deployments/",
+									"/chat/completions?api-version=2024-10-21",
+								)],
+							)
+						}),
+				),
+				(
+					ESCAPING[1],
+					segment(
+						crate::gemini::native_gemini_path(RouteType::GenerateContent, model, false).as_str(),
+						&[
+							("/v1beta/models/", ":generateContent"),
+							("/v1beta/tunedModels/", ":generateContent"),
+						],
+					),
+				),
+				(
+					BEDROCK,
+					segment(
+						bedrock
+							.get_path_for_route(
+								RouteType::Completions,
+								false,
+								model,
+								crate::bedrock::BedrockEndpoint::Runtime,
+								false,
+							)
+							.as_str(),
+						&[("/model/", "/converse")],
+					),
+				),
+			]
+		}
+
+		/// `accepted_by` lists the validating builders that take `model`; every other one must
+		/// refuse it. Whatever is built, the model fills exactly one segment of the provider's path
+		/// template, without a `:` in Google paths, and names exactly the client's model once
+		/// upstream decodes it.
+		#[rstest::rstest]
+		#[case::claude("claude-sonnet-4-5@20250929", &[VERTEX_ANTHROPIC, VERTEX_GEMINI, VERTEX_COUNT_TOKENS, AZURE])]
+		#[case::claude_resource_name("publishers/anthropic/models/claude-opus-4-1", &[VERTEX_ANTHROPIC, VERTEX_GEMINI, VERTEX_COUNT_TOKENS])]
+		#[case::gemini("gemini-2.5-pro", &[VERTEX_GEMINI, VERTEX_COUNT_TOKENS, AZURE])]
+		#[case::gemini_resource_name("models/gemini-2.5-pro", &[VERTEX_GEMINI, VERTEX_COUNT_TOKENS])]
+		#[case::gemini_at("gemini@..", &[VERTEX_GEMINI, VERTEX_COUNT_TOKENS, AZURE])]
+		#[case::tuned_model("tunedModels/abc", &[])]
+		#[case::embedding("text-embedding-004", &[AZURE])]
+		#[case::azure_deployment("gpt-4o", &[AZURE])]
+		#[case::bedrock_arn("arn:aws:bedrock:us-east-1:123:inference-profile/us.anthropic.claude-3-5-sonnet", &[])]
+		#[case::traversal("claude-haiku-4-5/../../../../endpoints/1234:rawPredict#", &[])]
+		#[case::traversal_gemini("gemini-2.5-flash/../../../../endpoints/openapi/chat/completions", &[])]
+		#[case::traversal_azure("gpt-4o/../../files?", &[])]
+		#[case::traversal_after_prefix("anthropic/../claude-opus-4", &[])]
+		#[case::traversal_after_resource_name("publishers/google/models/gemini-2.0-flash-lite/../gemini-2.5-pro", &[])]
+		#[case::traversal_after_tuned_model("tunedModels/../models/gemini-2.5-pro", &[])]
+		#[case::embedded_claude_resource_name("claude-haiku-4-5/publishers/anthropic/models/claude-opus-4", &[])]
+		#[case::embedded_gemini_resource_name("gemini-2.0-flash-lite/publishers/google/models/gemini-2.5-pro", &[])]
+		#[case::query("gemini-2.5-pro?alt=sse", &[])]
+		#[case::fragment("claude-haiku-4-5#", &[])]
+		#[case::encoded_slash("gemini-2.5-pro%2F..%2Fendpoints", &[])]
+		#[case::encoded_traversal("%2e%2e%2f%2e%2e%2f", &[])]
+		#[case::encoded_dot_dot("%2e%2e", &[])]
+		#[case::backslash("claude-haiku-4-5\\..\\x", &[])]
+		#[case::space("gemini 2.5 pro", &[])]
+		#[case::tab("gemini-2.5-pro\t", &[])]
+		#[case::crlf("claude-haiku-4-5\r\nHost: evil", &[])]
+		#[case::nul("gemini-2.5-pro\0", &[])]
+		#[case::method_suffix("claude-haiku-4-5:streamRawPredict", &[AZURE])]
+		#[case::method_suffix_gemini("gemini-2.5-pro:countTokens", &[AZURE])]
+		#[case::method_suffix_other("x:predict", &[AZURE])]
+		#[case::method_suffix_fragment("gemini-2.5-pro:generateContent#-flash-lite", &[])]
+		#[case::fullwidth_slash("claude-haiku-4-5／..／x", &[])]
+		#[case::fullwidth_dots("gemini-2.5-pro／．．", &[])]
+		#[case::dot(".", &[])]
+		#[case::dot_dot("..", &[])]
+		#[case::dot_dot_resource_name("models/..", &[])]
+		#[case::empty("", &[])]
+		#[case::leading_slash("/claude-haiku-4-5", &[])]
+		#[case::leading_slash_resource_name("/v1beta/models/gemini-2.5-pro", &[])]
+		#[case::trailing_slash("gemini-2.5-pro/", &[])]
+		fn test_path_model_stays_in_one_segment(#[case] model: &str, #[case] accepted_by: &[&str]) {
+			let ids: Vec<&str> = [
+				"",
+				"publishers/anthropic/models/",
+				"anthropic/",
+				"publishers/google/models/",
+				"models/",
+				"google/",
+				"tunedModels/",
+			]
+			.into_iter()
+			.filter_map(|prefix| model.strip_prefix(prefix))
+			.collect();
+			for (builder, segment) in model_segments(model) {
+				let accepts = accepted_by.contains(&builder) || ESCAPING.contains(&builder);
+				assert_eq!(
+					segment.is_some(),
+					accepts,
+					"{builder} on {model:?}: {segment:?}"
+				);
+				let Some(segment) = segment else { continue };
+				assert!(
+					segment != "."
+						&& segment != ".."
+						&& segment
+							.chars()
+							.all(|c| c.is_ascii_graphic() && !matches!(c, '/' | '\\' | '?' | '#'))
+						&& (matches!(builder, AZURE | BEDROCK) || !segment.contains(':')),
+					"{builder} on {model:?}: {segment:?}"
+				);
+				let decoded = percent_encoding::percent_decode_str(&segment)
+					.decode_utf8()
+					.unwrap();
+				assert!(
+					ids.contains(&&*decoded),
+					"{builder} on {model:?} names {decoded:?}"
+				);
 			}
 		}
 	}
