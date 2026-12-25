@@ -1200,9 +1200,34 @@ async fn gemini_count_tokens_requires_a_gemini_upstream() {
 	assert!(err.to_string().contains("GeminiCountTokens"), "{err}");
 }
 
+// ── decisions ────────────────────────────────────────────────────────────────
+
+#[rstest::rstest]
+#[case::gemini(
+	gemini_provider(Some("gemini-decision-1")),
+	"generativelanguage.googleapis.com",
+	"/v1beta/decisions",
+	"AIzaBackendKey",
+	true,
+	"gemini-decision-1"
+)]
+#[case::vertex(
+	vertex_provider(Some("us"), Some("publishers/google/models/gemini-decision-2")),
+	"aiplatform.us.rep.googleapis.com",
+	"/v1/projects/test-project/locations/us/decisions",
+	"ya29.vertex-token",
+	false,
+	"gemini-decision-2"
+)]
 #[tokio::test]
-async fn gemini_decisions_converts_both_client_formats() {
-	let provider = gemini_provider(Some("gemini-decision-1"));
+async fn google_decisions_converts_both_client_formats(
+	#[case] provider: AIProvider,
+	#[case] host: &str,
+	#[case] expected_path: &str,
+	#[case] token: &str,
+	#[case] relocates_api_key: bool,
+	#[case] expected_model: &str,
+) {
 	for (path, body) in [
 		(
 			"/v1/decisions",
@@ -1217,7 +1242,7 @@ async fn gemini_decisions_converts_both_client_formats() {
 			&format!("https://example.com{path}?alt=sse&key=client-key&foo=bar"),
 			body,
 		);
-		let backend = backend_info("generativelanguage.googleapis.com");
+		let backend = backend_info(host);
 		let result = if path.ends_with("systemone") {
 			provider
 				.process_systemone_request(&backend, None, req, false, &mut None)
@@ -1242,7 +1267,7 @@ async fn gemini_decisions_converts_both_client_formats() {
 		));
 		request.headers_mut().insert(
 			::http::header::AUTHORIZATION,
-			"Bearer AIzaBackendKey".parse().unwrap(),
+			format!("Bearer {token}").parse().unwrap(),
 		);
 		provider
 			.setup_request(
@@ -1256,17 +1281,26 @@ async fn gemini_decisions_converts_both_client_formats() {
 				None,
 			)
 			.unwrap();
-		assert_eq!(request.uri().path(), "/v1beta/decisions");
+		assert_eq!(request.uri().host(), Some(host));
+		assert_eq!(request.uri().path(), expected_path);
 		assert_eq!(request.uri().query(), None);
-		assert_eq!(request.headers()["x-goog-api-key"], "AIzaBackendKey");
-		assert!(
-			!request
-				.headers()
-				.contains_key(::http::header::AUTHORIZATION)
-		);
+		if relocates_api_key {
+			assert_eq!(request.headers()["x-goog-api-key"], token);
+			assert!(
+				!request
+					.headers()
+					.contains_key(::http::header::AUTHORIZATION)
+			);
+		} else {
+			assert_eq!(
+				request.headers()[::http::header::AUTHORIZATION],
+				format!("Bearer {token}")
+			);
+			assert!(!request.headers().contains_key("x-goog-api-key"));
+		}
 		let body: Value =
 			serde_json::from_slice(&request.into_body().collect().await.unwrap().to_bytes()).unwrap();
-		assert_eq!(body["model"], "gemini-decision-1");
+		assert_eq!(body["model"], expected_model);
 		assert!(body["input"].is_string());
 		assert!(body.get("state").is_none());
 		assert_eq!(body["questions"]["q_0"]["type"], "noul");
@@ -1283,10 +1317,7 @@ async fn gemini_decisions_converts_both_client_formats() {
 		};
 		assert_eq!(metadata.input_tokens, Some(17));
 		assert_eq!(metadata.output_tokens, Some(0));
-		assert_eq!(
-			metadata.provider_model.as_deref(),
-			Some("gemini-decision-1")
-		);
+		assert_eq!(metadata.provider_model.as_deref(), Some(expected_model));
 		let response: Value = serde_json::from_slice(&response).unwrap();
 		if path.ends_with("systemone") {
 			assert_eq!(response["answers"]["damage"]["noul"], 0.99);
@@ -1315,6 +1346,48 @@ async fn gemini_decisions_converts_both_client_formats() {
 			);
 		}
 	}
+}
+
+#[rstest::rstest]
+#[case("gemini-decision-2", true)]
+#[case("models/gemini-decision-2", true)]
+#[case("publishers/google/models/gemini-decision-2", true)]
+#[case("claude-sonnet-4-5", false)]
+#[case("gemini-embedding-001", false)]
+fn vertex_decisions_capability_matches_gemini_models_only(
+	#[case] model: &str,
+	#[case] expected: bool,
+) {
+	let provider = vertex_provider(Some("us"), None);
+	let expected_format = expected.then_some(crate::llm::custom::ProviderFormat::Decisions);
+	assert_eq!(
+		provider.non_chat_provider_format_for(InputFormat::Decisions, model),
+		expected_format
+	);
+	assert_eq!(
+		provider.non_chat_provider_format_for(InputFormat::SystemOne, model),
+		expected_format
+	);
+}
+
+#[tokio::test]
+async fn vertex_decisions_rejects_non_gemini_model() {
+	let provider = vertex_provider(Some("us"), None);
+	let req = gemini_request(
+		"https://example.com/v1/decisions",
+		r#"{"model":"claude-sonnet-4-5","input":"broken","questions":[{"type":"predicate","instructions":"damaged?"}]}"#,
+	);
+	let err = provider
+		.process_decisions_request(
+			&backend_info("aiplatform.us.rep.googleapis.com"),
+			None,
+			req,
+			false,
+			&mut None,
+		)
+		.await
+		.unwrap_err();
+	assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err}");
 }
 
 /// Streamed replies have no native translation yet, so streamed requests use the compat shim.
