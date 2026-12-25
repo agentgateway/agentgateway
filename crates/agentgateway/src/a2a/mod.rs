@@ -73,6 +73,8 @@ pub enum RequestType {
 pub struct ResponseInfo {
 	pub outcome: ResponseOutcome,
 	pub error_code: Option<i64>,
+	pub error_reason: Option<Strng>,
+	pub error_message: Option<String>,
 	pub result_kind: Option<Strng>,
 	pub task_state: Option<Strng>,
 	pub context_id: Option<Strng>,
@@ -92,6 +94,11 @@ impl ResponseInfo {
 		let error_code = error
 			.and_then(|e| e.get("code"))
 			.and_then(serde_json::Value::as_i64);
+		let error_reason = error.and_then(a2a_error_reason).map(Strng::from);
+		let error_message = error
+			.and_then(|e| e.get("message"))
+			.and_then(serde_json::Value::as_str)
+			.map(str::to_owned);
 		// A2A v0.3 puts the Task/Message fields directly on `result`, discriminated by
 		// `kind`. A2A v1.0 models the response as `oneof payload { Task task = 1;
 		// Message message = 2; }`, so the payload is nested under `result.task` or
@@ -130,11 +137,31 @@ impl ResponseInfo {
 		Self {
 			outcome,
 			error_code,
+			error_reason,
+			error_message,
 			result_kind,
 			task_state,
 			context_id,
 		}
 	}
+}
+
+/// `google.rpc.ErrorInfo.reason` in the A2A domain, from the JSON-RPC error details.
+/// https://a2a-protocol.org/latest/specification/#95-error-handling
+fn a2a_error_reason(error: &Value) -> Option<&str> {
+	error
+		.get("data")?
+		.as_array()?
+		.iter()
+		.find(|detail| {
+			detail
+				.get("@type")
+				.and_then(Value::as_str)
+				.is_some_and(|t| t.rsplit('/').next() == Some("google.rpc.ErrorInfo"))
+				&& detail.get("domain").and_then(Value::as_str) == Some("a2a-protocol.org")
+		})?
+		.get("reason")?
+		.as_str()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -253,10 +253,6 @@
           "type": "int"
         },
         {
-          "name": "agw.mcp.error.code",
-          "type": "int"
-        },
-        {
           "name": "agw.mcp.error.message",
           "type": "string"
         },

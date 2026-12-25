@@ -866,6 +866,17 @@ impl MCPInfo {
 		}
 	}
 
+	pub fn is_tool_error(&self) -> bool {
+		self.method_name.as_deref() == Some("tools/call")
+			&& self
+				.tool
+				.as_ref()
+				.and_then(|tool| tool.result.as_ref())
+				.and_then(|result| result.get("isError"))
+				.and_then(serde_json::Value::as_bool)
+				== Some(true)
+	}
+
 	pub fn capture_error(&mut self, error: &rmcp::ErrorData) {
 		self.error = Some(MCPError {
 			code: error.code.0,
