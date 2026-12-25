@@ -665,6 +665,65 @@ fn apply_over_limit_response_returns_429() {
 	let direct = err.into_response_with_grpc(false);
 	assert_eq!(direct.status(), StatusCode::TOO_MANY_REQUESTS);
 	assert_eq!(direct.headers().get("retry-after").unwrap(), "60");
+	assert!(!direct.headers().contains_key("x-ratelimit-denied-by"));
+}
+
+#[test]
+fn denial_names_only_the_over_limit_descriptor_even_when_remaining_counts_tie() {
+	use proto::rate_limit_response::{Code, DescriptorStatus, RateLimit};
+
+	let limit = |code: Code, name: &str, requests_per_unit| DescriptorStatus {
+		code: code as i32,
+		current_limit: Some(RateLimit {
+			name: name.into(),
+			requests_per_unit,
+			..Default::default()
+		}),
+		limit_remaining: 0,
+		..Default::default()
+	};
+	let mut req = crate::http::tests_common::request_for_uri("http://example.com/test");
+	let response = proto::RateLimitResponse {
+		overall_code: Code::OverLimit as i32,
+		statuses: vec![
+			limit(Code::Ok, "tenant", 100),
+			limit(Code::OverLimit, "user", 10),
+		],
+		..Default::default()
+	};
+	let direct = RemoteRateLimit::apply(&mut req, response)
+		.unwrap_err()
+		.into_response_with_grpc(false);
+	assert_eq!(direct.headers()["x-ratelimit-limit"], "100");
+	let names: Vec<_> = direct
+		.headers()
+		.get_all("x-ratelimit-denied-by")
+		.iter()
+		.collect();
+	assert_eq!(names, ["user"]);
+}
+
+#[test]
+fn denial_skips_unusable_names_and_respects_explicit_header() {
+	use proto::rate_limit_response::{Code, DescriptorStatus, RateLimit};
+
+	let denied = |name: Option<&str>| DescriptorStatus {
+		code: Code::OverLimit as i32,
+		current_limit: name.map(|name| RateLimit {
+			name: name.into(),
+			..Default::default()
+		}),
+		..Default::default()
+	};
+	let statuses = [None, Some(""), Some("  "), Some("bad\r\nname")].map(denied);
+	let mut headers = HeaderMap::new();
+	process_ratelimit_status_headers(&mut headers, &statuses, true);
+	assert!(!headers.contains_key("x-ratelimit-denied-by"));
+
+	headers.insert("x-ratelimit-denied-by", "public".parse().unwrap());
+	process_ratelimit_status_headers(&mut headers, &[denied(Some("internal"))], true);
+	let names: Vec<_> = headers.get_all("x-ratelimit-denied-by").iter().collect();
+	assert_eq!(names, ["public"]);
 }
 
 #[test]
@@ -764,6 +823,7 @@ fn apply_ok_response_sets_x_ratelimit_headers() {
 	assert_eq!(headers.get("x-ratelimit-limit").unwrap(), "100");
 	assert_eq!(headers.get("x-ratelimit-remaining").unwrap(), "42");
 	assert_eq!(headers.get("x-ratelimit-reset").unwrap(), "30");
+	assert!(!headers.contains_key("x-ratelimit-denied-by"));
 }
 
 #[test]
