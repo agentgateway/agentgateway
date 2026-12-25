@@ -4,12 +4,15 @@ use std::thread;
 
 use crossbeam_channel::{Receiver, RecvError, TryRecvError};
 
+use super::log_metrics::{self, WriteErrors};
 use super::msg::Msg;
 
 pub(crate) struct Worker<T: Write + Send + 'static> {
 	writer: T,
 	receiver: Receiver<Msg>,
 	shutdown: Receiver<()>,
+	errors: WriteErrors,
+	had_error: bool,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -20,11 +23,18 @@ pub(crate) enum WorkerState {
 }
 
 impl<T: Write + Send + 'static> Worker<T> {
-	pub(crate) fn new(receiver: Receiver<Msg>, writer: T, shutdown: Receiver<()>) -> Worker<T> {
+	pub(crate) fn new(
+		receiver: Receiver<Msg>,
+		writer: T,
+		shutdown: Receiver<()>,
+		errors: WriteErrors,
+	) -> Worker<T> {
 		Self {
 			writer,
 			receiver,
 			shutdown,
+			errors,
+			had_error: false,
 		}
 	}
 
@@ -69,9 +79,14 @@ impl<T: Write + Send + 'static> Worker<T> {
 			}
 		}
 
-		buf
-			.flush(&mut self.writer)
-			.map_err(|_| WorkerState::Error)?;
+		if let Err(e) = buf.flush(&mut self.writer) {
+			log_metrics::record(&self.errors, &e);
+			if !self.had_error {
+				self.had_error = true;
+				eprintln!("agentgateway log worker: write failed, dropping log batches: {e}");
+			}
+			return Err(WorkerState::Error);
+		}
 		res
 	}
 
@@ -89,7 +104,7 @@ impl<T: Write + Send + 'static> Worker<T> {
 							break;
 						},
 						Err(WorkerState::Error) => {
-							// TODO: Expose a metric for IO Errors, or print to stderr
+							// Metric recorded in work(); keep draining the channel.
 						},
 					}
 				}
@@ -168,5 +183,81 @@ impl<'a> VectoredIOHelperInstance<'a> {
 	}
 	pub fn push(&mut self, bytes: Vec<u8>) {
 		self.bytes_buffer.push(bytes);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use crossbeam_channel::bounded;
+
+	use super::*;
+	use crate::telemetry::log_metrics::{self, Reason, WriteErrorLabels};
+	use crate::telemetry::msg::Msg;
+
+	struct FailingWriter {
+		kind: std::io::ErrorKind,
+	}
+	impl Write for FailingWriter {
+		fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+			Err(std::io::Error::from(self.kind))
+		}
+		fn write_vectored(&mut self, _: &[IoSlice<'_>]) -> std::io::Result<usize> {
+			Err(std::io::Error::from(self.kind))
+		}
+		fn flush(&mut self) -> std::io::Result<()> {
+			Ok(())
+		}
+	}
+
+	#[test]
+	fn counts_failed_batches_by_reason() {
+		let (sender, receiver) = bounded(100);
+		let (_shutdown_tx, shutdown_rx) = bounded(0);
+		let errors = log_metrics::new();
+		let mut worker = Worker::new(
+			receiver,
+			FailingWriter {
+				kind: std::io::ErrorKind::BrokenPipe,
+			},
+			shutdown_rx,
+			errors.clone(),
+		);
+		let mut buf = VectoredIOHelper::new();
+		for _ in 0..3 {
+			sender.send(Msg::Line(b"hello\n".to_vec())).unwrap();
+			assert_eq!(worker.work(buf.instance()), Err(WorkerState::Error));
+		}
+		assert_eq!(
+			errors
+				.get_or_create(&WriteErrorLabels {
+					reason: Reason::BrokenPipe
+				})
+				.get(),
+			3
+		);
+		assert_eq!(
+			errors
+				.get_or_create(&WriteErrorLabels {
+					reason: Reason::StorageFull
+				})
+				.get(),
+			0
+		);
+		assert_eq!(
+			errors
+				.get_or_create(&WriteErrorLabels {
+					reason: Reason::WriteZero
+				})
+				.get(),
+			0
+		);
+		assert_eq!(
+			errors
+				.get_or_create(&WriteErrorLabels {
+					reason: Reason::Other
+				})
+				.get(),
+			0
+		);
 	}
 }
