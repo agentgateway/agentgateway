@@ -97,13 +97,7 @@ info:
         "role": "assistant",
         "content": [
           {
-            "toolUse": {
-              "toolUseId": "toolu_1",
-              "name": "lookup",
-              "input": {
-                "q": "one"
-              }
-            }
+            "text": "tool call lookup (id toolu_1): {\"q\":\"one\"}"
           }
         ]
       },
@@ -127,15 +121,7 @@ info:
         "role": "user",
         "content": [
           {
-            "toolResult": {
-              "toolUseId": "toolu_1",
-              "content": [
-                {
-                  "text": "found"
-                }
-              ],
-              "status": "success"
-            }
+            "text": "tool result (id toolu_1): found"
           },
           {
             "text": "case: tool result marked not an error"
@@ -146,13 +132,7 @@ info:
         "role": "assistant",
         "content": [
           {
-            "toolUse": {
-              "toolUseId": "toolu_2",
-              "name": "lookup",
-              "input": {
-                "q": "two"
-              }
-            }
+            "text": "tool call lookup (id toolu_2): {\"q\":\"two\"}"
           }
         ]
       },
@@ -167,21 +147,6 @@ info:
     ],
     "inferenceConfig": {
       "maxTokens": 1024
-    },
-    "toolConfig": {
-      "tools": [
-        {
-          "toolSpec": {
-            "name": "agentgateway_dummy_do_not_call",
-            "description": null,
-            "inputSchema": {
-              "json": {
-                "type": "object"
-              }
-            }
-          }
-        }
-      ]
     },
     "additionalModelRequestFields": {
       "thinking": {

@@ -1483,9 +1483,11 @@ fn test_responses_tool_output_parts(
 		guardrail_version: None,
 		endpoint_preference: crate::bedrock::BedrockEndpointPreference::default(),
 	};
+	// Tools keep the history structured; without them it is flattened to text.
 	let req: types::responses::Request = serde_json::from_value(json!({
 		"model": "gpt-4o",
 		"max_output_tokens": 64,
+		"tools": [{"type": "function", "name": "lookup", "parameters": {"type": "object"}}],
 		"input": [
 			{"role": "user", "content": "Look it up."},
 			{"type": "function_call", "call_id": "call_a", "name": "lookup", "arguments": "{}"},

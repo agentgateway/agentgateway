@@ -25,13 +25,7 @@ info:
         "role": "assistant",
         "content": [
           {
-            "toolUse": {
-              "toolUseId": "call_1",
-              "name": "get_weather",
-              "input": {
-                "location": "Seattle"
-              }
-            }
+            "text": "tool call get_weather (id call_1): {\"location\":\"Seattle\"}"
           }
         ]
       },
@@ -39,36 +33,13 @@ info:
         "role": "user",
         "content": [
           {
-            "toolResult": {
-              "toolUseId": "call_1",
-              "content": [
-                {
-                  "text": "rain"
-                }
-              ],
-              "status": null
-            }
+            "text": "tool result (id call_1): rain"
           }
         ]
       }
     ],
     "inferenceConfig": {
       "maxTokens": 1024
-    },
-    "toolConfig": {
-      "tools": [
-        {
-          "toolSpec": {
-            "name": "agentgateway_dummy_do_not_call",
-            "description": null,
-            "inputSchema": {
-              "json": {
-                "type": "object"
-              }
-            }
-          }
-        }
-      ]
     }
   },
   "parsed": {
