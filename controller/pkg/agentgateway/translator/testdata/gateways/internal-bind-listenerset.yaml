@@ -69,7 +69,7 @@ output:
   resource:
     listener:
       bindKey: 9090/default/example
-      key: default/foo.http-9090
+      key: default/example/default/foo/http-9090
       name:
         gatewayName: example
         gatewayNamespace: default

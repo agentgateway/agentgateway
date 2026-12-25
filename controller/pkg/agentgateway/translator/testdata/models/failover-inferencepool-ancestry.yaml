@@ -183,7 +183,7 @@ output:
               service:
                 hostname: llama-pool.default.inference.cluster.local
                 namespace: default
-      key: default/local-llama/backend.llm
+      key: default/local-llama/backend/llm
       name:
         name: local-llama
         namespace: default
@@ -213,14 +213,14 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/local-llama/backend.llm
+          backend: default/local-llama/backend/llm
         discoveryProvider: team-a
         discoveryProviderConfig:
           custom:
             formats:
             - format: COMPLETIONS
             providerOverride: team-a
-      key: default/local-llama.llm
+      key: default/local-llama/llm
       listenerKey: default/internal-gateway.llm
       match:
         model: local-llama
@@ -311,7 +311,7 @@ output:
               service:
                 hostname: llama-pool.default.inference.cluster.local
                 namespace: default
-      key: default/resilient-model/failover.llm
+      key: default/resilient-model/failover/llm
       name:
         name: resilient-model
         namespace: default
@@ -339,14 +339,14 @@ output:
     Namespace: default
   resource:
     modelRoute:
-      key: default/resilient-model.llm
+      key: default/resilient-model/llm
       listenerKey: default/public-gateway.llm
       match:
         model: resilient-model
       virtualModel:
         failover:
           backend:
-            backend: default/resilient-model/failover.llm
+            backend: default/resilient-model/failover/llm
 - gateway:
     Name: public-gateway
     Namespace: default

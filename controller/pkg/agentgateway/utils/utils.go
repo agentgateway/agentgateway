@@ -3,6 +3,7 @@ package utils
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/types"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -17,12 +18,25 @@ const SingularLLMProviderSubBackendName = "backend"
 
 // InternalGatewayName returns the name of the internal Gateway corresponding to the
 // specified gwv1-api gwv1 and listener. If the listener is not specified, returns internal name without listener.
-// Format: gwNs/gwName.listener
+// Format: gwNs/gwName.listener, or gwNs/gwName/listener if the listener name contains a "."
 func InternalGatewayName(gwNamespace, gwName, lName string) string {
 	if lName == "" {
 		return fmt.Sprintf("%s/%s", gwNamespace, gwName)
 	}
+	if strings.Contains(lName, ".") {
+		// A "." join would be ambiguous, as gateway names may also contain ".".
+		return fmt.Sprintf("%s/%s/%s", gwNamespace, gwName, lName)
+	}
 	return fmt.Sprintf("%s/%s.%s", gwNamespace, gwName, lName)
+}
+
+// InternalListenerSetName returns the name of the internal Gateway corresponding to the
+// specified listener of a ListenerSet attached to parentGateway.
+// Format: gwNs/gwName/lsNs/lsName/listener
+// This is a separate key space from InternalGatewayName, as a Gateway and a ListenerSet may share a namespace and name.
+// The parent Gateway is part of the name because the listener is emitted under it.
+func InternalListenerSetName(parentGateway types.NamespacedName, lsNamespace, lsName, lName string) string {
+	return fmt.Sprintf("%s/%s/%s/%s", parentGateway.String(), lsNamespace, lsName, lName)
 }
 
 // InternalRouteRuleKey returns the name of the internal Route Rule corresponding to the

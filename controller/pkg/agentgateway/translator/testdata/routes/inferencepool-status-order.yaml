@@ -129,7 +129,7 @@ output:
             hostname: ordered-pool.default.inference.cluster.local
             namespace: default
         weight: 1
-      key: default/pool-route.00.http
+      key: default/pool-route.00/http
       listenerKey: default/test-gateway.http
       name:
         kind: HTTPRoute

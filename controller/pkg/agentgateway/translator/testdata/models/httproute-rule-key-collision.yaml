@@ -95,7 +95,7 @@ output:
         - providers:
           - name: backend
             openai: {}
-      key: default/private-model/backend.default.tenants.0
+      key: default/private-model/backend/HTTPRoute/default/tenants/0
       name:
         name: private-model
         namespace: default
@@ -104,7 +104,7 @@ output:
     Namespace: default
   resource:
     backend:
-      key: default/tenants.00.http
+      key: default/tenants.00/http
       modelRouter:
         routerKey: /llm:router:httproute:default:tenants:index:0
       name:
@@ -115,7 +115,7 @@ output:
     Namespace: default
   resource:
     backend:
-      key: default/tenants.01.http
+      key: default/tenants.01/http
       modelRouter:
         routerKey: /llm:router:httproute:default:tenants:0
       name:
@@ -147,11 +147,11 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/private-model/backend.default.tenants.0
+          backend: default/private-model/backend/HTTPRoute/default/tenants/0
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
-      key: default/private-model.default.tenants.0.http
+      key: default/private-model/HTTPRoute/default/tenants/0/default/model-gateway.http
       listenerKey: default/model-gateway.http
       match:
         model: private-model
@@ -183,7 +183,7 @@ output:
       - backend:
           backend: /llm:router:httproute:default:tenants:index:0
         weight: 1
-      key: default/tenants.00.http
+      key: default/tenants.00/http
       listenerKey: default/model-gateway.http
       matches:
       - path:
@@ -204,7 +204,7 @@ output:
       - backend:
           backend: /llm:router:httproute:default:tenants:0
         weight: 1
-      key: default/tenants.01.http
+      key: default/tenants.01/http
       listenerKey: default/model-gateway.http
       matches:
       - path:

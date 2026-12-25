@@ -102,7 +102,7 @@ output:
   resource:
     listener:
       bindKey: 8081/default/example
-      key: default/zzz-older.first-on-8081
+      key: default/example/default/zzz-older/first-on-8081
       name:
         gatewayName: example
         gatewayNamespace: default
@@ -118,7 +118,7 @@ output:
     listener:
       bindKey: 8080/default/example
       hostname: shared.example.com
-      key: default/zzz-older.shared
+      key: default/example/default/zzz-older/shared
       name:
         gatewayName: example
         gatewayNamespace: default

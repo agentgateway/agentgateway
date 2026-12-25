@@ -115,7 +115,7 @@ output:
         weight: 1
       hostnames:
       - delegation.example
-      key: default/parent.00.http
+      key: default/parent.00/http
       listenerKey: default/test-gateway.http
       matches:
       - path:
@@ -136,7 +136,7 @@ output:
             hostname: httpbin.team1.svc.cluster.local
             namespace: team1
         weight: 1
-      key: team1/child-team1-bar-baz.00.routegroup.default.parent.team1.wildcard
+      key: team1/child-team1-bar-baz.00/routegroup/default/parent/team1/*
       matches:
       - path:
           pathPrefix: /anything/team1/baz
@@ -157,7 +157,7 @@ output:
             hostname: httpbin.team1.svc.cluster.local
             namespace: team1
         weight: 1
-      key: team1/child-team1-bar-baz.01.routegroup.default.parent.team1.wildcard
+      key: team1/child-team1-bar-baz.01/routegroup/default/parent/team1/*
       matches:
       - path:
           pathPrefix: /anything/team1/bar
@@ -178,7 +178,7 @@ output:
             hostname: httpbin.team1.svc.cluster.local
             namespace: team1
         weight: 1
-      key: team1/child-team1-foo.00.routegroup.default.parent.team1.wildcard
+      key: team1/child-team1-foo.00/routegroup/default/parent/team1/*
       matches:
       - path:
           pathPrefix: /anything/team1/foo

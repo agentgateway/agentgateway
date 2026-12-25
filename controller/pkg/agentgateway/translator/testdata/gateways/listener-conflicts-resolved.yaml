@@ -218,7 +218,7 @@ output:
   resource:
     listener:
       bindKey: 8080/default/example
-      key: default/remaining.catch-all
+      key: default/example/default/remaining/catch-all
       name:
         gatewayName: example
         gatewayNamespace: default
@@ -234,7 +234,7 @@ output:
     listener:
       bindKey: 8080/default/example
       hostname: shared.example.com
-      key: default/remaining.http
+      key: default/example/default/remaining/http
       name:
         gatewayName: example
         gatewayNamespace: default
@@ -250,7 +250,7 @@ output:
     listener:
       bindKey: 8080/default/example
       hostname: '*.example.com'
-      key: default/remaining.wildcard
+      key: default/example/default/remaining/wildcard
       name:
         gatewayName: example
         gatewayNamespace: default

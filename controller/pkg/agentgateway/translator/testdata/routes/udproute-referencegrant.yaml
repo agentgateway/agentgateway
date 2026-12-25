@@ -110,7 +110,7 @@ output:
             hostname: dns.infra.svc.cluster.local
             namespace: infra
         weight: 1
-      key: default/udp-granted.00.granted
+      key: default/udp-granted.00/granted
       listenerKey: default/udp-gw.granted
       name:
         kind: UDPRoute
@@ -123,7 +123,7 @@ output:
     udpRoute:
       backends:
       - weight: 1
-      key: default/udp-tcp-grant-only.00.tcp-grant-only
+      key: default/udp-tcp-grant-only.00/tcp-grant-only
       listenerKey: default/udp-gw.tcp-grant-only
       name:
         kind: UDPRoute

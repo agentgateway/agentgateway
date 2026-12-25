@@ -74,8 +74,8 @@ output:
         weight: 1
       hostnames:
       - route.example.com
-      key: default/dual-parent-route.00.default.dual-parent-listenerset.listenerset-listener
-      listenerKey: default/dual-parent-listenerset.listenerset-listener
+      key: default/dual-parent-route.00/ListenerSet/default/dual-parent-listenerset/listenerset-listener
+      listenerKey: default/dual-parent/default/dual-parent-listenerset/listenerset-listener
       matches:
       - path:
           pathPrefix: /

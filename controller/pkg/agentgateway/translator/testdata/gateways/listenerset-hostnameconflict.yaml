@@ -178,7 +178,7 @@ output:
     listener:
       bindKey: 80/gateway-conformance-infra/gateway-with-listenerset-hostname-conflict
       hostname: hostname-conflict-with-listener-set-listener.com
-      key: gateway-conformance-infra/listenerset-with-hostname-conflict-with-gateway-1.hostname-conflict-with-listener-set-listener
+      key: gateway-conformance-infra/gateway-with-listenerset-hostname-conflict/gateway-conformance-infra/listenerset-with-hostname-conflict-with-gateway-1/hostname-conflict-with-listener-set-listener
       name:
         gatewayName: gateway-with-listenerset-hostname-conflict
         gatewayNamespace: gateway-conformance-infra
@@ -194,7 +194,7 @@ output:
     listener:
       bindKey: 80/gateway-conformance-infra/gateway-with-listenerset-hostname-conflict
       hostname: listener-set-1-listener.com
-      key: gateway-conformance-infra/listenerset-with-hostname-conflict-with-gateway-1.listener-set-1-listener
+      key: gateway-conformance-infra/gateway-with-listenerset-hostname-conflict/gateway-conformance-infra/listenerset-with-hostname-conflict-with-gateway-1/listener-set-1-listener
       name:
         gatewayName: gateway-with-listenerset-hostname-conflict
         gatewayNamespace: gateway-conformance-infra
@@ -210,7 +210,7 @@ output:
     listener:
       bindKey: 80/gateway-conformance-infra/gateway-with-listenerset-hostname-conflict
       hostname: listener-set-2-listener.com
-      key: gateway-conformance-infra/listenerset-with-hostname-conflict-with-listener-set-1.listener-set-2-listener
+      key: gateway-conformance-infra/gateway-with-listenerset-hostname-conflict/gateway-conformance-infra/listenerset-with-hostname-conflict-with-listener-set-1/listener-set-2-listener
       name:
         gatewayName: gateway-with-listenerset-hostname-conflict
         gatewayNamespace: gateway-conformance-infra

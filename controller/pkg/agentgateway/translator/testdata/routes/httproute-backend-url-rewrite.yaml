@@ -53,7 +53,7 @@ output:
         - urlRewrite:
             full: /rewritten-full
         weight: 1
-      key: default/backend-url-rewrite.00.http
+      key: default/backend-url-rewrite.00/http
       listenerKey: default/test-gateway.http
       matches:
       - path:
@@ -78,7 +78,7 @@ output:
             host: rewritten.example.com
             prefix: /rewritten-prefix
         weight: 1
-      key: default/backend-url-rewrite.01.http
+      key: default/backend-url-rewrite.01/http
       listenerKey: default/test-gateway.http
       matches:
       - path:

@@ -40,7 +40,7 @@ output:
             hostname: infra-backend-v1.default.svc.cluster.local
             namespace: default
         weight: 1
-      key: default/udp-app.00.dns
+      key: default/udp-app.00/dns
       listenerKey: default/udp-gw.dns
       name:
         kind: UDPRoute

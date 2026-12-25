@@ -83,15 +83,12 @@ output:
   resource:
     listener:
       bindKey: 8080/default/example
-      hostname: shared.example.com
-      key: default/a.first
+      hostname: owner.example.com
+      key: default/example.owner
       name:
         gatewayName: example
         gatewayNamespace: default
-        listenerName: first
-        listenerSet:
-          name: a
-          namespace: default
+        listenerName: owner
       protocol: HTTP
 - gateway:
     Name: example
@@ -99,12 +96,15 @@ output:
   resource:
     listener:
       bindKey: 8080/default/example
-      hostname: owner.example.com
-      key: default/example.owner
+      hostname: shared.example.com
+      key: default/example/default/a/first
       name:
         gatewayName: example
         gatewayNamespace: default
-        listenerName: owner
+        listenerName: first
+        listenerSet:
+          name: a
+          namespace: default
       protocol: HTTP
 status:
 - apiVersion: gateway.networking.k8s.io/v1
