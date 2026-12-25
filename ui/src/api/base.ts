@@ -17,6 +17,10 @@ let redirecting = false;
 let hasSuccessfulRequest = false;
 
 export async function requestApi(path: string, init?: RequestInit): Promise<Response> {
+	if (import.meta.env.MODE === 'demo') {
+		const { requestDemoApi } = await import('@/demo/api');
+		return requestDemoApi(path, init);
+	}
 	// Authentication must use document navigation; fetch cannot follow cross-origin login redirects.
 	const response = await fetch(`${apiBase}${path}`, {
 		...init,

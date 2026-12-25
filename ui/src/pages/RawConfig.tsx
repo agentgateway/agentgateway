@@ -67,6 +67,12 @@ function RawConfigEditorPage() {
 	const [diffOpen, setDiffOpen] = useState(false);
 	const previousInitialText = useRef(initialText);
 	const dirty = text !== initialText;
+	useEffect(() => {
+		if (!import.meta.env.PR_DEMO || !dirty) return;
+		const preventDiscard = (event: BeforeUnloadEvent) => event.preventDefault();
+		window.addEventListener('beforeunload', preventDiscard);
+		return () => window.removeEventListener('beforeunload', preventDiscard);
+	}, [dirty]);
 	const showSaved = Boolean(savedText && text === savedText && initialText === savedText);
 
 	useEffect(() => {
