@@ -18,6 +18,7 @@ use tokio::sync::{Mutex, OnceCell};
 use super::BackendAuthError;
 use crate::http::expiring_cache::ExpiringCache;
 use crate::llm::bedrock::AwsRegion;
+use crate::proxy::ProxyError;
 use crate::util::ErrorContext;
 use crate::*;
 
@@ -44,6 +45,24 @@ pub enum AwsAuth {
 		#[serde(skip_serializing_if = "Option::is_none")]
 		service_name: Option<String>,
 	},
+	/// Sign with credentials from STS AssumeRoleWithWebIdentity, exchanging a JWT
+	/// from `webIdentity.token`, so the gateway needs no AWS credentials of its
+	/// own. Credentials are cached per token subject until shortly before they
+	/// expire.
+	#[serde(rename_all = "camelCase")]
+	WebIdentity {
+		web_identity: AwsWebIdentity,
+		/// AWS SigV4 signing service name (for example, "s3").
+		#[serde(skip_serializing_if = "Option::is_none")]
+		service_name: Option<String>,
+		/// AWS SigV4 signing region, also used for STS.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		region: Option<String>,
+		/// Cached web identity credentials, one entry per token subject.
+		#[serde(skip, default = "AwsAssumeRoleCache::web_identity")]
+		#[cfg_attr(feature = "schema", schemars(skip))]
+		web_identity_cache: AwsAssumeRoleCache,
+	},
 	/// Use implicit AWS authentication (environment variables, IAM roles, etc.)
 	#[serde(rename_all = "camelCase")]
 	Implicit {
@@ -66,6 +85,66 @@ pub enum AwsAuth {
 		#[serde(skip)]
 		#[cfg_attr(feature = "schema", schemars(skip))]
 		assume_role_cache: AwsAssumeRoleCache,
+	},
+}
+
+#[apply(schema!)]
+pub struct AwsWebIdentity {
+	/// AWS IAM role ARN to assume. Its trust policy names the IAM OIDC provider
+	/// for the token's issuer.
+	pub role_arn: String,
+	/// The JWT to exchange.
+	pub token: AwsWebIdentityToken,
+	/// Session name (RoleSessionName). Either a static string or
+	/// `{expression: ...}` with a CEL expression evaluated against each request,
+	/// where `jwt` holds the claims of the token being exchanged, for example
+	/// `jwt.sub.replace("/", ".")`. Max 64 chars, matching `[\w+=,.@-]`. If
+	/// unset, the session is named after the token's `sub`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub session_name: Option<AwsSessionName>,
+	/// Lifetime of the credentials STS issues (DurationSeconds), in whole seconds
+	/// from 15m to 12h, and at most the role's maximum session duration. If
+	/// unset, STS issues them for one hour.
+	#[serde(
+		default,
+		skip_serializing_if = "Option::is_none",
+		deserialize_with = "de_web_identity_duration",
+		serialize_with = "crate::serdes::serde_dur_option::serialize"
+	)]
+	#[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
+	pub duration: Option<Duration>,
+}
+
+// STS DurationSeconds limits: https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRoleWithWebIdentity.html
+const MIN_DURATION: Duration = Duration::from_secs(900);
+const MAX_DURATION: Duration = Duration::from_secs(43200);
+
+fn de_web_identity_duration<'de, D>(deserializer: D) -> Result<Option<Duration>, D::Error>
+where
+	D: serde::Deserializer<'de>,
+{
+	let duration = crate::serdes::serde_dur_option::deserialize(deserializer)?;
+	if let Some(duration) = duration
+		&& (!(MIN_DURATION..=MAX_DURATION).contains(&duration) || duration.subsec_nanos() != 0)
+	{
+		return Err(serde::de::Error::custom(format!(
+			"duration must be whole seconds from 15m to 12h, got {duration:?}"
+		)));
+	}
+	Ok(duration)
+}
+
+/// Where the JWT that `webIdentity` exchanges comes from.
+#[apply(schema!)]
+pub enum AwsWebIdentityToken {
+	/// A JWT read from the incoming request. STS validates it; the gateway only
+	/// checks that it has not expired. Each distinct token is exchanged once.
+	Request {
+		/// Where the token is read from in the incoming request. Defaults to the
+		/// Authorization Bearer header. A JWT authentication policy on the route
+		/// removes the token from its location unless it sets `preserveToken`.
+		#[serde(default)]
+		source: super::AuthorizationLocation,
 	},
 }
 
@@ -93,7 +172,20 @@ impl Default for AwsAssumeRoleCache {
 	}
 }
 
+/// How long before a web identity entry expires the next request refreshes it,
+/// up to a tenth of the credentials' lifetime.
+/// The other requests keep using the cached credentials, and so does every
+/// request until the entry expires if the refresh fails.
+const WEB_IDENTITY_REFRESH_WINDOW: Duration = Duration::from_secs(300);
+
 impl AwsAssumeRoleCache {
+	fn web_identity() -> Self {
+		Self(ExpiringCache::with_max_refresh_window(
+			ASSUME_ROLE_CACHE_CAPACITY,
+			WEB_IDENTITY_REFRESH_WINDOW,
+		))
+	}
+
 	async fn get_or_fetch<F, Fut>(
 		&self,
 		key: AssumeRoleCacheKey,
@@ -246,25 +338,26 @@ impl AwsSessionName {
 	/// names resolve to themselves unvalidated, unchanged from before; STS
 	/// rejects an invalid static name loudly on first use.
 	fn resolve(&self, req: &http::Request) -> anyhow::Result<String> {
+		self.resolve_with(&cel::Executor::new_request(req))
+	}
+
+	fn resolve_with(&self, exec: &cel::Executor<'_>) -> anyhow::Result<String> {
 		match self {
 			Self::Static(name) => Ok(name.clone()),
-			Self::Dynamic { expression } => {
-				let exec = cel::Executor::new_request(req);
-				exec
-					.eval(expression)
-					.map_err(anyhow::Error::from)
-					.and_then(cel_value_to_string)
-					.and_then(|name| {
-						validate_session_name(&name)?;
-						Ok(name)
-					})
-					.map_err(|e| {
-						anyhow::anyhow!(
-							"session name (expression {:?}): {e}",
-							expression.original_expression
-						)
-					})
-			},
+			Self::Dynamic { expression } => exec
+				.eval(expression)
+				.map_err(anyhow::Error::from)
+				.and_then(cel_value_to_string)
+				.and_then(|name| {
+					validate_session_name(&name)?;
+					Ok(name)
+				})
+				.map_err(|e| {
+					anyhow::anyhow!(
+						"session name (expression {:?}): {e}",
+						expression.original_expression
+					)
+				}),
 		}
 	}
 }
@@ -529,22 +622,22 @@ where
 impl AwsAuth {
 	fn service_name(&self) -> Option<&str> {
 		match self {
-			AwsAuth::ExplicitConfig { service_name, .. } | AwsAuth::Implicit { service_name, .. } => {
-				service_name.as_deref()
-			},
+			AwsAuth::ExplicitConfig { service_name, .. }
+			| AwsAuth::WebIdentity { service_name, .. }
+			| AwsAuth::Implicit { service_name, .. } => service_name.as_deref(),
 		}
 	}
 
 	fn assume_role(&self) -> Option<&AwsAssumeRole> {
 		match self {
-			AwsAuth::ExplicitConfig { .. } => None,
+			AwsAuth::ExplicitConfig { .. } | AwsAuth::WebIdentity { .. } => None,
 			AwsAuth::Implicit { assume_role, .. } => assume_role.as_ref(),
 		}
 	}
 
 	fn assume_role_cache(&self) -> Option<&AwsAssumeRoleCache> {
 		match self {
-			AwsAuth::ExplicitConfig { .. } => None,
+			AwsAuth::ExplicitConfig { .. } | AwsAuth::WebIdentity { .. } => None,
 			AwsAuth::Implicit {
 				assume_role_cache, ..
 			} => Some(assume_role_cache),
@@ -554,20 +647,32 @@ impl AwsAuth {
 	/// CEL expressions this auth config evaluates per request (dynamic session
 	/// tags and session name), for registration with the CEL context builder.
 	pub fn cel_expressions(&self) -> impl Iterator<Item = &cel::Expression> {
-		self.assume_role().into_iter().flat_map(|assume_role| {
-			assume_role.tags.expressions().chain(
-				assume_role
-					.session_name
-					.as_ref()
+		let web_identity_session_name = match self {
+			AwsAuth::WebIdentity { web_identity, .. } => web_identity.session_name.as_ref(),
+			_ => None,
+		};
+		self
+			.assume_role()
+			.into_iter()
+			.flat_map(|assume_role| {
+				assume_role.tags.expressions().chain(
+					assume_role
+						.session_name
+						.as_ref()
+						.and_then(|name| name.expression())
+						.map(|e| e.as_ref()),
+				)
+			})
+			.chain(
+				web_identity_session_name
 					.and_then(|name| name.expression())
 					.map(|e| e.as_ref()),
 			)
-		})
 	}
 
 	fn source_credentials_cache(&self) -> Option<&AwsCredentialsCache> {
 		match self {
-			AwsAuth::ExplicitConfig { .. } => None,
+			AwsAuth::ExplicitConfig { .. } | AwsAuth::WebIdentity { .. } => None,
 			AwsAuth::Implicit {
 				source_credentials_cache,
 				..
@@ -592,7 +697,7 @@ pub(super) async fn sign_request(
 	client: &client::Client,
 	req: &mut http::Request,
 	aws_auth: &AwsAuth,
-) -> Result<(), BackendAuthError> {
+) -> Result<(), ProxyError> {
 	// Resolve any dynamic (CEL) session tags and session name first, while the
 	// request is intact. The CEL context reads headers and extensions (JWT
 	// claims, etc.), which the proxy keeps on the request until after late
@@ -605,6 +710,19 @@ pub(super) async fn sign_request(
 				.resolve(req)
 				.map_err(BackendAuthError::local)?,
 		),
+		_ => None,
+	};
+	let web_identity = match aws_auth {
+		AwsAuth::WebIdentity {
+			web_identity,
+			web_identity_cache,
+			..
+		} => {
+			let token = web_identity_token(web_identity, req)?;
+			let session_name = resolve_web_identity_session_name(web_identity, &token, req)
+				.map_err(BackendAuthError::local)?;
+			Some((web_identity, web_identity_cache, token, session_name))
+		},
 		_ => None,
 	};
 	let resolved_session_name = match aws_auth.assume_role().and_then(|a| a.session_name.as_ref()) {
@@ -622,9 +740,12 @@ pub(super) async fn sign_request(
 	{
 		http::BodyInspection::Complete(body) => body,
 		http::BodyInspection::Partial(_) => {
-			return Err(BackendAuthError::local(anyhow::anyhow!(
-				"request body exceeds buffer limit of {lim} bytes"
-			)));
+			return Err(
+				BackendAuthError::local(anyhow::anyhow!(
+					"request body exceeds buffer limit of {lim} bytes"
+				))
+				.into(),
+			);
 		},
 	};
 	// Get the region based on auth mode
@@ -633,11 +754,17 @@ pub(super) async fn sign_request(
 			region: Some(region),
 			..
 		}
+		| AwsAuth::WebIdentity {
+			region: Some(region),
+			..
+		}
 		| AwsAuth::Implicit {
 			region: Some(region),
 			..
 		} => region.as_str(),
-		AwsAuth::ExplicitConfig { region: None, .. } | AwsAuth::Implicit { region: None, .. } => {
+		AwsAuth::ExplicitConfig { region: None, .. }
+		| AwsAuth::WebIdentity { region: None, .. }
+		| AwsAuth::Implicit { region: None, .. } => {
 			// Try to get region from request extensions first, then fall back to AWS config
 			if let Some(aws_region) = req.extensions().get::<AwsRegion>() {
 				aws_region.region.as_str()
@@ -654,20 +781,36 @@ pub(super) async fn sign_request(
 			}
 		},
 	};
-	let creds = tokio::time::timeout(
-		super::CLOUD_AUTH_TIMEOUT,
-		Box::pin(load_credentials(
-			client,
-			aws_auth,
-			region,
-			resolved_tags,
-			resolved_session_name,
-		)),
-	)
-	.await
-	.ctx("AWS credential fetch timed out after 5s")
-	.map_err(BackendAuthError::credential_provider)?
-	.map_err(classify_aws_credentials_error)?
+	let creds = match web_identity {
+		Some((web_identity, web_identity_cache, token, session_name)) => tokio::time::timeout(
+			super::CLOUD_AUTH_TIMEOUT,
+			Box::pin(load_web_identity_credentials(
+				client,
+				web_identity,
+				web_identity_cache,
+				region,
+				token,
+				session_name,
+			)),
+		)
+		.await
+		.unwrap_or_else(|_| Err(StsError::timed_out().into()))
+		.map_err(web_identity_error)?,
+		None => tokio::time::timeout(
+			super::CLOUD_AUTH_TIMEOUT,
+			Box::pin(load_credentials(
+				client,
+				aws_auth,
+				region,
+				resolved_tags,
+				resolved_session_name,
+			)),
+		)
+		.await
+		.ctx("AWS credential fetch timed out after 5s")
+		.map_err(BackendAuthError::credential_provider)?
+		.map_err(classify_aws_credentials_error)?,
+	}
 	.into();
 
 	let service = signing_service_name(req, aws_auth);
@@ -794,6 +937,7 @@ async fn load_source_credentials(
 
 			Ok(builder.build())
 		},
+		AwsAuth::WebIdentity { .. } => Err(anyhow::anyhow!("webIdentity has no source credentials")),
 		AwsAuth::Implicit { .. } => {
 			let cache = aws_auth
 				.source_credentials_cache()
@@ -831,6 +975,9 @@ struct AssumeRoleCacheKey {
 	resolved_sts_region: String,
 	session_name: Option<String>,
 	external_id: Option<String>,
+	/// For web identity: who the exchanged token identifies (see
+	/// `WebIdentityToken::cache_subject`).
+	web_identity_subject: Option<String>,
 	/// Sorted (key, value) pairs so the cache key is stable regardless of tag order.
 	tags: Arc<[(String, String)]>,
 }
@@ -870,6 +1017,7 @@ async fn load_assumed_credentials(
 		resolved_sts_region: sts_region.clone(),
 		session_name,
 		external_id: assume_role.external_id.clone(),
+		web_identity_subject: None,
 		tags,
 	};
 
@@ -903,6 +1051,201 @@ async fn load_assumed_credentials(
 		.await
 }
 
+/// Exchanges the token for credentials with STS AssumeRoleWithWebIdentity.
+/// The call is unsigned; STS verifies the JWT against the role's OIDC provider.
+async fn load_web_identity_credentials(
+	client: &client::Client,
+	web_identity: &AwsWebIdentity,
+	cache: &AwsAssumeRoleCache,
+	region: &str,
+	token: WebIdentityToken,
+	session_name: String,
+) -> anyhow::Result<Credentials> {
+	let key = AssumeRoleCacheKey {
+		role_arn: web_identity.role_arn.clone(),
+		resolved_sts_region: region.to_owned(),
+		session_name: Some(session_name.clone()),
+		external_id: None,
+		web_identity_subject: Some(token.cache_subject),
+		tags: Arc::from([]),
+	};
+	let jwt = token.claims.jwt;
+	cache
+		.get_or_fetch(key, || async move {
+			let config = Box::pin(sdk_config(client)).await;
+			let sts = aws_sdk_sts::Client::from_conf(
+				aws_sdk_sts::config::Builder::from(config)
+					.region(Region::new(region.to_owned()))
+					.build(),
+			);
+			// Boxed so the SDK's deeply nested future type doesn't overflow the
+			// compiler's recursion limit inside the proxy's request future.
+			let output = futures_util::FutureExt::boxed(
+				sts
+					.assume_role_with_web_identity()
+					.role_arn(&web_identity.role_arn)
+					.role_session_name(&session_name)
+					.set_duration_seconds(web_identity.duration.map(|d| d.as_secs() as i32))
+					.web_identity_token(jwt.expose_secret())
+					.send(),
+			)
+			.await
+			.map_err(|e| StsError {
+				code: aws_sdk_sts::error::ProvideErrorMetadata::code(&e).map(String::from),
+				message: aws_sdk_sts::error::DisplayErrorContext(&e).to_string(),
+			})?;
+			let creds = output.credentials().ok_or(anyhow::anyhow!(
+				"AssumeRoleWithWebIdentity returned no credentials"
+			))?;
+			Ok(Credentials::new(
+				creds.access_key_id(),
+				creds.secret_access_key(),
+				Some(creds.session_token().to_owned()),
+				SystemTime::try_from(*creds.expiration()).ok(),
+				"WebIdentity",
+			))
+		})
+		.await
+}
+
+/// STS refused or failed an AssumeRoleWithWebIdentity call.
+#[derive(Debug, thiserror::Error)]
+#[error("AssumeRoleWithWebIdentity: {message}")]
+struct StsError {
+	/// The STS error code, if STS answered.
+	code: Option<String>,
+	message: String,
+}
+
+impl StsError {
+	fn timed_out() -> Self {
+		Self {
+			code: None,
+			message: format!("timed out after {:?}", super::CLOUD_AUTH_TIMEOUT),
+		}
+	}
+}
+
+/// How a failed exchange maps to a response, as for oauthTokenExchange: STS
+/// rejecting the caller's token is the caller's error.
+fn web_identity_error(error: anyhow::Error) -> ProxyError {
+	let Some(code) = error.downcast_ref::<StsError>().map(|sts| sts.code.clone()) else {
+		return BackendAuthError::local(error).into();
+	};
+	match code.as_deref() {
+		Some("ExpiredTokenException") => {
+			debug!(%error, "STS rejected an expired webIdentity token");
+			ProxyError::JwtAuthenticationFailure(crate::http::jwt::TokenError::Invalid(
+				jsonwebtoken::errors::ErrorKind::ExpiredSignature.into(),
+			))
+		},
+		Some("InvalidIdentityToken" | "IDPRejectedClaim" | "AccessDenied") => {
+			debug!(%error, "STS rejected the webIdentity token");
+			ProxyError::InvalidRequest
+		},
+		None | Some("Throttling" | "IDPCommunicationError") => {
+			BackendAuthError::credential_provider(error).into()
+		},
+		Some(_) => BackendAuthError::local(error).into(),
+	}
+}
+
+/// The JWT to exchange, with what the gateway derives from it.
+struct WebIdentityToken {
+	/// The token and its claims, which session name expressions see as `jwt`.
+	claims: crate::http::jwt::Claims,
+	/// Identifies whose credentials these are in the credential cache.
+	cache_subject: String,
+	/// The session name when `sessionName` is unset.
+	default_session_name: String,
+}
+
+/// Reads the JWT to exchange from the request. STS verifies the token, so its
+/// claims are read here without verification. As with oauthTokenExchange, an
+/// expired token gets the 401 clients use to refresh. A token can carry claims
+/// STS reads, such as session tags, so each distinct token is exchanged once.
+fn web_identity_token(
+	web_identity: &AwsWebIdentity,
+	req: &http::Request,
+) -> Result<WebIdentityToken, ProxyError> {
+	let AwsWebIdentityToken::Request { source } = &web_identity.token;
+	let jwt = super::oauth::extract_subject_token(source, req).ok_or_else(|| {
+		debug!(?source, "webIdentity token missing");
+		ProxyError::InvalidRequest
+	})?;
+	let inner = decode_claims(&jwt).map_err(|e| {
+		debug!(error = %e, "webIdentity token is not a JWT");
+		ProxyError::InvalidRequest
+	})?;
+	let expired = inner
+		.get("exp")
+		.and_then(serde_json::Value::as_f64)
+		.is_some_and(|exp| exp <= jsonwebtoken::get_current_timestamp() as f64);
+	if expired {
+		return Err(ProxyError::JwtAuthenticationFailure(
+			crate::http::jwt::TokenError::Invalid(
+				jsonwebtoken::errors::ErrorKind::ExpiredSignature.into(),
+			),
+		));
+	}
+	let sub = inner
+		.get("sub")
+		.and_then(|sub| sub.as_str())
+		.ok_or_else(|| {
+			debug!("webIdentity token has no sub claim");
+			ProxyError::InvalidRequest
+		})?;
+	let default_session_name = session_name_from(sub);
+	let digest = crate::crypto::digest::sha256(jwt.as_bytes());
+	Ok(WebIdentityToken {
+		cache_subject: format!("token#{}", hex::encode(digest)),
+		default_session_name,
+		claims: crate::http::jwt::Claims {
+			inner,
+			jwt: SecretString::from(jwt),
+		},
+	})
+}
+
+/// The role session name for a web identity session. An expression sees the
+/// claims of the token being exchanged as `jwt`.
+fn resolve_web_identity_session_name(
+	web_identity: &AwsWebIdentity,
+	token: &WebIdentityToken,
+	req: &http::Request,
+) -> anyhow::Result<String> {
+	let Some(name) = &web_identity.session_name else {
+		validate_session_name(&token.default_session_name)?;
+		return Ok(token.default_session_name.clone());
+	};
+	let mut exec = cel::Executor::new_request(req);
+	exec.jwt = cel::ExtensionOrDirect::Direct(Some(&token.claims));
+	name.resolve_with(&exec)
+}
+
+/// The claims of a JWT, without verifying it.
+fn decode_claims(
+	jwt: &str,
+) -> jsonwebtoken::errors::Result<serde_json::Map<String, serde_json::Value>> {
+	Ok(jsonwebtoken::dangerous::insecure_decode(jwt)?.claims)
+}
+
+/// `name` as AWS allows a session name: at most 64 characters from
+/// `[\w+=,.@-]`, with any other character replaced by `.`.
+fn session_name_from(name: &str) -> String {
+	name
+		.chars()
+		.map(|c| {
+			if c.is_ascii_alphanumeric() || "_+=,.@-".contains(c) {
+				c
+			} else {
+				'.'
+			}
+		})
+		.take(64)
+		.collect()
+}
+
 async fn resolve_sts_region(
 	client: &client::Client,
 	_assume_role: &AwsAssumeRole,
@@ -926,6 +1269,272 @@ fn credentials_valid(creds: &Credentials) -> bool {
 			.duration_since(SystemTime::now())
 			.is_ok_and(|ttl| ttl > ASSUMED_CREDENTIAL_REFRESH_BUFFER),
 		None => true,
+	}
+}
+
+#[cfg(test)]
+mod web_identity_tests {
+	use super::*;
+
+	fn request(headers: &[(&str, &str)]) -> http::Request {
+		let mut builder = ::http::Request::builder().uri("https://sts.us-west-2.amazonaws.com/");
+		for (k, v) in headers {
+			builder = builder.header(*k, *v);
+		}
+		builder.body(http::Body::empty()).unwrap()
+	}
+
+	fn web_identity(token: serde_json::Value) -> AwsWebIdentity {
+		serde_json::from_value(serde_json::json!({
+			"roleArn": "arn:aws:iam::123456789012:role/user",
+			"token": token,
+		}))
+		.unwrap()
+	}
+
+	#[test]
+	fn session_name_from_follows_aws_rules() {
+		assert_eq!(
+			session_name_from("user:alice@example.com"),
+			"user.alice@example.com"
+		);
+		assert_eq!(session_name_from("team/a b"), "team.a.b");
+		assert_eq!(session_name_from(&"a".repeat(80)).len(), 64);
+	}
+
+	#[test]
+	fn web_identity_config_parses() {
+		for token in [
+			serde_json::json!({"request": {}}),
+			serde_json::json!({"request": {"source": {"header": {"name": "x-id-token"}}}}),
+		] {
+			let auth: AwsAuth = serde_json::from_value(serde_json::json!({
+				"region": "us-west-2",
+				"serviceName": "s3",
+				"webIdentity": {"roleArn": "arn:aws:iam::123456789012:role/user", "token": token},
+			}))
+			.unwrap_or_else(|e| panic!("{token}: {e}"));
+			let AwsAuth::WebIdentity { web_identity, .. } = auth else {
+				panic!("{token}: parsed as another variant: {auth:?}");
+			};
+			assert!(web_identity.session_name.is_none());
+			assert!(web_identity.duration.is_none());
+		}
+	}
+
+	#[test]
+	fn web_identity_duration() {
+		for (duration, want) in [
+			(serde_json::Value::Null, Some(None)),
+			(serde_json::json!("15m"), Some(Some(900))),
+			(serde_json::json!("12h"), Some(Some(43200))),
+			(serde_json::json!("899s"), None),
+			(serde_json::json!("12h1s"), None),
+			(serde_json::json!("900500ms"), None),
+		] {
+			let got = serde_json::from_value::<AwsWebIdentity>(serde_json::json!({
+				"roleArn": "arn:aws:iam::123456789012:role/user",
+				"token": {"request": {}},
+				"duration": duration,
+			}))
+			.ok()
+			.map(|web_identity| web_identity.duration.map(|d| d.as_secs()));
+			assert_eq!(got, want, "{duration}");
+		}
+	}
+
+	fn claims(inner: serde_json::Value, jwt: &str) -> crate::http::jwt::Claims {
+		crate::http::jwt::Claims {
+			inner: serde_json::from_value(inner).unwrap(),
+			jwt: SecretString::from(jwt.to_owned()),
+		}
+	}
+
+	/// An unsigned JWT with these claims; only STS checks the signature.
+	fn jwt(claims: serde_json::Value) -> String {
+		use base64::Engine;
+		let encode =
+			|v: serde_json::Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string());
+		format!(
+			"{}.{}.sig",
+			encode(serde_json::json!({"alg": "RS256", "typ": "JWT"})),
+			encode(claims)
+		)
+	}
+
+	#[test]
+	fn web_identity_request_token() {
+		let exp = jsonwebtoken::get_current_timestamp() + 600;
+		let alice = jwt(serde_json::json!({"sub": "user:alice@example.com", "exp": exp}));
+		let expired = jwt(serde_json::json!({"sub": "user:alice@example.com", "exp": 1}));
+		let no_sub = jwt(serde_json::json!({"exp": exp}));
+		let bearer = format!("Bearer {alice}");
+		let default_source = serde_json::json!({"request": {}});
+		let header_source =
+			serde_json::json!({"request": {"source": {"header": {"name": "x-id-token"}}}});
+		enum Want {
+			Token,
+			InvalidRequest,
+			Expired,
+		}
+		for (name, token, headers, want) in [
+			(
+				"bearer",
+				&default_source,
+				vec![("authorization", bearer.clone())],
+				Want::Token,
+			),
+			("no token", &default_source, vec![], Want::InvalidRequest),
+			(
+				"not a JWT",
+				&default_source,
+				vec![("authorization", "Bearer abc".to_owned())],
+				Want::InvalidRequest,
+			),
+			(
+				"expired",
+				&default_source,
+				vec![("authorization", format!("Bearer {expired}"))],
+				Want::Expired,
+			),
+			(
+				"no sub",
+				&default_source,
+				vec![("authorization", format!("Bearer {no_sub}"))],
+				Want::InvalidRequest,
+			),
+			(
+				"configured header",
+				&header_source,
+				vec![("x-id-token", alice.clone())],
+				Want::Token,
+			),
+			(
+				"configured header, token in authorization",
+				&header_source,
+				vec![("authorization", bearer.clone())],
+				Want::InvalidRequest,
+			),
+		] {
+			let headers: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+			match (
+				want,
+				web_identity_token(&web_identity(token.clone()), &request(&headers)),
+			) {
+				(Want::Token, Ok(token)) => {
+					assert_eq!(
+						token.default_session_name, "user.alice@example.com",
+						"{name}"
+					);
+					assert_eq!(
+						token.cache_subject,
+						format!(
+							"token#{}",
+							hex::encode(crate::crypto::digest::sha256(alice.as_bytes()))
+						),
+						"{name}"
+					);
+				},
+				(Want::InvalidRequest, Err(ProxyError::InvalidRequest)) => {},
+				(Want::Expired, Err(ProxyError::JwtAuthenticationFailure(_))) => {},
+				(_, got) => panic!("{name}: got {:?}", got.map(|t| t.cache_subject)),
+			}
+		}
+	}
+
+	#[test]
+	fn web_identity_request_token_stripped_by_jwt_auth() {
+		// A JWT policy without preserveToken leaves only the validated claims.
+		let mut req = request(&[]);
+		req.extensions_mut().insert(claims(
+			serde_json::json!({"sub": "user:alice@example.com"}),
+			"a.b.c",
+		));
+		assert!(matches!(
+			web_identity_token(&web_identity(serde_json::json!({"request": {}})), &req),
+			Err(ProxyError::InvalidRequest)
+		));
+	}
+
+	#[tokio::test]
+	async fn sign_request_rejects_missing_token_before_sts() {
+		let auth: AwsAuth = serde_json::from_value(serde_json::json!({
+			"region": "us-west-2",
+			"serviceName": "sts",
+			"webIdentity": {"roleArn": "arn:aws:iam::123456789012:role/user", "token": {"request": {}}},
+		}))
+		.unwrap();
+		let err = sign_request(
+			&crate::test_helpers::test_client(),
+			&mut request(&[]),
+			&auth,
+		)
+		.await
+		.expect_err("no token to exchange");
+		assert_eq!(status(err), 400);
+	}
+
+	#[test]
+	fn web_identity_errors_map_like_oauth_token_exchange() {
+		let sts = |code: Option<&str>| {
+			anyhow::Error::new(StsError {
+				code: code.map(String::from),
+				message: "test".to_owned(),
+			})
+		};
+		for (code, want) in [
+			(Some("InvalidIdentityToken"), 400),
+			(Some("IDPRejectedClaim"), 400),
+			(Some("AccessDenied"), 400),
+			(Some("ExpiredTokenException"), 401),
+			(Some("Throttling"), 502),
+			(Some("IDPCommunicationError"), 502),
+			(None, 502),
+			(Some("RegionDisabledException"), 500),
+		] {
+			assert_eq!(status(web_identity_error(sts(code))), want, "{code:?}");
+		}
+		// Anything else is the gateway's own failure.
+		assert_eq!(status(web_identity_error(anyhow::anyhow!("x"))), 500);
+	}
+
+	fn status(error: ProxyError) -> u16 {
+		error.into_response_with_grpc(false).status().as_u16()
+	}
+
+	#[test]
+	fn web_identity_session_name_from_config() {
+		let token = WebIdentityToken {
+			claims: claims(
+				serde_json::json!({"sub": "user/alice", "email": "alice@example.com", "team": "payments"}),
+				"a.b.c",
+			),
+			cache_subject: "token#test".to_owned(),
+			default_session_name: "user.alice".to_owned(),
+		};
+		for (session_name, want) in [
+			(serde_json::Value::Null, Some("user.alice")),
+			(serde_json::json!("fixed-name"), Some("fixed-name")),
+			(
+				serde_json::json!({"expression": "jwt.email"}),
+				Some("alice@example.com"),
+			),
+			(
+				serde_json::json!({"expression": r#"jwt.team + "." + jwt.sub.replace("user/", "")"#}),
+				Some("payments.alice"),
+			),
+			// STS rejects '/', so the request fails instead of signing.
+			(serde_json::json!({"expression": "jwt.sub"}), None),
+		] {
+			let web_identity: AwsWebIdentity = serde_json::from_value(serde_json::json!({
+				"roleArn": "arn:aws:iam::123456789012:role/user",
+				"token": {"request": {}},
+				"sessionName": session_name,
+			}))
+			.unwrap_or_else(|e| panic!("{session_name}: {e}"));
+			let got = resolve_web_identity_session_name(&web_identity, &token, &request(&[])).ok();
+			assert_eq!(got.as_deref(), want, "{session_name}");
+		}
 	}
 }
 
@@ -977,6 +1586,7 @@ mod cache_key_tests {
 				.as_ref()
 				.and_then(|name| name.static_name().map(String::from)),
 			external_id: assume_role.external_id.clone(),
+			web_identity_subject: None,
 			tags: assume_role.tags.static_tags(),
 		}
 	}
@@ -1050,6 +1660,7 @@ mod cache_key_tests {
 			resolved_sts_region: "us-east-1".to_string(),
 			session_name: Some("team-a-invoicer".to_string()),
 			external_id: None,
+			web_identity_subject: None,
 			tags: tags(&[]).static_tags(),
 		};
 		let resolved_key = AssumeRoleCacheKey {
@@ -1084,6 +1695,7 @@ mod cache_key_tests {
 			resolved_sts_region: "us-east-1".to_string(),
 			session_name: None,
 			external_id: None,
+			web_identity_subject: None,
 			tags: tags(&[("Team", "acme")]).static_tags(),
 		};
 		let resolved_key = AssumeRoleCacheKey {
@@ -1436,6 +2048,7 @@ mod assume_role_cache_tests {
 			resolved_sts_region: "us-east-1".to_string(),
 			session_name: None,
 			external_id: None,
+			web_identity_subject: None,
 			tags: tags
 				.iter()
 				.map(|(k, v)| (k.to_string(), v.to_string()))

@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+# Each caller's OIDC token becomes their own AWS session: backendAuth.aws
+# exchanges it with AssumeRoleWithWebIdentity and signs with the result.
+binds:
+# STS, to see which session a token maps to (GetCallerIdentity).
+- port: 3000
+  listeners:
+  - routes:
+    - policies:
+        urlRewrite:
+          authority:
+            full: sts.us-west-2.amazonaws.com
+      backends:
+      - host: sts.us-west-2.amazonaws.com:443
+        policies:
+          backendTLS: {}
+          backendAuth:
+            aws:
+              region: us-west-2
+              serviceName: sts
+              webIdentity:
+                roleArn: arn:aws:iam::123456789012:role/web-identity-users
+                token:
+                  request: {}
+# S3, with path-style requests (/<bucket>/<key>).
+- port: 3001
+  listeners:
+  - routes:
+    - policies:
+        urlRewrite:
+          authority:
+            full: s3.us-west-2.amazonaws.com
+      backends:
+      - host: s3.us-west-2.amazonaws.com:443
+        policies:
+          backendTLS: {}
+          backendAuth:
+            aws:
+              region: us-west-2
+              serviceName: s3
+              webIdentity:
+                roleArn: arn:aws:iam::123456789012:role/web-identity-users
+                token:
+                  request: {}
+                sessionName:
+                  expression: jwt.email
+                duration: 15m

@@ -4172,6 +4172,33 @@
           ]
         },
         {
+          "description": "Sign with credentials from STS AssumeRoleWithWebIdentity, exchanging a JWT\nfrom `webIdentity.token`, so the gateway needs no AWS credentials of its\nown. Credentials are cached per token subject until shortly before they\nexpire.",
+          "type": "object",
+          "properties": {
+            "webIdentity": {
+              "$ref": "#/$defs/AwsWebIdentity"
+            },
+            "serviceName": {
+              "description": "AWS SigV4 signing service name (for example, \"s3\").",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "region": {
+              "description": "AWS SigV4 signing region, also used for STS.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "webIdentity"
+          ]
+        },
+        {
           "description": "Use implicit AWS authentication (environment variables, IAM roles, etc.)",
           "type": "object",
           "properties": {
@@ -4202,6 +4229,95 @@
             }
           },
           "additionalProperties": false
+        }
+      ]
+    },
+    "AwsWebIdentity": {
+      "type": "object",
+      "properties": {
+        "roleArn": {
+          "description": "AWS IAM role ARN to assume. Its trust policy names the IAM OIDC provider\nfor the token's issuer.",
+          "type": "string"
+        },
+        "token": {
+          "description": "The JWT to exchange.",
+          "$ref": "#/$defs/AwsWebIdentityToken"
+        },
+        "sessionName": {
+          "description": "Session name (RoleSessionName). Either a static string or\n`{expression: ...}` with a CEL expression evaluated against each request,\nwhere `jwt` holds the claims of the token being exchanged, for example\n`jwt.sub.replace(\"/\", \".\")`. Max 64 chars, matching `[\\w+=,.@-]`. If\nunset, the session is named after the token's `sub`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AwsSessionName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duration": {
+          "description": "Lifetime of the credentials STS issues (DurationSeconds), in whole seconds\nfrom 15m to 12h, and at most the role's maximum session duration. If\nunset, STS issues them for one hour.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "roleArn",
+        "token"
+      ]
+    },
+    "AwsWebIdentityToken": {
+      "description": "Where the JWT that `webIdentity` exchanges comes from.",
+      "oneOf": [
+        {
+          "description": "A JWT read from the incoming request. STS validates it; the gateway only\nchecks that it has not expired. Each distinct token is exchanged once.",
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "description": "Where the token is read from in the incoming request. Defaults to the\nAuthorization Bearer header. A JWT authentication policy on the route\nremoves the token from its location unless it sets `preserveToken`.",
+                  "$ref": "#/$defs/AuthorizationLocation",
+                  "default": {
+                    "header": {
+                      "name": "authorization",
+                      "prefix": "Bearer "
+                    }
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "request"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "AwsSessionName": {
+      "description": "Session name (RoleSessionName) in configuration form: a static string, or a\nCEL expression evaluated against each request. Untagged, so a plain string\nkeeps its existing meaning.",
+      "anyOf": [
+        {
+          "description": "Static session name.",
+          "type": "string"
+        },
+        {
+          "description": "CEL expression evaluated against each request to produce the session\nname, for example `jwt.sub` or `request.headers[\"x-team\"]`. If the\nexpression does not produce a valid session name at request time, the\nrequest is rejected.",
+          "type": "object",
+          "properties": {
+            "expression": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "expression"
+          ]
         }
       ]
     },
@@ -4241,28 +4357,6 @@
       "additionalProperties": false,
       "required": [
         "roleArn"
-      ]
-    },
-    "AwsSessionName": {
-      "description": "Session name (RoleSessionName) in configuration form: a static string, or a\nCEL expression evaluated against each request. Untagged, so a plain string\nkeeps its existing meaning.",
-      "anyOf": [
-        {
-          "description": "Static session name.",
-          "type": "string"
-        },
-        {
-          "description": "CEL expression evaluated against each request to produce the session\nname, for example `jwt.sub` or `request.headers[\"x-team\"]`. If the\nexpression does not produce a valid session name at request time, the\nrequest is rejected.",
-          "type": "object",
-          "properties": {
-            "expression": {
-              "$ref": "#/$defs/Expression"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "expression"
-          ]
-        }
       ]
     },
     "AwsSessionTag": {
