@@ -613,18 +613,26 @@ pub(super) async fn sign_request(
 		},
 		_ => None,
 	};
-	let lim = crate::http::buffer_limit(req);
-	let body = match req
-		.body_mut()
-		.inspect(lim)
-		.await
-		.map_err(BackendAuthError::local)?
-	{
-		http::BodyInspection::Complete(body) => body,
-		http::BodyInspection::Partial(_) => {
-			return Err(BackendAuthError::local(anyhow::anyhow!(
-				"request body exceeds buffer limit of {lim} bytes"
-			)));
+	let service = signing_service_name(req, aws_auth).to_owned();
+	let declared_payload = declared_payload_hash(req, &service).map_err(BackendAuthError::local)?;
+	// A declared payload hash is signed as is, so the body streams through.
+	let body = match declared_payload {
+		Some(_) => None,
+		None => {
+			let lim = crate::http::buffer_limit(req);
+			match req
+				.body_mut()
+				.inspect(lim)
+				.await
+				.map_err(BackendAuthError::local)?
+			{
+				http::BodyInspection::Complete(body) => Some(body),
+				http::BodyInspection::Partial(_) => {
+					return Err(BackendAuthError::local(anyhow::anyhow!(
+						"request body exceeds buffer limit of {lim} bytes"
+					)));
+				},
+			}
 		},
 	};
 	// Get the region based on auth mode
@@ -670,14 +678,13 @@ pub(super) async fn sign_request(
 	.map_err(classify_aws_credentials_error)?
 	.into();
 
-	let service = signing_service_name(req, aws_auth);
 	trace!("AWS signing with region: {}, service: {}", region, service);
 
 	// Sign the request
 	let signing_params = SigningParams::builder()
 		.identity(&creds)
 		.region(region)
-		.name(service)
+		.name(&service)
 		.time(std::time::SystemTime::now())
 		.settings(aws_sigv4::http_request::SigningSettings::default())
 		.build()
@@ -696,8 +703,10 @@ pub(super) async fn sign_request(
 					.map(|v_str| (k.as_str(), v_str))
 			})
 			.filter(|(k, _)| should_sign_header(k)),
-		// SignableBody::UnsignedPayload,
-		SignableBody::Bytes(body.as_ref()),
+		match &declared_payload {
+			Some(hash) => SignableBody::Precomputed(hash.clone()),
+			None => SignableBody::Bytes(body.as_deref().unwrap_or_default()),
+		},
 	)
 	.map_err(BackendAuthError::local)?;
 
@@ -726,6 +735,33 @@ fn classify_aws_credentials_error(error: anyhow::Error) -> BackendAuthError {
 	} else {
 		BackendAuthError::Local(error)
 	}
+}
+
+/// The payload hash an S3 client declared in `x-amz-content-sha256`, if the
+/// gateway can sign it as is. S3 builds its canonical request from this header
+/// instead of hashing the body, so the signature has to use the same value.
+/// Chunk-signed uploads chain a signature per chunk from the client's own key,
+/// so they are refused.
+fn declared_payload_hash(req: &http::Request, service: &str) -> anyhow::Result<Option<String>> {
+	if service != "s3" {
+		return Ok(None);
+	}
+	let Some(value) = req.headers().get("x-amz-content-sha256") else {
+		return Ok(None);
+	};
+	let value = value
+		.to_str()
+		.map_err(|_| anyhow::anyhow!("x-amz-content-sha256 is not ASCII"))?;
+	if value == "UNSIGNED-PAYLOAD" || value == "STREAMING-UNSIGNED-PAYLOAD-TRAILER" {
+		return Ok(Some(value.to_owned()));
+	}
+	if value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
+		return Ok(Some(value.to_ascii_lowercase()));
+	}
+	if value.starts_with("STREAMING-") {
+		anyhow::bail!("chunk-signed uploads ({value}) cannot be signed by the gateway");
+	}
+	Ok(None)
 }
 
 fn should_sign_header(name: &str) -> bool {
@@ -957,6 +993,93 @@ mod credential_error_tests {
 				BackendAuthError::CredentialProvider(_)
 			));
 		}
+	}
+}
+
+#[cfg(test)]
+mod payload_hash_tests {
+	use super::*;
+
+	const HEX: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+
+	fn request(content_sha256: Option<&str>, body: Vec<u8>) -> http::Request {
+		let mut builder = ::http::Request::builder()
+			.method("PUT")
+			.uri("https://bucket.s3.us-west-2.amazonaws.com/key");
+		if let Some(value) = content_sha256 {
+			builder = builder.header("x-amz-content-sha256", value);
+		}
+		builder.body(http::Body::from(body)).unwrap()
+	}
+
+	fn explicit(service_name: &str) -> AwsAuth {
+		AwsAuth::ExplicitConfig {
+			access_key_id: SecretString::from("AKIAIOSFODNN7EXAMPLE"),
+			secret_access_key: SecretString::from("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"),
+			region: Some("us-west-2".to_owned()),
+			session_token: None,
+			service_name: Some(service_name.to_owned()),
+		}
+	}
+
+	#[test]
+	fn declared_payload_hash_keeps_signable_values() {
+		for (header, service, want) in [
+			(None, "s3", None),
+			(Some(HEX), "s3", Some(HEX)),
+			(Some("UNSIGNED-PAYLOAD"), "s3", Some("UNSIGNED-PAYLOAD")),
+			(
+				Some("STREAMING-UNSIGNED-PAYLOAD-TRAILER"),
+				"s3",
+				Some("STREAMING-UNSIGNED-PAYLOAD-TRAILER"),
+			),
+			(Some("not-a-hash"), "s3", None),
+			// Other services hash the body themselves.
+			(Some("UNSIGNED-PAYLOAD"), "execute-api", None),
+			(Some(HEX), "bedrock", None),
+		] {
+			assert_eq!(
+				declared_payload_hash(&request(header, vec![]), service)
+					.unwrap()
+					.as_deref(),
+				want,
+				"{header:?} for {service}"
+			);
+		}
+	}
+
+	#[test]
+	fn declared_payload_hash_refuses_chunk_signed_uploads() {
+		let req = request(Some("STREAMING-AWS4-HMAC-SHA256-PAYLOAD"), vec![]);
+		assert!(declared_payload_hash(&req, "s3").is_err());
+	}
+
+	#[tokio::test]
+	async fn sign_request_streams_s3_body_with_declared_hash() {
+		// Over the default buffer limit, which a buffered body would hit.
+		let mut req = request(Some("UNSIGNED-PAYLOAD"), vec![0; 3 << 20]);
+		sign_request(
+			&crate::test_helpers::test_client(),
+			&mut req,
+			&explicit("s3"),
+		)
+		.await
+		.expect("signs without buffering the body");
+		assert!(req.headers().contains_key(http::header::AUTHORIZATION));
+		assert_eq!(req.headers()["x-amz-content-sha256"], "UNSIGNED-PAYLOAD");
+	}
+
+	#[tokio::test]
+	async fn sign_request_buffers_other_services() {
+		let mut req = request(Some("UNSIGNED-PAYLOAD"), vec![0; 3 << 20]);
+		let err = sign_request(
+			&crate::test_helpers::test_client(),
+			&mut req,
+			&explicit("execute-api"),
+		)
+		.await
+		.expect_err("buffers the body as before");
+		assert!(err.to_string().contains("buffer limit"), "got: {err}");
 	}
 }
 
