@@ -3700,6 +3700,79 @@ async fn stateless_to_stateless() {
 }
 
 #[tokio::test]
+async fn client_notification_authorization_filters_each_target_by_method() {
+	let (a, received_a) = mock_mrtr_streamable_http_server().await;
+	let (b, received_b) = mock_mrtr_streamable_http_server().await;
+	let allow = cel::Expression::new_strict(
+		r#"mcp.methodName == "notifications/roots/list_changed" && mcp.target.name == "a""#,
+	)
+	.unwrap();
+	let policy = McpAuthorization::new(RuleSet::new(PolicySet::new(
+		vec![Arc::new(allow)],
+		vec![],
+		vec![],
+	)));
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_policies(
+			"mcp",
+			vec![("a", a.addr, false), ("b", b.addr, false)],
+			false,
+			vec![BackendTrafficPolicy::McpAuthorization(policy)],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let client = reqwest::Client::new();
+	let url = format!("http://{io}/mcp");
+	for method in ["notifications/roots/list_changed", "notifications/custom"] {
+		let body = serde_json::json!({"jsonrpc": "2.0", "method": method});
+		let response = mcp_json_post(&client, &url, &body)
+			.header("mcp-protocol-version", "2026-07-28")
+			.header("mcp-method", method)
+			.send()
+			.await
+			.unwrap();
+		assert_eq!(response.status(), reqwest::StatusCode::ACCEPTED);
+		assert!(response.bytes().await.unwrap().is_empty());
+	}
+	let requests = received_a.lock().unwrap();
+	assert_eq!(requests.len(), 1);
+	assert_eq!(requests[0]["method"], "notifications/roots/list_changed");
+	assert!(received_b.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn client_notification_authorization_preserves_stateless_handshake() {
+	let (mock, received) = mock_mrtr_streamable_http_server().await;
+	let deny = McpAuthorization::new(RuleSet::new(PolicySet::new(
+		vec![],
+		vec![Arc::new(cel::Expression::new_strict("true").unwrap())],
+		vec![],
+	)));
+	let (_bind, io) = setup_proxy_policies(
+		&mock,
+		false,
+		false,
+		vec![BackendTrafficPolicy::McpAuthorization(deny)],
+	)
+	.await;
+	let response = mcp_json_post(
+		&reqwest::Client::new(),
+		&format!("http://{io}/mcp"),
+		&serde_json::json!({"jsonrpc": "2.0", "method": "notifications/roots/list_changed"}),
+	)
+	.send()
+	.await
+	.unwrap();
+	assert_eq!(response.status(), reqwest::StatusCode::ACCEPTED);
+	let requests = received.lock().unwrap();
+	assert_eq!(requests.len(), 2);
+	assert_eq!(requests[0]["method"], "initialize");
+	assert_eq!(requests[1]["method"], "notifications/initialized");
+}
+
+#[tokio::test]
 async fn stateless_initialized_notification_skips_upstreams() {
 	let mock_a = mock_streamable_http_server(true).await;
 	let mock_b = mock_streamable_http_server(true).await;

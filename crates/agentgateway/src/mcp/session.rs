@@ -150,7 +150,7 @@ impl Session {
 						.map(|(target, _)| target)
 				})
 			};
-			match target {
+			let service_name = match target {
 				Some(Ok(service_name)) => {
 					let res = self
 						.send_init_single(ctx.clone(), init_request, service_name)
@@ -172,15 +172,7 @@ impl Session {
 						}
 					}
 					Self::handle_error(Some(RequestId::Number(0)), res, false).await?;
-					// Now send the initialized notification
-					let _ = Self::handle_error(
-						None,
-						self
-							.send_initialized_notification_single(ctx.clone(), service_name)
-							.await,
-						false,
-					)
-					.await?;
+					Some(service_name)
 				},
 				Some(Err(err)) => return Self::handle_error(req_id, Err(err), false).await,
 				None => {
@@ -191,16 +183,17 @@ impl Session {
 							ClientJsonRpcMessage::request(init_request.into(), RequestId::Number(0)),
 						)
 						.await?;
-					let notification = ClientJsonRpcMessage::notification(
-						rmcp::model::InitializedNotification {
-							method: Default::default(),
-							extensions: Default::default(),
-						}
-						.into(),
-					);
-					let _ = self.send(ctx.clone(), notification).await?;
+					None
 				},
-			}
+			};
+			Self::handle_error(
+				None,
+				self
+					.send_initialized_notification(ctx.clone(), service_name)
+					.await,
+				false,
+			)
+			.await?;
 		}
 		// Now we can send the message like normal (if it's tools/call, it'll go to the initialized target)
 		if initialize_upstream {
@@ -511,10 +504,10 @@ impl Session {
 			.await
 	}
 
-	async fn send_initialized_notification_single(
+	async fn send_initialized_notification(
 		&self,
 		ctx: IncomingRequestContext,
-		service_name: &str,
+		service_name: Option<&str>,
 	) -> Result<Response, UpstreamError> {
 		let initialized = rmcp::model::InitializedNotification {
 			method: Default::default(),
@@ -528,10 +521,20 @@ impl Session {
 			l.session_id = session_id;
 		});
 
-		self
-			.relay
-			.send_notification_single(initialized.into(), ctx, service_name)
-			.await
+		match service_name {
+			Some(name) => {
+				self
+					.relay
+					.send_notification_single(initialized.into(), ctx, name)
+					.await
+			},
+			None => {
+				self
+					.relay
+					.send_notification(initialized.into(), ctx, |_| true)
+					.await
+			},
+		}
 	}
 
 	async fn send_internal(
@@ -925,23 +928,30 @@ impl Session {
 				}
 			},
 			ClientJsonRpcMessage::Notification(r) => {
-				let method = match &r.notification {
+				let method: Strng = match &r.notification {
 					ClientNotification::CancelledNotification(r) => r.method.as_str(),
 					ClientNotification::ProgressNotification(r) => r.method.as_str(),
 					ClientNotification::InitializedNotification(r) => r.method.as_str(),
 					ClientNotification::RootsListChangedNotification(r) => r.method.as_str(),
 					ClientNotification::CustomNotification(r) => r.method.as_str(),
 					_ => "unknown",
-				};
-				let (log, _cel) = mcp::handler::setup_request_log(&ctx);
+				}
+				.into();
+				let (log, cel) = mcp::handler::setup_request_log(&ctx);
 				let session_id = (!self.synthetic).then(|| self.id.to_string());
 				log.non_atomic_mutate(|l| {
-					l.method_name = Some(method.into());
+					l.method_name = Some(method.clone());
 					l.session_id = session_id;
 				});
 				// TODO: the notification needs to be fanned out in some cases and sent to a single one in others
 				// however, we don't have a way to map to the correct service yet
-				Box::pin(self.relay.send_notification(r, ctx)).await
+				Box::pin(self.relay.send_notification(r.notification, ctx, |target| {
+					self
+						.relay
+						.policies
+						.validate_notification(target, &method, &cel)
+				}))
+				.await
 			},
 
 			ClientJsonRpcMessage::Response(_) | ClientJsonRpcMessage::Error(_) => {
