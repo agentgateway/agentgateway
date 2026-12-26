@@ -10,7 +10,7 @@ use std::fmt::Debug;
 use std::future::{Future, poll_fn};
 use std::ops::DerefMut;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, SyncView};
 use std::task::{self, Context, Poll, ready};
 use std::time::Duration;
 
@@ -29,7 +29,7 @@ use super::pool::{
 	self, CheckoutResult, ClientConnectError, H2Load, HttpConnection, Key, ReservedHttp1Connection,
 	ReservedHttp2Connection,
 };
-use crate::common::{Exec, SyncWrapper, timer};
+use crate::common::{Exec, timer};
 
 type BoxSendFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
@@ -102,9 +102,8 @@ enum TrySendError<B> {
 #[must_use = "futures do nothing unless polled"]
 pub struct ResponseFuture {
 	#[allow(clippy::type_complexity)]
-	inner: SyncWrapper<
-		Pin<Box<dyn Future<Output = Result<Response<axum_core::body::Body>, Error>> + Send>>,
-	>,
+	inner:
+		SyncView<Pin<Box<dyn Future<Output = Result<Response<axum_core::body::Body>, Error>> + Send>>>,
 }
 
 // ===== impl Client =====
@@ -614,7 +613,7 @@ impl ResponseFuture {
 		F: Future<Output = Result<Response<axum_core::body::Body>, Error>> + Send + 'static,
 	{
 		Self {
-			inner: SyncWrapper::new(Box::pin(value)),
+			inner: SyncView::new(Box::pin(value)),
 		}
 	}
 }
@@ -629,7 +628,7 @@ impl Future for ResponseFuture {
 	type Output = Result<Response<axum_core::body::Body>, Error>;
 
 	fn poll(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
-		self.inner.get_mut().as_mut().poll(cx)
+		Pin::new(&mut self.inner).poll(cx)
 	}
 }
 

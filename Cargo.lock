@@ -118,7 +118,6 @@ dependencies = [
  "http-body-util",
  "parking_lot 0.13.0",
  "pin-project-lite",
- "sync_wrapper",
  "tokio",
  "tracing",
 ]

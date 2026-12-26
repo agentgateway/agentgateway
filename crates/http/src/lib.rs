@@ -127,7 +127,7 @@ impl PolicyResponse {
 /// reachable by value, which is what makes the wrapper Sync.
 pub struct SyncResponse {
 	head: http::response::Parts,
-	body: sync_wrapper::SyncWrapper<Body>,
+	body: std::sync::SyncView<Body>,
 }
 
 impl std::fmt::Debug for SyncResponse {
@@ -143,7 +143,7 @@ impl SyncResponse {
 		let (head, body) = response.into_parts();
 		SyncResponse {
 			head,
-			body: sync_wrapper::SyncWrapper::new(body),
+			body: std::sync::SyncView::new(body),
 		}
 	}
 
