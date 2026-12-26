@@ -26,11 +26,29 @@ fn done_without_usage(#[case] done: &str) {
 	assert_eq!(output.error, None);
 }
 
-#[test]
-fn done_defaults_to_end_turn() {
-	let output = run(vec![text("Hi"), done()]);
-	assert_eq!(shapes(&output), REPLY);
-	assert_eq!(output.sent()[4]["delta"]["stop_reason"], "end_turn");
+#[rstest]
+#[case::text(text("Hi"), "text", "text_delta", "end_turn")]
+#[case::refusal(refusal("No."), "text", "text_delta", "refusal")]
+#[case::call(tool(0, "a", "f", "{}"), "tool_use", "input_json_delta", "tool_use")]
+fn done_without_finish_reason_reflects_the_content(
+	#[case] content: Piece,
+	#[case] block: &str,
+	#[case] delta: &str,
+	#[case] stop_reason: &str,
+) {
+	let output = run(vec![content, done()]);
+	assert_eq!(
+		shapes(&output),
+		[
+			"message_start",
+			&format!("content_block_start 0 {block}"),
+			&format!("content_block_delta 0 {delta}"),
+			"content_block_stop 0",
+			"message_delta",
+			"message_stop",
+		]
+	);
+	assert_eq!(output.sent()[4]["delta"]["stop_reason"], stop_reason);
 }
 
 #[test]
@@ -186,9 +204,38 @@ fn upstream_error_only_fails_open_reply(
 }
 
 #[rstest]
-#[case::tool_calls(text("Hi"), "tool_calls", "tool_use")]
-#[case::function_call(text("Hi"), "function_call", "tool_use")]
-#[case::stop_after_call(tool(0, "call_1", "get", "{}"), "stop", "end_turn")]
+#[case::tool_calls_without_call(text("Hi"), "tool_calls", "end_turn")]
+#[case::function_call_without_call(text("Hi"), "function_call", "end_turn")]
+#[case::tool_calls_after_unnamed_call(unnamed_call(), "tool_calls", "end_turn")]
+#[case::tool_calls_after_refusal(refusal("No."), "tool_calls", "refusal")]
+#[case::tool_calls_after_call(tool(0, "call_1", "get", "{}"), "tool_calls", "tool_use")]
+#[case::stop_after_call(tool(0, "call_1", "get", "{}"), "stop", "tool_use")]
+#[case::stop_after_closed_call(together(vec![tool(0, "call_1", "get", "{}"), text("Hi")]), "stop", "tool_use")]
+#[case::stop_after_cut_call(tool(0, "call_1", "get", "{"), "stop", "end_turn")]
+#[case::tool_calls_after_cut_call(
+	tool(0, "call_1", "get", "{\"a\":\"}\\\""),
+	"tool_calls",
+	"end_turn"
+)]
+#[case::cut_call_after_refusal(together(vec![refusal("No."), tool(0, "call_1", "get", "{")]), "stop", "refusal")]
+#[case::whole_call_beside_cut_call(
+	together(vec![tool(0, "call_1", "get", "{}"), tool(1, "call_2", "get", "{")]), "stop", "tool_use",
+)]
+#[case::call_closed_across_deltas(
+	together(vec![
+		tool(0, "call_1", "get", "{\"a\":\"\\"),
+		calls(&json!([{"index": 0, "function": {"arguments": "\"{\"}"}}])),
+	]), "stop", "tool_use",
+)]
+#[case::call_with_array_arguments(tool(0, "call_1", "get", "[]"), "stop", "end_turn")]
+#[case::call_with_cut_null(tool(0, "call_1", "get", "nu"), "stop", "end_turn")]
+#[case::call_with_missing_value(tool(0, "call_1", "get", "{\"a\":}"), "stop", "end_turn")]
+#[case::call_with_raw_text(tool(0, "call_1", "get", "Paris"), "stop", "end_turn")]
+#[case::call_without_arguments(tool(0, "call_1", "get", ""), "stop", "tool_use")]
+#[case::call_with_null_arguments(tool(0, "call_1", "get", "null"), "stop", "tool_use")]
+#[case::unknown_after_call(tool(0, "call_1", "get", "{}"), "eos", "tool_use")]
+#[case::length_after_call(tool(0, "call_1", "get", "{}"), "length", "max_tokens")]
+#[case::content_filter_after_call(tool(0, "call_1", "get", "{}"), "content_filter", "refusal")]
 #[case::content_filter(text("Hi"), "content_filter", "refusal")]
 fn maps_finish_reason(#[case] content: Piece, #[case] reason: &str, #[case] stop_reason: &str) {
 	let output = run(vec![content, finish(reason), usage(3, 2, 5), done()]);
@@ -231,7 +278,7 @@ fn sends_refusal_in_its_own_block(#[case] deltas: Vec<Value>, #[case] blocks: &[
 	let output = run(pieces());
 	let mut sent = vec![String::new(); output.of_type("content_block_start").len()];
 	for event in output.of_type("content_block_delta") {
-		let index = event["index"].as_u64().unwrap() as usize;
+		let index = usize::try_from(event["index"].as_u64().unwrap()).unwrap();
 		sent[index].push_str(event["delta"]["text"].as_str().unwrap());
 	}
 	assert_eq!(sent, blocks);
@@ -372,6 +419,33 @@ fn flushes_arguments_when_tool_is_named() {
 	assert_eq!(sent[1]["content_block"]["id"], "call_1");
 	assert_eq!(sent[1]["content_block"]["name"], "f");
 	assert_eq!(sent[2]["delta"]["partial_json"], "{\"a\":1}");
+}
+
+#[rstest]
+#[case::cut(vec![tool(1, "b", "g", "nu")], &["nu"])]
+#[case::cut_before_text(vec![tool(1, "b", "g", "nu"), text("Hi")], &["nu"])]
+#[case::cut_across_deltas(vec![tool(1, "b", "g", " n"), more_arguments(1, "u")], &[" nu"])]
+#[case::finished_after_text(vec![tool(1, "b", "g", "nu"), text("Hi"), more_arguments(1, "ll")], &["nu", "ll"])]
+#[case::no_input(vec![tool(1, "b", "g", "nu"), more_arguments(1, "ll")], &[])]
+fn cut_null_arguments_do_not_look_like_no_input(
+	#[case] second_call: Vec<Piece>,
+	#[case] sent: &[&str],
+) {
+	let mut pieces = vec![tool(0, "a", "f", "{}")];
+	pieces.extend(second_call);
+	pieces.extend([finish("stop"), usage(1, 1, 2)]);
+	let output = run(pieces);
+	let arguments: Vec<&Value> = output
+		.of_type("content_block_delta")
+		.into_iter()
+		.filter(|event| event["index"] == 1)
+		.map(|event| &event["delta"]["partial_json"])
+		.collect();
+	assert_eq!(arguments, sent);
+	assert_eq!(
+		output.of_type("message_delta")[0]["delta"]["stop_reason"],
+		"tool_use"
+	);
 }
 
 #[test]
@@ -673,6 +747,19 @@ fn emitted_arguments_count_toward_token_timing(
 	assert_eq!(gaps(&output.telemetry), gaps_after_text);
 }
 
+#[test]
+fn reports_unnamed_call_as_dropped() {
+	let output = run(vec![unnamed_call(), finish("tool_calls"), usage(1, 1, 2)]);
+	assert_eq!(
+		shapes(&output),
+		["message_start", "message_delta", "message_stop"]
+	);
+	assert_eq!(
+		json!(output.dropped),
+		json!({"unsupported": ["tool call 0"]})
+	);
+}
+
 #[rstest]
 #[case::client_disconnect(vec![], false)]
 #[case::upstream_failure(vec![Piece::Fail], true)]
@@ -845,6 +932,14 @@ fn tool(index: u32, id: &str, name: &str, arguments: &str) -> Piece {
 
 fn calls(calls: &Value) -> Piece {
 	chunk(&json!({"index": 0, "delta": {"tool_calls": calls}}))
+}
+
+fn more_arguments(index: u32, arguments: &str) -> Piece {
+	calls(&json!([{"index": index, "function": {"arguments": arguments}}]))
+}
+
+fn unnamed_call() -> Piece {
+	calls(&json!([{"index": 0, "id": "call_1", "function": {"arguments": "{}"}}]))
 }
 
 fn done() -> Piece {

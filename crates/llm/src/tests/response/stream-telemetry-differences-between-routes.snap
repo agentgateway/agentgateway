@@ -26,6 +26,9 @@ response/completions/stream-gemini_tool_signature.json
 response/completions/stream-parallel_tool_calls.json
   output_messages[0].finish_reason: "tool_calls" (completions-completions) | "tool_use" (completions-messages) | "completed" (completions-responses)
 
+response/completions/stream-tool_call_finish_stop.json
+  output_messages[0].finish_reason: "tool_use" (completions-messages) | "completed" (completions-responses)
+
 response/completions/stream-truncated_tool_call.json
   output_messages[0].finish_reason: "length" (completions-completions) | "max_tokens" (completions-messages) | "incomplete" (completions-responses)
 

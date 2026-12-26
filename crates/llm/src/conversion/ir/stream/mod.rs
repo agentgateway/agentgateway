@@ -99,7 +99,7 @@ pub enum Progress {
 }
 
 pub struct Ending {
-	/// `None` when the provider ended the reply without a reason.
+	/// `None` means the reader saw the reply end but couldn't determine why.
 	pub reason: Option<StopReason>,
 }
 

@@ -83,10 +83,10 @@ impl ReadEvents for StreamReader {
 				);
 			}
 			if state.ending.is_none() {
-				let ending = self
-					.pending_ending
-					.take()
-					.unwrap_or(Ending { reason: None });
+				// `[DONE]` alone still means the provider completed the reply.
+				let ending = self.pending_ending.take().unwrap_or(Ending {
+					reason: Some(StopReason::Completed),
+				});
 				state.ending = Some(Ok(ending));
 			}
 			return Ok(Progress::Done);
@@ -156,13 +156,10 @@ impl ReadEvents for StreamReader {
 			},
 			Some(ChunkFinishReason::Standard(reason)) => {
 				self.finish_reason = crate::types::serialize_str(&reason).map(|name| (choice.index, name));
-				let reason = match reason {
-					FinishReason::ToolCalls | FinishReason::FunctionCall => StopReason::ToolUse,
-					reason => read_stop_reason(
-						Some(reason),
-						stop_sequence(choice.stop_reason.as_ref(), choice.matched_stop.as_ref()),
-					),
-				};
+				let reason = read_stop_reason(
+					Some(reason),
+					stop_sequence(choice.stop_reason.as_ref(), choice.matched_stop.as_ref()),
+				);
 				self.pending_ending = Some(Ending {
 					reason: Some(reason),
 				});

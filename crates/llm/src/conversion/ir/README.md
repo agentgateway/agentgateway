@@ -66,3 +66,5 @@ tool names.
 - Put cross-format buffered tests in `ir/tests.rs`.
 - Test streamed translations through their route entry points in
   `ir/stream/tests/`.
+- When a format's streamed and buffered replies should agree, compare its
+  reader or writer on its own in `ir/stream/tests/agreement.rs`.

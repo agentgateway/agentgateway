@@ -74,14 +74,9 @@ impl ReadEvents for StreamReader {
 		let emit = &mut emit;
 		if data == b"[DONE]" {
 			self.start(state, emit);
-			let reason = if self.emitted_tool_call {
-				Some(StopReason::ToolUse)
-			} else if self.emitted_refusal {
-				// Without response.completed, writers still need a reason to finish a refusal.
-				Some(StopReason::Completed)
-			} else {
-				None
-			};
+			// Without response.completed, writers still need a reason to finish a call or refusal.
+			let reason =
+				(self.emitted_tool_call || self.emitted_refusal).then_some(StopReason::Completed);
 			return Ok(end(state, reason));
 		}
 		let Ok(wire) = serde_json::from_slice::<Wire>(data) else {
@@ -281,12 +276,7 @@ impl ReadEvents for StreamReader {
 			Wire::ResponseCompleted(completed) => {
 				self.read_response(completed.response, true, state);
 				self.start(state, emit);
-				let reason = if self.emitted_tool_call {
-					StopReason::ToolUse
-				} else {
-					StopReason::Completed
-				};
-				return Ok(end(state, Some(reason)));
+				return Ok(end(state, Some(StopReason::Completed)));
 			},
 			Wire::ResponseIncomplete(incomplete) => {
 				let reason = match &incomplete.response.incomplete_details {

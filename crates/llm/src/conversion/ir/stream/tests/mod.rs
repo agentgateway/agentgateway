@@ -22,6 +22,8 @@ use crate::{
 	StreamingUsageGuard, StreamingUsageReporter,
 };
 
+mod agreement;
+
 // TODO(mk): Share lifecycle tests across routes as they move onto `serve`.
 mod completions_to_messages;
 mod completions_to_responses;
