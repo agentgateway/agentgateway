@@ -8,6 +8,7 @@ use vector_map::VecMap;
 
 use crate::cel::ContextBuilder;
 use crate::http::authorization::{RuleSet, RuleSets};
+use crate::mcp::{MCPInfo, MCPTarget, MCPView};
 use crate::*;
 
 #[apply(schema!)]
@@ -51,14 +52,39 @@ impl McpAuthorizationSet {
 	}
 
 	pub fn validate(&self, res: &ResourceType, method_name: &Strng, cel: &CelExecWrapper) -> bool {
+		self.validate_method(method_name, cel, || {
+			tracing::debug!("Checking RBAC for resource: {:?}", res);
+			MCPInfo::from(res)
+		})
+	}
+
+	pub(super) fn validate_notification(
+		&self,
+		target: &str,
+		method_name: &Strng,
+		cel: &CelExecWrapper,
+	) -> bool {
+		self.validate_method(method_name, cel, || MCPInfo {
+			target: Some(MCPTarget {
+				name: target.to_string(),
+			}),
+			..Default::default()
+		})
+	}
+
+	fn validate_method(
+		&self,
+		method_name: &Strng,
+		cel: &CelExecWrapper,
+		info: impl FnOnce() -> MCPInfo,
+	) -> bool {
 		if !self.0.has_rules() {
 			return true;
 		}
-		tracing::debug!("Checking RBAC for resource: {:?}", res);
-		let mut mcp = crate::mcp::MCPInfo::from(res);
+		let mut mcp = info();
 		mcp.method_name = Some(method_name.clone());
 		let mut exec = cel.0.executor();
-		exec.mcp = Some(crate::mcp::MCPView::new(&mcp));
+		exec.mcp = Some(MCPView::new(&mcp));
 		self.0.validate(&exec)
 	}
 
