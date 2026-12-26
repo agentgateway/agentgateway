@@ -2640,6 +2640,42 @@ fn configure_standalone_service_with_app_protocol(t: &TestBind, app_protocol: Op
 		.unwrap();
 }
 
+fn add_standalone_endpoint(t: &TestBind, endpoint: SocketAddr) {
+	use crate::store::LocalWorkload;
+	use crate::types::discovery::Workload;
+
+	let service = t
+		.pi
+		.stores
+		.read_discovery()
+		.services
+		.get_by_namespaced_host(&NamespacedHostname {
+			namespace: "default".into(),
+			hostname: STANDALONE_SERVICE_NAME.into(),
+		})
+		.expect("standalone service should be configured");
+	let workload = LocalWorkload {
+		workload: Workload {
+			uid: "standalone-endpoint".into(),
+			workload_ips: vec![endpoint.ip()],
+			..Default::default()
+		},
+		services: HashMap::from([(
+			format!("default/{STANDALONE_SERVICE_NAME}"),
+			HashMap::from([(STANDALONE_SERVICE_PORT, endpoint.port())]),
+		)]),
+	};
+	t.pi
+		.stores
+		.discovery
+		.sync_local(
+			vec![service.as_ref().clone()],
+			vec![workload],
+			Default::default(),
+		)
+		.unwrap();
+}
+
 /// Selects `target` like a normal EPP, then replaces the upstream response with an ImmediateResponse.
 struct ImmediateResponseInferenceRouter(StandaloneInferenceRouter);
 
@@ -3003,6 +3039,65 @@ mod standalone_inference_routing {
 				.len(),
 			0,
 			"validated mode should reject destinations outside local service endpoints",
+		);
+	}
+
+	#[tokio::test]
+	async fn standalone_inference_routing_retries_destination_not_yet_discovered() {
+		let backend = named_backend("backend").await;
+		let target = backend.address().to_string();
+		let request_headers_seen = Arc::new(AtomicUsize::new(0));
+		let ext_proc = {
+			let request_headers_seen = request_headers_seen.clone();
+			ExtProcMock::new(move || {
+				StandaloneInferenceRouter::new(Some(target.clone()), request_headers_seen.clone())
+			})
+			.spawn()
+			.await
+		};
+		let mut bind = setup_proxy_test("{}").unwrap().with_bind(simple_bind());
+		configure_standalone_service(&bind);
+		bind
+			.attach_route(json!({
+				"name": "standalone-epp-retry",
+				"policies": {"retry": {"attempts": 5, "backoff": "100ms"}},
+				"backends": [{
+					"service": {
+						"name": STANDALONE_SERVICE_REF,
+						"port": STANDALONE_SERVICE_PORT,
+					},
+					"policies": {
+						"inferenceRouting": {
+							"endpointPicker": {"host": ext_proc.address.to_string()},
+						},
+					},
+				}],
+			}))
+			.await;
+		let io = bind.serve_http(BIND_KEY);
+
+		let request = send_request(io, Method::GET, "http://lo");
+		let discover = async {
+			while request_headers_seen.load(Ordering::SeqCst) == 0 {
+				tokio::time::sleep(Duration::from_millis(1)).await;
+			}
+			tokio::time::sleep(Duration::from_millis(50)).await;
+			add_standalone_endpoint(&bind, *backend.address());
+		};
+		let (res, ()) = tokio::join!(request, discover);
+
+		assert_eq!(res.status(), 200);
+		assert!(
+			request_headers_seen.load(Ordering::SeqCst) > 1,
+			"each attempt should consult the EPP again",
+		);
+		assert_eq!(
+			backend
+				.received_requests()
+				.await
+				.expect("backend recording should be enabled")
+				.len(),
+			1,
 		);
 	}
 
