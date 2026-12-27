@@ -286,6 +286,10 @@ impl InferencePoolRouter {
 		}
 		Ok(())
 	}
+
+	pub(crate) async fn wait_for_immediate_response(&self) -> Option<http::Response> {
+		self.ext_proc.as_ref()?.wait_for_immediate_response().await
+	}
 }
 
 #[apply(schema!)]
@@ -360,6 +364,10 @@ pub struct ExtProcRequest {
 }
 
 impl ExtProcRequest {
+	pub(crate) async fn wait_for_immediate_response(&self) -> Option<http::Response> {
+		self.ext_proc.as_ref()?.wait_for_immediate_response().await
+	}
+
 	pub async fn mutate_request(&mut self, req: &mut http::Request) -> Result<(), ProxyError> {
 		let Some(ext_proc) = &mut self.ext_proc else {
 			return Ok(());
@@ -413,13 +421,7 @@ impl ExtProcRequest {
 	}
 
 	pub fn take_body_immediate_response(&self) -> Option<http::Response> {
-		self
-			.ext_proc
-			.as_ref()?
-			.request_body_immediate_response
-			.lock()
-			.unwrap()
-			.take()
+		self.ext_proc.as_ref()?.take_immediate_response()
 	}
 }
 
@@ -428,7 +430,8 @@ impl ExtProcRequest {
 struct ExtProcInstance {
 	failure_mode: FailureMode,
 	skipped: bool,
-	request_body_immediate_response: Arc<Mutex<Option<http::Response>>>,
+	immediate_response: Arc<Mutex<Option<http::Response>>>,
+	immediate_response_notify: CancellationToken,
 	protocol_config_sent: bool,
 	mode_state: ModeStateMachine,
 	span_client: PolicyClient,
@@ -449,6 +452,15 @@ struct ExtProcInstance {
 }
 
 impl ExtProcInstance {
+	fn take_immediate_response(&self) -> Option<http::Response> {
+		self.immediate_response.lock().unwrap().take()
+	}
+
+	async fn wait_for_immediate_response(&self) -> Option<http::Response> {
+		self.immediate_response_notify.cancelled().await;
+		self.take_immediate_response()
+	}
+
 	#[allow(clippy::too_many_arguments)]
 	fn new(
 		client: PolicyClient,
@@ -465,7 +477,8 @@ impl ExtProcInstance {
 		let chan = target.grpc_channel(client.clone());
 		Self {
 			skipped: Default::default(),
-			request_body_immediate_response: Arc::new(Mutex::new(None)),
+			immediate_response: Arc::new(Mutex::new(None)),
+			immediate_response_notify: CancellationToken::new(),
 			failure_mode,
 			protocol_config_sent: false,
 			mode_state: processing_options.into(),
@@ -503,6 +516,8 @@ impl ExtProcInstance {
 		let span_client = self.span_client.clone();
 		let span_target = self.span_target.clone();
 		let cancel = self.cancel.clone();
+		let immediate_response = self.immediate_response.clone();
+		let immediate_response_notify = self.immediate_response_notify.clone();
 		let (tx_req, mut rx_req) = tokio::sync::mpsc::channel(10);
 		let (tx_resp, mut rx_resp) = tokio::sync::mpsc::channel(10);
 		// Enqueueing a ProcessingRequest does not mean we connected to the processor.
@@ -540,6 +555,13 @@ impl ExtProcInstance {
 				match responses.message().await {
 					Ok(Some(item)) => {
 						trace!("received response item {item:?}");
+						if immediate_response_notify.is_cancelled() {
+							continue;
+						}
+						if let Some(resp) = to_immediate_response(&item) {
+							*immediate_response.lock().unwrap() = Some(resp);
+							immediate_response_notify.cancel();
+						}
 						if tx_resp.send(item).await.is_err() {
 							return;
 						}
@@ -548,7 +570,7 @@ impl ExtProcInstance {
 						if let Some(span) = span.as_deref_mut() {
 							span.record_grpc_status(tonic::Code::Ok);
 						}
-						cleanly_closed.store(true, Ordering::Relaxed);
+						cleanly_closed.store(true, Ordering::Release);
 						return;
 					},
 					Err(error) => {
@@ -609,7 +631,7 @@ impl ExtProcInstance {
 			.send(req)
 			.await
 			.map_err(|_| Error::RequestSend);
-		if result.is_err() && self.cleanly_closed.load(Ordering::Relaxed) {
+		if result.is_err() && self.cleanly_closed.load(Ordering::Acquire) {
 			self.skipped = true;
 			return Ok(());
 		}
@@ -888,7 +910,7 @@ impl ExtProcInstance {
 	) {
 		loop {
 			let Some(presp) = rx.recv().await else {
-				if !cleanly_closed.load(Ordering::Relaxed) {
+				if !cleanly_closed.load(Ordering::Acquire) {
 					let _ = tx_chunk.send(Err(Error::NoMoreResponses)).await;
 				}
 				return;
@@ -1325,7 +1347,6 @@ impl ExtProcInstance {
 				if !step.eos && request_fsm.body_path != BodyPath::BufferedPartial {
 					request_fsm.enter_streaming_continuation();
 					trace!("spawn body!");
-					let immediate_response = self.request_body_immediate_response.clone();
 					let cleanly_closed = self.cleanly_closed.clone();
 					let request_trailers = request_trailers.clone();
 					// Move remaining body response handling to an async task so we can return
@@ -1333,14 +1354,16 @@ impl ExtProcInstance {
 					tokio::task::spawn(async move {
 						loop {
 							let Some(presp) = rx.recv().await else {
-								if !cleanly_closed.load(Ordering::Relaxed) {
+								if !cleanly_closed.load(Ordering::Acquire) {
 									let _ = tx_chunk.send(Err(Error::NoMoreResponses)).await;
 								}
 								return;
 							};
-							if let Some(resp) = to_immediate_response(&presp) {
+							if matches!(
+								&presp.response,
+								Some(processing_response::Response::ImmediateResponse(_))
+							) {
 								trace!("got immediate response during request body streaming");
-								*immediate_response.lock().unwrap() = Some(resp);
 								return;
 							}
 							let response = handle_response_for_request_mutation(
@@ -1556,9 +1579,9 @@ impl ExtProcInstance {
 		if self.skipped {
 			return Ok((response, None));
 		}
-		if self.cleanly_closed.load(Ordering::Relaxed) {
+		if self.cleanly_closed.load(Ordering::Acquire) {
 			self.skipped = true;
-			return Ok((response, None));
+			return Ok((response, self.take_immediate_response()));
 		}
 		let response_trailers = Arc::new(Mutex::new(None));
 		let headers = resp_to_header_map(&response);
@@ -1634,7 +1657,10 @@ impl ExtProcInstance {
 				})
 				.await?;
 			if self.skipped {
-				return Ok((http::Response::from_parts(parts, body), None));
+				return Ok((
+					http::Response::from_parts(parts, body),
+					self.take_immediate_response(),
+				));
 			}
 			self.mark_protocol_config_sent_if(sends_protocol_config);
 		}
