@@ -56,6 +56,6 @@ status:
     - lastTransitionTime: fake
       message: spec.policies.mcp.authentication is deprecated. Use spec.traffic.jwtAuthentication.mcp
         on an AgentgatewayPolicy instead.
-      reason: DeprecatedMCPAuthentication
+      reason: DeprecatedFields
       status: "True"
       type: Deprecated

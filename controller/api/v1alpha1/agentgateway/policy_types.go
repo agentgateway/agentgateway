@@ -31,11 +31,12 @@ const (
 	//
 	PolicyConditionAttached PolicyConditionType = "Attached"
 
-	// PolicyConditionDeprecated indicates that the policy uses a deprecated field.
+	// PolicyConditionDeprecated indicates that the resource uses one or more deprecated fields.
 	PolicyConditionDeprecated PolicyConditionType = "Deprecated"
 
-	// PolicyReasonDeprecatedMCPAuthentication indicates use of backend MCP authentication.
-	PolicyReasonDeprecatedMCPAuthentication PolicyConditionReason = "DeprecatedMCPAuthentication"
+	// PolicyReasonDeprecatedFields is used with the `Deprecated` condition. The message lists each
+	// deprecated field in use and its replacement.
+	PolicyReasonDeprecatedFields PolicyConditionReason = "DeprecatedFields"
 
 	// PolicyReasonValid is used with the `Accepted` condition when the policy
 	// has been accepted by the system.

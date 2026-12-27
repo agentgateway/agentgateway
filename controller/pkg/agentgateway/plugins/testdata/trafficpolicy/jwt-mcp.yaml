@@ -48,7 +48,7 @@ status:
     conditions:
     - lastTransitionTime: "2026-04-22T17:57:23Z"
       message: spec.backend.mcp.authentication is deprecated.
-      reason: DeprecatedMCPAuthentication
+      reason: DeprecatedFields
       status: "True"
       type: Deprecated
 ---

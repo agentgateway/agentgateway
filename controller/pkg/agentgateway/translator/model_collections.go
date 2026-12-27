@@ -61,6 +61,15 @@ func TranslateModel(ctx RouteContext, obj *agentgateway.AgentgatewayModel) (*age
 	if status == nil {
 		return &agentgateway.AgentgatewayModelStatus{}, resources
 	}
+	var deprecations []string
+	if policies := obj.Spec.Policies; policies != nil {
+		deprecations = plugins.PromptGuardDeprecations(policies.PromptGuard, "spec.policies.promptGuard")
+	}
+	for i, parent := range status.Parents {
+		if string(parent.ControllerName) == ctx.ControllerName {
+			status.Parents[i].Conditions = plugins.UpdateDeprecatedCondition(parent.Conditions, obj.Generation, deprecations)
+		}
+	}
 	return &agentgateway.AgentgatewayModelStatus{Parents: status.Parents}, resources
 }
 

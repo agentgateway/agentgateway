@@ -113,7 +113,7 @@ status:
       - lastTransitionTime: fake
         message: spec.backend.mcp.authentication is deprecated. Use spec.traffic.jwtAuthentication.mcp
           on an AgentgatewayPolicy instead.
-        reason: DeprecatedMCPAuthentication
+        reason: DeprecatedFields
         status: "True"
         type: Deprecated
       controllerName: agentgateway.dev/agentgateway

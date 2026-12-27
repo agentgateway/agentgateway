@@ -324,8 +324,9 @@ func TranslateAgentgatewayPolicy(
 		}, existingStatus, policy.Generation, attachmentErrorConditionMap(baseConds, attachmentErrors), controller))
 	}
 
+	deprecations := BackendPolicyDeprecations(policy.Spec.Backend, "spec.backend")
 	for i := range ancestors {
-		ancestors[i].Conditions = UpdateBackendPolicyDeprecation(ancestors[i].Conditions, policy.Generation, policy.Spec.Backend, "spec.backend")
+		ancestors[i].Conditions = UpdateDeprecatedCondition(ancestors[i].Conditions, policy.Generation, deprecations)
 	}
 
 	// Sort only our new entries. MergeAncestors keeps existing entries in place, matching the order the status
