@@ -2330,7 +2330,7 @@
           "$ref": "#/$defs/AwsWebIdentityToken"
         },
         "sessionName": {
-          "description": "Session name (RoleSessionName). Either a static string or\n`{expression: ...}` with a CEL expression evaluated against each request,\nwhere `jwt` holds the claims of the token being exchanged, for example\n`jwt.sub.replace(\"/\", \".\")`. Max 64 chars, matching `[\\w+=,.@-]`. If\nunset, the session is named after the token's `sub`.",
+          "description": "Session name (RoleSessionName). Either a static string or\n`{expression: ...}` with a CEL expression evaluated against each request,\nwhere `jwt` holds the claims of the token being exchanged, for example\n`jwt.sub.replace(\"/\", \".\")`. Max 64 chars, matching `[\\w+=,.@-]`. If\nunset, `request` names the session after the token's `sub`, and\n`substrate` names it `<atespace>.<name>` after the actor.",
           "anyOf": [
             {
               "$ref": "#/$defs/AwsSessionName"
@@ -2383,6 +2383,35 @@
           },
           "required": [
             "request"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A JWT for the Substrate actor that sent the request, minted by the\nroute's substrateEgress policy. Credentials are cached per actor.",
+          "type": "object",
+          "properties": {
+            "substrate": {
+              "type": "object",
+              "properties": {
+                "audiences": {
+                  "description": "Audiences of the actor JWT: the OIDC provider's client IDs.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": [
+                    "sts.amazonaws.com"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "audiences"
+              ]
+            }
+          },
+          "required": [
+            "substrate"
           ],
           "additionalProperties": false
         }

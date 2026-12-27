@@ -17,6 +17,7 @@ use tokio::sync::{Mutex, OnceCell};
 
 use super::BackendAuthError;
 use crate::http::expiring_cache::ExpiringCache;
+use crate::http::substrate::ActorJwtMinter;
 use crate::llm::bedrock::AwsRegion;
 use crate::proxy::ProxyError;
 use crate::util::ErrorContext;
@@ -99,7 +100,8 @@ pub struct AwsWebIdentity {
 	/// `{expression: ...}` with a CEL expression evaluated against each request,
 	/// where `jwt` holds the claims of the token being exchanged, for example
 	/// `jwt.sub.replace("/", ".")`. Max 64 chars, matching `[\w+=,.@-]`. If
-	/// unset, the session is named after the token's `sub`.
+	/// unset, `request` names the session after the token's `sub`, and
+	/// `substrate` names it `<atespace>.<name>` after the actor.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub session_name: Option<AwsSessionName>,
 	/// Lifetime of the credentials STS issues (DurationSeconds), in whole seconds
@@ -146,7 +148,21 @@ pub enum AwsWebIdentityToken {
 		#[serde(default)]
 		source: super::AuthorizationLocation,
 	},
+	/// A JWT for the Substrate actor that sent the request, minted by the
+	/// route's substrateEgress policy. Credentials are cached per actor.
+	Substrate {
+		/// Audiences of the actor JWT: the OIDC provider's client IDs.
+		#[serde(default = "default_web_identity_audiences")]
+		audiences: Vec<String>,
+	},
 }
+
+fn default_web_identity_audiences() -> Vec<String> {
+	vec!["sts.amazonaws.com".to_owned()]
+}
+
+/// Lifetime of the actor JWT the gateway exchanges at STS.
+const ACTOR_JWT_SECONDS: i64 = 900;
 
 #[derive(Default, Clone)]
 pub struct AwsCredentialsCache(Arc<Mutex<Option<Credentials>>>);
@@ -718,7 +734,21 @@ pub(super) async fn sign_request(
 			web_identity_cache,
 			..
 		} => {
-			let token = web_identity_token(web_identity, req)?;
+			let token = match &web_identity.token {
+				AwsWebIdentityToken::Request { source } => request_token(source, req)?,
+				AwsWebIdentityToken::Substrate { audiences } => {
+					let minter = req
+						.extensions()
+						.get::<ActorJwtMinter>()
+						.cloned()
+						.ok_or_else(|| {
+							BackendAuthError::local(anyhow::anyhow!(
+								"webIdentity token.substrate needs the substrateEgress policy on the route"
+							))
+						})?;
+					Box::pin(actor_token(minter, audiences)).await?
+				},
+			};
 			let session_name = resolve_web_identity_session_name(web_identity, &token, req)
 				.map_err(BackendAuthError::local)?;
 			Some((web_identity, web_identity_cache, token, session_name))
@@ -795,7 +825,7 @@ pub(super) async fn sign_request(
 		)
 		.await
 		.unwrap_or_else(|_| Err(StsError::timed_out().into()))
-		.map_err(web_identity_error)?,
+		.map_err(|e| web_identity_error(&web_identity.token, e))?,
 		None => tokio::time::timeout(
 			super::CLOUD_AUTH_TIMEOUT,
 			Box::pin(load_credentials(
@@ -1126,27 +1156,44 @@ impl StsError {
 	}
 }
 
-/// How a failed exchange maps to a response, as for oauthTokenExchange: STS
-/// rejecting the caller's token is the caller's error.
-fn web_identity_error(error: anyhow::Error) -> ProxyError {
-	let Some(code) = error.downcast_ref::<StsError>().map(|sts| sts.code.clone()) else {
+/// How a failed exchange maps to a response. `token.request` follows
+/// oauthTokenExchange: STS rejecting the caller's token is the caller's error.
+/// `token.substrate` follows substrateEgress: STS rejecting the actor is an
+/// egress denial.
+fn web_identity_error(token: &AwsWebIdentityToken, error: anyhow::Error) -> ProxyError {
+	let Some(sts) = error.downcast_ref::<StsError>() else {
 		return BackendAuthError::local(error).into();
 	};
-	match code.as_deref() {
-		Some("ExpiredTokenException") => {
-			debug!(%error, "STS rejected an expired webIdentity token");
+	let code = sts.code.as_deref();
+	let denied = matches!(
+		code,
+		Some("InvalidIdentityToken" | "ExpiredTokenException" | "IDPRejectedClaim" | "AccessDenied")
+	);
+	let unavailable = matches!(code, None | Some("Throttling" | "IDPCommunicationError"));
+	match token {
+		AwsWebIdentityToken::Request { .. } if code == Some("ExpiredTokenException") => {
+			debug!(error = %sts, "STS rejected an expired webIdentity token");
 			ProxyError::JwtAuthenticationFailure(crate::http::jwt::TokenError::Invalid(
 				jsonwebtoken::errors::ErrorKind::ExpiredSignature.into(),
 			))
 		},
-		Some("InvalidIdentityToken" | "IDPRejectedClaim" | "AccessDenied") => {
-			debug!(%error, "STS rejected the webIdentity token");
+		AwsWebIdentityToken::Request { .. } if denied => {
+			debug!(error = %sts, "STS rejected the webIdentity token");
 			ProxyError::InvalidRequest
 		},
-		None | Some("Throttling" | "IDPCommunicationError") => {
+		AwsWebIdentityToken::Substrate { .. } if denied => {
+			ProxyError::SubstrateEgressDenied(format!("STS denied the actor: {sts}"))
+		},
+		AwsWebIdentityToken::Request { .. } if unavailable => {
 			BackendAuthError::credential_provider(error).into()
 		},
-		Some(_) => BackendAuthError::local(error).into(),
+		AwsWebIdentityToken::Substrate { .. } if unavailable => {
+			ProxyError::SubstrateEgressUnavailable(sts.to_string())
+		},
+		AwsWebIdentityToken::Request { .. } => BackendAuthError::local(error).into(),
+		AwsWebIdentityToken::Substrate { .. } => {
+			ProxyError::SubstrateEgressMisconfigured(sts.to_string())
+		},
 	}
 }
 
@@ -1164,11 +1211,10 @@ struct WebIdentityToken {
 /// claims are read here without verification. As with oauthTokenExchange, an
 /// expired token gets the 401 clients use to refresh. A token can carry claims
 /// STS reads, such as session tags, so each distinct token is exchanged once.
-fn web_identity_token(
-	web_identity: &AwsWebIdentity,
+fn request_token(
+	source: &super::AuthorizationLocation,
 	req: &http::Request,
 ) -> Result<WebIdentityToken, ProxyError> {
-	let AwsWebIdentityToken::Request { source } = &web_identity.token;
 	let jwt = super::oauth::extract_subject_token(source, req).ok_or_else(|| {
 		debug!(?source, "webIdentity token missing");
 		ProxyError::InvalidRequest
@@ -1200,6 +1246,35 @@ fn web_identity_token(
 	Ok(WebIdentityToken {
 		cache_subject: format!("token#{}", hex::encode(digest)),
 		default_session_name,
+		claims: crate::http::jwt::Claims {
+			inner,
+			jwt: SecretString::from(jwt),
+		},
+	})
+}
+
+/// Mints a JWT for the request's actor. Substrate mints the same claims for an
+/// actor each time, so credentials are cached per actor. The minter caches the
+/// JWT too.
+async fn actor_token(
+	minter: ActorJwtMinter,
+	audiences: &[String],
+) -> Result<WebIdentityToken, ProxyError> {
+	let jwt = minter.mint(audiences.to_vec(), ACTOR_JWT_SECONDS).await?;
+	let inner = decode_claims(&jwt)
+		.map_err(|e| BackendAuthError::local(anyhow::anyhow!("decoding the actor JWT: {e}")))?;
+	let identity = minter.identity();
+	Ok(WebIdentityToken {
+		cache_subject: format!(
+			"actor/{}/{}#{}",
+			identity.atespace,
+			identity.actor_name,
+			identity.actor_uid.as_deref().unwrap_or_default()
+		),
+		default_session_name: session_name_from(&format!(
+			"{}.{}",
+			identity.atespace, identity.actor_name
+		)),
 		claims: crate::http::jwt::Claims {
 			inner,
 			jwt: SecretString::from(jwt),
@@ -1284,12 +1359,11 @@ mod web_identity_tests {
 		builder.body(http::Body::empty()).unwrap()
 	}
 
-	fn web_identity(token: serde_json::Value) -> AwsWebIdentity {
-		serde_json::from_value(serde_json::json!({
-			"roleArn": "arn:aws:iam::123456789012:role/user",
-			"token": token,
-		}))
-		.unwrap()
+	fn request_source(token: serde_json::Value) -> super::super::AuthorizationLocation {
+		match serde_json::from_value(token).unwrap() {
+			AwsWebIdentityToken::Request { source } => source,
+			token => panic!("not a request token: {token:?}"),
+		}
 	}
 
 	#[test]
@@ -1304,9 +1378,20 @@ mod web_identity_tests {
 
 	#[test]
 	fn web_identity_config_parses() {
-		for token in [
-			serde_json::json!({"request": {}}),
-			serde_json::json!({"request": {"source": {"header": {"name": "x-id-token"}}}}),
+		for (token, want_audiences) in [
+			(serde_json::json!({"request": {}}), None),
+			(
+				serde_json::json!({"request": {"source": {"header": {"name": "x-id-token"}}}}),
+				None,
+			),
+			(
+				serde_json::json!({"substrate": {}}),
+				Some(vec!["sts.amazonaws.com"]),
+			),
+			(
+				serde_json::json!({"substrate": {"audiences": ["a", "b"]}}),
+				Some(vec!["a", "b"]),
+			),
 		] {
 			let auth: AwsAuth = serde_json::from_value(serde_json::json!({
 				"region": "us-west-2",
@@ -1319,6 +1404,15 @@ mod web_identity_tests {
 			};
 			assert!(web_identity.session_name.is_none());
 			assert!(web_identity.duration.is_none());
+			let audiences = match web_identity.token {
+				AwsWebIdentityToken::Substrate { audiences } => Some(audiences),
+				AwsWebIdentityToken::Request { .. } => None,
+			};
+			assert_eq!(
+				audiences,
+				want_audiences.map(|a| a.into_iter().map(String::from).collect()),
+				"{token}"
+			);
 		}
 	}
 
@@ -1419,7 +1513,7 @@ mod web_identity_tests {
 			let headers: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
 			match (
 				want,
-				web_identity_token(&web_identity(token.clone()), &request(&headers)),
+				request_token(&request_source(token.clone()), &request(&headers)),
 			) {
 				(Want::Token, Ok(token)) => {
 					assert_eq!(
@@ -1451,7 +1545,7 @@ mod web_identity_tests {
 			"a.b.c",
 		));
 		assert!(matches!(
-			web_identity_token(&web_identity(serde_json::json!({"request": {}})), &req),
+			request_token(&request_source(serde_json::json!({"request": {}})), &req),
 			Err(ProxyError::InvalidRequest)
 		));
 	}
@@ -1475,27 +1569,54 @@ mod web_identity_tests {
 	}
 
 	#[test]
-	fn web_identity_errors_map_like_oauth_token_exchange() {
+	fn web_identity_errors_map_like_their_token_source() {
+		let request: AwsWebIdentityToken =
+			serde_json::from_value(serde_json::json!({"request": {}})).unwrap();
+		let substrate: AwsWebIdentityToken =
+			serde_json::from_value(serde_json::json!({"substrate": {}})).unwrap();
 		let sts = |code: Option<&str>| {
 			anyhow::Error::new(StsError {
 				code: code.map(String::from),
 				message: "test".to_owned(),
 			})
 		};
-		for (code, want) in [
-			(Some("InvalidIdentityToken"), 400),
-			(Some("IDPRejectedClaim"), 400),
-			(Some("AccessDenied"), 400),
-			(Some("ExpiredTokenException"), 401),
-			(Some("Throttling"), 502),
-			(Some("IDPCommunicationError"), 502),
-			(None, 502),
-			(Some("RegionDisabledException"), 500),
+		for (code, want_request, want_substrate) in [
+			(Some("InvalidIdentityToken"), 400, 403),
+			(Some("IDPRejectedClaim"), 400, 403),
+			(Some("AccessDenied"), 400, 403),
+			(Some("ExpiredTokenException"), 401, 403),
+			(Some("Throttling"), 502, 503),
+			(Some("IDPCommunicationError"), 502, 503),
+			(None, 502, 503),
+			(Some("RegionDisabledException"), 500, 500),
 		] {
-			assert_eq!(status(web_identity_error(sts(code))), want, "{code:?}");
+			for (token, want) in [(&request, want_request), (&substrate, want_substrate)] {
+				let got = status(web_identity_error(token, sts(code)));
+				assert_eq!(got, want, "{code:?} {token:?}");
+			}
 		}
 		// Anything else is the gateway's own failure.
-		assert_eq!(status(web_identity_error(anyhow::anyhow!("x"))), 500);
+		for token in [&request, &substrate] {
+			assert_eq!(status(web_identity_error(token, anyhow::anyhow!("x"))), 500);
+		}
+	}
+
+	#[tokio::test]
+	async fn sign_request_substrate_token_needs_substrate_egress() {
+		let auth: AwsAuth = serde_json::from_value(serde_json::json!({
+			"region": "us-west-2",
+			"serviceName": "s3",
+			"webIdentity": {"roleArn": "arn:aws:iam::123456789012:role/actor", "token": {"substrate": {}}},
+		}))
+		.unwrap();
+		let err = sign_request(
+			&crate::test_helpers::test_client(),
+			&mut request(&[]),
+			&auth,
+		)
+		.await
+		.expect_err("no actor to mint a JWT for");
+		assert_eq!(status(err), 500);
 	}
 
 	fn status(error: ProxyError) -> u16 {
@@ -1533,6 +1654,40 @@ mod web_identity_tests {
 			}))
 			.unwrap_or_else(|e| panic!("{session_name}: {e}"));
 			let got = resolve_web_identity_session_name(&web_identity, &token, &request(&[])).ok();
+			assert_eq!(got.as_deref(), want, "{session_name}");
+		}
+	}
+
+	#[test]
+	fn web_identity_session_name_for_actor() {
+		// Claims as Substrate mints them; the signature is not checked here.
+		let actor = WebIdentityToken {
+			claims: claims(
+				serde_json::json!({
+					"sub": "actor/aws-fed/s3-signed-1",
+					"aud": "sts.amazonaws.com",
+					"actor.ate.dev": {"atespace": "aws-fed", "actorName": "s3-signed-1", "actorUID": "1234"},
+				}),
+				"a.b.c",
+			),
+			cache_subject: "actor/aws-fed/s3-signed-1#1234".to_owned(),
+			default_session_name: "aws-fed.s3-signed-1".to_owned(),
+		};
+		for (session_name, want) in [
+			(serde_json::Value::Null, Some("aws-fed.s3-signed-1")),
+			(
+				serde_json::json!({"expression": r#"jwt["actor.ate.dev"].actorName + "@" + jwt["actor.ate.dev"].actorUID"#}),
+				Some("s3-signed-1@1234"),
+			),
+			(serde_json::json!({"expression": "jwt.sub"}), None),
+		] {
+			let web_identity: AwsWebIdentity = serde_json::from_value(serde_json::json!({
+				"roleArn": "arn:aws:iam::123456789012:role/actor",
+				"token": {"substrate": {}},
+				"sessionName": session_name,
+			}))
+			.unwrap_or_else(|e| panic!("{session_name}: {e}"));
+			let got = resolve_web_identity_session_name(&web_identity, &actor, &request(&[])).ok();
 			assert_eq!(got.as_deref(), want, "{session_name}");
 		}
 	}

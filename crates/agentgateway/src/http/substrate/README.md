@@ -129,3 +129,46 @@ loopback. The egress config sets `frontendPolicies.connect.mode: tunnel` at
 the top level, under which a gateway answers only CONNECT. `frontendPolicies`
 on a gateway override the top-level ones for its port, so the gateway that
 serves the API sets `connect.mode: deny` and answers plain requests.
+
+## AWS credentials for the actor
+
+`backendAuth.aws.webIdentity` with `token: {substrate: {}}` signs an actor's
+AWS requests with credentials for that actor. The signer mints a JWT for the
+actor that `substrateEgress` identified, through `MintActorJwt` with audience
+`sts.amazonaws.com` and a 15-minute lifetime, and exchanges it with STS
+`AssumeRoleWithWebIdentity`. The actor holds no AWS credentials and never sees
+the JWT. Without `substrateEgress` on the route, signing fails with a 500.
+
+AWS must trust Substrate's issuer: an IAM OIDC provider for the issuer URL,
+and a role whose trust policy checks `aud` and `sub`, which is
+`actor/<atespace>/<name>`. The role's permissions can use `sub` to give each
+actor its own resources. The session is named `<atespace>.<name>` unless
+`sessionName` is set, so CloudTrail records the actor.
+
+Credentials are cached per actor and UID, so an actor recreated under the
+same name gets its own. STS refusing the actor is a 403, as for an egress denial,
+and STS being unavailable is a 503. The gateway log has STS's reason.
+
+The actor's policy needs an `https` rule for the AWS endpoint so the gateway
+can read the request. An AWS SDK in the actor signs with placeholder keys, so
+the route removes its signature before the gateway signs:
+
+```yaml
+- name: aws-s3-signing
+  hostnames: ["*.s3.us-west-2.amazonaws.com", "s3.us-west-2.amazonaws.com"]
+  policies:
+    substrateEgress: { ... }
+    requestHeaderModifier:
+      remove: [authorization, x-amz-date, x-amz-security-token]
+  backends:
+  - dynamic: {}
+    policies:
+      backendAuth:
+        aws:
+          region: us-west-2
+          serviceName: s3
+          webIdentity:
+            roleArn: arn:aws:iam::123456789012:role/actor
+            token:
+              substrate: {}
+```
