@@ -987,12 +987,11 @@ func processJWTAuthenticationPolicy(ctx PolicyCtx, jwt *agentgateway.JWTAuthenti
 		if len(jwt.Providers) != 1 {
 			errs = append(errs, fmt.Errorf("jwtAuthentication.mcp requires exactly one provider, found %d", len(jwt.Providers)))
 		} else {
-			mcp, err := translateJWTMCPConfig(jwt.MCP)
+			mcp, err := translateJWTMCPConfig(ctx, jwt.MCP, policy.Namespace)
 			if err != nil {
 				errs = append(errs, err)
-			} else {
-				p.Mcp = mcp
 			}
+			p.Mcp = mcp
 		}
 	}
 

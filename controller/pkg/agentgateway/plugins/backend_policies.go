@@ -790,33 +790,45 @@ func translateMCPAuthenticationSpec(
 		JwtValidationOptions: translateJWTValidationOptions(authnPolicy.Validation),
 	}
 
-	if authnPolicy.ClientSecretRef != nil {
-		data, key, err := ctx.ResolveCredentialKeyRef(*authnPolicy.ClientSecretRef, policy.Namespace, wellknown.ClientSecret)
-		if err != nil {
-			errs = append(errs, err)
-		} else if value, exists := kubeutils.GetSecretDataValue(data, key); !exists || value == "" {
-			errs = append(errs, fmt.Errorf("secret %s/%s missing %s value", policy.Namespace, authnPolicy.ClientSecretRef.Name, key))
-		} else {
-			mcpAuthn.ClientSecret = &value
-		}
+	mcpAuthn.ClientSecret, err = resolveMCPClientSecret(ctx, authnPolicy.ClientSecretRef, policy.Namespace)
+	if err != nil {
+		errs = append(errs, err)
 	}
 
 	return mcpAuthn, errors.Join(errs...)
 }
 
-func translateJWTMCPConfig(mcp *agentgateway.JWTMCPConfig) (*api.TrafficPolicySpec_JWT_MCP, error) {
+func resolveMCPClientSecret(ctx PolicyCtx, ref *agentgateway.LocalSecretKeyRef, namespace string) (*string, error) {
+	if ref == nil {
+		return nil, nil
+	}
+	data, key, err := ctx.ResolveCredentialKeyRef(*ref, namespace, wellknown.ClientSecret)
+	if err != nil {
+		return nil, err
+	}
+	value, exists := kubeutils.GetSecretDataValue(data, key)
+	if !exists || value == "" {
+		return nil, fmt.Errorf("secret %s/%s missing %s value", namespace, ref.Name, key)
+	}
+	return &value, nil
+}
+
+// translateJWTMCPConfig returns a usable config alongside the error when only the client secret is invalid.
+func translateJWTMCPConfig(ctx PolicyCtx, mcp *agentgateway.JWTMCPConfig, namespace string) (*api.TrafficPolicySpec_JWT_MCP, error) {
 	extraResourceMetadata, err := translateJSONValueMap("resourceMetadata field", mcp.ResourceMetadata)
 	if err != nil {
 		return nil, err
 	}
+	clientSecret, err := resolveMCPClientSecret(ctx, mcp.ClientSecretRef, namespace)
 
 	return &api.TrafficPolicySpec_JWT_MCP{
 		Provider: translateMcpIDP(mcp.Provider),
 		ResourceMetadata: &api.BackendPolicySpec_McpAuthentication_ResourceMetadata{
 			Extra: extraResourceMetadata,
 		},
-		ClientId: mcp.ClientID,
-	}, nil
+		ClientId:     mcp.ClientID,
+		ClientSecret: clientSecret,
+	}, err
 }
 
 func translateMcpIDP(provider *agentgateway.McpIDP) api.BackendPolicySpec_McpAuthentication_McpIDP {
