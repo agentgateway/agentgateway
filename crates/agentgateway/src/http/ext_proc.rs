@@ -440,6 +440,8 @@ struct ExtProcInstance {
 	rx_resp_for_request: Option<Receiver<ProcessingResponse>>,
 	rx_resp_for_response: Option<Receiver<ProcessingResponse>>,
 	cleanly_closed: Arc<AtomicBool>,
+	// Set when reading a response body failed: a clean close must not end the forwarded body as complete.
+	response_body_failed: Arc<AtomicBool>,
 	// Cancelled when the downstream drops while a request or response phase is awaiting the
 	// processor, resetting the gRPC stream so the processor can release any state (e.g. EPP queue slot).
 	cancel: CancellationToken,
@@ -480,6 +482,7 @@ impl ExtProcInstance {
 			rx_resp_for_request: None,
 			rx_resp_for_response: None,
 			cleanly_closed: Arc::new(AtomicBool::new(false)),
+			response_body_failed: Arc::new(AtomicBool::new(false)),
 			cancel: CancellationToken::new(),
 			metadata_context,
 			req_attributes,
@@ -500,6 +503,7 @@ impl ExtProcInstance {
 		};
 		let failure_mode = self.failure_mode;
 		let cleanly_closed = self.cleanly_closed.clone();
+		let response_body_failed = self.response_body_failed.clone();
 		let span_client = self.span_client.clone();
 		let span_target = self.span_target.clone();
 		let cancel = self.cancel.clone();
@@ -548,7 +552,9 @@ impl ExtProcInstance {
 						if let Some(span) = span.as_deref_mut() {
 							span.record_grpc_status(tonic::Code::Ok);
 						}
-						cleanly_closed.store(true, Ordering::Relaxed);
+						if !response_body_failed.load(Ordering::Relaxed) {
+							cleanly_closed.store(true, Ordering::Relaxed);
+						}
 						return;
 					},
 					Err(error) => {
@@ -778,6 +784,8 @@ impl ExtProcInstance {
 			send_trailers,
 			trailer_slot,
 			first_message,
+			self.cancel.clone(),
+			self.response_body_failed.clone(),
 		);
 		let Some(downstream_dropped) = downstream_dropped else {
 			tokio::task::spawn(body_stream);
@@ -1381,6 +1389,7 @@ impl ExtProcInstance {
 		}
 	}
 
+	#[allow(clippy::too_many_arguments)]
 	async fn handle_body_stream(
 		metadata_context: Option<Arc<Metadata>>,
 		body: http::Body,
@@ -1389,7 +1398,11 @@ impl ExtProcInstance {
 		send_trailers: bool,
 		trailer_slot: Option<Arc<Mutex<Option<http::HeaderMap>>>>,
 		first_message: FirstExtProcMessage,
+		cancel: CancellationToken,
+		response_body_failed: Arc<AtomicBool>,
 	) {
+		// Keep the request side open until the failure is recorded.
+		let _tx = tx.clone();
 		if let Err(error) = Self::send_body_stream(
 			metadata_context,
 			body,
@@ -1404,7 +1417,15 @@ impl ExtProcInstance {
 		{
 			match error {
 				Error::RequestSend => trace!("body stream stopped after ext_proc request channel closed"),
-				error => warn!("body stream stopped: {error}"),
+				error => {
+					warn!("body stream stopped: {error}");
+					match body_direction {
+						// The client is gone, and the proxy still holds the stream open: reset it.
+						BodyStreamDirection::Request => cancel.cancel(),
+						// Let the processor return the chunks it already has, then end with an error.
+						BodyStreamDirection::Response => response_body_failed.store(true, Ordering::Relaxed),
+					}
+				},
 			}
 		}
 	}
@@ -1514,10 +1535,15 @@ impl ExtProcInstance {
 		body_error_message: &'static str,
 	) {
 		tokio::task::spawn(async move {
-			if let Err(error) = Self::forward_body_to_channel(body, tx_chunk, body_error_message).await {
+			if let Err(error) =
+				Self::forward_body_to_channel(body, tx_chunk.clone(), body_error_message).await
+			{
 				match error {
 					Error::RequestSend => trace!("body remainder stopped after body channel closed"),
-					error => warn!("body remainder stopped: {error}"),
+					error => {
+						warn!("body remainder stopped: {error}");
+						let _ = tx_chunk.send(Err(error)).await;
+					},
 				}
 			}
 		});

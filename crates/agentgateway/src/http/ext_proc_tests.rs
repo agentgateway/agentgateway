@@ -5372,6 +5372,115 @@ mod body_streaming_and_trailers {
 	}
 
 	#[tokio::test]
+	async fn full_duplex_request_body_error_aborts_request_body() {
+		assert_body_error_aborts_body(BodyStreamDirection::Request).await;
+	}
+
+	#[tokio::test]
+	async fn full_duplex_response_body_error_aborts_response_body() {
+		assert_body_error_aborts_body(BodyStreamDirection::Response).await;
+	}
+
+	// The sender of a body dies midway: the receiver must see an error, not a normal end.
+	async fn assert_body_error_aborts_body(direction: BodyStreamDirection) {
+		struct Echo;
+		impl Handler for Echo {}
+
+		let processor = ExtProcMock::new(|| Echo).spawn().await;
+		let mut ext_proc = build_ext_proc_request_for_test(processor.address, Default::default());
+		let (input, chunks) = mpsc::channel(1);
+		input.send(Ok("prefix")).await.unwrap();
+		let body = Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(chunks));
+		let mut body = match direction {
+			BodyStreamDirection::Request => {
+				let mut req = http::Request::new(body);
+				ext_proc.mutate_request(&mut req).await.unwrap();
+				req.into_body()
+			},
+			BodyStreamDirection::Response => {
+				let mut req = http::Request::new(Body::empty());
+				ext_proc.mutate_request(&mut req).await.unwrap();
+				let mut resp = http::Response::new(body);
+				ext_proc.mutate_response(&mut resp, None).await.unwrap();
+				resp.into_body()
+			},
+		};
+		// The proxy keeps the instance during an upload and drops it once the response headers are done.
+		let _ext_proc = matches!(direction, BodyStreamDirection::Request).then_some(ext_proc);
+		let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+		assert_eq!(first, "prefix");
+		input
+			.send(Err(std::io::Error::other("connection reset")))
+			.await
+			.unwrap();
+		let next = tokio::time::timeout(Duration::from_secs(5), body.frame())
+			.await
+			.unwrap();
+		assert!(
+			matches!(next, Some(Err(_))),
+			"expected a body error, got {next:?}"
+		);
+	}
+
+	#[tokio::test]
+	async fn full_duplex_response_body_error_keeps_chunks_held_by_processor() {
+		assert_response_chunks_then_error(ext_proc::BodySendMode::FullDuplexStreamed).await;
+	}
+
+	#[tokio::test]
+	async fn buffered_partial_response_remainder_error_aborts_response_body() {
+		assert_response_chunks_then_error(ext_proc::BodySendMode::BufferedPartial).await;
+	}
+
+	// The upstream fails while a slow processor still holds chunks: the client gets them all, then an error.
+	async fn assert_response_chunks_then_error(response_body_mode: ext_proc::BodySendMode) {
+		struct SlowEcho;
+		#[async_trait::async_trait]
+		impl Handler for SlowEcho {
+			async fn on_request(&mut self, _request: &super::super::proto::ProcessingRequest) {
+				tokio::time::sleep(Duration::from_millis(50)).await;
+			}
+		}
+
+		let processor = ExtProcMock::new(|| SlowEcho).spawn().await;
+		let options = ext_proc::ProcessingOptions {
+			response_body_mode,
+			..Default::default()
+		};
+		let mut ext_proc = build_ext_proc_request_for_test(processor.address, options);
+		let mut req = http::Request::new(Body::empty());
+		ext_proc.mutate_request(&mut req).await.unwrap();
+		let mut resp = http::Response::new(Body::from_stream(futures_util::stream::iter([
+			Ok("one"),
+			Ok("two"),
+			Ok("three"),
+			Err(std::io::Error::other("connection reset")),
+		])));
+		// In BufferedPartial mode the processor sees "onet"; the rest is forwarded directly.
+		resp.extensions_mut().insert(http::BufferLimit(4));
+		ext_proc.mutate_response(&mut resp, None).await.unwrap();
+		drop(ext_proc);
+
+		let mut body = resp.into_body();
+		let mut received = Vec::new();
+		let end = tokio::time::timeout(Duration::from_secs(5), async {
+			loop {
+				match body.frame().await {
+					Some(Ok(frame)) => received.extend_from_slice(&frame.into_data().unwrap()),
+					end => break end,
+				}
+			}
+		})
+		.await
+		.unwrap();
+		assert!(
+			matches!(end, Some(Err(_))),
+			"expected a body error, got {end:?}"
+		);
+		assert_eq!(received, b"onetwothree");
+	}
+
+	#[tokio::test]
 	async fn buffered_noop_preserves_content_length_and_records_over_http1() {
 		for bytes in ["original", ""] {
 			let processor = ExtProcMock::new(|| {
@@ -5473,6 +5582,8 @@ mod body_streaming_and_trailers {
 			false,
 			None,
 			super::super::FirstExtProcMessage::default(),
+			tokio_util::sync::CancellationToken::new(),
+			Default::default(),
 		)
 		.await;
 
@@ -5507,6 +5618,8 @@ mod body_streaming_and_trailers {
 			true,
 			None,
 			super::super::FirstExtProcMessage::default(),
+			tokio_util::sync::CancellationToken::new(),
+			Default::default(),
 		)
 		.await;
 
@@ -5555,6 +5668,8 @@ mod body_streaming_and_trailers {
 			true,
 			None,
 			super::super::FirstExtProcMessage::default(),
+			tokio_util::sync::CancellationToken::new(),
+			Default::default(),
 		)
 		.await;
 
