@@ -799,12 +799,12 @@ func ReferenceAllowed(
 	if parent.ServiceKey != nil {
 		// Service routes apply to requests from every client, so only the owner of the Service or of the
 		// gateway serving it may attach them.
-		if localNamespace != parentRef.Namespace && localNamespace != parent.ParentGateway.Namespace {
+		if localNamespace != parent.ServiceKey.Namespace && localNamespace != parent.ParentGateway.Namespace {
 			return &ParentError{
 				Reason: ParentErrorNotAllowed,
 				Message: fmt.Sprintf(
-					"routes in namespace %q cannot attach to %s %s/%s; only routes in the same namespace as the %s or its waypoint are allowed",
-					localNamespace, parentRef.Kind, parentRef.Namespace, parentRef.Name, parentRef.Kind,
+					"routes in namespace %q cannot attach to %s %s/%s; only routes in namespace %q or the namespace of its waypoint are allowed",
+					localNamespace, parentRef.Kind, parentRef.Namespace, parentRef.Name, parent.ServiceKey.Namespace,
 				),
 			}
 		}
