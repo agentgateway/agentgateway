@@ -11,12 +11,14 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/validation"
+	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
 	"github.com/agentgateway/agentgateway/api"
 	apiannotations "github.com/agentgateway/agentgateway/controller/api/annotations"
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/kubeutils"
+	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 
 const (
@@ -92,7 +94,21 @@ func TranslateMCPSelectorTargets(
 		opts = append(opts, nsFilter)
 	}
 
-	matchingServices := slices.SortBy(krt.Fetch(ctx.Krt, ctx.Collections.Services, opts...), func(s *corev1.Service) string {
+	matchingServices := krt.Fetch(ctx.Krt, ctx.Collections.Services, opts...)
+	if selector.Namespace != nil {
+		matchingServices = slices.Filter(matchingServices, func(service *corev1.Service) bool {
+			return service.Namespace == namespace || ctx.Grants.BackendAllowed(
+				ctx.Krt,
+				wellknown.AgentgatewayBackendGVK,
+				gwv1b1.ObjectName(service.Name),
+				gwv1b1.Namespace(service.Namespace),
+				namespace,
+				wellknown.ServiceGVK.GroupKind(),
+				ctx.Collections.Settings.BackendRefGrantMode,
+			)
+		})
+	}
+	matchingServices = slices.SortBy(matchingServices, func(s *corev1.Service) string {
 		return s.Namespace + "/" + s.Name
 	})
 	var mcpTargets []mcpServiceTarget

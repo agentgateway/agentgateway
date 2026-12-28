@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -34,6 +35,11 @@ bISOus7YDMowCgYIKoZIzj0EAwIDSQAwRgIhAL2agfEI9TBl060Y0aGQ7SX69aLC
 
 func TestAgentgatewayDynamicCATLS(tt *testing.T) {
 	t := New(tt)
+	t.Parallel()
+	t.Apply(
+		manifest("dynamic-ca-cert", "dynamic-ca-cert.yaml"),
+		manifest("dynamic-ca-cert", "dynamic-ca-cert-invalid-ca.yaml"),
+	)
 
 	t.Run("IssuesSNICertificatesAndCaches", func(t base.Test) {
 		testDynamicCAIssuesSNICertificatesAndCaches(t)
@@ -44,7 +50,6 @@ func TestAgentgatewayDynamicCATLS(tt *testing.T) {
 }
 
 func testDynamicCAIssuesSNICertificatesAndCaches(t base.Test) {
-	t.Apply(manifest("dynamic-ca-cert", "dynamic-ca-cert.yaml"))
 	gateway := agentgatewayFeatureGateway(t, "dynamic-ca-cert-gateway")
 	g := gomega.NewWithT(t)
 
@@ -63,15 +68,18 @@ func testDynamicCAIssuesSNICertificatesAndCaches(t base.Test) {
 }
 
 func testDynamicCARejectsInvalidCA(t base.Test) {
-	t.Apply(manifest("dynamic-ca-cert", "dynamic-ca-cert-invalid-ca.yaml"))
 	gateway := agentgatewayFeatureGatewayAddress(t, "dynamic-ca-cert-invalid-ca-gateway")
 
 	retry.UntilSuccessOrFail(t, func() error {
-		_, err := dialDynamicCAGateway(t, gateway, "invalid.dynamic-ca-cert.example.com", true)
+		conn, err := dialDynamicCAGateway(t, gateway, "invalid.dynamic-ca-cert.example.com", true)
 		if err == nil {
+			conn.Close()
 			return fmt.Errorf("expected TLS handshake to fail with invalid Dynamic CA certificate source")
 		}
-		return nil
+		if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
+			return nil
+		}
+		return err
 	}, retry.Timeout(30*time.Second))
 }
 

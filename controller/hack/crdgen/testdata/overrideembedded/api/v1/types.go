@@ -16,7 +16,8 @@ type Widget struct {
 }
 
 type WidgetSpec struct {
-	Policies *LocalPolicies `json:"policies,omitempty"`
+	Policies   *LocalPolicies  `json:"policies,omitempty"`
+	PolicyList []LocalPolicies `json:"policyList,omitempty"`
 }
 
 // +kubebuilder:validation:AtLeastOneFieldSet

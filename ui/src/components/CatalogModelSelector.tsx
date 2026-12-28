@@ -51,7 +51,7 @@ export function CatalogModelSelector(props: {
 	);
 }
 
-function catalogProviderKeys(provider: string | null | undefined) {
+export function catalogProviderKeys(provider: string | null | undefined) {
 	const normalized = (provider ?? '').trim().toLowerCase();
 	const aliases: Record<string, string[]> = {
 		bedrock: ['aws.bedrock'],

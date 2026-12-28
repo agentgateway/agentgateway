@@ -285,7 +285,9 @@ data: {"type":"response.completed","sequence_number":93,"response":{"created_at"
 
 {
   "input_tokens": 18,
+  "input_audio_tokens": 0,
   "output_tokens": 286,
+  "output_audio_tokens": 0,
   "total_tokens": 304,
   "reasoning_tokens": 192,
   "cached_input_tokens": 0,

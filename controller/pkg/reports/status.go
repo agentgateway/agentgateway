@@ -11,10 +11,10 @@ import (
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/reporter"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
@@ -33,6 +33,18 @@ const (
 	RouteAcceptedMessage          = "Successfully accepted Route"
 	GatewayClassAcceptedMessage   = "GatewayClass accepted by agentgateway controller"
 )
+
+// maxConditionMessageLength is the maxLength of metav1.Condition.Message.
+const maxConditionMessageLength = 32768
+
+// BoundConditionMessage truncates msg to fit metav1.Condition.Message, keeping it valid UTF-8.
+func BoundConditionMessage(msg string) string {
+	if len(msg) <= maxConditionMessageLength {
+		return msg
+	}
+	const suffix = "... (truncated)"
+	return strings.ToValidUTF8(msg[:maxConditionMessageLength-len(suffix)], "") + suffix
+}
 
 // TODO: refactor this struct + methods to better reflect the usage now in proxy_syncer
 
@@ -268,10 +280,10 @@ func handleInvalidAddresses(report *GatewayReport, g *gwv1.Gateway) {
 // along with the newly built kgw status per ReportMap, sorted in deterministic fashion.
 // If the ReportMap does not have a RouteReport for the given route, e.g. because it did not encounter
 // the route during translation, or the object is an unsupported route kind, nil is returned.
-// Supported route types are: HTTPRoute, TCPRoute, TLSRoute, GRPCRoute
+// Supported route types are: HTTPRoute, TCPRoute, TLSRoute, UDPRoute, GRPCRoute
 func (r *ReportMap) BuildRouteStatus(
 	ctx context.Context,
-	obj client.Object,
+	obj common.KubeObject,
 	controller string,
 ) *gwv1.RouteStatus {
 	return r.BuildRouteStatusWithParentRefDefaulting(ctx, obj, controller, false)
@@ -279,7 +291,7 @@ func (r *ReportMap) BuildRouteStatus(
 
 func (r *ReportMap) BuildRouteStatusWithParentRefDefaulting(
 	ctx context.Context,
-	obj client.Object,
+	obj common.KubeObject,
 	controller string,
 	defaultParentRef bool,
 ) *gwv1.RouteStatus {
@@ -311,6 +323,12 @@ func (r *ReportMap) BuildRouteStatusWithParentRefDefaulting(
 			parentRefs = append(parentRefs, routeReport.parentRefs()...)
 		}
 	case *gwv1.TLSRoute:
+		existingStatus = route.Status.RouteStatus
+		parentRefs = append(parentRefs, route.Spec.ParentRefs...)
+		if len(parentRefs) == 0 {
+			parentRefs = append(parentRefs, routeReport.parentRefs()...)
+		}
+	case *gwv1.UDPRoute:
 		existingStatus = route.Status.RouteStatus
 		parentRefs = append(parentRefs, route.Spec.ParentRefs...)
 		if len(parentRefs) == 0 {

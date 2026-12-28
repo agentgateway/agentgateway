@@ -1,0 +1,8 @@
+{
+  "model": "gemini-4-neon",
+  "input": "Generate a short title.",
+  "stream": true,
+  "tools": [],
+  "tool_choice": "auto",
+  "parallel_tool_calls": false
+}

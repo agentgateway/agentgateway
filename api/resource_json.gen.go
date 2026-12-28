@@ -116,6 +116,17 @@ func (this *TCPRoute) UnmarshalJSON(b []byte) error {
 	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
 }
 
+// MarshalJSON is a custom marshaler for UDPRoute
+func (this *UDPRoute) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for UDPRoute
+func (this *UDPRoute) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
 // MarshalJSON is a custom marshaler for ConditionalPolicies
 func (this *ConditionalPolicies) MarshalJSON() ([]byte, error) {
 	str, err := ResourceMarshaler.MarshalToString(this)
@@ -886,6 +897,39 @@ func (this *FrontendPolicySpec_Logging_OtlpAccessLog) UnmarshalJSON(b []byte) er
 	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
 }
 
+// MarshalJSON is a custom marshaler for FrontendPolicySpec_OtlpExport
+func (this *FrontendPolicySpec_OtlpExport) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for FrontendPolicySpec_OtlpExport
+func (this *FrontendPolicySpec_OtlpExport) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
+// MarshalJSON is a custom marshaler for FrontendPolicySpec_OtlpExport_Batch
+func (this *FrontendPolicySpec_OtlpExport_Batch) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for FrontendPolicySpec_OtlpExport_Batch
+func (this *FrontendPolicySpec_OtlpExport_Batch) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
+// MarshalJSON is a custom marshaler for FrontendPolicySpec_OtlpExport_Queue
+func (this *FrontendPolicySpec_OtlpExport_Queue) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for FrontendPolicySpec_OtlpExport_Queue
+func (this *FrontendPolicySpec_OtlpExport_Queue) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
 // MarshalJSON is a custom marshaler for FrontendPolicySpec_Tracing
 func (this *FrontendPolicySpec_Tracing) MarshalJSON() ([]byte, error) {
 	str, err := ResourceMarshaler.MarshalToString(this)
@@ -1018,6 +1062,28 @@ func (this *TrafficPolicySpec_RemoteRateLimit_Entry) UnmarshalJSON(b []byte) err
 	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
 }
 
+// MarshalJSON is a custom marshaler for TrafficPolicySpec_ConcurrencyLimit
+func (this *TrafficPolicySpec_ConcurrencyLimit) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for TrafficPolicySpec_ConcurrencyLimit
+func (this *TrafficPolicySpec_ConcurrencyLimit) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
+// MarshalJSON is a custom marshaler for TrafficPolicySpec_ConcurrencyLimit_Rule
+func (this *TrafficPolicySpec_ConcurrencyLimit_Rule) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for TrafficPolicySpec_ConcurrencyLimit_Rule
+func (this *TrafficPolicySpec_ConcurrencyLimit_Rule) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
 // MarshalJSON is a custom marshaler for TrafficPolicySpec_LocalRateLimit
 func (this *TrafficPolicySpec_LocalRateLimit) MarshalJSON() ([]byte, error) {
 	str, err := ResourceMarshaler.MarshalToString(this)
@@ -1136,6 +1202,28 @@ func (this *TrafficPolicySpec_JWT_MCP) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON is a custom unmarshaler for TrafficPolicySpec_JWT_MCP
 func (this *TrafficPolicySpec_JWT_MCP) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
+// MarshalJSON is a custom marshaler for TrafficPolicySpec_Oidc
+func (this *TrafficPolicySpec_Oidc) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for TrafficPolicySpec_Oidc
+func (this *TrafficPolicySpec_Oidc) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
+// MarshalJSON is a custom marshaler for TrafficPolicySpec_Oidc_Endpoint
+func (this *TrafficPolicySpec_Oidc_Endpoint) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for TrafficPolicySpec_Oidc_Endpoint
+func (this *TrafficPolicySpec_Oidc_Endpoint) UnmarshalJSON(b []byte) error {
 	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
 }
 
@@ -1477,6 +1565,17 @@ func (this *BackendPolicySpec_Ai_AzureContentSafety_AnalyzeText) MarshalJSON() (
 
 // UnmarshalJSON is a custom unmarshaler for BackendPolicySpec_Ai_AzureContentSafety_AnalyzeText
 func (this *BackendPolicySpec_Ai_AzureContentSafety_AnalyzeText) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
+// MarshalJSON is a custom marshaler for BackendPolicySpec_Ai_AzureContentSafety_AnalyzeText_CategoryThresholds
+func (this *BackendPolicySpec_Ai_AzureContentSafety_AnalyzeText_CategoryThresholds) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for BackendPolicySpec_Ai_AzureContentSafety_AnalyzeText_CategoryThresholds
+func (this *BackendPolicySpec_Ai_AzureContentSafety_AnalyzeText_CategoryThresholds) UnmarshalJSON(b []byte) error {
 	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
 }
 
@@ -1843,6 +1942,17 @@ func (this *AIBackend_Copilot) UnmarshalJSON(b []byte) error {
 	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
 }
 
+// MarshalJSON is a custom marshaler for AIBackend_Databricks
+func (this *AIBackend_Databricks) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for AIBackend_Databricks
+func (this *AIBackend_Databricks) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
 // MarshalJSON is a custom marshaler for AIBackend_Gemini
 func (this *AIBackend_Gemini) MarshalJSON() ([]byte, error) {
 	str, err := ResourceMarshaler.MarshalToString(this)
@@ -1975,6 +2085,17 @@ func (this *MCPTarget) UnmarshalJSON(b []byte) error {
 	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
 }
 
+// MarshalJSON is a custom marshaler for MCPListCache
+func (this *MCPListCache) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for MCPListCache
+func (this *MCPListCache) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
 // MarshalJSON is a custom marshaler for BackendReference
 func (this *BackendReference) MarshalJSON() ([]byte, error) {
 	str, err := ResourceMarshaler.MarshalToString(this)
@@ -2093,6 +2214,17 @@ func (this *OAuthTokenExchange_TokenCache_InMemory) MarshalJSON() ([]byte, error
 
 // UnmarshalJSON is a custom unmarshaler for OAuthTokenExchange_TokenCache_InMemory
 func (this *OAuthTokenExchange_TokenCache_InMemory) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
+// MarshalJSON is a custom marshaler for OAuthClientCredentials
+func (this *OAuthClientCredentials) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for OAuthClientCredentials
+func (this *OAuthClientCredentials) UnmarshalJSON(b []byte) error {
 	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
 }
 

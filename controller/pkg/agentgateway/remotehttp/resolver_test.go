@@ -162,6 +162,54 @@ func TestResolve(t *testing.T) {
 			wantServerName:   "port.example.com",
 		},
 		{
+			name: "service port policy without tls does not hide service policy with tls",
+			inputs: []any{
+				testService([]corev1.ServicePort{
+					{Name: "https", Port: 8443},
+				}),
+				&agentgateway.AgentgatewayPolicy{
+					Name:              "whole-service-tls",
+					Namespace:         "default",
+					CreationTimestamp: metav1.Unix(20, 0),
+					Spec: agentgateway.AgentgatewayPolicySpec{
+						TargetRefs: []agentgateway.LocalPolicyTargetReferenceWithSectionName{{
+							Group: gwv1.Group(""),
+							Kind:  gwv1.Kind("Service"),
+							Name:  gwv1.ObjectName("oauth2-discovery"),
+						}},
+						Backend: &agentgateway.BackendFull{
+							TLS: &agentgateway.BackendTLS{Sni: new(agentgateway.SNI("whole.example.com"))},
+						},
+					},
+				},
+				&agentgateway.AgentgatewayPolicy{
+					Name:              "port-specific-http",
+					Namespace:         "default",
+					CreationTimestamp: metav1.Unix(10, 0),
+					Spec: agentgateway.AgentgatewayPolicySpec{
+						TargetRefs: []agentgateway.LocalPolicyTargetReferenceWithSectionName{{
+							Group:       gwv1.Group(""),
+							Kind:        gwv1.Kind("Service"),
+							Name:        gwv1.ObjectName("oauth2-discovery"),
+							SectionName: new(gwv1.SectionName("8443")),
+						}},
+						Backend: &agentgateway.BackendFull{
+							HTTP: &agentgateway.BackendHTTP{},
+						},
+					},
+				},
+			},
+			backendRef: gwv1.BackendObjectReference{
+				Name: gwv1.ObjectName("oauth2-discovery"),
+				Kind: new(gwv1.Kind("Service")),
+				Port: new(gwv1.PortNumber(8443)),
+			},
+			wantURL:          "https://oauth2-discovery.default.svc.cluster.local:8443/",
+			wantTLSConfig:    true,
+			wantVerification: "",
+			wantServerName:   "whole.example.com",
+		},
+		{
 			name: "service backend tls policy supports named port section match",
 			inputs: []any{
 				testService([]corev1.ServicePort{

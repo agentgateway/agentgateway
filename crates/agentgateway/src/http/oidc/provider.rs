@@ -5,10 +5,10 @@ use ::http::{Method, StatusCode, header};
 use anyhow::Context;
 use secrecy::{ExposeSecret, SecretString};
 
-use super::{Error, Provider, TokenEndpointAuth};
+use super::{Error, Provider};
 use crate::http::Body;
 use crate::http::filters::BackendRequestTimeout;
-use crate::http::oauth::{encode_client_secret_basic, format_token_endpoint_error_body};
+use crate::http::oauth::format_token_endpoint_error_body;
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
 
@@ -105,22 +105,13 @@ async fn exchange_token_with_timeout(
 		.uri(provider.token_endpoint.as_str())
 		.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
 		.header(header::ACCEPT, "application/json");
-	match client_config.token_endpoint_auth {
-		TokenEndpointAuth::ClientSecretBasic => {
-			let auth = format!(
-				"Basic {}",
-				encode_client_secret_basic(&client_config.client_id, &client_config.client_secret)
-			);
-			req = req.header(header::AUTHORIZATION, auth);
-		},
-		TokenEndpointAuth::ClientSecretPost => {
-			form.push(("client_id", client_config.client_id.clone()));
-			form.push((
-				"client_secret",
-				client_config.client_secret.expose_secret().to_string(),
-			));
-		},
+	let credentials = client_config
+		.token_endpoint_credentials()
+		.map_err(Error::TokenExchangeFailed)?;
+	if let Some(basic_auth) = credentials.basic_auth {
+		req = req.header(header::AUTHORIZATION, format!("Basic {basic_auth}"));
 	}
+	form.extend(credentials.form);
 	let body = serde_urlencoded::to_string(form).map_err(anyhow::Error::from)?;
 	let mut req = req
 		.body(Body::from(body))

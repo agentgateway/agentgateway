@@ -88,5 +88,10 @@ info:
         "content": "What is 2+2?"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "top_k"
+    ]
   }
 }

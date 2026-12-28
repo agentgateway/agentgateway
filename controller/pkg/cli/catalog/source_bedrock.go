@@ -465,6 +465,7 @@ func parseSummaryAPIFormats(lines []string) []string {
 				continue
 			}
 			label := strings.TrimSpace(mdImageRe.ReplaceAllString(rf[apiCol], ""))
+			label = strings.TrimSuffix(label, " — Yes")
 			if tag, ok := mantleAPITags[label]; ok && !seen[tag] {
 				seen[tag] = true
 				tags = append(tags, tag)

@@ -987,6 +987,30 @@ fn rewrite_test() {
 }
 
 #[test]
+fn redirect_uses_routed_path_and_original_query() {
+	let mut req = request_for_uri("http://example.com/internal/item?a=1&key=secret");
+	req
+		.extensions_mut()
+		.insert(crate::http::filters::OriginalUrl(
+			"http://example.com/public/item?a=1".parse().unwrap(),
+		));
+	req
+		.extensions_mut()
+		.insert(PathMatch::PathPrefix("/internal".into()));
+	let redirect = RequestRedirect {
+		scheme: None,
+		authority: Some(HostRedirect::Host("other.example.com".parse().unwrap())),
+		path: Some(PathRedirect::Prefix("/new".into())),
+		status: None,
+	};
+	let resp = redirect.apply(&mut req).unwrap();
+	assert_eq!(
+		resp.headers().get(http::header::LOCATION).unwrap(),
+		"http://other.example.com/new/item?a=1"
+	);
+}
+
+#[test]
 fn request_header_modifier_lifts_host_to_authority() {
 	let mut req = request_for_uri("http://example.com/path");
 	let modifier = HeaderModifier {

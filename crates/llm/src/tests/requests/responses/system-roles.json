@@ -1,0 +1,20 @@
+{
+  "model": "gpt-4o",
+  "max_output_tokens": 128,
+  "instructions": "Top-level instructions.",
+  "input": [
+    { "role": "system", "content": "Easy system message." },
+    { "role": "developer", "content": "Easy developer message." },
+    {
+      "type": "message",
+      "role": "system",
+      "content": [{ "type": "input_text", "text": "Typed system message." }]
+    },
+    {
+      "type": "message",
+      "role": "developer",
+      "content": [{ "type": "input_text", "text": "Typed developer message." }]
+    },
+    { "role": "user", "content": "Hello." }
+  ]
+}

@@ -19,7 +19,7 @@ const openaiProviderID = "openai"
 const openaiPricingURL = "https://developers.openai.com/api/docs/pricing.md"
 
 // openaiPricingSections are the pricing page sections imported; models.dev covers the rest.
-var openaiPricingSections = []string{"Realtime & Audio", "Transcription"}
+var openaiPricingSections = []string{"GPT-Realtime", "Speech and transcription"}
 
 // openaiPricingModelIDs maps display names in the pricing tables to API model ids.
 var openaiPricingModelIDs = map[string]string{
@@ -97,7 +97,7 @@ func openaiParsePricing(r io.Reader) (*ModelCatalog, []string, error) {
 			id = mapped
 		}
 		modality := ""
-		if i := slices.Index(header, "Modality"); i >= 0 {
+		if i := slices.IndexFunc(header, func(h string) bool { return h == "Modality" || h == "Details" }); i >= 0 {
 			modality = cells[i]
 		}
 		model := models[id]

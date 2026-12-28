@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	inf "sigs.k8s.io/gateway-api-inference-extension/api/v1"
+	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 	"sigs.k8s.io/yaml"
 
 	"github.com/agentgateway/agentgateway/api"
@@ -138,6 +139,33 @@ func TestBuildMCP(t *testing.T) {
 											"environment": "production",
 										},
 									},
+									Service: &metav1.LabelSelector{
+										MatchLabels: map[string]string{
+											"type": "mcp",
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			inputs: append(
+				append(createMockMultipleNamespaceServices(), createMockNamespaceCollectionWithLabels()...),
+				mcpServiceGrant("prod-ns"),
+			),
+		},
+		{
+			name: "Namespace selector MCPBackend backend - no ReferenceGrant",
+			backend: &agentgateway.AgentgatewayBackend{
+				Name:      "namespace-mcp-backend",
+				Namespace: "test-ns",
+				Spec: agentgateway.AgentgatewayBackendSpec{
+					MCP: &agentgateway.MCPBackend{
+						Targets: []agentgateway.McpTargetSelector{
+							{
+								Selector: &agentgateway.McpSelector{
+									Namespace: &metav1.LabelSelector{},
 									Service: &metav1.LabelSelector{
 										MatchLabels: map[string]string{
 											"type": "mcp",
@@ -303,7 +331,7 @@ func TestBuildMCP(t *testing.T) {
 				return []any{
 					&corev1.Namespace{Name: "test-ns", Labels: map[string]string{"mcp": "shared"}},
 					&corev1.Namespace{Name: "other-ns", Labels: map[string]string{"mcp": "shared"}},
-					renamed, older, local,
+					renamed, older, local, mcpServiceGrant("other-ns"),
 				}
 			}(),
 		},
@@ -1408,4 +1436,18 @@ type jsonMarshalProto struct {
 
 func (p jsonMarshalProto) MarshalJSON() ([]byte, error) {
 	return protomarshal.Marshal(p.Message)
+}
+
+func mcpServiceGrant(namespace string) *gwv1b1.ReferenceGrant {
+	return &gwv1b1.ReferenceGrant{
+		Name: "allow-mcp", Namespace: namespace,
+		Spec: gwv1b1.ReferenceGrantSpec{
+			From: []gwv1b1.ReferenceGrantFrom{{
+				Group:     gwv1b1.Group(wellknown.AgentgatewayBackendGVK.Group),
+				Kind:      gwv1b1.Kind(wellknown.AgentgatewayBackendGVK.Kind),
+				Namespace: "test-ns",
+			}},
+			To: []gwv1b1.ReferenceGrantTo{{Kind: "Service"}},
+		},
+	}
 }

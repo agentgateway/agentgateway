@@ -4,6 +4,7 @@ description: src/tests/requests/messages/system_message.json
 info:
   model: gpt-5.6-terra
   max_tokens: 1024
+  system: Answer in Spanish.
   messages:
     - role: user
       content:
@@ -19,6 +20,10 @@ info:
 {
   "request": {
     "messages": [
+      {
+        "role": "system",
+        "content": "Answer in Spanish."
+      },
       {
         "role": "user",
         "content": [
@@ -59,6 +64,10 @@ info:
       "max_tokens": 1024
     },
     "prompt": [
+      {
+        "role": "system",
+        "content": "Answer in Spanish."
+      },
       {
         "role": "user",
         "content": "<system-reminder>\nAs you answer, be concise. hola"

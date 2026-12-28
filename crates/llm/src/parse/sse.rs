@@ -107,52 +107,6 @@ pub fn to_json_array(b: Body, buffer_limit: usize) -> Body {
 	})
 }
 
-#[derive(Debug)]
-pub enum SseJsonEvent<I> {
-	Data(anyhow::Result<I>),
-	Done,
-	Eof,
-	Error,
-}
-
-pub fn json_transform_multi<I: DeserializeOwned, O: Serialize, It>(
-	b: Body,
-	buffer_limit: usize,
-	mut f: impl FnMut(SseJsonEvent<I>) -> It + Send + 'static,
-) -> Body
-where
-	It: IntoIterator<Item = (&'static str, O)>,
-	It::IntoIter: Send,
-{
-	let decoder = WholeEvents(SseDecoder::new(buffer_limit));
-	let encoder = BytesCodec::new();
-
-	transform_parser(b, decoder, encoder, move |event| {
-		let event = match event {
-			TransformEvent::Eof => SseJsonEvent::Eof,
-			TransformEvent::Error => SseJsonEvent::Error,
-			TransformEvent::Item(data) => {
-				if data.as_ref() == b"[DONE]" {
-					SseJsonEvent::Done
-				} else {
-					let obj = serde_json::from_slice::<I>(&data);
-					SseJsonEvent::Data(obj.map_err(anyhow::Error::from))
-				}
-			},
-		};
-		f(event)
-			.into_iter()
-			.filter_map(|(event_name, item)| {
-				let json_bytes = serde_json::to_vec(&item).ok()?;
-				Some(crate::parse::encode_sse_event(
-					event_name,
-					Bytes::from(json_bytes),
-				))
-			})
-			.collect::<Vec<_>>()
-	})
-}
-
 /// An oversized event becomes an observer error rather than failing the client's stream, whose
 /// bytes are forwarded either way.
 fn passthrough_json<F: DeserializeOwned>(frame: SseFrame) -> Option<anyhow::Result<F>> {

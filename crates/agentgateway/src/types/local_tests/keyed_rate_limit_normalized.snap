@@ -9,17 +9,17 @@ binds:
     tunnelProtocol: direct
     mode: standard
     listeners:
-      ns/name/bind/3000/listener0:
+      ns/name/bind/3000/listener-3000-0:
         gatewayName: name
         gatewayNamespace: ns
         hostname: ""
-        key: ns/name/bind/3000/listener0
-        listenerName: listener0
+        key: ns/name/bind/3000/listener-3000-0
+        listenerName: listener-3000-0
         protocol: HTTP
 listener_routes:
-  - - ns/name/bind/3000/listener0
+  - - ns/name/bind/3000/listener-3000-0
     - - backends:
-          - backend: /ns/name/bind/3000/listener0/default/route0/backend0
+          - backend: /ns/name/bind/3000/listener-3000-0/default/route0/backend0
             weight: 1
         inlinePolicies:
           - localRateLimit:
@@ -38,14 +38,14 @@ listener_routes:
                 maxTokens: 20000
                 tokensPerFill: 20000
                 type: tokens
-        key: ns/name/bind/3000/listener0/default/route0
+        key: ns/name/bind/3000/listener-3000-0/default/route0
         matches:
           - path:
               pathPrefix: /
         name: route0
         namespace: default
       - backends:
-          - backend: /ns/name/bind/3000/listener0/default/route1/backend0
+          - backend: /ns/name/bind/3000/listener-3000-0/default/route1/backend0
             weight: 1
         inlinePolicies:
           - localRateLimit:
@@ -63,25 +63,25 @@ listener_routes:
                     tokensPerFill: 60
                     type: requests
                 condition: ~
-        key: ns/name/bind/3000/listener0/default/route1
+        key: ns/name/bind/3000/listener-3000-0/default/route1
         matches:
           - path:
               pathPrefix: /
         name: route1
         namespace: default
 listener_tcp_routes:
-  - - ns/name/bind/3000/listener0
+  - - ns/name/bind/3000/listener-3000-0
     - []
 policies: []
 backends:
   - backend:
       host:
-        name: ns/name/bind/3000/listener0/default/route0/backend0
+        name: ns/name/bind/3000/listener-3000-0/default/route0/backend0
         namespace: ""
         target: "127.0.0.1:8000"
   - backend:
       host:
-        name: ns/name/bind/3000/listener0/default/route1/backend0
+        name: ns/name/bind/3000/listener-3000-0/default/route1/backend0
         namespace: ""
         target: "127.0.0.1:8000"
 route_groups: []

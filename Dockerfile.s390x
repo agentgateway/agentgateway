@@ -28,9 +28,9 @@
 # ─────────────────────────────────────────────────────────────────────────────
 FROM docker.io/library/rust:1.100.0-bookworm AS lightningcss-s390x
 
-COPY --from=docker.io/library/node:24.22.1-trixie /usr/local/bin/node /usr/local/bin/node
-COPY --from=docker.io/library/node:24.22.1-trixie /usr/local/include/node /usr/local/include/node
-COPY --from=docker.io/library/node:24.22.1-trixie /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=docker.io/library/node:26.15.0-trixie /usr/local/bin/node /usr/local/bin/node
+COPY --from=docker.io/library/node:26.15.0-trixie /usr/local/include/node /usr/local/include/node
+COPY --from=docker.io/library/node:26.15.0-trixie /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
@@ -39,7 +39,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Pin the build tool for reproducibility.
-ARG NAPI_CLI_VERSION=3.7.1
+ARG NAPI_CLI_VERSION=3.12.0
 RUN npm install -g @napi-rs/cli@${NAPI_CLI_VERSION}
 
 # Keep in sync with the lightningcss version resolved in ui/pnpm-lock.yaml.
@@ -57,7 +57,7 @@ RUN ls -la /lightningcss-src/node/*.node
 # ─────────────────────────────────────────────────────────────────────────────
 # Stage: build the UI, injecting the s390x lightningcss native built above.
 # ─────────────────────────────────────────────────────────────────────────────
-FROM docker.io/library/node:24.22.1-trixie AS node
+FROM docker.io/library/node:26.15.0-trixie AS node
 WORKDIR /app
 COPY ui .
 # ui/scripts/generate-schema.mjs reads ../schema/*.json (i.e. /schema here), so
@@ -65,7 +65,7 @@ COPY ui .
 # Dockerfile does.
 COPY schema /schema
 
-RUN corepack enable
+RUN npm install -g "$(node -p 'require("./package.json").packageManager')"
 
 # Hoisted: the COPY steps below need real node_modules/<pkg>/ directories, which
 # pnpm's default layout does not create for transitive dependencies.

@@ -10,14 +10,14 @@ info:
 ---
 {
   "request": {
+    "anthropic_version": "vertex-2023-10-16",
+    "max_tokens": 1024,
     "messages": [
       {
         "role": "user",
         "content": "Hello, world"
       }
-    ],
-    "anthropic_version": "vertex-2023-10-16",
-    "max_tokens": 1024
+    ]
   },
   "parsed": {
     "input_format": "Messages",

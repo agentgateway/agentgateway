@@ -4,13 +4,13 @@ import DOMPurify from 'dompurify';
 import {
 	ArrowRight,
 	Braces,
-	Check,
 	ChevronDown,
 	ChevronRight,
-	Copy,
+	CircleAlert,
 	Download,
 	Ellipsis,
 	List,
+	Loader2,
 	MessageSquare,
 	RefreshCw,
 	Settings,
@@ -33,6 +33,7 @@ import {
 
 import { analyticsSummary, getLog, searchLogs, streamLogs } from '@/api/logsApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
+import { CopyButton } from '@/components/CopyButton';
 import {
 	bucketCountForRange,
 	bucketSecondsForRange,
@@ -61,14 +62,16 @@ import {
 } from '@/components/Primitives';
 import { ProviderIcon } from '@/components/ProviderIcon';
 import {
+	type AccessLogConfig,
 	promptCompletionLoggingEnabled,
 	providerDisplayName,
 	setPromptCompletionLogging,
 	setUiLogAttributeExpressions,
 	uiLogAttributeExpressions
 } from '@/config';
+import { contentKeys } from '@/contentKeys';
 import { queryParam, useStickyQueryParam } from '@/drawerRouteState';
-import { useLlmConfigData, useUpdateConfig } from '@/hooks';
+import { useConfigResourcesByKind, useRawGatewayConfig, useUpdateConfig } from '@/hooks';
 import { llmModelOptions } from '@/llmModelOptions';
 import {
 	ANALYTICS_DIMENSIONS,
@@ -87,6 +90,7 @@ import {
 	isAnalyticsDimension,
 	mergeAnalyticsFilterOptions
 } from '@/pages/analytics/AnalyticsCharts';
+import { formatUsd, usdFractionDigits } from '@/pages/analytics/formatUsd';
 import type {
 	AnalyticsGroup,
 	AnalyticsTimeBucket,
@@ -98,26 +102,32 @@ import type {
 
 export function LogsPage() {
 	const navigate = useNavigate({ from: '/llm/logs' });
-	const {
-		config,
-		models: configuredModels,
-		virtualModels,
-		providers,
-		isLoading: configDataLoading,
-		error: configDataError
-	} = useLlmConfigData();
+	const modelQuery = useConfigResourcesByKind('llm.model');
+	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel');
+	const providerQuery = useConfigResourcesByKind('llm.provider');
+	const frontendPolicyQuery = useConfigResourcesByKind('frontend.policy');
+	const configQueries = [modelQuery, virtualModelQuery, providerQuery, frontendPolicyQuery];
+	const configDataLoading = configQueries.some(query => query.isLoading);
+
 	const updateConfig = useUpdateConfig();
 	const models = useMemo(
 		() =>
 			llmModelOptions({
-				models: configuredModels,
-				virtualModels,
-				providers
+				models: modelQuery.data?.resources.map(resource => resource.value),
+				virtualModels: virtualModelQuery.data?.resources.map(resource => resource.value),
+				providers: providerQuery.data?.resources.map(resource => resource.value)
 			}),
-		[configuredModels, providers, virtualModels]
+		[modelQuery.data, virtualModelQuery.data, providerQuery.data]
 	);
-	const promptLoggingEnabled = promptCompletionLoggingEnabled(config.data);
+	const promptLoggingEnabled = promptCompletionLoggingEnabled(
+		frontendPolicyQuery.data?.resources.find(resource => resource.id === 'accessLog')?.value as
+			| AccessLogConfig
+			| undefined
+	);
 	const [settings, setSettings] = useStickyQueryParam('settings');
+	const rawConfig = useRawGatewayConfig({ enabled: settings === 'logs' });
+	const configDataError =
+		configQueries.find(query => query.error)?.error ?? rawConfig.error ?? null;
 	const [linkedLogId, setLinkedLogId] = useState(() => queryParam('log'));
 	const [logFilters, setLogFilters] = useState<Record<AnalyticsDimension, string[]>>(
 		emptyAnalyticsFilterOptions
@@ -130,13 +140,12 @@ export function LogsPage() {
 	const [response, setResponse] = useState<SearchLogsResponse>({ logs: [] });
 	const [expanded, setExpanded] = useState<LogEntry | null>(null);
 	const [expandedId, setExpandedId] = useState<string | null>(null);
-	const [expandedLoading, setExpandedLoading] = useState(false);
+	const [payloadState, setPayloadState] = useState<PayloadState>('ready');
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const abortRef = useRef<AbortController | null>(null);
 	const loadSeqRef = useRef(0);
 	const detailSeqRef = useRef(0);
-	const detailLoadingTimerRef = useRef<number | null>(null);
 	const filterOptionsSeqRef = useRef(0);
 	const filters = useMemo(
 		() => ({
@@ -253,62 +262,43 @@ export function LogsPage() {
 		});
 	}
 
-	const stopDeferredExpandedLoading = useCallback(() => {
-		if (detailLoadingTimerRef.current != null) {
-			window.clearTimeout(detailLoadingTimerRef.current);
-			detailLoadingTimerRef.current = null;
+	const loadExpandedLog = useCallback(async (logId: string, fallback?: LogEntry) => {
+		const detailSeq = detailSeqRef.current + 1;
+		detailSeqRef.current = detailSeq;
+		setExpandedId(logId);
+		setExpanded(fallback ?? null);
+		setPayloadState('loading');
+		try {
+			const detail = await getLog(logId);
+			if (detailSeq !== detailSeqRef.current) return;
+			const nextLog = detail.log ?? fallback ?? null;
+			setExpanded(nextLog);
+			setPayloadState('ready');
+		} catch (err) {
+			if (detailSeq !== detailSeqRef.current) return;
+			setPayloadState('failed');
+			setError(err instanceof Error ? err.message : 'Failed to load log detail');
 		}
-		setExpandedLoading(false);
 	}, []);
-
-	const startDeferredExpandedLoading = useCallback(() => {
-		stopDeferredExpandedLoading();
-		detailLoadingTimerRef.current = window.setTimeout(() => {
-			detailLoadingTimerRef.current = null;
-			setExpandedLoading(true);
-		}, 180);
-	}, [stopDeferredExpandedLoading]);
-
-	const loadExpandedLog = useCallback(
-		async (logId: string, fallback?: LogEntry) => {
-			const detailSeq = detailSeqRef.current + 1;
-			detailSeqRef.current = detailSeq;
-			setExpandedId(logId);
-			setExpanded(fallback ?? null);
-			startDeferredExpandedLoading();
-			try {
-				const detail = await getLog(logId);
-				if (detailSeq !== detailSeqRef.current) return;
-				const nextLog = detail.log ?? fallback ?? null;
-				setExpanded(nextLog);
-			} catch (err) {
-				if (detailSeq !== detailSeqRef.current) return;
-				setError(err instanceof Error ? err.message : 'Failed to load log detail');
-			} finally {
-				if (detailSeq === detailSeqRef.current) stopDeferredExpandedLoading();
-			}
-		},
-		[startDeferredExpandedLoading, stopDeferredExpandedLoading]
-	);
 
 	useEffect(() => {
 		if (!linkedLogId) {
 			setExpandedId(null);
 			setExpanded(null);
-			stopDeferredExpandedLoading();
+			detailSeqRef.current++;
 			return;
 		}
 		if (linkedLogId === expandedId) return;
 		const fallback = response.logs.find(entry => entry.id === linkedLogId);
 		void loadExpandedLog(linkedLogId, fallback);
-	}, [linkedLogId, expandedId, response.logs, loadExpandedLog, stopDeferredExpandedLoading]);
+	}, [linkedLogId, expandedId, response.logs, loadExpandedLog]);
 
 	async function expand(entry: LogEntry) {
 		if (expandedId === entry.id) {
 			setLinkedLogQuery(null);
 			setExpandedId(null);
 			setExpanded(null);
-			stopDeferredExpandedLoading();
+			detailSeqRef.current++;
 			return;
 		}
 		setLinkedLogQuery(entry.id);
@@ -429,7 +419,7 @@ export function LogsPage() {
 						size="small"
 						tableLayout="fixed"
 						pagination={false}
-						scroll={{ x: 860 }}
+						scroll={{ x: LOG_TABLE_MIN_WIDTH }}
 						dataSource={visibleLogs}
 						columns={[...LOG_COLUMNS, Table.EXPAND_COLUMN]}
 						rowClassName={entry =>
@@ -456,11 +446,9 @@ export function LogsPage() {
 							expandedRowRender: entry =>
 								entry.id !== expandedId ? null : (
 									<div className="expanded-log">
-										{expandedLoading ? (
-											<StatusBanner state="loading" title="Loading log payload" />
-										) : null}
 										<LogDetailView
 											entry={expanded ?? entry}
+											payloadState={payloadState}
 											promptLoggingEnabled={promptLoggingEnabled}
 											onOpenSettings={() => setSettings('logs')}
 										/>
@@ -474,11 +462,11 @@ export function LogsPage() {
 				)}
 			</Panel>
 
-			{settings === 'logs' ? (
+			{settings === 'logs' && rawConfig.data ? (
 				<LogsSettingsDrawer
-					config={config.data}
+					config={rawConfig.data}
 					enabled={promptLoggingEnabled}
-					attributes={uiLogAttributeExpressions(config.data)}
+					attributes={uiLogAttributeExpressions(rawConfig.data)}
 					saving={updateConfig.isPending}
 					saveError={updateConfig.isError ? updateConfig.error.message : null}
 					onClose={() => setSettings(null, 'replace')}
@@ -919,7 +907,7 @@ export function AnalyticsPage() {
 						<p>
 							{loading
 								? 'Loading analytics...'
-								: `${formatCost(totalCost)} / ${formatNumber(totalTokens)} tokens / ${formatNumber(totalRequests)} calls`}
+								: `${formatUsd(totalCost)} / ${formatNumber(totalTokens)} tokens / ${formatNumber(totalRequests)} calls`}
 						</p>
 					</div>
 					<span className="muted-copy">{logTimeRangeLabel(timeRange)}</span>
@@ -1018,34 +1006,6 @@ function analyticsMetricLabel(metric: AnalyticsMetric) {
 	return 'Tokens';
 }
 
-function formatCost(value: number, minimumFractionDigits = 0) {
-	let formatted: string;
-	if (value === 0) formatted = '$0.00';
-	else if (value >= 10) formatted = `$${value.toFixed(2)}`;
-	else if (value >= 0.01) formatted = `$${value.toFixed(4)}`;
-	else {
-		// Sub-cent: show 2 significant figures in fixed decimal notation. Converting
-		// through a number would turn sufficiently small values back into `6e-7`.
-		const exponent = Math.floor(Math.log10(Math.abs(value)));
-		const fractionDigits = Math.min(100, Math.max(2, 1 - exponent));
-		const fixed = value.toFixed(fractionDigits).replace(/0+$/, '').replace(/\.$/, '');
-		formatted = `$${fixed}`;
-	}
-
-	const decimal = formatted.indexOf('.');
-	const fractionDigits = decimal < 0 ? 0 : formatted.length - decimal - 1;
-	if (fractionDigits >= minimumFractionDigits) return formatted;
-	return `${formatted}${decimal < 0 ? '.' : ''}${'0'.repeat(
-		minimumFractionDigits - fractionDigits
-	)}`;
-}
-
-function costFractionDigits(value: number) {
-	const formatted = formatCost(value);
-	const decimal = formatted.indexOf('.');
-	return decimal < 0 ? 0 : formatted.length - decimal - 1;
-}
-
 function analyticsRecordCost(value: unknown) {
 	if (!value || typeof value !== 'object') return 0;
 	const record = value as Record<string, unknown>;
@@ -1108,7 +1068,7 @@ function logMessagePreview(entry: LogEntry) {
 	const message =
 		findLastMessage(messages, item => item.role === 'user' && Boolean(item.content.trim())) ??
 		findLastMessage(messages, item => Boolean(item.content.trim()));
-	const text = message?.content.trim() || entry.promptPreview?.trim() || entry.error || '';
+	const text = message?.content.trim() || entry.promptPreview?.trim() || '';
 	return text.length > 180 ? `${text.slice(0, 177)}...` : text;
 }
 
@@ -1177,7 +1137,7 @@ const compactNumberFormat = new Intl.NumberFormat(undefined, {
 });
 
 function formatCompactNumber(value: number | null | undefined) {
-	return typeof value === 'number' ? compactNumberFormat.format(value) : '—';
+	return typeof value === 'number' ? compactNumberFormat.format(value) : '';
 }
 
 // Telemetry reports some providers by their qualified gen_ai.provider.name.
@@ -1202,9 +1162,17 @@ function logGuardrails(entry: LogEntry): Record<string, unknown>[] {
 	);
 }
 
+// Keyed by the fields each row shows instead of serializing the whole evaluation.
+function guardrailKeys(guards: Record<string, unknown>[]) {
+	return contentKeys(
+		guards.map(guard => `${String(guard.phase)}:${String(guard.guard)}:${String(guard.action)}`)
+	);
+}
+
 function LogGuardrailBadge(props: { entry: LogEntry }) {
 	const guards = logGuardrails(props.entry);
 	if (!guards.length) return null;
+	const keys = guardrailKeys(guards);
 	const rejected = guards.some(guard => guard.action === 'reject');
 	const masked = guards.some(guard => guard.action === 'mask');
 	const failedOpen = guards.some(guard => guard.action === 'failOpen');
@@ -1215,7 +1183,7 @@ function LogGuardrailBadge(props: { entry: LogEntry }) {
 			? 'Guardrail failed open'
 			: masked
 				? 'Guardrail masked content'
-				: 'Guardrail present — no action taken';
+				: 'Guardrail present, no action taken';
 	const Icon = rejected ? ShieldBan : masked ? ShieldEllipsis : Shield;
 	return (
 		<Tooltip
@@ -1223,8 +1191,7 @@ function LogGuardrailBadge(props: { entry: LogEntry }) {
 				<>
 					<strong>{label}</strong>
 					{guards.map((guard, index) => (
-						// biome-ignore lint/suspicious/noArrayIndexKey: Log evaluations are immutable and may repeat the same guard.
-						<div key={index}>
+						<div key={keys[index]}>
 							{String(guard.phase ?? '')}: {String(guard.guard ?? 'guardrail')} (
 							{String(guard.action ?? 'unknown')})
 						</div>
@@ -1242,6 +1209,7 @@ function LogGuardrailBadge(props: { entry: LogEntry }) {
 function LogGuardrailDetails(props: { entry: LogEntry }) {
 	const guards = logGuardrails(props.entry);
 	if (!guards.length) return null;
+	const keys = guardrailKeys(guards);
 	const outcomes: Record<string, { label: string; description: string }> = {
 		allow: { label: 'Allowed', description: 'Content passed without modification.' },
 		reject: { label: 'Rejected', description: 'The guardrail blocked the call.' },
@@ -1273,8 +1241,7 @@ function LogGuardrailDetails(props: { entry: LogEntry }) {
 					const Icon =
 						action === 'reject' ? ShieldBan : action === 'mask' ? ShieldEllipsis : Shield;
 					return (
-						// biome-ignore lint/suspicious/noArrayIndexKey: Log evaluations are immutable and may repeat the same guard.
-						<div className="log-guardrail-result" key={index}>
+						<div className="log-guardrail-result" key={keys[index]}>
 							<span className={`log-guardrail-badge ${state}`}>
 								<Icon size={18} aria-hidden="true" />
 							</span>
@@ -1309,6 +1276,45 @@ function LogGuardrailDetails(props: { entry: LogEntry }) {
 			</div>
 		</section>
 	);
+}
+
+function LogStatusPill(props: { entry: LogEntry }) {
+	const { entry } = props;
+	const message = logStatusMessage(entry);
+	const pill = (
+		<Tag
+			className="log-status-pill"
+			color={logStatusBad(entry) ? 'error' : 'success'}
+			tabIndex={message ? 0 : undefined}
+		>
+			{message ? <CircleAlert size={11} aria-hidden="true" /> : null}
+			{entry.httpStatus ?? 'err'}
+			{message ? <span className="visually-hidden">: {message}</span> : null}
+		</Tag>
+	);
+	if (!message) return pill;
+	return <Tooltip content={message}>{pill}</Tooltip>;
+}
+
+const HTTP_STATUS_TEXT: Record<number, string> = {
+	400: 'Bad request',
+	401: 'Unauthorized',
+	403: 'Forbidden',
+	404: 'Not found',
+	408: 'Request timeout',
+	413: 'Payload too large',
+	429: 'Too many requests',
+	500: 'Internal server error',
+	502: 'Bad gateway',
+	503: 'Service unavailable',
+	504: 'Gateway timeout'
+};
+
+function logStatusMessage(entry: LogEntry) {
+	if (entry.error) return entry.error;
+	const status = entry.httpStatus;
+	if (status == null || status < 400) return null;
+	return HTTP_STATUS_TEXT[status] ?? `Request failed with HTTP ${status}`;
 }
 
 function logStatusBad(entry: LogEntry) {
@@ -1358,18 +1364,22 @@ function LogModelCell(props: { entry: LogEntry }) {
 			<ProviderIcon provider={providerIconName(provider)} />
 			<span className="log-cell-lines">
 				<span className="log-cell-primary log-model-name">{primaryModel}</span>
-				<span className="log-cell-secondary">
-					{operation !== 'chat' ? <Tag className="log-op-chip">{operation}</Tag> : null}
-					<span className="log-meta-item log-provider-label">
-						{providerDisplayName(provider ?? 'unknown')}
+				{operation !== 'chat' || provider || showResolved ? (
+					<span className="log-cell-secondary">
+						{operation !== 'chat' ? <Tag className="log-op-chip">{operation}</Tag> : null}
+						{provider ? (
+							<span className="log-meta-item log-provider-label">
+								{providerDisplayName(provider)}
+							</span>
+						) : null}
+						{showResolved ? (
+							<span className="log-meta-item log-model-resolved">
+								<ArrowRight size={11} />
+								{resolvedModel}
+							</span>
+						) : null}
 					</span>
-					{showResolved ? (
-						<span className="log-meta-item log-model-resolved">
-							<ArrowRight size={11} />
-							{resolvedModel}
-						</span>
-					) : null}
-				</span>
+				) : null}
 			</span>
 		</span>
 	);
@@ -1385,12 +1395,15 @@ function logCacheReadTokens(entry: LogEntry) {
 	]);
 }
 
+// Leaves the Prompt column readable when the table scrolls.
+const LOG_TABLE_MIN_WIDTH = 800;
+
 const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 	{
 		title: 'Time',
 		key: 'time',
 		onCell: () => ({ className: 'log-td-time' }),
-		width: 132,
+		width: 144,
 		render: (_, entry) => (
 			<span className="log-cell-lines">
 				<span className="log-cell-primary">{formatRelativeTime(entry.completedAt)}</span>
@@ -1405,9 +1418,7 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 		align: 'center',
 		render: (_, entry) => (
 			<span className="log-status-indicators">
-				<Tag className="log-status-pill" color={logStatusBad(entry) ? 'error' : 'success'}>
-					{entry.httpStatus ?? 'err'}
-				</Tag>
+				<LogStatusPill entry={entry} />
 				<LogGuardrailBadge entry={entry} />
 			</span>
 		)
@@ -1415,7 +1426,7 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 	{
 		title: 'Model',
 		key: 'model',
-		width: 300,
+		width: 240,
 		render: (_, entry) => <LogModelCell entry={entry} />
 	},
 	{
@@ -1423,18 +1434,21 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 		key: 'prompt',
 		render: (_, entry) => {
 			const preview = logMessagePreview(entry);
-			return (
-				<span className={preview ? 'log-call-preview' : 'log-call-preview empty'}>
-					{preview || '—'}
-				</span>
-			);
+			return <span className="log-call-preview">{preview}</span>;
 		}
 	},
-	{ title: 'Turn', key: 'turn', width: 78, render: (_, entry) => <LogTurnBadge entry={entry} /> },
+	{
+		title: 'Turn',
+		key: 'turn',
+		width: 72,
+		// Narrower windows drop the least used columns.
+		responsive: ['xxl'],
+		render: (_, entry) => <LogTurnBadge entry={entry} />
+	},
 	{
 		title: 'Duration',
 		key: 'duration',
-		width: 74,
+		width: 72,
 		align: 'right',
 		className: 'log-td-num',
 		render: (_, entry) => formatDuration(entry.durationMs)
@@ -1442,7 +1456,7 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 	{
 		title: 'In',
 		key: 'in',
-		width: 60,
+		width: 56,
 		align: 'right',
 		className: 'log-td-num',
 		onCell: entry => ({
@@ -1456,7 +1470,7 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 	{
 		title: 'Out',
 		key: 'out',
-		width: 60,
+		width: 56,
 		align: 'right',
 		className: 'log-td-num',
 		onCell: entry => ({
@@ -1470,7 +1484,8 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 	{
 		title: 'Cache',
 		key: 'cache',
-		width: 64,
+		width: 60,
+		responsive: ['xxl'],
 		align: 'right',
 		className: 'log-td-num',
 		onCell: entry => {
@@ -1484,13 +1499,13 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 			const input = entry.usage.inputTokens;
 			return cacheRead != null && cacheRead > 0 && input != null && input > 0
 				? `${Math.min(Math.round((cacheRead / input) * 100), 100)}%`
-				: '—';
+				: '';
 		}
 	},
 	{
 		title: 'Cost',
 		key: 'cost',
-		width: 86,
+		width: 84,
 		align: 'right',
 		className: 'log-td-num',
 		render: (_, entry) => <CostSummary entry={entry} />
@@ -1540,7 +1555,7 @@ function logUsageDetail(entry: LogEntry): LogUsageDetail {
 		0,
 		...Object.values(costs)
 			.filter((cost): cost is number => cost != null && cost > 0)
-			.map(costFractionDigits)
+			.map(usdFractionDigits)
 	);
 	return {
 		inputTokens,
@@ -1565,7 +1580,10 @@ function logUsageDetail(entry: LogEntry): LogUsageDetail {
 	};
 }
 
+type PayloadState = 'loading' | 'ready' | 'failed';
+
 type LogDetailViewProps = {
+	payloadState: PayloadState;
 	entry: LogEntry;
 	promptLoggingEnabled: boolean;
 	onOpenSettings?: () => void;
@@ -1589,7 +1607,7 @@ function LogDetailHeader(props: { entry: LogEntry; icon: ReactNode; title: React
 						<h3>{props.title}</h3>
 						<div className="log-detail-id-row">
 							<code>{props.entry.id}</code>
-							<CopyButton value={props.entry.id} />
+							<CopyButton value={props.entry.id} layout="icon" />
 						</div>
 					</div>
 				</div>
@@ -1651,6 +1669,7 @@ function ModelDiscoveryDetailView(props: { entry: LogEntry }) {
 
 function LlmLogDetailView(props: LogDetailViewProps) {
 	const messages = logConversation(props.entry);
+	const messageKeys = contentKeys(messages.map(message => message.role));
 	const trajectory = trajectoryEvents(messages);
 	const conversationRef = useRef<HTMLDetailsElement>(null);
 	const usage = logUsageDetail(props.entry);
@@ -1692,8 +1711,12 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 				icon={<ProviderIcon provider={providerIconName(provider)} />}
 				title={
 					<>
-						{providerDisplayName(provider ?? 'unknown')}
-						<span className="log-detail-title-sep">/</span>
+						{provider ? (
+							<>
+								{providerDisplayName(provider)}
+								<span className="log-detail-title-sep">/</span>
+							</>
+						) : null}
 						<span className="log-detail-title-model">{primaryModel}</span>
 					</>
 				}
@@ -1710,10 +1733,9 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 						value={`${formatNumber(Math.round(usage.tokensPerSecond))} tok/s`}
 					/>
 				) : null}
-				<LogStat
-					label="Tokens"
-					value={usage.totalTokens != null ? formatNumber(usage.totalTokens) : 'n/a'}
-				/>
+				{usage.totalTokens != null ? (
+					<LogStat label="Tokens" value={formatNumber(usage.totalTokens)} />
+				) : null}
 				{usage.cacheReadTokens != null && usage.inputTokens != null && usage.inputTokens > 0 ? (
 					<LogStat
 						label="Cache hit"
@@ -1723,17 +1745,16 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 						)}%`}
 					/>
 				) : null}
-				<LogStat
-					label="Cost"
-					value={
-						usage.totalCost != null && usage.totalCost > 0
-							? formatCost(usage.totalCost, usage.costDigits)
-							: 'n/a'
-					}
-				/>
+				{usage.totalCost != null && usage.totalCost > 0 ? (
+					<LogStat label="Cost" value={formatUsd(usage.totalCost, usage.costDigits)} />
+				) : null}
 			</div>
 
-			{trajectory.length ? <LogTrajectory events={trajectory} onJump={jumpToConversation} /> : null}
+			<LogTrajectory
+				events={trajectory}
+				loading={props.payloadState === 'loading'}
+				onJump={jumpToConversation}
+			/>
 
 			<div className="log-detail-grid">
 				<section className="log-detail-section">
@@ -1747,7 +1768,7 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 					) : null}
 					<div className="log-field-grid">
 						{!hasRouting ? <LogField label="Model" value={primaryModel} mono /> : null}
-						<LogField label="Provider" value={providerDisplayName(provider ?? 'unknown')} />
+						{provider ? <LogField label="Provider" value={providerDisplayName(provider)} /> : null}
 						<LogField label="Operation" value={props.entry.genAi.operationName ?? 'unknown'} />
 						<LogField label="HTTP status" value={String(props.entry.httpStatus ?? 'n/a')} />
 						{userAgent ? <LogField label="Client" value={userAgent} /> : null}
@@ -1758,7 +1779,17 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 				</section>
 				<section className="log-detail-section">
 					<h4>Usage</h4>
-					<LogUsagePanel usage={usage} />
+					{logUsageRecorded(usage) ? (
+						<LogUsagePanel usage={usage} />
+					) : (
+						<p className="log-usage-empty">
+							{!logStatusBad(props.entry)
+								? 'No token usage was recorded for this call.'
+								: provider || response
+									? 'No token usage was recorded (the request failed).'
+									: 'No token usage. The request was rejected before a provider handled it.'}
+						</p>
+					)}
 				</section>
 			</div>
 
@@ -1778,15 +1809,12 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 							<LogMessageView
 								events={trajectory.filter(event => event.messageIndex === index)}
 								message={message}
-								key={`${message.role}-${
-									// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-									index
-								}`}
+								key={messageKeys[index]}
 							/>
 						))}
 					</div>
 				</details>
-			) : props.promptLoggingEnabled ? (
+			) : props.payloadState !== 'ready' ? null : props.promptLoggingEnabled ? (
 				<StatusBanner state="info" title="No prompt or completion content recorded">
 					Prompt logging is enabled, but no content was captured for this request. This can happen
 					in passthrough mode.
@@ -1829,9 +1857,13 @@ const TRAJECTORY_LANES: Array<{ lane: TrajectoryLane; label: string }> = [
 	{ lane: 'tool-result', label: 'Tool result' }
 ];
 
-function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: string) => void }) {
+function LogTrajectory(props: {
+	loading: boolean;
+	events: TrajectoryEvent[];
+	onJump: (anchorId: string) => void;
+}) {
 	const [selected, setSelected] = useState<number | null>(null);
-	if (!props.events.length) return null;
+	if (!props.loading && !props.events.length) return null;
 
 	const selectedEvent = selected == null ? null : props.events[selected];
 	const chartStyle = {
@@ -1847,9 +1879,15 @@ function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: st
 		<section className="log-trajectory" aria-labelledby="log-trajectory-title">
 			<div className="log-trajectory-header">
 				<h3 id="log-trajectory-title">Trajectory</h3>
-				<span>
-					{formatNumber(props.events.length)} step{props.events.length === 1 ? '' : 's'}
-				</span>
+				{props.loading ? (
+					<span className="log-trajectory-loading" role="status">
+						<Loader2 size={13} className="spin" aria-hidden="true" /> Loading…
+					</span>
+				) : (
+					<span>
+						{formatNumber(props.events.length)} step{props.events.length === 1 ? '' : 's'}
+					</span>
+				)}
 			</div>
 			<div className="log-trajectory-scroll">
 				<div className="log-trajectory-chart" style={chartStyle}>
@@ -1864,10 +1902,7 @@ function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: st
 											aria-label={`Step ${index + 1}: ${event.label}`}
 											aria-pressed={selected === index}
 											className={`log-trajectory-bar ${lane}${event.system ? ' system' : ''}${selected === index ? ' selected' : ''}`}
-											key={`${lane}-${
-												// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-												index
-											}`}
+											key={`${lane}-${event.anchorId}`}
 											// Inline so antd's text-button hover fill can't replace the lane colour.
 											style={{
 												background: `var(--log-step-${event.system ? 'system' : lane})`
@@ -1883,10 +1918,7 @@ function LogTrajectory(props: { events: TrajectoryEvent[]; onJump: (anchorId: st
 										<span
 											aria-hidden="true"
 											className="log-trajectory-gap"
-											key={`${lane}-${
-												// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-												index
-											}`}
+											key={`${lane}-${event.anchorId}`}
 										/>
 									)
 								)}
@@ -2060,6 +2092,27 @@ function ModelRouteStep(props: { label: string; value: string; last?: boolean })
 	);
 }
 
+function logUsageRecorded(usage: LogUsageDetail) {
+	return [
+		usage.inputTokens,
+		usage.outputTokens,
+		usage.totalTokens,
+		usage.cacheReadTokens,
+		usage.cacheWriteTokens,
+		usage.reasoningTokens,
+		usage.inputAudioTokens,
+		usage.outputAudioTokens,
+		usage.inputCost,
+		usage.outputCost,
+		usage.cacheReadCost,
+		usage.cacheWriteCost,
+		usage.reasoningCost,
+		usage.inputAudioCost,
+		usage.outputAudioCost,
+		usage.totalCost
+	].some(value => value != null);
+}
+
 function LogUsagePanel(props: { usage: LogUsageDetail }) {
 	const usage = props.usage;
 	const { inputTokens, outputTokens } = usage;
@@ -2216,7 +2269,7 @@ function LogUsagePanel(props: { usage: LogUsageDetail }) {
 							{row.tokens != null ? formatNumber(row.tokens) : ''}
 						</span>
 						<span className="log-usage-cost">
-							{row.cost != null && row.cost > 0 ? formatCost(row.cost, usage.costDigits) : ''}
+							{row.cost != null && row.cost > 0 ? formatUsd(row.cost, usage.costDigits) : ''}
 						</span>
 					</div>
 				))}
@@ -2227,7 +2280,7 @@ function LogUsagePanel(props: { usage: LogUsageDetail }) {
 					</span>
 					<span className="log-usage-cost">
 						{usage.totalCost != null && usage.totalCost > 0
-							? formatCost(usage.totalCost, usage.costDigits)
+							? formatUsd(usage.totalCost, usage.costDigits)
 							: ''}
 					</span>
 				</div>
@@ -2262,6 +2315,18 @@ function LogMessageView(props: { message: RenderedLogMessage; events: Trajectory
 	const toolCallEvents = props.events.filter(
 		event => event.partIndex == null && event.lane === 'tool-call'
 	);
+	const partKeys = contentKeys(message.parts?.map(part => part.type) ?? []);
+	const toolCallKeys = contentKeys(message.toolCalls?.map(call => call.name) ?? []);
+	const toolResultKeys = contentKeys(
+		message.toolResults?.map(result => result.id ?? result.name ?? 'result') ?? []
+	);
+	// Keyed by item ID, never by content: encrypted reasoning can be large.
+	const reasoningKeys = contentKeys(
+		message.reasoning?.map(reasoning => {
+			const id = (reasoning as { id?: unknown } | null)?.id;
+			return typeof id === 'string' ? id : 'reasoning';
+		}) ?? []
+	);
 	const collapseToggle = collapsible ? (
 		<Button
 			type="text"
@@ -2284,7 +2349,7 @@ function LogMessageView(props: { message: RenderedLogMessage; events: Trajectory
 				{copyValue ? (
 					<span className="log-msg-meta">{formatNumber(copyValue.length)} chars</span>
 				) : null}
-				{copyValue ? <CopyButton value={copyValue} /> : null}
+				{copyValue ? <CopyButton value={copyValue} layout="icon" /> : null}
 			</header>
 			<div className="log-msg-body">
 				{message.parts ? (
@@ -2294,10 +2359,7 @@ function LogMessageView(props: { message: RenderedLogMessage; events: Trajectory
 								anchorId={props.events.find(event => event.partIndex === index)?.anchorId}
 								part={part}
 								collapsed={part.type === 'text' && collapsed}
-								key={`${part.type}-${
-									// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-									index
-								}`}
+								key={partKeys[index]}
 							/>
 						))}
 						{collapseToggle}
@@ -2317,10 +2379,7 @@ function LogMessageView(props: { message: RenderedLogMessage; events: Trajectory
 								kind="call"
 								name={call.name}
 								value={call.arguments}
-								key={`${call.name}-${
-									// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-									index
-								}`}
+								key={toolCallKeys[index]}
 							/>
 						))
 					: null}
@@ -2331,22 +2390,13 @@ function LogMessageView(props: { message: RenderedLogMessage; events: Trajectory
 								name={result.name ?? 'unknown'}
 								value={result.content}
 								isError={result.isError}
-								key={`${result.id ?? result.name ?? 'result'}-${
-									// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-									index
-								}`}
+								key={toolResultKeys[index]}
 							/>
 						))
 					: null}
 				{!message.parts && hasReasoning
 					? message.reasoning?.map((reasoning, index) => (
-							<LogReasoningBlock
-								content={reasoning}
-								key={`reasoning-${
-									// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-									index
-								}`}
-							/>
+							<LogReasoningBlock content={reasoning} key={reasoningKeys[index]} />
 						))
 					: null}
 				{!content && !hasToolCalls && !hasToolResults && !hasReasoning ? (
@@ -2516,7 +2566,7 @@ function LogMarkdown(props: { content: string; collapsed: boolean; anchorId?: st
 					ALLOWED_TAGS: LOG_MARKDOWN_TAGS,
 					RETURN_DOM_FRAGMENT: true
 				}
-			)
+			) ?? ''
 		);
 	}, [props.content]);
 	return (
@@ -2573,7 +2623,7 @@ function LogToolBlock(props: {
 					) : null}
 					<ChevronDown className="log-tool-chevron" size={14} />
 				</Button>
-				{copyValue ? <CopyButton value={copyValue} /> : null}
+				{copyValue ? <CopyButton value={copyValue} layout="icon" /> : null}
 			</div>
 			{open ? (
 				<div className="log-tool-body">
@@ -2811,8 +2861,8 @@ function downloadJson(value: unknown) {
 }
 
 function CostSummary(props: { entry: LogEntry }) {
-	if (props.entry.cost == null) return <span className="log-cost-summary empty">—</span>;
-	return <span className="log-cost-summary">{formatCost(props.entry.cost)}</span>;
+	if (props.entry.cost == null) return null;
+	return <span className="log-cost-summary">{formatUsd(props.entry.cost)}</span>;
 }
 
 function attributeNumber(value: unknown, keys: string[]) {
@@ -2824,26 +2874,6 @@ function attributeNumber(value: unknown, keys: string[]) {
 		if (typeof direct === 'string' && Number.isFinite(Number(direct))) return Number(direct);
 	}
 	return undefined;
-}
-
-function CopyButton(props: { value: string }) {
-	const [copied, setCopied] = useState(false);
-	function handleCopy() {
-		void navigator.clipboard.writeText(props.value).then(() => {
-			setCopied(true);
-			setTimeout(() => setCopied(false), 1500);
-		});
-	}
-	return (
-		<Button
-			type="text"
-			size="small"
-			className={`copy-button${copied ? ' copied' : ''}`}
-			aria-label="Copy to clipboard"
-			icon={copied ? <Check size={11} /> : <Copy size={11} />}
-			onClick={handleCopy}
-		/>
-	);
 }
 
 function TokenBar(props: {
@@ -2951,7 +2981,7 @@ function CostBar(props: { usage: LogUsageDetail }) {
 	const total = components.reduce((sum, [, cost]) => sum + Math.max(cost ?? 0, 0), 0);
 	if (!total) return null;
 	const title = components
-		.flatMap(([label, cost]) => (cost != null && cost > 0 ? [`${label}: ${formatCost(cost)}`] : []))
+		.flatMap(([label, cost]) => (cost != null && cost > 0 ? [`${label}: ${formatUsd(cost)}`] : []))
 		.join(' / ');
 	return (
 		<UsageBar

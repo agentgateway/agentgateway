@@ -1,0 +1,67 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/completions/file-uri.json
+info:
+  model: gemini-2.5-pro
+  messages:
+    - role: user
+      content:
+        - type: text
+          text: Compare these documents.
+        - type: file
+          file:
+            file_id: "gs://my-bucket/notes.txt"
+        - type: file
+          file:
+            file_id: "https://storage.googleapis.com/my-bucket/report.pdf?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Signature=abc"
+        - type: file
+          file:
+            filename: summary.pdf
+            file_data: "https://example.com/download/123"
+---
+{
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Compare these documents."
+          },
+          {
+            "type": "input_file",
+            "file_id": "gs://my-bucket/notes.txt"
+          },
+          {
+            "type": "input_file",
+            "file_id": "https://storage.googleapis.com/my-bucket/report.pdf?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Signature=abc"
+          },
+          {
+            "type": "input_file",
+            "file_data": "https://example.com/download/123",
+            "filename": "summary.pdf"
+          }
+        ]
+      }
+    ],
+    "model": "gemini-2.5-pro",
+    "stream": false,
+    "store": false
+  },
+  "parsed": {
+    "input_format": "Completions",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gemini-2.5-pro",
+    "provider": "responses",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Compare these documents."
+      }
+    ]
+  }
+}

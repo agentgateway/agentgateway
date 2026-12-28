@@ -9,7 +9,8 @@
 //!    *overlap tail* from previously evaluated text plus the pending batch. The
 //!    overlap ensures patterns spanning a batch boundary are still seen
 //!    contiguously by at least one evaluation.
-//! 3. **Pass** → the held frames are flushed to the client and buffering resumes.
+//! 3. **Pass** → the held frames are flushed to the client up to the last evaluated event, and
+//!    buffering resumes. An event split across frames stays held until it is evaluated.
 //!    **Block** → the held (never-forwarded) frames are discarded and a synthetic
 //!    SSE error event is emitted. Content flushed by earlier passing windows
 //!    cannot be retracted — an accepted accuracy/latency tradeoff.
@@ -33,7 +34,7 @@ use tokio_util::codec::Decoder;
 use tracing::warn;
 
 use super::{FailureMode, ResponseGuard, StreamingEvaluator, StreamingGuardrailOutcome};
-use crate::cel::RequestSnapshot;
+use crate::cel::{LLMContext, RequestSnapshot};
 use crate::llm::policy::{Policy, PromptGuard};
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::log::GuardrailLog;
@@ -60,22 +61,24 @@ pub fn tail_chars(s: &str, max_bytes: usize) -> &str {
 	&s[start..]
 }
 
-/// Run all evaluators against a window. Returns the rejection body if any evaluator blocked.
+/// Run all evaluators against a window. Returns the block if any evaluator blocked.
 pub async fn evaluate_window(
 	evaluators: &mut [Box<dyn StreamingEvaluator>],
 	window: &str,
-) -> Option<Bytes> {
+) -> Option<StreamingGuardrailOutcome> {
 	for ev in evaluators.iter_mut() {
 		match ev.evaluate(window).await {
-			Ok(Some(StreamingGuardrailOutcome::Blocked(body))) => {
+			Ok(Some(blocked)) => {
 				tracing::debug!("streaming guardrail blocked response window");
-				return Some(body);
+				return Some(blocked);
 			},
 			Ok(None) => {},
 			Err(e) => match ev.failure_mode() {
 				FailureMode::FailClosed => {
 					warn!("streaming guardrail error, failing closed: {e}");
-					return Some(Bytes::from_static(b"Content blocked by guardrail policy"));
+					return Some(StreamingGuardrailOutcome::Blocked(Bytes::from_static(
+						b"Content blocked by guardrail policy",
+					)));
 				},
 				FailureMode::FailOpen => {
 					warn!("streaming guardrail error, failing open: {e}");
@@ -90,7 +93,10 @@ pub async fn evaluate_window(
 async fn evaluate_windows(
 	mut evaluators: Vec<Box<dyn StreamingEvaluator>>,
 	windows: Vec<String>,
-) -> (Vec<Box<dyn StreamingEvaluator>>, Option<Bytes>) {
+) -> (
+	Vec<Box<dyn StreamingEvaluator>>,
+	Option<StreamingGuardrailOutcome>,
+) {
 	for window in windows {
 		if let Some(blocked) = evaluate_window(&mut evaluators, &window).await {
 			return (evaluators, Some(blocked));
@@ -109,6 +115,7 @@ pub fn make_evaluator(
 	client: PolicyClient,
 	http_headers: HeaderMap,
 	original: Option<Arc<RequestSnapshot>>,
+	llm: Option<Arc<LLMContext>>,
 	guardrail_log: GuardrailLog,
 ) -> Box<dyn StreamingEvaluator> {
 	Box::new(ResponseGuardEvaluator {
@@ -116,6 +123,7 @@ pub fn make_evaluator(
 		client,
 		http_headers,
 		original,
+		llm,
 		guardrail_log,
 		worst_action: GuardrailAction::Allow,
 	})
@@ -126,6 +134,7 @@ struct ResponseGuardEvaluator {
 	client: PolicyClient,
 	http_headers: HeaderMap,
 	original: Option<Arc<RequestSnapshot>>,
+	llm: Option<Arc<LLMContext>>,
 	guardrail_log: GuardrailLog,
 	// Fold window results into one metric for the stream.
 	worst_action: GuardrailAction,
@@ -162,6 +171,7 @@ impl StreamingEvaluator for ResponseGuardEvaluator {
 				&self.client,
 				&self.http_headers,
 				self.original.as_deref(),
+				self.llm.as_deref(),
 				Some(&window_log),
 			)
 			.await
@@ -199,20 +209,27 @@ impl StreamingEvaluator for ResponseGuardEvaluator {
 /// Synthetic SSE error event sent to the client when a guardrail blocks content.
 ///
 /// Encoded as a single `data: {...}\n\n` SSE frame.
-fn guardrail_blocked_sse_bytes(body: Bytes) -> Bytes {
-	let message = String::from_utf8_lossy(&body);
-	let event = serde_json::json!({
-		"error": {
-			"type": "guardrail_blocked",
-			"code": "guardrail_intervention",
-			"message": message,
-		}
-	});
-	Bytes::from(format!("data: {event}\n\n"))
+fn guardrail_blocked_sse_bytes(blocked: StreamingGuardrailOutcome) -> Bytes {
+	let event = serde_json::Value::Object(blocked.into_event());
+	let name = if event["type"] == "error" {
+		"event: error\n"
+	} else {
+		""
+	};
+	Bytes::from(format!("{name}data: {event}\n\n"))
 }
 
-type EvalFuture =
-	Pin<Box<dyn Future<Output = (Vec<Box<dyn StreamingEvaluator>>, Option<Bytes>)> + Send + 'static>>;
+type EvalFuture = Pin<
+	Box<
+		dyn Future<
+				Output = (
+					Vec<Box<dyn StreamingEvaluator>>,
+					Option<StreamingGuardrailOutcome>,
+				),
+			> + Send
+			+ 'static,
+	>,
+>;
 
 /// Internal state machine for `GuardedSseBody`.
 enum GuardedBodyState {
@@ -224,7 +241,7 @@ enum GuardedBodyState {
 	/// Yield held frames in order, then return to `Buffering` (or `Done` if `eof`).
 	Flushing { queue: VecDeque<Bytes>, eof: bool },
 	/// Send the synthetic error event then close.
-	Blocked(Bytes),
+	Blocked(StreamingGuardrailOutcome),
 	/// Done – no more frames.
 	Done,
 }
@@ -274,7 +291,7 @@ pin_project! {
 		evaluators: Vec<Box<dyn StreamingEvaluator>>,
 		eval_threshold: usize,
 		buffer_limit: usize,
-		held_frames: Vec<Bytes>,
+		held_frames: VecDeque<Bytes>,
 		held_bytes: usize,
 		pending_text: ResponseDelta,
 		overlap_tail: ResponseDelta,
@@ -324,7 +341,7 @@ impl GuardedSseBody {
 			evaluators,
 			eval_threshold,
 			buffer_limit,
-			held_frames: Vec::new(),
+			held_frames: VecDeque::new(),
 			held_bytes: 0,
 			pending_text: ResponseDelta::default(),
 			overlap_tail: ResponseDelta::default(),
@@ -438,10 +455,13 @@ impl http_body::Body for GuardedSseBody {
 				// -----------------------------------------------------------------
 				// Blocked: yield synthetic error event, then done.
 				// -----------------------------------------------------------------
-				GuardedBodyState::Blocked(body) => {
-					let body = std::mem::take(body);
-					*this.state = GuardedBodyState::Done;
-					return Poll::Ready(Some(Ok(Frame::data(guardrail_blocked_sse_bytes(body)))));
+				GuardedBodyState::Blocked(_) => {
+					let GuardedBodyState::Blocked(blocked) =
+						std::mem::replace(this.state, GuardedBodyState::Done)
+					else {
+						unreachable!()
+					};
+					return Poll::Ready(Some(Ok(Frame::data(guardrail_blocked_sse_bytes(blocked)))));
 				},
 				// -----------------------------------------------------------------
 				// Done: stream exhausted.
@@ -461,8 +481,12 @@ impl http_body::Body for GuardedSseBody {
 							*this.held_bytes = 0;
 							*this.state = GuardedBodyState::Blocked(body);
 						} else {
-							let queue: VecDeque<Bytes> = this.held_frames.drain(..).collect();
-							*this.held_bytes = 0;
+							let queue = if *eof {
+								*this.held_bytes = 0;
+								std::mem::take(this.held_frames)
+							} else {
+								take_decoded(this.held_frames, this.held_bytes, this.decode_buffer.len())
+							};
 							*this.state = GuardedBodyState::Flushing { queue, eof: *eof };
 						}
 					},
@@ -475,15 +499,13 @@ impl http_body::Body for GuardedSseBody {
 						Poll::Pending => return Poll::Pending,
 						Poll::Ready(Some(Err(e))) => return Poll::Ready(Some(Err(e))),
 						Poll::Ready(Some(Ok(frame))) => {
-							let Some(data) = frame.data_ref() else {
-								return Poll::Ready(Some(Ok(frame)));
+							let data = match frame.into_data() {
+								Ok(data) => data,
+								Err(frame) => return Poll::Ready(Some(Ok(frame))),
 							};
-
-							let raw = data.clone();
-							*this.held_bytes += raw.len();
-							this.held_frames.push(raw.clone());
-
-							this.decode_buffer.extend_from_slice(&raw);
+							*this.held_bytes += data.len();
+							this.decode_buffer.extend_from_slice(&data);
+							this.held_frames.push_back(data);
 							while let Some(sse_frame) = this
 								.sse_decoder
 								.decode(this.decode_buffer)
@@ -494,12 +516,10 @@ impl http_body::Body for GuardedSseBody {
 
 							let over_limit = *this.held_bytes >= *this.buffer_limit;
 							if this.pending_text.len() >= *this.eval_threshold || over_limit {
-								// Having a full buffer but empty text implies that the
-								// buffer is full of non-text frames (e.g. control frames or unsupported SSE formats that fail to decode).
-								// In that case, flush the buffer as-is without evaluation, to avoid stalling on unprocessable content.
+								// An incomplete event can fill the buffer before we have any text to evaluate.
 								if this.pending_text.is_empty() {
-									let queue: VecDeque<Bytes> = this.held_frames.drain(..).collect();
-									*this.held_bytes = 0;
+									let queue =
+										take_decoded(this.held_frames, this.held_bytes, this.decode_buffer.len());
 									*this.state = GuardedBodyState::Flushing { queue, eof: false };
 									continue;
 								}
@@ -522,7 +542,7 @@ impl http_body::Body for GuardedSseBody {
 							}
 
 							if this.pending_text.is_empty() {
-								let queue: VecDeque<Bytes> = this.held_frames.drain(..).collect();
+								let queue = std::mem::take(this.held_frames);
 								*this.held_bytes = 0;
 								*this.state = GuardedBodyState::Flushing { queue, eof: true };
 								continue;
@@ -538,6 +558,39 @@ impl http_body::Body for GuardedSseBody {
 			}
 		}
 	}
+}
+
+/// Takes the held frames up to the end of the last decoded event. The `undecoded` bytes at the end
+/// belong to an event not yet evaluated, so they stay held.
+fn take_decoded(
+	held_frames: &mut VecDeque<Bytes>,
+	held_bytes: &mut usize,
+	undecoded: usize,
+) -> VecDeque<Bytes> {
+	let mut release = *held_bytes - undecoded;
+	if release == 0 {
+		return VecDeque::new();
+	}
+
+	*held_bytes = undecoded;
+	if undecoded == 0 {
+		return std::mem::take(held_frames);
+	}
+
+	let mut queue = VecDeque::new();
+	while release > 0 {
+		let mut frame = held_frames
+			.pop_front()
+			.expect("held frames cover the decoded bytes");
+		if frame.len() > release {
+			queue.push_back(frame.split_to(release));
+			held_frames.push_front(frame);
+			break;
+		}
+		release -= frame.len();
+		queue.push_back(frame);
+	}
+	queue
 }
 
 /// An oversized event isn't evaluated, but its bytes are still forwarded.
@@ -621,6 +674,32 @@ mod tests {
 		) -> BoxFuture<'a, anyhow::Result<Option<StreamingGuardrailOutcome>>> {
 			Box::pin(async move { Err(anyhow::anyhow!("simulated evaluator error")) })
 		}
+	}
+
+	#[rstest::rstest]
+	#[case::anthropic(
+		r#"{"type":"error","error":{"message":"no"}}"#,
+		"event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"no\"}}\n\n"
+	)]
+	#[case::openai(
+		"{\n\"error\": {\"message\": \"no\"}\n}",
+		"data: {\"error\":{\"message\":\"no\"}}\n\n"
+	)]
+	#[case::responses(
+		r#"{"type":"error","code":"blocked","message":"no"}"#,
+		"event: error\ndata: {\"type\":\"error\",\"code\":\"blocked\",\"message\":\"no\"}\n\n"
+	)]
+	#[case::bare_error(
+		r#"{"type":"permission_error","message":"no"}"#,
+		"data: {\"error\":{\"type\":\"permission_error\",\"message\":\"no\"}}\n\n"
+	)]
+	#[case::plain_text(
+		"no",
+		"data: {\"error\":{\"type\":\"guardrail_blocked\",\"code\":\"guardrail_intervention\",\"message\":\"no\"}}\n\n"
+	)]
+	fn rejection_stream_event(#[case] body: &'static str, #[case] expected: &str) {
+		let event = guardrail_blocked_sse_bytes(StreamingGuardrailOutcome::Blocked(body.into()));
+		assert_eq!(event, expected);
 	}
 
 	fn sse_bytes(content: &str) -> Bytes {
@@ -1007,6 +1086,48 @@ mod tests {
 		assert!(contains(&bytes, b"guardrail_blocked"));
 	}
 
+	#[test]
+	fn full_release_reuses_the_held_frame_storage() {
+		let mut frames: VecDeque<Bytes> =
+			[Bytes::from_static(b"abc"), Bytes::from_static(b"def")].into();
+		let mut held = 6;
+		let first = std::ptr::from_ref(&frames[0]);
+		let released = take_decoded(&mut frames, &mut held, 0);
+		assert_eq!(held, 0);
+		assert!(frames.is_empty());
+		assert_eq!(released.len(), 2);
+		assert_eq!(first, std::ptr::from_ref(&released[0]));
+	}
+
+	#[tokio::test]
+	async fn test_event_split_across_frames_is_held_until_evaluated() {
+		let fine = delta_bytes("this part is fine");
+		let blocked = delta_bytes("forbidden words here");
+		let split = blocked.windows(5).position(|w| w == b"words").unwrap();
+		let first = [fine.as_ref(), &blocked[..split]].concat();
+		let body = make_body(vec![
+			Bytes::from(first),
+			blocked.slice(split..),
+			sse_bytes("[DONE]"),
+		]);
+
+		let guarded = GuardedSseBody::with_threshold(
+			body,
+			vec![Box::new(pattern_evaluator("forbidden"))],
+			1024 * 1024,
+			None,
+			4,
+		);
+
+		let bytes = guarded.collect().await.unwrap().to_bytes();
+		let expected = [
+			fine,
+			guardrail_blocked_sse_bytes(StreamingGuardrailOutcome::Blocked("blocked".into())),
+		]
+		.concat();
+		assert_eq!(bytes, expected);
+	}
+
 	#[tokio::test]
 	async fn test_overlap_catches_boundary_spanning_pattern() {
 		let chunk1 = delta_bytes("my credit");
@@ -1045,7 +1166,10 @@ mod tests {
 			mode: FailureMode::FailClosed,
 		})];
 		assert_eq!(
-			evaluate_window(&mut evs, "some text").await.as_deref(),
+			evaluate_window(&mut evs, "some text")
+				.await
+				.map(|StreamingGuardrailOutcome::Blocked(body)| body)
+				.as_deref(),
 			Some(&b"Content blocked by guardrail policy"[..])
 		);
 	}

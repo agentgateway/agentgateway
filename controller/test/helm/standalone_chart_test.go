@@ -54,6 +54,14 @@ func TestStandaloneChartGoldenTemplate(t *testing.T) {
 			valuesYAML: "",
 		},
 		{
+			name: "session-and-oidc-keys",
+			valuesYAML: `oidc:
+  enabled: true
+session:
+  secretName: platform-session-key
+`,
+		},
+		{
 			name: "service-full-config",
 			valuesYAML: `gateway:
   service:
@@ -312,36 +320,16 @@ func TestStandaloneChartOIDCCookieSecret(t *testing.T) {
   cookieSecretName: platform-oidc
 `)
 	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.Contains(t, out, "name: platform-oidc\n              key: OIDC_COOKIE_SECRET")
+	require.Contains(t, out, "secretName: platform-oidc\n")
 	require.NotContains(t, out, "optional: true")
-	require.NotContains(t, out, "name: test-release-oidc")
-
-	out, stderr, err = renderStandaloneChart(t, `oidc:
-  enabled: true
-`)
-	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.Contains(t, out, "name: test-release-oidc\n              key: OIDC_COOKIE_SECRET")
-	require.NotContains(t, out, "optional: true")
+	require.NotContains(t, out, "test-release-oidc")
 
 	out, stderr, err = renderStandaloneChart(t, `oidc:
   enabled: false
   cookieSecretName: platform-oidc
 `)
 	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.NotContains(t, out, "name: OIDC_COOKIE_SECRET")
-}
-
-func TestStandaloneChartSessionKeySecret(t *testing.T) {
-	t.Parallel()
-	out, stderr, err := renderStandaloneChart(t, `session:
-  secretName: platform-session-key
-`)
-	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.Contains(t, out, "name: SESSION_KEY\n          valueFrom:\n            secretKeyRef:\n              name: platform-session-key\n              key: key")
-
-	out, stderr, err = renderStandaloneChart(t, "")
-	require.NoError(t, err, "helm template failed: %s", stderr)
-	require.NotContains(t, out, "name: SESSION_KEY")
+	require.NotContains(t, out, "oidc-cookie-key")
 }
 
 func TestStandaloneChartInlineConfig(t *testing.T) {
@@ -447,12 +435,19 @@ func TestStandaloneChartDatabaseModeAllowsReplicas(t *testing.T) {
 mode: database
 database:
   postgres:
-    url: postgres://agw:secret@postgres.default.svc:5432/agw
+    url: ${DATABASE_URL}
+secrets:
+  DATABASE_URL: postgres://agw:secret@postgres.default.svc:5432/agw
 `)
 	require.NoError(t, err, "helm template failed: %s", stderr)
 	require.Contains(t, out, "replicas: 3")
 	require.Contains(t, out, "storage:\n        mode: hybrid")
-	require.Contains(t, out, "url: postgres://agw:secret@postgres.default.svc:5432/agw")
+	require.Contains(t, out, "url: ${DATABASE_URL}")
+	require.Contains(t, out, `stringData:
+  DATABASE_URL: "postgres://agw:secret@postgres.default.svc:5432/agw"`)
+	require.Contains(t, out, `        envFrom:
+        - secretRef:
+            name: test-release`)
 	require.NotContains(t, out, "kind: PersistentVolumeClaim")
 	require.NotContains(t, out, "- name: config-bootstrap")
 	require.Contains(t, out, "mountPath: /config\n          readOnly: true")

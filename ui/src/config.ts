@@ -1,9 +1,8 @@
 import type { ConfigResource, ConfigResourceKind } from '@/api/configResourcesApi';
-import { keyValue } from '@/credentialDisplay';
-import { mcpResourceId, mcpServerEndpoints, trimTrailingSlash } from '@/mcp';
+import { type McpServerEndpoint, mcpResourceId, trimTrailingSlash } from '@/mcp';
+import { providerNames } from '@/providerName';
 import type {
 	GatewayConfig,
-	LlmApiKeyPolicy,
 	LlmConfig,
 	LlmGuardrail,
 	LlmModel,
@@ -22,7 +21,7 @@ const completionLogKey = 'gen_ai.completion';
 const promptLogExpression = 'llm.prompt';
 const completionLogExpression = 'llm.completion.map(c, {"role":"assistant", "content": c})';
 
-type AccessLogConfig = {
+export type AccessLogConfig = {
 	add?: Record<string, string>;
 	database?: {
 		llm?: 'metadata' | 'full';
@@ -50,35 +49,6 @@ export const mcpSettingsFields = [
 	'server'
 ] as const;
 
-export const providerNames: ProviderName[] = [
-	'openai',
-	'anthropic',
-	'gemini',
-	'vertex',
-	'bedrock',
-	'azure',
-	'copilot',
-	'typesafe',
-	'cohere',
-	'ollama',
-	'baseten',
-	'cerebras',
-	'deepinfra',
-	'deepseek',
-	'groq',
-	'huggingface',
-	'mistral',
-	'openrouter',
-	'togetherai',
-	'xai',
-	'fireworks',
-	'meta',
-	'perplexity',
-	'nebius',
-	'coreweave',
-	'custom'
-];
-
 export const coreProviderNames = new Set<ProviderName>([
 	'openai',
 	'anthropic',
@@ -87,6 +57,7 @@ export const coreProviderNames = new Set<ProviderName>([
 	'bedrock',
 	'azure',
 	'copilot',
+	'databricks',
 	'typesafe',
 	'custom'
 ]);
@@ -104,16 +75,20 @@ export function providerReferenceName(provider: ModelProvider | null): string | 
 	return null;
 }
 
-export function providerDisplayName(provider: ProviderName | string): string {
+export function providerDisplayName(
+	provider: ProviderName | string,
+	size: 'full' | 'short' = 'full'
+): string {
 	const names: Record<string, string> = {
 		openai: 'OpenAI',
 		openAI: 'OpenAI',
 		anthropic: 'Anthropic',
 		gemini: 'Gemini',
-		vertex: 'Gemini Enterprise (GCP Vertex)',
-		bedrock: 'Amazon Bedrock',
+		vertex: size === 'short' ? 'Vertex AI' : 'Gemini Enterprise (GCP Vertex)',
+		bedrock: size === 'short' ? 'Bedrock' : 'Amazon Bedrock',
 		azure: 'Azure',
 		copilot: 'GitHub Copilot',
+		databricks: 'Databricks',
 		typesafe: 'TypeSafe',
 		cohere: 'Cohere',
 		ollama: 'Ollama',
@@ -222,27 +197,6 @@ export function isDatabaseConfigResource(
 	);
 }
 
-export function fileOwnedMcpSettingFields(
-	config: GatewayConfig | null | undefined,
-	hybrid: boolean,
-	endpoint?: string
-): ReadonlySet<string> {
-	if (!hybrid) return new Set();
-	const mcp = endpoint
-		? config?.mcp?.endpoints?.find(item => trimTrailingSlash(item.path) === endpoint)
-		: config?.mcp;
-	return new Set(mcpSettingsFields.filter(field => Object.hasOwn(mcp ?? {}, field)));
-}
-
-export function fileOwnedLlmSettingFields(
-	config: GatewayConfig | null | undefined,
-	hybrid: boolean
-): ReadonlySet<string> {
-	if (!hybrid) return new Set();
-	const llm = config?.llm;
-	return new Set(llmSettingsFields.filter(field => Object.hasOwn(llm ?? {}, field)));
-}
-
 type LlmPolicyWithGuardrails = NonNullable<LlmConfig['policies']> & {
 	guardrails?: LlmGuardrail | null;
 };
@@ -283,28 +237,28 @@ export function ensureMcpPolicies(config: GatewayConfig, endpoint?: string) {
 	return scope.policies as Record<string, unknown>;
 }
 
-export function getApiKeyPolicy(config: GatewayConfig): LlmApiKeyPolicy {
-	const policies = ensureLlmPolicies(config);
-	policies.apiKey ??= {
-		keys: [],
-		mode: 'strict',
-		location: { header: { name: 'authorization', prefix: 'Bearer ' } }
-	};
-	return policies.apiKey;
-}
-
-export function upsertVirtualKey(config: GatewayConfig, key: VirtualApiKey, previousKey?: string) {
-	const policy = getApiKeyPolicy(config);
-	const index = policy.keys.findIndex(item => keyValue(item) === (previousKey ?? keyValue(key)));
-	if (index >= 0) {
-		policy.keys[index] = key;
-	} else {
-		policy.keys.push(key);
+export function upsertApiKey(
+	config: GatewayConfig,
+	key: VirtualApiKey,
+	llmOnly: boolean,
+	previousId?: string
+) {
+	if (!llmOnly) config.apiKeys ??= [];
+	const keys = llmOnly ? config.llm?.policies?.apiKey?.keys : config.apiKeys;
+	if (!keys) throw new Error('The LLM API key policy is missing. Reload before editing this key.');
+	if (!previousId) {
+		keys.push(key);
+		return;
 	}
+	const index = keys.findIndex((item, i) => {
+		const metadata = item.metadata as Record<string, unknown> | undefined;
+		return (metadata?.['agentgateway.dev/id'] || `@index:${i}`) === previousId;
+	});
+	if (index < 0) throw new Error('This API key no longer exists. Reload the key list.');
+	keys[index] = key;
 }
 
-export function promptCompletionLoggingEnabled(config: GatewayConfig | undefined) {
-	const accessLog = config?.frontendPolicies?.accessLog as AccessLogConfig | undefined;
+export function promptCompletionLoggingEnabled(accessLog: AccessLogConfig | undefined) {
 	if (accessLog?.database?.llm) return accessLog.database.llm === 'full';
 
 	// Treat mappings previously generated by this UI as full logging until the
@@ -377,57 +331,55 @@ export function modelWarnings(model: LlmModel): string[] {
 	if (provider === 'azure' && !model.params?.azureResourceName) {
 		warnings.push('Azure models should set a resource name.');
 	}
+	if (provider === 'databricks' && !model.params?.databricksWorkspace) {
+		warnings.push('Databricks models should set a workspace.');
+	}
 	return warnings;
 }
 
+type ConfigWarning = { message: string; docsUrl?: string };
+
 export function configWarnings(
-	config: GatewayConfig,
-	effectiveLlm?: {
-		models: LlmModel[];
-		policies: NonNullable<LlmConfig['policies']>;
-	}
-): string[] {
-	const warnings: string[] = [];
-	const models = effectiveLlm?.models ?? config.llm?.models ?? [];
+	models: LlmModel[],
+	mcpEndpoints: McpServerEndpoint[]
+): ConfigWarning[] {
+	const warnings: ConfigWarning[] = [];
 	const duplicateNames = models
 		.filter(model => !model.id)
 		.map(model => model.name)
 		.filter((name, index, names) => names.indexOf(name) !== index);
-	if (duplicateNames.length > 0)
-		warnings.push(
-			`Duplicate model names may be ambiguous: ${Array.from(new Set(duplicateNames)).join(', ')}.`
-		);
+	if (duplicateNames.length > 0) {
+		warnings.push({
+			message: `Duplicate model names: ${Array.from(new Set(duplicateNames)).join(', ')}. List order breaks ties between matching entries that allow the request. Add a unique id to each entry in your configuration to clear this warning.`,
+			docsUrl:
+				'https://agentgateway.dev/docs/standalone/latest/documentation/llm/about/#combine-patterns'
+		});
+	}
 	const duplicateIds = models
 		.map(model => model.id)
 		.filter((id): id is string => Boolean(id))
 		.filter((id, index, ids) => ids.indexOf(id) !== index);
 	if (duplicateIds.length > 0) {
-		warnings.push(`Duplicate model IDs: ${Array.from(new Set(duplicateIds)).join(', ')}.`);
-	}
-	const apiPolicy = (effectiveLlm?.policies.apiKey ?? config.llm?.policies?.apiKey) as
-		| LlmApiKeyPolicy
-		| null
-		| undefined;
-	if (apiPolicy?.mode && apiPolicy.mode !== 'strict') {
-		warnings.push(
-			`Virtual API key mode is ${apiPolicy.mode}; unauthenticated requests may be accepted.`
-		);
+		warnings.push({
+			message: `Duplicate model IDs: ${Array.from(new Set(duplicateIds)).join(', ')}.`
+		});
 	}
 	for (const model of models) {
 		for (const warning of modelWarnings(model)) {
-			warnings.push(`${model.name || 'Unnamed model'}: ${warning}`);
+			warnings.push({ message: `${model.name || 'Unnamed model'}: ${warning}` });
 		}
 	}
-	const duplicateMcpTargets = mcpServerEndpoints(config.mcp).flatMap(endpoint =>
+	const duplicateMcpTargets = mcpEndpoints.flatMap(endpoint =>
 		endpoint.targets
 			.map(target => target.name)
 			.filter((name, index, names) => names.indexOf(name) !== index)
 			.map(name => mcpResourceId(name, endpoint.path))
 	);
-	if (duplicateMcpTargets.length > 0)
-		warnings.push(
-			`Duplicate MCP server names: ${Array.from(new Set(duplicateMcpTargets)).join(', ')}.`
-		);
+	if (duplicateMcpTargets.length > 0) {
+		warnings.push({
+			message: `Duplicate MCP server names: ${Array.from(new Set(duplicateMcpTargets)).join(', ')}.`
+		});
+	}
 	return warnings;
 }
 
@@ -455,11 +407,8 @@ export function makeEmptyVirtualModel(model = ''): LlmVirtualModel {
 export function makeEmptyLlmProvider(): LlmProvider {
 	return {
 		name: '',
-		provider: 'openai',
-		params: {
-			apiKey: null
-		}
-	};
+		provider: null
+	} as unknown as LlmProvider;
 }
 
 export function makeEmptyMcpTarget(): McpTarget {

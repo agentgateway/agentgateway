@@ -1,12 +1,12 @@
-import { Button, Checkbox, Input, type InputRef, Radio } from 'antd';
+import { Button, Checkbox, Input, type InputRef } from 'antd';
 import { Plus } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 
-import { Field, FieldGroup, StatusBanner } from '@/components/Primitives';
-import { parseSchemaYamlEditorValue, SchemaYamlEditor } from '@/components/SchemaYamlEditor';
-import { isRecord, toYamlMappingText } from '@/policies/policyUtils';
+import { InputSuggestions } from '@/components/InputSuggestions';
+import { Field, FieldGroup, SegmentedControl } from '@/components/Primitives';
+import { TrafficPolicySection } from '@/pages/traffic/TrafficPolicySection';
+import { isRecord } from '@/policies/policyUtils';
 import type { TargetDraft } from '@/policies/types';
-import type { SchemaHelp } from '@/schemaHelp';
 
 export type TargetMode = 'host' | 'service' | 'backend';
 
@@ -22,12 +22,12 @@ export function hasUnsupportedTarget(value: unknown) {
 	return targetMode(value) !== 'host';
 }
 
-export function TargetEditor(props: {
+type TargetProps = {
 	value: TargetDraft;
-	help: SchemaHelp;
 	tooltip?: string;
 	onChange: (value: TargetDraft) => void;
-}) {
+};
+export function TargetEditor(props: TargetProps) {
 	return (
 		<div className="policy-form-section">
 			<div className="policy-form-section-header">
@@ -40,20 +40,51 @@ export function TargetEditor(props: {
 				</div>
 			</div>
 			<div className="policy-form-section-body">
-				<Field label="Host" tooltip={props.tooltip} path="host">
-					<Input
-						value={props.value.host}
-						onChange={event => props.onChange({ ...props.value, host: event.target.value })}
-						placeholder="host:port or unix:/path/to/socket"
-					/>
-				</Field>
-				<BackendPoliciesField
-					help={props.help}
-					value={props.value.policies}
-					onChange={policies => props.onChange({ ...props.value, policies })}
-				/>
+				<TargetFields {...props} />
 			</div>
 		</div>
+	);
+}
+
+export function TargetFields(props: TargetProps & { children?: ReactNode }) {
+	return (
+		<>
+			<Field label="Host" tooltip={props.tooltip} path="host">
+				<Input
+					value={props.value.host}
+					onChange={event => props.onChange({ ...props.value, host: event.target.value })}
+					placeholder="host:port or unix:/path/to/socket"
+				/>
+			</Field>
+			{props.children}
+			<TrafficPolicySection
+				title="Backend policies"
+				schemaRoot="SimpleLocalBackendPolicies"
+				policies={props.value.policies as Record<string, unknown> | null | undefined}
+				onChange={policies => props.onChange({ ...props.value, policies: policies ?? undefined })}
+			/>
+		</>
+	);
+}
+
+export function FailureModeField(props: {
+	path?: string;
+	value: 'failOpen' | 'failClosed';
+	onChange: (value: 'failOpen' | 'failClosed') => void;
+	tooltip?: string;
+}) {
+	return (
+		<FieldGroup label="Failure mode" path={props.path ?? 'failureMode'} tooltip={props.tooltip}>
+			<SegmentedControl
+				ariaLabel="Failure mode"
+				value={props.value}
+				options={[
+					{ value: 'failClosed', label: 'Fail closed' },
+					{ value: 'failOpen', label: 'Fail open' }
+				]}
+				onChange={props.onChange}
+			/>
+		</FieldGroup>
 	);
 }
 
@@ -71,6 +102,14 @@ export function KeyValueEditor(props: {
 	const [valueDraft, setValueDraft] = useState('');
 	const valueRef = useRef<InputRef>(null);
 	const entries = Object.entries(props.values);
+	// Examples only while the list is empty, so they are not mistaken for an entry.
+	const keyPlaceholder = entries.length ? 'name' : (props.keyPlaceholder ?? 'name');
+	const valuePlaceholder =
+		entries.length || !props.valuePlaceholder
+			? props.valueKind === 'cel'
+				? 'CEL expression'
+				: 'value'
+			: props.valuePlaceholder;
 
 	function add() {
 		const key = keyDraft.trim();
@@ -105,29 +144,20 @@ export function KeyValueEditor(props: {
 			) : (
 				<div className="empty-inline">No values configured.</div>
 			)}
-			{props.quickKeys?.length ? (
-				<div className="kv-quick-row">
-					{props.quickKeys.map(key => (
-						<Button
-							size="small"
-							shape="round"
-							key={key}
-							disabled={key in props.values}
-							onClick={() => {
-								setKeyDraft(key);
-								window.requestAnimationFrame(() => valueRef.current?.focus());
-							}}
-						>
-							{key}
-						</Button>
-					))}
-				</div>
-			) : null}
+			<InputSuggestions
+				label={`${props.label ?? 'Key'} suggestions`}
+				shape="round"
+				suggestions={props.quickKeys?.filter(key => !(key in props.values)) ?? []}
+				onPick={key => {
+					setKeyDraft(key);
+					window.requestAnimationFrame(() => valueRef.current?.focus());
+				}}
+			/>
 			<div className="kv-add-row">
 				<Input
 					value={keyDraft}
 					onChange={event => setKeyDraft(event.target.value)}
-					placeholder={props.keyPlaceholder ?? 'name'}
+					placeholder={keyPlaceholder}
 				/>
 				<Input
 					ref={valueRef}
@@ -140,9 +170,7 @@ export function KeyValueEditor(props: {
 							add();
 						}
 					}}
-					placeholder={
-						props.valuePlaceholder ?? (props.valueKind === 'cel' ? 'request.path' : 'value')
-					}
+					placeholder={valuePlaceholder}
 				/>
 				<Button onClick={add}>Add</Button>
 			</div>
@@ -165,55 +193,6 @@ export function targetFrom(value: unknown, fallbackHost = '127.0.0.1:9000'): Tar
 	};
 }
 
-// Edits SimpleLocalBackendPolicies (backendAuth, backendTLS, ...) used when the
-// gateway calls an external service. Invalid YAML keeps the last valid value.
-export function BackendPoliciesField(props: {
-	help: SchemaHelp;
-	value: unknown;
-	onChange: (value: unknown) => void;
-}) {
-	const [text, setText] = useState(() => toYamlMappingText(props.value));
-	const [error, setError] = useState<string | null>(null);
-
-	function update(next: string) {
-		setText(next);
-		try {
-			const parsed = parseSchemaYamlEditorValue(next);
-			if (!isRecord(parsed)) throw new Error('Backend policies must be a YAML mapping.');
-			setError(null);
-			props.onChange(Object.keys(parsed).length ? parsed : undefined);
-		} catch (err) {
-			setError(err instanceof Error ? err.message : 'Invalid YAML');
-		}
-	}
-
-	return (
-		<FieldGroup
-			label="Backend policies"
-			tooltip={props.help.definition(
-				'SimpleLocalBackendPolicies',
-				'Policies applied when connecting to this service.'
-			)}
-			hint="Optional. For example, backendAuth.key.value for an API key, or backendTLS."
-		>
-			{error ? (
-				<StatusBanner state="bad" title="Invalid YAML">
-					{error}
-				</StatusBanner>
-			) : null}
-			<SchemaYamlEditor
-				className="short"
-				path="agentgateway-backend-policies.yaml"
-				schema={props.help.node(['$defs', 'SimpleLocalBackendPolicies']) ?? {}}
-				showLineNumbers={false}
-				invalid={Boolean(error)}
-				value={text}
-				onChange={update}
-			/>
-		</FieldGroup>
-	);
-}
-
 // A bordered checkbox row with a bold title and an optional muted description.
 export function OptionCheckbox(props: {
 	checked: boolean;
@@ -230,27 +209,5 @@ export function OptionCheckbox(props: {
 			<strong>{props.title}</strong>
 			{props.description ? <small>{props.description}</small> : null}
 		</Checkbox>
-	);
-}
-
-// A radio group drawn as cards, each with a title and description.
-export function OptionCards<T extends string>(props: {
-	value: T;
-	options: Array<{ value: T; label: string; description: string }>;
-	onChange: (value: T) => void;
-}) {
-	return (
-		<Radio.Group
-			className="option-card-grid"
-			value={props.value}
-			onChange={event => props.onChange(event.target.value as T)}
-		>
-			{props.options.map(option => (
-				<Radio className="option-card" value={option.value} key={option.value}>
-					<strong>{option.label}</strong>
-					<small>{option.description}</small>
-				</Radio>
-			))}
-		</Radio.Group>
 	);
 }

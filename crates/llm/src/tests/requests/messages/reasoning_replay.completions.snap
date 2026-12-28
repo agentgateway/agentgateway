@@ -147,5 +147,10 @@ info:
         "content": "Are you there?"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[1].content[1]"
+    ]
   }
 }

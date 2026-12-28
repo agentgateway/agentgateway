@@ -206,5 +206,22 @@ info:
         "content": "What's in this image?"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "metadata"
+    ],
+    "unread": [
+      "frequency_penalty",
+      "logit_bias",
+      "n",
+      "presence_penalty",
+      "seed",
+      "function_call",
+      "functions",
+      "messages[0].name",
+      "messages[1].name",
+      "messages[2].name"
+    ]
   }
 }

@@ -1,6 +1,8 @@
+import type { ConfigResource } from '@/api/configResourcesApi';
 import type {
 	GatewayConfig,
 	TrafficBind,
+	TrafficGateway,
 	TrafficListener,
 	TrafficRoute,
 	TrafficRouteBackend,
@@ -9,6 +11,15 @@ import type {
 } from '@/types';
 
 export type RouteKind = 'http' | 'tcp';
+
+/** Traffic gateway resources keyed by name, as `gateways` is written in the config. */
+export function trafficGatewayMap(
+	resources: ConfigResource<'traffic.gateway'>[] = []
+): Record<string, TrafficGateway> {
+	return Object.fromEntries(
+		resources.map(({ id, value: { name: _, ...gateway } }) => [id, gateway as TrafficGateway])
+	);
+}
 
 export interface ListenerContext {
 	bind: TrafficBind;

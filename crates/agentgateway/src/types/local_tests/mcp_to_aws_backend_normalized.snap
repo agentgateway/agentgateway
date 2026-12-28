@@ -9,26 +9,26 @@ binds:
     tunnelProtocol: direct
     mode: standard
     listeners:
-      ns/name/bind/3000/listener0:
+      ns/name/bind/3000/listener-3000-0:
         gatewayName: name
         gatewayNamespace: ns
         hostname: ""
-        key: ns/name/bind/3000/listener0
-        listenerName: listener0
+        key: ns/name/bind/3000/listener-3000-0
+        listenerName: listener-3000-0
         protocol: HTTP
 listener_routes:
-  - - ns/name/bind/3000/listener0
+  - - ns/name/bind/3000/listener-3000-0
     - - backends:
           - backend: /shared-mcp
             weight: 1
-        key: ns/name/bind/3000/listener0/default/route0
+        key: ns/name/bind/3000/listener-3000-0/default/route0
         matches:
           - path:
               pathPrefix: /
         name: route0
         namespace: default
 listener_tcp_routes:
-  - - ns/name/bind/3000/listener0
+  - - ns/name/bind/3000/listener-3000-0
     - []
 policies: []
 backends:

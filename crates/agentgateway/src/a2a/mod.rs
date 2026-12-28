@@ -25,7 +25,7 @@ async fn classify_request(req: &mut Request) -> RequestType {
 				&& (path.ends_with("/.well-known/agent.json")
 					|| path.ends_with("/.well-known/agent-card.json")) =>
 		{
-			// In case of rewrite, use the original so we know where to send them back to
+			// Use the original URL so we know where to send them back to
 			let uri = req
 				.extensions()
 				.get::<filters::OriginalUrl>()

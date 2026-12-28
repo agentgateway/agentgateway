@@ -1,0 +1,6 @@
+{
+  "model": "gpt-4o",
+  "max_output_tokens": 64,
+  "input": "Return the city name as a JSON object.",
+  "text": { "format": { "type": "json_object" } }
+}

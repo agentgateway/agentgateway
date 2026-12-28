@@ -1,0 +1,9 @@
+# Live-check violations that don't fail the check, one `<advice id> <attribute>` per line.
+# Remove an entry once it is fixed. live-check.sh fails on entries that are no longer reported.
+
+# Defined by Substrate.
+missing_attribute ate.actor.name
+missing_attribute ate.actor.uid
+missing_attribute ate.atespace
+missing_attribute ate.router.resume
+missing_attribute ate.router.route.duration

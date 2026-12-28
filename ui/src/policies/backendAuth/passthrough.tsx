@@ -11,10 +11,6 @@ import type { SchemaHelp } from '@/schemaHelp';
 
 export type PassthroughDraft = { location: AuthorizationLocationDraft };
 
-export function emptyPassthroughDraft(): PassthroughDraft {
-	return { location: authorizationLocationFrom(undefined) };
-}
-
 export function passthroughDraftFromValue(value: Record<string, unknown>): PassthroughDraft {
 	return { location: authorizationLocationFrom(value.location) };
 }

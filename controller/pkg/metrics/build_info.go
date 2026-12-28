@@ -8,9 +8,9 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/version"
 )
 
-var buildInfoCollector = func() prometheus.Collector {
+func init() {
 	info := version.Info()
-	return prometheus.NewGaugeFunc(
+	registry.MustRegister(prometheus.NewGaugeFunc(
 		prometheus.GaugeOpts{
 			Namespace: DefaultNamespace,
 			Name:      "controller_build_info",
@@ -24,14 +24,5 @@ var buildInfoCollector = func() prometheus.Collector {
 			},
 		},
 		func() float64 { return 1 },
-	)
-}()
-
-// BuildInfoCollector returns the build info collector.
-func BuildInfoCollector() prometheus.Collector {
-	return buildInfoCollector
-}
-
-func init() {
-	registry.MustRegister(buildInfoCollector)
+	))
 }

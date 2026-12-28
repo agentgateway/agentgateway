@@ -1,22 +1,24 @@
 import { Link } from '@tanstack/react-router';
 import { Button, Collapse, Tag } from 'antd';
-import { Shield } from 'lucide-react';
+import { Shield, TriangleAlert } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import type { PolicyResourceKind } from '@/api/configResourcesApi';
-import { Dropdown, PageHeader, StatusBanner, YamlBlock } from '@/components/Primitives';
-import { ensureLlm, ensureMcpPolicies, mcpPolicies } from '@/config';
+import { type PolicyResourceKind, settingsBySource } from '@/api/configResourcesApi';
+import { Dropdown, PageHeader, StatusBanner, Tooltip, YamlBlock } from '@/components/Primitives';
+import { ensureLlm, ensureMcpPolicies } from '@/config';
+import { blocksAnonymous, featureGatewayListeners } from '@/credentialDisplay';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import {
 	resetFinishedSaves,
+	useConfigResourcesByKind,
 	useDeleteConfigResource,
-	useEffectiveGatewayConfig,
+	useLoadedRow,
 	useRawGatewayConfig,
 	useRuntimeInfo,
 	useUpsertPolicyResource
 } from '@/hooks';
-import { mcpResourceId, mcpServerEndpoints } from '@/mcp';
+import { mcpResourceId, splitMcpResourceId } from '@/mcp';
 import { PolicyDrawer } from '@/policies/PolicyDrawer';
 import { policyEnabled, policySummary, titleFromKey } from '@/policies/policyUtils';
 import { policyUi } from '@/policies/registry';
@@ -24,10 +26,15 @@ import type { PolicyKey } from '@/policies/types';
 import { useSchemaHelp } from '@/schemaHelp';
 import type { GatewayConfig } from '@/types';
 
+const trafficShaping = {
+	title: 'Traffic Shaping',
+	keys: ['localRateLimit', 'remoteRateLimit', 'concurrencyLimit', 'retry', 'timeout'] as PolicyKey[]
+};
 const llmPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 	{
 		title: 'Access',
 		keys: [
+			'requireAuthentication',
 			'cors',
 			'apiKey',
 			'basicAuth',
@@ -38,10 +45,7 @@ const llmPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 		] as PolicyKey[]
 	},
 	{ title: 'Safety', keys: ['guardrails'] as PolicyKey[] },
-	{
-		title: 'Traffic Shaping',
-		keys: ['localRateLimit', 'remoteRateLimit'] as PolicyKey[]
-	},
+	trafficShaping,
 	{ title: 'Mutation', keys: ['transformations', 'extProc'] as PolicyKey[] }
 ];
 
@@ -53,22 +57,16 @@ export function PoliciesPage() {
 			schemaRoot="LocalLLMPolicy"
 			resourceKind="llm.policy"
 			sections={llmPolicySections}
-			yamlDescription="Read-only view of effective LLM policies, including database-backed resources in hybrid mode."
-			policies={config => config.data?.llm?.policies as Record<string, unknown> | null | undefined}
+			yamlDescription="Read-only view of LLM policies, including database-backed resources in hybrid mode."
 			managedLinks={{
-				apiKey: { to: '/llm/keys', summary: 'Managed on Virtual API Keys' },
 				guardrails: { to: '/llm/guardrails', summary: 'Managed on Guardrails' }
 			}}
 			onSavePolicy={(next, key, value) => {
 				const llm = ensureLlm(next);
+				if (key === 'apiKey' && value && llm.policies?.apiKey?.keys)
+					value = { ...(value as object), keys: llm.policies.apiKey.keys };
 				llm.policies ??= {};
 				(llm.policies as Record<string, unknown>)[key] = value;
-			}}
-			onDisablePolicy={(next, key) => {
-				const llm = ensureLlm(next);
-				if (llm.policies)
-					(llm.policies as Record<string, unknown>)[key] =
-						key === 'localRateLimit' ? undefined : null;
 			}}
 		/>
 	);
@@ -81,20 +79,32 @@ const mcpPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 	},
 	{
 		title: 'Access',
-		keys: ['authorization', 'cors', 'extAuthz', 'jwtAuth'] as PolicyKey[]
+		keys: ['requireAuthentication', 'authorization', 'cors', 'extAuthz', 'jwtAuth'] as PolicyKey[]
 	},
-	{
-		title: 'Traffic Shaping',
-		keys: ['localRateLimit', 'remoteRateLimit'] as PolicyKey[]
-	},
+	trafficShaping,
 	{ title: 'Mutation', keys: ['transformations', 'extProc'] as PolicyKey[] }
 ];
 
 export function McpPoliciesPage() {
-	const config = useEffectiveGatewayConfig();
-	const endpoints = mcpServerEndpoints(config.data?.mcp).filter(endpoint => endpoint.endpoint);
+	const targetQuery = useConfigResourcesByKind('mcp.target');
+	const policyQuery = useConfigResourcesByKind('mcp.policy');
+	const settingsQuery = useConfigResourcesByKind('mcp.settings');
+	const endpoints = useMemo(() => {
+		const targets = targetQuery.data?.resources ?? [];
+		const paths = new Set([
+			...targets.map(resource => resource.value.endpoint),
+			...(policyQuery.data?.resources ?? []).map(
+				resource => splitMcpResourceId(resource.id).endpoint
+			),
+			...(settingsQuery.data?.resources ?? []).map(resource => resource.value.endpoint)
+		]);
+		paths.delete(undefined);
+		// The top-level targets are the targets of the /mcp endpoint.
+		if (paths.size > 0 && targets.some(resource => !resource.value.endpoint)) paths.add('/mcp');
+		return ([...paths] as string[]).sort((a, b) => Number(b === '/mcp') - Number(a === '/mcp'));
+	}, [targetQuery.data, policyQuery.data, settingsQuery.data]);
 	const [endpointParam, setEndpointParam] = useStickyQueryParam('endpoint');
-	const endpoint = endpoints.find(item => item.endpoint === endpointParam)?.endpoint;
+	const endpoint = endpoints.find(item => item === endpointParam);
 	return (
 		<PolicyCatalogPage
 			key={endpoint ?? ''}
@@ -116,10 +126,7 @@ export function McpPoliciesPage() {
 							searchable={endpoints.length > 8}
 							options={[
 								{ value: '', label: 'All endpoints' },
-								...endpoints.map(item => ({
-									value: item.endpoint ?? '',
-									label: item.endpoint
-								}))
+								...endpoints.map(item => ({ value: item, label: item }))
 							]}
 							onChange={value => setEndpointParam(value || null)}
 						/>
@@ -130,17 +137,19 @@ export function McpPoliciesPage() {
 			resourceKind="mcp.policy"
 			resourceId={key => mcpResourceId(key, endpoint)}
 			policyNote={key => {
-				const mcp = config.data?.mcp;
 				// Authorization rules from both scopes apply; other policies replace the shared one.
 				const combines = key === 'authorization' || key === 'mcpAuthorization';
-				const has = (scope?: string) => Object.hasOwn(mcpPolicies(mcp, scope) ?? {}, key);
+				const has = (scope?: string) =>
+					Boolean(
+						policyQuery.data?.resources.some(resource => resource.id === mcpResourceId(key, scope))
+					);
 				if (endpoint) {
 					if (!has()) return undefined;
 					if (!has(endpoint)) return 'shared';
 					return combines ? 'adds to shared' : 'overrides shared';
 				}
 				if (!has()) return undefined;
-				const count = endpoints.filter(item => has(item.endpoint)).length;
+				const count = endpoints.filter(item => has(item)).length;
 				if (!count) return undefined;
 				return `${count} ${combines ? (count === 1 ? 'addition' : 'additions') : count === 1 ? 'override' : 'overrides'}`;
 			}}
@@ -151,16 +160,23 @@ export function McpPoliciesPage() {
 					? `Read-only view of the ${endpoint} endpoint policies.`
 					: 'Read-only view of mcp.policies.'
 			}
-			policies={config => mcpPolicies(config.data?.mcp, endpoint)}
 			onSavePolicy={(next, key, value) => {
 				ensureMcpPolicies(next, endpoint)[key] = value;
-			}}
-			onDisablePolicy={(next, key) => {
-				delete ensureMcpPolicies(next, endpoint)[key];
 			}}
 		/>
 	);
 }
+
+// Policies that can reject unauthenticated requests on their own.
+const authenticationPolicyKeys = [
+	'apiKey',
+	'basicAuth',
+	'jwtAuth',
+	'oidc',
+	'mcpAuthentication',
+	'extAuthz',
+	'authorization'
+];
 
 export function PolicyCatalogPage(props: {
 	title: string;
@@ -176,28 +192,31 @@ export function PolicyCatalogPage(props: {
 	sections: Array<{ title: string; keys: PolicyKey[] }>;
 	policyKeys?: PolicyKey[];
 	yamlDescription: string;
-	policies: (
-		config: ReturnType<typeof useEffectiveGatewayConfig>
-	) => Record<string, unknown> | null | undefined;
-	policiesDisabled?: (config: ReturnType<typeof useEffectiveGatewayConfig>) => boolean;
+	policiesDisabled?: boolean;
 	policiesDisabledReason?: string;
 	managedLinks?: Partial<Record<PolicyKey, { to: string; summary: string }>>;
 	onSavePolicy: (config: GatewayConfig, key: PolicyKey, value: unknown) => void;
-	onDisablePolicy: (config: GatewayConfig, key: PolicyKey) => void;
 }) {
-	const rawConfig = useRawGatewayConfig();
-	const config = useEffectiveGatewayConfig();
+	const policyQuery = useConfigResourcesByKind(props.resourceKind);
 	const runtime = useRuntimeInfo();
 	const hybrid = runtime.data?.ui.configStoreMode === 'hybrid';
 	const upsertPolicy = useUpsertPolicyResource();
 	const deleteResource = useDeleteConfigResource();
-	const filePolicies = props.policies(rawConfig);
-	const policies = props.policies(config);
-	const policyDataLoading = config.isLoading || rawConfig.isLoading || runtime.isLoading;
+	const policyDataLoading = policyQuery.isLoading || runtime.isLoading;
+	const policyDataError = policyQuery.error ?? runtime.error;
 	const policyDataUnavailable =
-		policyDataLoading || config.isError || rawConfig.isError || runtime.isError;
-	const policiesDisabled = props.policiesDisabled?.(config) ?? false;
+		policyDataLoading || Boolean(policyDataError) || policyQuery.forbidden;
+	const policiesDisabled = props.policiesDisabled ?? false;
 	const [selected, setSelected] = useState<PolicyKey | null>(() => policyKeyFromHash());
+	const llmKeyPolicy = props.resourceKind === 'llm.policy' && selected === 'apiKey';
+	const legacyKeys = useConfigResourcesByKind('llm.apiKey', { enabled: llmKeyPolicy });
+	const disableReason = !llmKeyPolicy
+		? undefined
+		: !legacyKeys.data
+			? 'Cannot verify whether this policy has LLM-only keys.'
+			: legacyKeys.data.resources.length
+				? 'Remove the LLM-only keys on the API Keys page before deleting this policy.'
+				: undefined;
 	const pendingScrollRestore = useRef<{ x: number; y: number } | null>(null);
 	const help = useSchemaHelp();
 	const policyCatalog = useMemo(() => {
@@ -219,10 +238,71 @@ export function PolicyCatalogPage(props: {
 			};
 		});
 	}, [help, props.policyKeys, props.schemaRoot]);
-	const selectedMeta = policyCatalog.find(policy => policy.key === selected);
-	const selectedFileOwned = Boolean(
-		selected && filePolicies && Object.hasOwn(filePolicies, selected)
+	const policyResources = useMemo(() => {
+		const byId = new Map(policyQuery.data?.resources.map(resource => [resource.id, resource]));
+		return new Map(
+			policyCatalog.flatMap(({ key }) => {
+				const resource = byId.get(props.resourceId?.(key) ?? key);
+				return resource ? [[key, resource] as const] : [];
+			})
+		);
+	}, [policyQuery.data, policyCatalog, props.resourceId]);
+	const policies = useMemo(
+		() =>
+			Object.fromEntries(
+				[...policyResources].map(([key, resource]) => [key, resource.value])
+			) as Record<string, unknown>,
+		[policyResources]
 	);
+	const llm = props.resourceKind === 'llm.policy';
+	const mcp = props.resourceKind === 'mcp.policy';
+	const gateways = useConfigResourcesByKind('traffic.gateway', { enabled: llm || mcp });
+	const settings = useConfigResourcesByKind(llm ? 'llm.settings' : 'mcp.settings', {
+		enabled: llm || mcp
+	});
+	const authenticationWarning = useMemo(() => {
+		if (policyDataUnavailable) return null;
+		if (!policyCatalog.some(policy => policy.key === 'requireAuthentication')) return null;
+		if (llm || mcp) {
+			if (!settings.data || !gateways.data) return null;
+			const listeners = featureGatewayListeners(
+				settingsBySource(settings.data.resources).merged,
+				gateways.data.resources
+			);
+			if (
+				listeners.length &&
+				listeners.every(
+					listener =>
+						listener &&
+						authenticationPolicyKeys.some(key =>
+							blocksAnonymous(key, (listener as Record<string, unknown>)[key])
+						)
+				)
+			)
+				return null;
+		}
+		if (authenticationPolicyKeys.some(key => blocksAnonymous(key, policies[key]))) return null;
+		const accepts = policies.requireAuthentication;
+		if (Array.isArray(accepts) && accepts.length > 0) return null;
+		if (Array.isArray(accepts)) {
+			return {
+				label: 'Public',
+				tooltip: 'Require authentication allows unauthenticated requests.'
+			};
+		}
+		if (authenticationPolicyKeys.some(key => policyEnabled(policies, key))) return null;
+		return {
+			label: 'No authentication',
+			tooltip: 'Set Require authentication so requests must carry credentials.'
+		};
+	}, [policies, policyCatalog, policyDataUnavailable, llm, mcp, settings.data, gateways.data]);
+	const selectedMeta = policyCatalog.find(policy => policy.key === selected);
+	const selectedFileOwned = Boolean(selected && policyResources.get(selected)?.source === 'file');
+	const diffConfig = useRawGatewayConfig({
+		enabled: Boolean(selected) && !(hybrid && !selectedFileOwned)
+	});
+	const selectedId = selected ? (props.resourceId?.(selected) ?? selected) : undefined;
+	const selectedRow = useLoadedRow(policyQuery.data?.resources, props.resourceKind, selectedId);
 	const saving = upsertPolicy.isPending || deleteResource.isPending;
 	const saveError = upsertPolicy.error?.message ?? deleteResource.error?.message ?? null;
 
@@ -294,10 +374,30 @@ export function PolicyCatalogPage(props: {
 
 	return (
 		<div className="page-stack">
-			<PageHeader title={props.title} description={props.description} actions={props.actions} />
-			{config.isError || rawConfig.isError || runtime.isError ? (
+			<PageHeader
+				title={props.title}
+				description={props.description}
+				actions={
+					<>
+						{authenticationWarning ? (
+							<Tooltip focusable content={authenticationWarning.tooltip}>
+								<span className="key-validation warn">
+									<TriangleAlert size={16} />
+									{authenticationWarning.label}
+								</span>
+							</Tooltip>
+						) : null}
+						{props.actions}
+					</>
+				}
+			/>
+			{policyDataError ? (
 				<StatusBanner state="bad" title="Configuration API unavailable">
-					{config.error?.message ?? rawConfig.error?.message ?? runtime.error?.message}
+					{policyDataError.message}
+				</StatusBanner>
+			) : policyQuery.forbidden ? (
+				<StatusBanner state="warn" title="Policies are hidden">
+					Your access does not include viewing these policies.
 				</StatusBanner>
 			) : null}
 			{policyDataLoading ? <StatusBanner state="loading" title="Loading policies" /> : null}
@@ -349,7 +449,7 @@ export function PolicyCatalogPage(props: {
 						children: (
 							<>
 								<p className="muted-copy">{props.yamlDescription}</p>
-								<YamlBlock value={policies ?? {}} />
+								<YamlBlock value={policies} />
 							</>
 						)
 					}
@@ -359,16 +459,17 @@ export function PolicyCatalogPage(props: {
 			{selected && selectedMeta && !policiesDisabled && !policyDataUnavailable ? (
 				<PolicyDrawer
 					key={selected}
+					disableReason={disableReason}
 					policyKey={selected}
 					title={selectedMeta.title}
 					customEditor={selectedMeta.customEditor}
-					policyValue={policies?.[selected] ?? null}
-					policies={policies as Record<string, unknown> | null | undefined}
+					policyValue={policies[selected] ?? null}
+					policies={policies}
 					help={help}
 					schemaRoot={props.schemaRoot}
 					saving={saving}
 					saveError={saveError}
-					config={config.data}
+					config={diffConfig.data}
 					databaseBacked={hybrid && !selectedFileOwned}
 					onClose={closePolicy}
 					applySaveDiff={(next, value) => {
@@ -376,13 +477,13 @@ export function PolicyCatalogPage(props: {
 					}}
 					onSave={value => {
 						upsertPolicy.mutate(
-							{ kind: props.resourceKind, id: props.resourceId?.(selected) ?? selected, value },
+							{ kind: props.resourceKind, id: selectedId ?? selected, value, row: selectedRow },
 							{ onSuccess: closePolicy }
 						);
 					}}
 					onDisable={() => {
 						deleteResource.mutate(
-							{ kind: props.resourceKind, id: props.resourceId?.(selected) ?? selected },
+							{ kind: props.resourceKind, id: selectedId ?? selected, row: selectedRow },
 							{ onSuccess: closePolicy }
 						);
 					}}

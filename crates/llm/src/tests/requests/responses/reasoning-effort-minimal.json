@@ -1,0 +1,5 @@
+{
+  "model": "gpt-5",
+  "input": "Say hello.",
+  "reasoning": { "effort": "minimal", "summary": "auto" }
+}

@@ -219,38 +219,49 @@ pub fn split<'a>(
 ) -> ResolveResult<'a> {
 	let this: StringValue = this.load_value(ftx)?;
 	let sep: StringValue = sep.load_value(ftx)?;
-	match ftx.args.len() {
-		1 => Ok(
-			this
-				.as_ref()
-				.split(sep.as_ref())
-				.map(|s| Value::String(s.to_owned().into()))
-				.collect::<Vec<Value>>()
-				.into(),
-		),
+	let limit = match ftx.args.len() {
+		1 => None,
 		2 => {
 			let pos_value: Value = ftx.arg(1)?;
-			let pos = pos_value.as_signed()?;
-			let split = if pos < 0 {
-				this
-					.as_ref()
-					.split(sep.as_ref())
-					.map(|s| Value::String(s.to_owned().into()))
-					.collect::<Vec<Value>>()
-			} else {
-				this
-					.as_ref()
-					.splitn(pos as usize, sep.as_ref())
-					.map(|s| Value::String(s.to_owned().into()))
-					.collect::<Vec<Value>>()
-			};
-			Ok(split.into())
+			usize::try_from(pos_value.as_signed()?).ok()
 		},
-		_ => Err(ExecutionError::FunctionError {
-			function: "String.split".to_owned(),
-			message: format!("Expects at most 2 arguments, got {}!", ftx.args.len()),
-		}),
-	}
+		_ => {
+			return Err(ExecutionError::FunctionError {
+				function: "String.split".to_owned(),
+				message: format!("Expects at most 2 arguments, got {}!", ftx.args.len()),
+			});
+		},
+	};
+	let (this, sep) = (this.as_ref(), sep.as_ref());
+	let parts: Vec<&str> = match (sep.is_empty(), limit) {
+		(false, None) => this.split(sep).collect(),
+		(false, Some(n)) => this.splitn(n, sep).collect(),
+		(true, Some(0)) => vec![],
+		// An empty separator splits into characters, with the last part holding the remainder.
+		(true, limit) => {
+			let n = limit.unwrap_or(usize::MAX);
+			let mut parts = Vec::new();
+			let mut rest = this;
+			while let Some(c) = rest.chars().next()
+				&& parts.len() + 1 < n
+			{
+				let (head, tail) = rest.split_at(c.len_utf8());
+				parts.push(head);
+				rest = tail;
+			}
+			if !rest.is_empty() {
+				parts.push(rest);
+			}
+			parts
+		},
+	};
+	Ok(
+		parts
+			.into_iter()
+			.map(|s| Value::String(s.to_owned().into()))
+			.collect::<Vec<Value>>()
+			.into(),
+	)
 }
 
 pub fn substring<'a>(
@@ -419,6 +430,8 @@ mod tests {
 			eval("'hello hello hello'.split(' ', -1)"),
 			json!(vec!["hello", "hello", "hello"])
 		);
+		assert_eq!(eval("'abc'.split('')"), json!(vec!["a", "b", "c"]));
+		assert_eq!(eval("'abc'.split('', 2)"), json!(vec!["a", "bc"]));
 
 		assert_eq!(eval("'tacocat'.substring(4)"), json!("cat"));
 		assert_eq!(eval("'tacocat'.substring(0, 4)"), json!("taco"));

@@ -122,6 +122,8 @@ func getGRPCServerOpts(
 			)),
 	}
 
+	opts = append(opts, krtxds.KeepaliveServerOptions()...)
+
 	// Add TLS credentials if the certificate watcher was provided. Needed to react to
 	// certificate rotations to ensure we're always serving the latest CA certificate.
 	if certProvider != nil {

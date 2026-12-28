@@ -31,7 +31,56 @@ info:
           tool_use_id: toolu_01
 ---
 {
-  "error": "failed to parse Messages request: missing field `content`",
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "What is the weather like in San Francisco?"
+          }
+        ]
+      },
+      {
+        "type": "function_call",
+        "call_id": "toolu_01",
+        "name": "get_weather",
+        "arguments": "{\"location\":\"San Francisco, CA\"}",
+        "status": "completed"
+      },
+      {
+        "type": "function_call_output",
+        "call_id": "toolu_01",
+        "output": "",
+        "status": "completed"
+      }
+    ],
+    "model": "claude-opus-4-6",
+    "max_output_tokens": 1024,
+    "stream": false,
+    "tools": [
+      {
+        "type": "function",
+        "name": "get_weather",
+        "description": "Get the current weather in a given location",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "location": {
+              "type": "string",
+              "description": "The city and state, e.g. San Francisco, CA"
+            }
+          },
+          "required": [
+            "location"
+          ]
+        },
+        "strict": false
+      }
+    ]
+  },
   "parsed": {
     "input_format": "Messages",
     "cache_convention": "InputIncludesCache",

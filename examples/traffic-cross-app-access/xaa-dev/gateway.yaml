@@ -42,16 +42,14 @@ binds:
             # Leg 1 — IdenX token endpoint (requesting-app client credentials).
             identityProvider:
               # `https://` host = HTTPS with TLS auto-configured (no :443 + backendTLS needed).
-              host: https://idp.xaa.dev
-              path: /token
+              host: https://idp.xaa.dev/token
               clientAuth:
                 clientId: $XAA_CLIENT_ID
                 method: clientSecretPost
                 clientSecret: $XAA_IDP_SECRET
             # Leg 2 — resource authorization server (resource-client credentials).
             resourceAuthorizationServer:
-              host: https://auth.resource.xaa.dev
-              path: /token
+              host: https://auth.resource.xaa.dev/token
               clientAuth:
                 clientId: ${XAA_CLIENT_ID}-at-todo0
                 method: clientSecretPost

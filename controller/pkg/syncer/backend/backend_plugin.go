@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"google.golang.org/protobuf/types/known/durationpb"
 	"istio.io/istio/pilot/pkg/model/kstatus"
 	"istio.io/istio/pkg/config"
 	"istio.io/istio/pkg/kube/controllers"
@@ -26,6 +27,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/translator"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
+	"github.com/agentgateway/agentgateway/controller/pkg/reports"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/kubeutils"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
@@ -256,7 +258,7 @@ func TranslateAgwBackend(
 	}
 	if err != nil {
 		logger.Error("failed to translate backend", "backend", backend.Name, "namespace", backend.Namespace, "err", err)
-		condition.Message = fmt.Sprintf("failed to translate backend: %v", err)
+		condition.Message = reports.BoundConditionMessage(fmt.Sprintf("failed to translate backend: %v", err))
 		condition.Reason = "PartiallyValid"
 		// Policy translation can return usable output alongside diagnostics. Preserve
 		// that output, including policies that enforce failure in the data plane.
@@ -291,15 +293,23 @@ func TranslateAgwBackend(
 	}, results
 }
 
-func applyMCPTargetCondition(targets []*api.MCPTarget, condition *agentgateway.CELExpression) error {
-	if condition == nil {
-		return nil
-	}
+func applyMCPTargetSettings(targets []*api.MCPTarget, target agentgateway.McpTargetSelector) error {
 	for _, t := range targets {
-		t.Condition = new(string(*condition))
+		if target.Condition != nil {
+			t.Condition = new(string(*target.Condition))
+		}
+		if lc := target.ListCache; lc != nil {
+			t.ListCache = &api.MCPListCache{
+				Ttl: durationpb.New(lc.TTL.Duration),
+				Key: string(lc.Key),
+			}
+		}
 	}
-	if !plugins.IsValidCELExpression(*condition) {
-		return fmt.Errorf("MCP target condition is not a valid CEL expression: %s", *condition)
+	if target.Condition != nil && !plugins.IsValidCELExpression(*target.Condition) {
+		return fmt.Errorf("MCP target condition is not a valid CEL expression: %s", *target.Condition)
+	}
+	if lc := target.ListCache; lc != nil && !plugins.IsValidCELExpression(lc.Key) {
+		return fmt.Errorf("MCP target listCache key is not a valid CEL expression: %s", lc.Key)
 	}
 	return nil
 }
@@ -340,7 +350,7 @@ func TranslateMCPBackends(ctx plugins.PolicyCtx, be *agentgateway.AgentgatewayBa
 				}
 
 				mcpTargets = append(mcpTargets, mcpTarget)
-				if err := applyMCPTargetCondition(mcpTargets[start:], target.Condition); err != nil {
+				if err := applyMCPTargetSettings(mcpTargets[start:], target); err != nil {
 					errs = append(errs, err)
 				}
 				continue
@@ -399,7 +409,7 @@ func TranslateMCPBackends(ctx plugins.PolicyCtx, be *agentgateway.AgentgatewayBa
 				mcpTargets = append(mcpTargets, t.target)
 			}
 		}
-		if err := applyMCPTargetCondition(mcpTargets[start:], target.Condition); err != nil {
+		if err := applyMCPTargetSettings(mcpTargets[start:], target); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -576,6 +586,13 @@ func translateLLMProvider(ctx plugins.PolicyCtx, namespace string, llm *agentgat
 				ProjectName:  llm.Azure.ProjectName,
 			},
 		}
+	} else if llm.Databricks != nil {
+		provider.Provider = &api.AIBackend_Provider_Databricks{
+			Databricks: &api.AIBackend_Databricks{
+				Workspace: llm.Databricks.Workspace,
+				Model:     llm.Databricks.Model,
+			},
+		}
 	} else if llm.Anthropic != nil {
 		provider.Provider = &api.AIBackend_Provider_Anthropic{
 			Anthropic: &api.AIBackend_Anthropic{
@@ -605,23 +622,13 @@ func translateLLMProvider(ctx plugins.PolicyCtx, namespace string, llm *agentgat
 			guardrailVersion = &llm.Bedrock.Guardrail.GuardrailVersion
 		}
 
-		endpointPreference := api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_RUNTIME_PREFERRED
-		switch llm.Bedrock.EndpointPreference {
-		case agentgateway.BedrockEndpointPreferenceMantlePreferred:
-			endpointPreference = api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_MANTLE_PREFERRED
-		case agentgateway.BedrockEndpointPreferenceMantleOnly:
-			endpointPreference = api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_MANTLE_ONLY
-		case agentgateway.BedrockEndpointPreferenceRuntimeOnly:
-			endpointPreference = api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_RUNTIME_ONLY
-		}
-
 		provider.Provider = &api.AIBackend_Provider_Bedrock{
 			Bedrock: &api.AIBackend_Bedrock{
 				Model:               llm.Bedrock.Model,
 				Region:              region,
 				GuardrailIdentifier: guardrailIdentifier,
 				GuardrailVersion:    guardrailVersion,
-				EndpointPreference:  endpointPreference,
+				EndpointPreference:  translator.TranslateBedrockEndpointPreference(llm.Bedrock.EndpointPreference),
 			},
 		}
 	} else if llm.Custom != nil {

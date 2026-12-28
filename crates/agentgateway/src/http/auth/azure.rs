@@ -16,6 +16,7 @@ use crate::{apply, client, ser_redact};
 // More context here: https://github.com/Azure/azure-sdk-for-rust/issues/2283
 #[apply(schema!)]
 pub enum AzureAuthCredentialSource {
+	/// A service principal authenticated with a client secret.
 	ClientSecret {
 		#[cfg_attr(feature = "schema", schemars(with = "String"))]
 		tenant_id: String,
@@ -25,10 +26,13 @@ pub enum AzureAuthCredentialSource {
 		#[cfg_attr(feature = "schema", schemars(with = "String"))]
 		client_secret: SecretString,
 	},
+	/// The system-assigned managed identity, or a user-assigned one.
 	#[serde(rename_all = "camelCase")]
 	ManagedIdentity {
+		/// The user-assigned identity to use. When unset, the system-assigned identity is used.
 		user_assigned_identity: Option<AzureUserAssignedIdentity>,
 	},
+	/// Federated credentials from Kubernetes workload identity.
 	WorkloadIdentity {},
 }
 
@@ -79,7 +83,7 @@ pub enum AzureAuthKind {
 		#[cfg_attr(feature = "schema", schemars(skip))]
 		cached_cred: AzureCredentialCache,
 	},
-	/// Use implicit Azure auth. Note that this is for developer use-cases only!
+	/// Use local developer tools, such as the Azure CLI. For development only.
 	DeveloperImplicit {
 		/// Cached credential, populated on first use.
 		#[serde(skip)]

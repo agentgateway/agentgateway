@@ -25,6 +25,13 @@ func WithTimeout(d time.Duration) Option {
 	}
 }
 
+// WithConnectTimeout limits connection setup while leaving the response deadline unchanged.
+func WithConnectTimeout(d time.Duration) Option {
+	return func(config *requestConfig) {
+		config.connectTimeout = d
+	}
+}
+
 // WithPort returns the Option to set the port for the curl request
 func WithPort(port int) Option {
 	return func(config *requestConfig) {

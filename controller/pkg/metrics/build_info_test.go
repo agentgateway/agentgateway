@@ -10,12 +10,6 @@ import (
 )
 
 func TestBuildInfoMetric(t *testing.T) {
-	metrics.SetRegistry(false, metrics.NewRegistry())
-
-	// Re-register the build info collector on the new test registry,
-	// since SetRegistry replaced the global one.
-	metrics.Registry().MustRegister(metrics.BuildInfoCollector())
-
 	info := version.Info()
 	gathered := metricstest.MustGatherMetrics(t)
 

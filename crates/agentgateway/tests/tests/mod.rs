@@ -10,6 +10,7 @@ mod dfp;
 mod direct_response;
 mod drain;
 mod hbone;
+mod identity_chaining;
 mod llm;
 mod llm_providers;
 mod policy;

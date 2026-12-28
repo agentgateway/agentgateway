@@ -328,4 +328,9 @@ func TestApplyPostSchemaMarkersToCRDOverrideXValidationMatchesSideEffectLoadedIn
 	require.Len(t, policiesSchema.XValidations, 1)
 	require.Equal(t, "at least one of the fields in [ai auth health http token] must be set", policiesSchema.XValidations[0].Message)
 	require.Equal(t, "[has(self.ai),has(self.auth),has(self.health),has(self.http),has(self.token)].filter(x,x==true).size() >= 1", policiesSchema.XValidations[0].Rule)
+
+	items := specSchema.Properties["policyList"].Items
+	require.NotNil(t, items)
+	require.NotNil(t, items.Schema)
+	require.Equal(t, policiesSchema.XValidations, items.Schema.XValidations)
 }

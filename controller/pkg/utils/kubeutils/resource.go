@@ -1,16 +1,17 @@
 package kubeutils
 
 import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 
-func NamespacedNameFrom(obj client.Object) types.NamespacedName {
+func NamespacedNameFrom(obj metav1.Object) types.NamespacedName {
 	return types.NamespacedName{
 		Namespace: obj.GetNamespace(),
 		Name:      obj.GetName(),
@@ -18,7 +19,7 @@ func NamespacedNameFrom(obj client.Object) types.NamespacedName {
 }
 
 // ToUnstructured converts a typed Object to an Unstructured object
-func ToUnstructured(obj client.Object) (*unstructured.Unstructured, error) {
+func ToUnstructured(obj common.KubeObject) (*unstructured.Unstructured, error) {
 	if u, ok := obj.(*unstructured.Unstructured); ok {
 		return u, nil
 	}

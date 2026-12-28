@@ -44,5 +44,11 @@ info:
         "content": "Output exactly: BEFORE STOPPROBE AFTER"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "stop_sequences",
+      "top_k"
+    ]
   }
 }

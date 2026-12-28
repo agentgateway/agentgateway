@@ -3,6 +3,16 @@ import { withBasePath } from '@/uiBase';
 
 export const apiBase = import.meta.env.VITE_AGENTGATEWAY_API ?? defaultApiBase();
 
+/** A failed API request, with the HTTP status the server answered with. */
+export class ApiError extends Error {
+	readonly status: number;
+
+	constructor(message: string, status: number) {
+		super(message);
+		this.status = status;
+	}
+}
+
 let redirecting = false;
 let hasSuccessfulRequest = false;
 
@@ -52,10 +62,16 @@ export async function requestText(path: string, init?: RequestInit): Promise<str
 }
 
 async function requestOk(path: string, init?: RequestInit): Promise<Response> {
-	const response = await requestApi(path, {
-		headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
-		...init
-	});
+	return ensureOk(await requestJsonApi(path, init));
+}
+
+export function requestJsonApi(path: string, init?: RequestInit): Promise<Response> {
+	const headers = new Headers(init?.headers);
+	if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+	return requestApi(path, { ...init, headers });
+}
+
+export async function ensureOk(response: Response): Promise<Response> {
 	if (!response.ok) {
 		let message = `${response.status} ${response.statusText}`;
 		try {
@@ -71,7 +87,7 @@ async function requestOk(path: string, init?: RequestInit): Promise<Response> {
 		} catch {
 			// Keep the status text fallback when the body cannot be read.
 		}
-		throw new Error(message || 'request failed');
+		throw new ApiError(message || 'request failed', response.status);
 	}
 	return response;
 }

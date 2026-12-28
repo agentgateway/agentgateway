@@ -14,7 +14,10 @@ import (
 )
 
 type Selector interface {
-	BestMatchingAgentgatewayPolicy(
+	// BestMatchingBackendTLSAgentgatewayPolicy returns the highest precedence AgentgatewayPolicy that targets the given
+	// resource and sets backend.tls. Backend policies merge per field, so a policy that does not set
+	// backend.tls never hides one that does.
+	BestMatchingBackendTLSAgentgatewayPolicy(
 		krtctx krt.HandlerContext,
 		namespace, group, kind, name string,
 		exactSections []string,
@@ -97,7 +100,7 @@ func HasHigherPriority(a, b metav1.Object) bool {
 	return a.GetName() < b.GetName()
 }
 
-func (s *defaultSelector) BestMatchingAgentgatewayPolicy(
+func (s *defaultSelector) BestMatchingBackendTLSAgentgatewayPolicy(
 	krtctx krt.HandlerContext,
 	namespace, group, kind, name string,
 	exactSections []string,
@@ -112,7 +115,7 @@ func (s *defaultSelector) BestMatchingAgentgatewayPolicy(
 			Namespace: namespace,
 		}),
 	)
-	return bestMatchingAgentgatewayPolicy(candidates, group, kind, name, newSectionMatcher(exactSections))
+	return bestMatchingBackendTLSAgentgatewayPolicy(candidates, group, kind, name, newSectionMatcher(exactSections))
 }
 
 func (s *defaultSelector) BestMatchingBackendTLSPolicy(
@@ -181,7 +184,7 @@ func (m sectionMatcher) Match(sectionName *gwv1.SectionName) sectionMatchRank {
 	return sectionNoMatch
 }
 
-func bestMatchingAgentgatewayPolicy(
+func bestMatchingBackendTLSAgentgatewayPolicy(
 	candidates []*agentgateway.AgentgatewayPolicy,
 	group, kind, name string,
 	matcher sectionMatcher,
@@ -191,6 +194,9 @@ func bestMatchingAgentgatewayPolicy(
 		bestRank sectionMatchRank
 	)
 	for _, candidate := range candidates {
+		if candidate.Spec.Backend == nil || candidate.Spec.Backend.TLS == nil {
+			continue
+		}
 		rank := bestMatchingPolicyTargetRank(candidate.Spec.TargetRefs, group, kind, name, matcher)
 		if rank == sectionNoMatch {
 			continue

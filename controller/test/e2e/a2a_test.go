@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"istio.io/istio/pkg/test/util/assert"
@@ -196,6 +197,7 @@ func a2aHeaders() map[string]string {
 func execCurlA2A(t base.Test, path string, headers map[string]string, body string) (string, error) {
 	curlOpts := []curl.Option{
 		curl.WithPath(path),
+		curl.WithConnectTimeout(250 * time.Millisecond),
 	}
 	for k, v := range headers {
 		curlOpts = append(curlOpts, curl.WithHeader(k, v))

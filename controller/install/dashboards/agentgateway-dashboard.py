@@ -506,6 +506,25 @@ def build_dashboard() -> Dashboard:
   )
 
 
+def route_labels(metric: str, extra: dict[str, str] | None = None) -> str:
+  """Filters a metric that carries the route identifier labels by the $bind and $listener variables."""
+  return labels(metric, {"bind": "~$bind", "listener": "~$listener", **(extra or {})})
+
+
+def route_variable(name: str, label: str, selector: str = "") -> QueryVariable:
+  return (
+    QueryVariable(name)
+    .datasource(DataSourceRef(type_val="prometheus", uid="$datasource"))
+    .label(label)
+    .query(f"label_values(agentgateway_requests_total{selector},{name})")
+    .refresh(VariableRefresh.ON_TIME_RANGE_CHANGED)
+    .sort(VariableSort.ALPHABETICAL_ASC)
+    .multi(True)
+    .include_all(True)
+    .all_value(".*")
+  )
+
+
 def build_standalone_dashboard() -> Dashboard:
   dashboard = (
     new_dashboard("Agentgateway (Standalone)", "agentgateway-standalone")
@@ -514,10 +533,14 @@ def build_standalone_dashboard() -> Dashboard:
     )
     .tags(["agentgateway", "standalone"])
     .time("now-1h", "now")
+    .with_variable(route_variable("bind", "Bind"))
+    .with_variable(route_variable("listener", "Listener", '{bind=~"$bind"}'))
     .with_row(Row("Requests"))
     .with_panel(
       rps_timeseries("Request Rate").with_target(
-        query(prom_sum(rate("agentgateway_requests_total")), "requests/s")
+        query(
+          prom_sum(rate(route_labels("agentgateway_requests_total"))), "requests/s"
+        )
       )
     )
   )
@@ -525,7 +548,7 @@ def build_standalone_dashboard() -> Dashboard:
     dashboard.with_panel(
       rps_timeseries(f"Requests (by {label.title()})").with_target(
         query(
-          prom_sum(rate("agentgateway_requests_total"), by=[label]),
+          prom_sum(rate(route_labels("agentgateway_requests_total")), by=[label]),
           "{{" + label + "}}",
         )
       )
@@ -542,7 +565,7 @@ def build_standalone_dashboard() -> Dashboard:
             quantile(
               value,
               prom_sum(
-                rate("agentgateway_request_duration_seconds_bucket"),
+                rate(route_labels("agentgateway_request_duration_seconds_bucket")),
                 by=["le", "route"],
               ),
             ),
@@ -560,7 +583,7 @@ def build_standalone_dashboard() -> Dashboard:
       tps_timeseries("Token Consumption").with_target(
         query(
           prom_sum(
-            rate("agentgateway_gen_ai_client_token_usage_sum"),
+            rate(route_labels("agentgateway_gen_ai_client_token_usage_sum")),
             by=["gen_ai_token_type", "gen_ai_request_model"],
           ),
           "{{gen_ai_request_model}} ({{gen_ai_token_type}})",
@@ -571,7 +594,7 @@ def build_standalone_dashboard() -> Dashboard:
       usd_timeseries("USD Cost per Interval").with_target(
         query(
           prom_sum(
-            increase("agentgateway_gen_ai_client_cost_usd_total"),
+            increase(route_labels("agentgateway_gen_ai_client_cost_usd_total")),
             by=["gen_ai_request_model"],
           ),
           "{{gen_ai_request_model}}",
@@ -596,7 +619,7 @@ def build_standalone_dashboard() -> Dashboard:
       True,
     ),
   ]:
-    expr = quantile("0.5", prom_sum(rate(metric), by=["le", "gen_ai_request_model"]))
+    expr = quantile("0.5", prom_sum(rate(route_labels(metric)), by=["le", "gen_ai_request_model"]))
     panel = tps_timeseries(title) if tokens_per_second else seconds_timeseries(title)
     llm.with_panel(
       panel.with_target(
@@ -610,7 +633,8 @@ def build_standalone_dashboard() -> Dashboard:
     .with_panel(
       rps_timeseries("MCP Calls (by Method)").with_target(
         query(
-          prom_sum(rate("agentgateway_mcp_requests_total"), by=["method"]), "{{method}}"
+          prom_sum(rate(route_labels("agentgateway_mcp_requests_total")), by=["method"]),
+          "{{method}}",
         )
       )
     )
@@ -618,7 +642,9 @@ def build_standalone_dashboard() -> Dashboard:
       rps_timeseries("Tool Calls (by Tool)").with_target(
         query(
           prom_sum(
-            rate(labels("agentgateway_mcp_requests_total", {"method": "tools/call"})),
+            rate(
+              route_labels("agentgateway_mcp_requests_total", {"method": "tools/call"})
+            ),
             by=["server", "resource"],
           ),
           "{{server}}/{{resource}}",

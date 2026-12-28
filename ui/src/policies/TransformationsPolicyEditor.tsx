@@ -1,16 +1,60 @@
-import { Save } from 'lucide-react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useState } from 'react';
 
 import { LostFieldsWarning, UnsupportedInForm, useMergedEdits } from '@/components/EditorContracts';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
-import { FieldGroup } from '@/components/Primitives';
-import type { LocalTransform } from '@/gateway-config';
-import { ListEditor } from '@/policies/ListEditor';
-import { KeyValueEditor } from '@/policies/PolicyFormControls';
+import { FieldGroup, StatusBanner } from '@/components/Primitives';
+import type { HeaderModifier, LocalTransform } from '@/gateway-config';
 import { CollapsiblePolicySection } from '@/policies/PolicyLayout';
-import { cleanEmpty } from '@/policies/policyUtils';
-import type { TransformationDraft, TransformDraft } from '@/policies/types';
+import {
+	buildHeaderModifier,
+	buildTransformation,
+	ExpressionFields,
+	HeaderModifierEditor,
+	headerRows
+} from '@/policies/TransformationFields';
+import type { TransformationDraft } from '@/policies/types';
 import type { SchemaHelp } from '@/schemaHelp';
+
+export function HeaderPolicyEditor(props: {
+	formId?: string;
+	direction: 'request' | 'response';
+	headers?: HeaderModifier | null;
+	onSave: (value: HeaderModifier | null) => void;
+}) {
+	const [rows, setRows] = useState(() => headerRows(props.headers));
+	const [submitted, setSubmitted] = useState(false);
+	const errors: string[] = [];
+	const headers = buildHeaderModifier(rows, props.direction, errors, 'literal');
+	const merged = useMergedEdits(props.headers, headers);
+	return (
+		<form
+			id={props.formId}
+			className="policy-editor-stack"
+			onSubmit={event => {
+				event.preventDefault();
+				setSubmitted(true);
+				if (!errors.length) props.onSave(merged.value);
+			}}
+		>
+			<LostFieldsWarning lost={merged.lost} />
+			<HeaderModifierEditor value={rows} onChange={setRows} />
+			{submitted && errors.length > 0 && (
+				<StatusBanner state="bad" title="Invalid header">
+					{errors[0]}
+				</StatusBanner>
+			)}
+		</form>
+	);
+}
+
+function transformForm(value?: LocalTransform | null) {
+	return {
+		headers: headerRows(value),
+		body: value?.body ?? '',
+		metadata: Object.entries(value?.metadata ?? {})
+	};
+}
 
 export function TransformationsPolicyEditor(props: {
 	formId?: string;
@@ -19,9 +63,24 @@ export function TransformationsPolicyEditor(props: {
 	saving: boolean;
 	onSave: (value: TransformationDraft) => void;
 }) {
-	const [request, setRequest] = useState<TransformDraft>(props.transformations?.request ?? {});
-	const [response, setResponse] = useState<TransformDraft>(props.transformations?.response ?? {});
-	const preview = cleanEmpty({ request, response }) as TransformationDraft;
+	const [form, setForm] = useState(() => ({
+		request: transformForm(props.transformations?.request),
+		response: transformForm(props.transformations?.response)
+	}));
+	const [submitted, setSubmitted] = useState(false);
+	const errors: string[] = [];
+	const preview: TransformationDraft = {};
+	const directions = ['request', 'response'] as const;
+	for (const direction of directions) {
+		const { headers, body, metadata } = form[direction];
+		const fields = buildTransformation(metadata, `${direction} metadata`, errors);
+		const transform: LocalTransform = { ...buildHeaderModifier(headers, direction, errors, 'cel') };
+		if (body) transform.body = body;
+		if (fields) transform.metadata = fields;
+		const replace = props.transformations?.[direction]?.replace;
+		if (replace) transform.replace = replace;
+		if (Object.keys(transform).length) preview[direction] = transform;
+	}
 	const merged = useMergedEdits(props.transformations, preview);
 
 	if (props.transformations && 'conditional' in props.transformations) {
@@ -34,111 +93,69 @@ export function TransformationsPolicyEditor(props: {
 			className="policy-editor-stack"
 			onSubmit={event => {
 				event.preventDefault();
-				props.onSave(merged.value);
+				setSubmitted(true);
+				if (!errors.length) props.onSave(merged.value);
 			}}
 		>
 			<LostFieldsWarning lost={merged.lost} />
-			<TransformSection
-				key={`request-${hasTransformContent(request)}`}
-				title="Request transformations"
-				label="request"
-				value={request}
-				help={props.help}
-				onChange={setRequest}
-			/>
-			<TransformSection
-				key={`response-${hasTransformContent(response)}`}
-				title="Response transformations"
-				label="response"
-				value={response}
-				help={props.help}
-				onChange={setResponse}
-			/>
+			{directions.map(direction => {
+				const value = form[direction];
+				const count =
+					value.headers.filter(row => row.name.trim()).length +
+					value.metadata.filter(([name]) => name.trim()).length +
+					Number(Boolean(value.body)) +
+					Number(Boolean(preview[direction]?.replace));
+				function update(patch: Partial<typeof value>) {
+					setForm(current => ({ ...current, [direction]: { ...current[direction], ...patch } }));
+				}
+				return (
+					<CollapsiblePolicySection
+						key={direction}
+						icon={direction === 'request' ? <ArrowUp size={17} /> : <ArrowDown size={17} />}
+						title={direction === 'request' ? 'Request transformations' : 'Response transformations'}
+						description={
+							count
+								? `${count} ${count === 1 ? 'operation' : 'operations'} configured`
+								: 'No transformations configured'
+						}
+						defaultOpen={count > 0}
+					>
+						<FieldGroup label="Headers">
+							<HeaderModifierEditor
+								cel
+								value={value.headers}
+								onChange={headers => update({ headers })}
+							/>
+						</FieldGroup>
+						<FieldGroup
+							label="Body expression"
+							tooltip={props.help.field<LocalTransform>('LocalTransform', 'body')}
+						>
+							<MiniMonacoEditor
+								language="cel"
+								value={value.body}
+								onChange={body => update({ body })}
+								placeholder="CEL expression"
+							/>
+						</FieldGroup>
+						<FieldGroup
+							label="Metadata"
+							tooltip={props.help.field<LocalTransform>('LocalTransform', 'metadata')}
+						>
+							<ExpressionFields
+								metadata
+								value={value.metadata}
+								onChange={metadata => update({ metadata })}
+							/>
+						</FieldGroup>
+					</CollapsiblePolicySection>
+				);
+			})}
+			{submitted && errors.length > 0 ? (
+				<StatusBanner state="bad" title="Invalid transformation">
+					{errors[0]}
+				</StatusBanner>
+			) : null}
 		</form>
-	);
-}
-
-function TransformSection(props: {
-	title: string;
-	label: 'request' | 'response';
-	value: TransformDraft;
-	help: SchemaHelp;
-	onChange: (value: TransformDraft) => void;
-}) {
-	const summary = transformSummary(props.value, props.label);
-
-	return (
-		<CollapsiblePolicySection
-			icon={<Save size={17} />}
-			title={props.title}
-			description={summary}
-			defaultOpen={hasTransformContent(props.value)}
-		>
-			<KeyValueEditor
-				label="Add headers"
-				tooltip={props.help.field<LocalTransform>('LocalTransform', 'add')}
-				values={props.value.add ?? {}}
-				keyPlaceholder="header name"
-				valuePlaceholder="CEL expression"
-				valueKind="cel"
-				onChange={add => props.onChange({ ...props.value, add })}
-			/>
-			<KeyValueEditor
-				label="Set headers"
-				tooltip={props.help.field<LocalTransform>('LocalTransform', 'set')}
-				values={props.value.set ?? {}}
-				keyPlaceholder="header name"
-				valuePlaceholder="CEL expression"
-				valueKind="cel"
-				onChange={set => props.onChange({ ...props.value, set })}
-			/>
-			<ListEditor
-				label="Remove headers"
-				tooltip={props.help.field<LocalTransform>('LocalTransform', 'remove')}
-				values={props.value.remove ?? []}
-				placeholder="header name"
-				onChange={remove => props.onChange({ ...props.value, remove })}
-			/>
-			<FieldGroup
-				label="Body expression"
-				tooltip={props.help.field<LocalTransform>('LocalTransform', 'body')}
-			>
-				<MiniMonacoEditor
-					language="cel"
-					value={props.value.body ?? ''}
-					onChange={body => props.onChange({ ...props.value, body })}
-					placeholder="CEL expression"
-				/>
-			</FieldGroup>
-			<KeyValueEditor
-				label="Metadata"
-				tooltip={props.help.field<LocalTransform>('LocalTransform', 'metadata')}
-				values={props.value.metadata ?? {}}
-				keyPlaceholder="metadata key"
-				valuePlaceholder="CEL expression"
-				valueKind="cel"
-				onChange={metadata => props.onChange({ ...props.value, metadata })}
-			/>
-		</CollapsiblePolicySection>
-	);
-}
-
-function hasTransformContent(value: TransformDraft) {
-	return countTransformOperations(value) > 0;
-}
-
-function transformSummary(value: TransformDraft, label: 'request' | 'response') {
-	const count = countTransformOperations(value);
-	if (count === 0) return `No ${label} transformations configured.`;
-	return `${count} ${count === 1 ? 'operation' : 'operations'} configured.`;
-}
-
-function countTransformOperations(value: TransformDraft) {
-	return (
-		Object.keys(value.add ?? {}).length +
-		Object.keys(value.set ?? {}).length +
-		(value.remove?.length ?? 0) +
-		Object.keys(value.metadata ?? {}).length +
-		(value.body ? 1 : 0)
 	);
 }

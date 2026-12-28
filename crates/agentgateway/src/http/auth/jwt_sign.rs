@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -50,6 +51,10 @@ struct JwtSignConfig {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	kid: Option<String>,
 	claims: BTreeMap<String, serde_json::Value>,
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	claim_expressions: BTreeMap<String, Arc<crate::cel::Expression>>,
+	#[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+	required_claims: BTreeSet<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	#[serde(with = "crate::serdes::serde_dur_option")]
 	ttl: Option<Duration>,
@@ -77,6 +82,15 @@ pub(crate) struct LocalJwtSignAuth {
 	/// and `nbf` are reserved for the signer and cannot be configured here.
 	#[serde(default)]
 	claims: BTreeMap<String, serde_json::Value>,
+	/// Per-request claims from CEL over the request, keyed by claim name
+	/// (e.g. `jwt.sub` from frontend JWT validation). Results may be any JSON
+	/// value; names must not appear in `claims`, and `iat`/`exp`/`nbf` are reserved.
+	#[serde(default)]
+	claim_expressions: BTreeMap<String, Arc<crate::cel::Expression>>,
+	/// Claims that must be present; a required expression claim that fails or
+	/// yields null rejects the request. Static claims are always present, even if null.
+	#[serde(default)]
+	required_claims: BTreeSet<String>,
 	/// Token lifetime used for `exp`. Defaults to 300s.
 	#[serde(
 		default,
@@ -101,6 +115,8 @@ impl LocalJwtSignAuth {
 			self.alg,
 			self.kid,
 			self.claims,
+			self.claim_expressions,
+			self.required_claims,
 			self.ttl,
 			self.location,
 		)
@@ -110,12 +126,36 @@ impl LocalJwtSignAuth {
 
 fn validate_config(
 	claims: &BTreeMap<String, serde_json::Value>,
+	claim_expressions: &BTreeMap<String, Arc<crate::cel::Expression>>,
+	required_claims: &BTreeSet<String>,
 	ttl: Option<Duration>,
 ) -> Result<(), String> {
 	for reserved in RESERVED_CLAIMS {
-		if claims.contains_key(*reserved) {
+		if claims.contains_key(*reserved) || claim_expressions.contains_key(*reserved) {
 			return Err(format!(
 				"jwtSign claim {reserved:?} is reserved for the signer and cannot be configured"
+			));
+		}
+		if required_claims.contains(*reserved) {
+			return Err(format!(
+				"jwtSign required claim {reserved:?} is reserved for the signer and cannot be required"
+			));
+		}
+	}
+	for name in claim_expressions.keys() {
+		if name.is_empty() {
+			return Err("jwtSign claimExpressions name must not be empty".into());
+		}
+		if claims.contains_key(name) {
+			return Err(format!(
+				"jwtSign claim {name:?} is set in both claims and claimExpressions"
+			));
+		}
+	}
+	for required in required_claims {
+		if !claims.contains_key(required) && !claim_expressions.contains_key(required) {
+			return Err(format!(
+				"jwtSign required claim {required:?} is not configured in claims or claimExpressions"
 			));
 		}
 	}
@@ -138,27 +178,32 @@ impl JwtSignAuth {
 		Self(JwtSignState::Invalid { reason: error })
 	}
 
+	#[allow(clippy::too_many_arguments)]
 	pub fn try_new(
 		signing_key_pem: &str,
 		alg: JwtSigningAlg,
 		kid: Option<String>,
 		claims: BTreeMap<String, serde_json::Value>,
+		claim_expressions: BTreeMap<String, Arc<crate::cel::Expression>>,
+		required_claims: BTreeSet<String>,
 		ttl: Option<Duration>,
 		location: Option<AuthorizationLocation>,
 	) -> Result<Self, String> {
-		validate_config(&claims, ttl)?;
+		validate_config(&claims, &claim_expressions, &required_claims, ttl)?;
 		let signing_key = parse_signing_key(alg, signing_key_pem)?;
 		Ok(Self(JwtSignState::Valid(JwtSignConfig {
 			signing_key,
 			alg,
 			kid,
 			claims,
+			claim_expressions,
+			required_claims,
 			ttl,
 			location,
 		})))
 	}
 
-	pub(super) fn sign(&self) -> anyhow::Result<String> {
+	pub(super) fn sign(&self, req: &crate::http::Request) -> anyhow::Result<String> {
 		let config = match &self.0 {
 			JwtSignState::Valid(config) => config,
 			JwtSignState::Invalid { reason } => {
@@ -173,9 +218,32 @@ impl JwtSignAuth {
 		let ttl = config.ttl.unwrap_or(DEFAULT_TTL);
 		let times = jwt_claim_times(now, ttl, ISSUED_AT_BACKDATE)?;
 
-		let mut claims = serde_json::Map::with_capacity(config.claims.len() + RESERVED_CLAIMS.len());
+		let mut claims = serde_json::Map::with_capacity(
+			config.claims.len() + config.claim_expressions.len() + RESERVED_CLAIMS.len(),
+		);
 		for (key, value) in &config.claims {
 			claims.insert(key.clone(), value.clone());
+		}
+		if !config.claim_expressions.is_empty() {
+			let exec = crate::cel::Executor::new_request(req);
+			for (name, expression) in &config.claim_expressions {
+				let value = exec.eval(expression).ok().and_then(|v| v.json().ok());
+				match value {
+					Some(value) if !value.is_null() => {
+						claims.insert(name.clone(), value);
+					},
+					_ => {
+						if config.required_claims.contains(name) {
+							anyhow::bail!("jwtSign required claim {:?} could not be evaluated", name);
+						}
+						tracing::debug!(
+							claim = name,
+							expression = expression.original_expression,
+							"jwtSign claim expression produced no value; skipping claim"
+						);
+					},
+				}
+			}
 		}
 		claims.insert("iat".to_string(), times.issued_at.into());
 		claims.insert("exp".to_string(), times.expires_at.into());
@@ -185,6 +253,14 @@ impl JwtSignAuth {
 			.signing_key
 			.encode(&header, &serde_json::Value::Object(claims))
 			.context("failed to sign backend JWT")
+	}
+
+	pub(crate) fn cel_expressions(&self) -> impl Iterator<Item = &crate::cel::Expression> {
+		let exprs = match &self.0 {
+			JwtSignState::Valid(config) => Some(config.claim_expressions.values()),
+			JwtSignState::Invalid { .. } => None,
+		};
+		exprs.into_iter().flatten().map(|e| e.as_ref())
 	}
 
 	pub(super) fn location(&self) -> Option<&AuthorizationLocation> {

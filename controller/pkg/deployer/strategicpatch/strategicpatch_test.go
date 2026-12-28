@@ -12,14 +12,14 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 )
 
 func TestOverlayApplier_ApplyOverlays_NilParams(t *testing.T) {
 	applier := NewOverlayApplier(nil)
-	objs := []client.Object{
+	objs := []common.KubeObject{
 		&appsv1.Deployment{
 			APIVersion: "apps/v1",
 			Kind:       "Deployment",
@@ -56,7 +56,7 @@ func TestOverlayApplier_ApplyOverlays_MetadataLabels(t *testing.T) {
 			"existing-label": "existing-value",
 		},
 	}
-	objs := []client.Object{deployment}
+	objs := []common.KubeObject{deployment}
 
 	objs, err := applier.ApplyOverlays(objs)
 	require.NoError(t, err)
@@ -87,7 +87,7 @@ func TestOverlayApplier_ApplyOverlays_MetadataAnnotations(t *testing.T) {
 		Kind:       "Service",
 		Name:       "test-service",
 	}
-	objs := []client.Object{svc}
+	objs := []common.KubeObject{svc}
 
 	objs, err := applier.ApplyOverlays(objs)
 	require.NoError(t, err)
@@ -143,7 +143,7 @@ func TestOverlayApplier_ApplyOverlays_DeploymentSpec(t *testing.T) {
 			},
 		},
 	}
-	objs := []client.Object{deployment}
+	objs := []common.KubeObject{deployment}
 
 	objs, err := applier.ApplyOverlays(objs)
 	require.NoError(t, err)
@@ -153,6 +153,28 @@ func TestOverlayApplier_ApplyOverlays_DeploymentSpec(t *testing.T) {
 	assert.Equal(t, "cr.agentgateway.dev/agentgateway:latest", result.Spec.Template.Spec.Containers[0].Image)
 	assert.NotNil(t, result.Spec.Template.Spec.Containers[0].Resources.Limits)
 	assert.Equal(t, "512Mi", result.Spec.Template.Spec.Containers[0].Resources.Limits.Memory().String())
+}
+
+func TestOverlayApplier_ApplyOverlays_RejectsUnboundedQuantity(t *testing.T) {
+	for _, specPatch := range []string{
+		`{"template": {"spec": {"containers": [{"name": "agent-gateway", "resources": {"limits": {"cpu": "1234567890123456789e1000000000"}}}]}}}`,
+		`{"template": {"spec": {"volumes": [{"name": "tmp", "emptyDir": {"SizeLimit": "1e2147483639"}}]}}}`,
+		`{"template": {"spec": {"initContainers": [{"name": "init", "resources": {"requests": {"memory": 1e300}}}]}}}`,
+	} {
+		params := &agentgateway.AgentgatewayParameters{
+			Spec: agentgateway.AgentgatewayParametersSpec{
+				AgentgatewayParametersOverlays: agentgateway.AgentgatewayParametersOverlays{
+					Deployment: &agentgateway.KubernetesResourceOverlay{
+						Spec: &apiextensionsv1.JSON{Raw: []byte(specPatch)},
+					},
+				},
+			},
+		}
+		deployment := &appsv1.Deployment{APIVersion: "apps/v1", Kind: "Deployment", Name: "test-deployment"}
+
+		_, err := NewOverlayApplier(params).ApplyOverlays([]common.KubeObject{deployment})
+		require.ErrorContains(t, err, "invalid quantity")
+	}
 }
 
 func TestOverlayApplier_ApplyOverlays_DaemonSetSpec(t *testing.T) {
@@ -190,7 +212,7 @@ func TestOverlayApplier_ApplyOverlays_DaemonSetSpec(t *testing.T) {
 			},
 		},
 	}
-	objs := []client.Object{daemonSet}
+	objs := []common.KubeObject{daemonSet}
 
 	objs, err := applier.ApplyOverlays(objs)
 	require.NoError(t, err)
@@ -218,7 +240,7 @@ func TestOverlayApplier_RejectsHPADaemonSetWorkload(t *testing.T) {
 	}
 
 	applier := NewOverlayApplier(params)
-	_, err := applier.ApplyOverlays([]client.Object{daemonSet})
+	_, err := applier.ApplyOverlays([]common.KubeObject{daemonSet})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "horizontalPodAutoscaler overlay is not supported for DaemonSet workload")
 }
@@ -268,7 +290,7 @@ func TestOverlayApplier_ApplyOverlays_DeleteContainerWithPatchDirective(t *testi
 			},
 		},
 	}
-	objs := []client.Object{deployment}
+	objs := []common.KubeObject{deployment}
 
 	objs, err := applier.ApplyOverlays(objs)
 	require.NoError(t, err)
@@ -302,7 +324,7 @@ func TestOverlayApplier_ApplyOverlays_ServiceSpec(t *testing.T) {
 			Type: corev1.ServiceTypeLoadBalancer,
 		},
 	}
-	objs := []client.Object{svc}
+	objs := []common.KubeObject{svc}
 
 	objs, err := applier.ApplyOverlays(objs)
 	require.NoError(t, err)
@@ -335,7 +357,7 @@ func TestOverlayApplier_ApplyOverlays_MultipleObjects(t *testing.T) {
 	}
 
 	applier := NewOverlayApplier(params)
-	objs := []client.Object{
+	objs := []common.KubeObject{
 		&appsv1.Deployment{
 			APIVersion: "apps/v1", Kind: "Deployment",
 			Name: "test-deployment",
@@ -409,7 +431,7 @@ func TestLayeredOverlayApplier_MergesPodDisruptionBudgetOverlays(t *testing.T) {
 	}
 
 	applier := NewLayeredOverlayApplier(classParams, gatewayParams)
-	objs, err := applier.ApplyOverlays([]client.Object{deploymentWithLabels(gatewayLabels)})
+	objs, err := applier.ApplyOverlays([]common.KubeObject{deploymentWithLabels(gatewayLabels)})
 	require.NoError(t, err)
 
 	pdbs := podDisruptionBudgetsFromObjects(objs)
@@ -457,7 +479,7 @@ func TestLayeredOverlayApplier_MergesHorizontalPodAutoscalerOverlays(t *testing.
 	}
 
 	applier := NewLayeredOverlayApplier(classParams, gatewayParams)
-	objs, err := applier.ApplyOverlays([]client.Object{deploymentWithLabels(gatewayLabels)})
+	objs, err := applier.ApplyOverlays([]common.KubeObject{deploymentWithLabels(gatewayLabels)})
 	require.NoError(t, err)
 
 	hpas := horizontalPodAutoscalersFromObjects(objs)
@@ -495,7 +517,7 @@ func TestLayeredOverlayApplier_PodDisruptionBudgetUsesFinalWorkloadSelector(t *t
 	deployment := deploymentWithLabels(map[string]string{"app": "before"})
 
 	applier := NewLayeredOverlayApplier(params)
-	objs, err := applier.ApplyOverlays([]client.Object{deployment})
+	objs, err := applier.ApplyOverlays([]common.KubeObject{deployment})
 	require.NoError(t, err)
 
 	pdbs := podDisruptionBudgetsFromObjects(objs)
@@ -651,7 +673,7 @@ func TestCreatePodDisruptionBudget_ClonesDeploymentLabels(t *testing.T) {
 	assert.NotContains(t, dep.GetLabels(), "extra")
 }
 
-func podDisruptionBudgetsFromObjects(objs []client.Object) []*policyv1.PodDisruptionBudget {
+func podDisruptionBudgetsFromObjects(objs []common.KubeObject) []*policyv1.PodDisruptionBudget {
 	pdbs := make([]*policyv1.PodDisruptionBudget, 0)
 	for _, obj := range objs {
 		pdb, ok := obj.(*policyv1.PodDisruptionBudget)
@@ -662,7 +684,7 @@ func podDisruptionBudgetsFromObjects(objs []client.Object) []*policyv1.PodDisrup
 	return pdbs
 }
 
-func horizontalPodAutoscalersFromObjects(objs []client.Object) []*autoscalingv2.HorizontalPodAutoscaler {
+func horizontalPodAutoscalersFromObjects(objs []common.KubeObject) []*autoscalingv2.HorizontalPodAutoscaler {
 	hpas := make([]*autoscalingv2.HorizontalPodAutoscaler, 0)
 	for _, obj := range objs {
 		hpa, ok := obj.(*autoscalingv2.HorizontalPodAutoscaler)

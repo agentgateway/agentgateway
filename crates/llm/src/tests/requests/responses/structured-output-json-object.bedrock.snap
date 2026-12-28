@@ -1,0 +1,54 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/responses/structured-output-json-object.json
+info:
+  model: gpt-4o
+  max_output_tokens: 64
+  input: Return the city name as a JSON object.
+  text:
+    format:
+      type: json_object
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "Return the city name as a JSON object."
+          }
+        ]
+      }
+    ],
+    "inferenceConfig": {
+      "maxTokens": 64
+    },
+    "outputConfig": {
+      "textFormat": {
+        "type": "json_schema",
+        "structure": {
+          "jsonSchema": {
+            "schema": "{\"type\":\"object\",\"additionalProperties\":true}"
+          }
+        }
+      }
+    }
+  },
+  "parsed": {
+    "input_format": "Responses",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-4o",
+    "provider": "bedrock",
+    "streaming": false,
+    "params": {
+      "max_tokens": 64
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Return the city name as a JSON object."
+      }
+    ]
+  }
+}

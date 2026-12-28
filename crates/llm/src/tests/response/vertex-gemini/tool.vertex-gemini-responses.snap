@@ -1,0 +1,78 @@
+---
+source: crates/llm/src/golden_tests.rs
+assertion_line: 1085
+description: src/tests/response/vertex-gemini/tool.json
+info:
+  candidates:
+    - content:
+        role: model
+        parts:
+          - functionCall:
+              name: get_weather
+              id: fc_get_weather_1
+              args:
+                location: Columbus
+      finishReason: STOP
+      index: 0
+  usageMetadata:
+    promptTokenCount: 20
+    candidatesTokenCount: 8
+    totalTokenCount: 28
+  modelVersion: gemini-2.5-pro
+---
+{
+  "response": {
+    "id": "[id]",
+    "status": "completed",
+    "output": [
+      {
+        "type": "function_call",
+        "arguments": "{\"location\":\"Columbus\"}",
+        "call_id": "fc_get_weather_1",
+        "name": "get_weather",
+        "status": "completed"
+      }
+    ],
+    "model": "gemini-2.5-pro",
+    "usage": {
+      "input_tokens": 20,
+      "output_tokens": 8,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 28
+    },
+    "created_at": "[date]",
+    "object": "response"
+  },
+  "parsed": {
+    "input_tokens": 20,
+    "output_tokens": 8,
+    "total_tokens": 28,
+    "reasoning_tokens": 0,
+    "cached_input_tokens": 0,
+    "provider_model": "gemini-2.5-pro",
+    "finish_reasons": [
+      "STOP"
+    ],
+    "output_messages": [
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_call",
+            "id": "fc_get_weather_1",
+            "name": "get_weather",
+            "arguments": {
+              "location": "Columbus"
+            }
+          }
+        ],
+        "finish_reason": "completed"
+      }
+    ]
+  }
+}

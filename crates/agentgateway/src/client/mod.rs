@@ -13,6 +13,7 @@ use ::http::uri::{Authority, Scheme};
 use ::http::{HeaderName, HeaderValue};
 use agent_pool::pool::ExpectedCapacity;
 use agent_pool::rt::TokioIo;
+use ipnet::IpNet;
 use tracing::event;
 
 use crate::http::backendtls::VersionedBackendTLS;
@@ -41,6 +42,9 @@ impl Debug for Client {
 /// Overrides the connect timeout of a `Client::simple_call` request.
 #[derive(Debug, Clone, Copy)]
 pub struct ConnectTimeout(pub Duration);
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DynamicBackendAddressValidation;
 
 pub struct Call {
 	pub req: http::Request,
@@ -90,6 +94,8 @@ pub struct TunnelConfig {
 	pub token: Option<HeaderValue>,
 	pub connect_headers: Vec<(HeaderName, HeaderValue)>,
 	pub connect: bool,
+	/// The proxy target came from a dynamic backend, so loopback destinations are rejected unless allowed.
+	pub dynamic_backend: bool,
 }
 
 /// The role this agentgateway is acting as when originating an HBONE CONNECT.
@@ -319,13 +325,28 @@ struct Connector {
 	resolver: Arc<dns::CachedResolver>,
 }
 
+#[derive(Clone, Copy)]
+enum TargetResolution {
+	Resolved(SocketAddr),
+	Deferred,
+}
+
+impl TargetResolution {
+	fn socket_addr(self) -> SocketAddr {
+		match self {
+			Self::Resolved(address) => address,
+			Self::Deferred => SocketAddr::from(([0, 0, 0, 0], 0)),
+		}
+	}
+}
+
 async fn dial(
 	target: &Target,
 	ep: SocketAddr,
 	backend: &crate::BackendConfig,
 ) -> Result<Socket, http::Error> {
 	match target {
-		Target::UnixSocket(uds) => Socket::dial_unix(uds, backend)
+		Target::UnixSocket(uds) => Socket::dial_unix(uds)
 			.await
 			.map_err(crate::http::Error::new),
 		_ => Socket::dial(ep, backend)
@@ -358,21 +379,15 @@ impl Connector {
 		let stream = match transport {
 			Transport::Plain(_) => {
 				let mut backend_config = (*self.backend_config).clone();
-				if let Some(tcp) = tcp.as_ref() {
-					if let Some(connect_timeout) = tcp.connect_timeout {
-						backend_config.connect_timeout = connect_timeout;
-					}
-					if let Some(keepalives) = tcp.keepalives.as_ref() {
-						backend_config.keepalives = keepalives.clone();
-					}
+				if let Some(keepalives) = tcp.as_ref().and_then(|tcp| tcp.keepalives.as_ref()) {
+					backend_config.keepalives = keepalives.clone();
 				}
 				dial(&target, ep, &backend_config).await?
 			},
 			Transport::Tunnel(_, tcfg) if tcfg.connect || tls.is_some() || !http => {
 				// Use CONNECT when required by the transport or explicitly configured.
-				let proxy_dst: SocketAddr = self
-					// Never skip resolution for the actually proxy itself
-					.resolve_target(false, &tcfg.target)
+				let proxy_dst = self
+					.resolve_tunnel_proxy(&tcfg)
 					.await
 					.map_err(crate::http::Error::new)?;
 				let dest = target.to_string();
@@ -393,9 +408,8 @@ impl Connector {
 			},
 			Transport::Tunnel(_, tcfg) => {
 				// Tunnel case two: use absolute form for plaintext HTTP
-				let proxy_dst: SocketAddr = self
-					// Never skip resolution for the actually proxy itself
-					.resolve_target(false, &tcfg.target)
+				let proxy_dst = self
+					.resolve_tunnel_proxy(&tcfg)
 					.await
 					.map_err(crate::http::Error::new)?;
 				debug!("connected to tunnel proxy (HTTP)");
@@ -502,31 +516,40 @@ impl Connector {
 		Ok(socket)
 	}
 
+	async fn resolve_tunnel_proxy(&self, tcfg: &TunnelConfig) -> Result<SocketAddr, ProxyError> {
+		// Never skip resolution for the actual proxy itself
+		let resolution = self.resolve_target(false, &tcfg.target).await?;
+		if tcfg.dynamic_backend && !self.backend_config.allow_dynamic_loopback {
+			check_dynamic_backend_resolution(
+				resolution,
+				&self.backend_config.dynamic_backend_blocked_cidrs,
+			)?;
+		}
+		Ok(resolution.socket_addr())
+	}
+
 	async fn resolve_target(
 		&self,
 		skip_resolution: bool,
 		target: &Target,
-	) -> Result<SocketAddr, ProxyError> {
+	) -> Result<TargetResolution, ProxyError> {
 		let dest = match &target {
-			Target::Address(addr) => *addr,
+			Target::Address(addr) => TargetResolution::Resolved(*addr),
 			Target::Hostname(hostname, port) => {
 				if skip_resolution {
-					// For double HBONE, we don't need to resolve the hostname locally
-					// The gateway will resolve it. Use a placeholder dest (won't be used).
-					return Ok(SocketAddr::from(([0, 0, 0, 0], 0)));
+					return Ok(TargetResolution::Deferred);
 				}
 				let ip = self
 					.resolver
 					.resolve(hostname.clone())
 					.await
-					.map_err(|_| ProxyError::DnsResolution)?;
-				SocketAddr::from((ip, *port))
+					.map_err(|reason| ProxyError::DnsResolution {
+						host: hostname.clone(),
+						reason,
+					})?;
+				TargetResolution::Resolved(SocketAddr::from((ip, *port)))
 			},
-			Target::UnixSocket(_) => {
-				// Placeholder address for Unix sockets - the actual connection
-				// uses the path from the Target, not this address
-				SocketAddr::from(([0, 0, 0, 0], 0))
-			},
+			Target::UnixSocket(_) => TargetResolution::Deferred,
 		};
 		Ok(dest)
 	}
@@ -564,17 +587,26 @@ pub struct Config {
 	pub max_ttl: Option<Duration>,
 }
 
-/// Rejects loopback and link-local destinations, checked after DNS resolution.
-fn check_not_loopback(dest: SocketAddr) -> Result<(), ProxyError> {
+fn check_dynamic_backend_address(
+	dest: SocketAddr,
+	blocked_cidrs: &[IpNet],
+) -> Result<(), ProxyError> {
 	let ip = dest.ip().to_canonical();
-	let link_local = match ip {
-		std::net::IpAddr::V4(ip) => ip.is_link_local(),
-		std::net::IpAddr::V6(ip) => ip.is_unicast_link_local(),
-	};
-	if ip.is_loopback() || link_local || (ip.is_unspecified() && dest.port() != 0) {
-		return Err(ProxyError::DynamicBackendLoopback);
+	if blocked_cidrs.iter().any(|cidr| cidr.contains(&ip)) {
+		return Err(ProxyError::DynamicBackendAddressDenied);
 	}
 	Ok(())
+}
+
+fn check_dynamic_backend_resolution(
+	resolution: TargetResolution,
+	blocked_cidrs: &[IpNet],
+) -> Result<(), ProxyError> {
+	match resolution {
+		TargetResolution::Resolved(address) => check_dynamic_backend_address(address, blocked_cidrs),
+		// The next hop owns resolution and authorization for deferred targets; local DNS cannot constrain its destination.
+		TargetResolution::Deferred => Ok(()),
+	}
 }
 
 impl Client {
@@ -636,6 +668,10 @@ impl Client {
 	}
 
 	pub async fn simple_call(&self, req: http::Request) -> Result<http::Response, ProxyError> {
+		let dynamic_backend = req
+			.extensions()
+			.get::<DynamicBackendAddressValidation>()
+			.is_some();
 		let host = req
 			.uri()
 			.host()
@@ -673,7 +709,7 @@ impl Client {
 					max_connection_duration: None,
 					backend: None,
 				},
-				dynamic_backend: false,
+				dynamic_backend,
 			})
 			.await
 	}
@@ -687,13 +723,17 @@ impl Client {
 			dynamic_backend,
 		} = call;
 
-		let dest = self
+		let resolution = self
 			.connector
 			.resolve_target(connection.transport.skip_dns_resolution(), &target)
 			.await?;
 		if dynamic_backend && !self.allow_dynamic_loopback {
-			check_not_loopback(dest)?;
+			check_dynamic_backend_resolution(
+				resolution,
+				&self.connector.backend_config.dynamic_backend_blocked_cidrs,
+			)?;
 		}
+		let dest = resolution.socket_addr();
 
 		let transport_name = connection.transport.name();
 		let target_name = target.to_string();
@@ -709,12 +749,7 @@ impl Client {
 
 			"started"
 		);
-		let upstream = self
-			.connector
-			.clone()
-			.connect(target, dest, connection, false)
-			.await
-			.map_err(ProxyError::UpstreamTCPCallFailed)?;
+		let upstream = self.connect_unpooled(target, dest, connection).await?;
 
 		agent_core::copy::copy_bidirectional(source, upstream, &agent_core::copy::ConnectionResult {})
 			.await
@@ -737,25 +772,70 @@ impl Client {
 		Ok(())
 	}
 
+	pub async fn resolve(
+		&self,
+		target: &Target,
+		dynamic_backend: bool,
+	) -> Result<SocketAddr, ProxyError> {
+		let resolution = self.connector.resolve_target(false, target).await?;
+		if dynamic_backend && !self.allow_dynamic_loopback {
+			check_dynamic_backend_resolution(
+				resolution,
+				&self.connector.backend_config.dynamic_backend_blocked_cidrs,
+			)?;
+		}
+		match resolution {
+			TargetResolution::Resolved(addr) => Ok(addr),
+			TargetResolution::Deferred => Err(ProxyError::ProcessingString(format!(
+				"target {target} cannot be resolved to a socket address"
+			))),
+		}
+	}
+
 	pub async fn connect_raw(
 		&self,
 		target: Target,
 		connection: ConnectionConfig,
 		dynamic_backend: bool,
 	) -> Result<Socket, ProxyError> {
-		let dest = self
+		let resolution = self
 			.connector
 			.resolve_target(connection.transport.skip_dns_resolution(), &target)
 			.await?;
 		if dynamic_backend && !self.allow_dynamic_loopback {
-			check_not_loopback(dest)?;
+			check_dynamic_backend_resolution(
+				resolution,
+				&self.connector.backend_config.dynamic_backend_blocked_cidrs,
+			)?;
 		}
-		self
-			.connector
-			.clone()
-			.connect(target, dest, connection, false)
-			.await
-			.map_err(ProxyError::UpstreamTCPCallFailed)
+		let dest = resolution.socket_addr();
+		self.connect_unpooled(target, dest, connection).await
+	}
+
+	/// Establishes a connection outside the pool, bounded by the connect timeout that the pool
+	/// applies to its own connections.
+	async fn connect_unpooled(
+		&self,
+		target: Target,
+		dest: SocketAddr,
+		connection: ConnectionConfig,
+	) -> Result<Socket, ProxyError> {
+		let timeout = connection
+			.tcp
+			.as_ref()
+			.and_then(|tcp| tcp.connect_timeout)
+			.unwrap_or(self.connector.backend_config.connect_timeout);
+		let mut connector = self.connector.clone();
+		let connect = connector.connect(target, dest, connection, false);
+		match tokio::time::timeout(timeout, connect).await {
+			Ok(res) => res.map_err(ProxyError::UpstreamTCPCallFailed),
+			Err(_) => Err(ProxyError::UpstreamTCPCallFailed(http::Error::new(
+				std::io::Error::new(
+					std::io::ErrorKind::TimedOut,
+					format!("connection establishment timed out after {timeout:?}"),
+				),
+			))),
+		}
 	}
 
 	pub fn call(
@@ -764,7 +844,7 @@ impl Client {
 	) -> impl std::future::Future<Output = Result<http::Response, ProxyError>> + '_ {
 		let client = &self.client;
 		let connector = &self.connector;
-		let deny_loopback = call.dynamic_backend && !self.allow_dynamic_loopback;
+		let validate_dynamic_backend_address = call.dynamic_backend && !self.allow_dynamic_loopback;
 		let start = std::time::Instant::now();
 		let Call {
 			mut req,
@@ -774,20 +854,24 @@ impl Client {
 		} = call;
 		async move {
 			let mut upstream_call = crate::telemetry::upstream::PendingCall::from_request(&req, &target);
-			let dest = connector
+			let resolution = connector
 				.resolve_target(connection.transport.skip_dns_resolution(), &target)
 				.await
-				.and_then(|dest| {
-					if deny_loopback {
-						check_not_loopback(dest)?;
+				.and_then(|resolution| {
+					if validate_dynamic_backend_address {
+						check_dynamic_backend_resolution(
+							resolution,
+							&connector.backend_config.dynamic_backend_blocked_cidrs,
+						)?;
 					}
-					Ok(dest)
+					Ok(resolution)
 				})
 				.inspect_err(|error| {
 					if let Some(call) = upstream_call.as_mut() {
 						call.set_error(error.to_string());
 					}
 				})?;
+			let dest = resolution.socket_addr();
 			http::modify_req_uri(&mut req, |uri| {
 				let scheme = connection.transport.scheme();
 				// Strip the port from the hostname if its the default already
@@ -859,9 +943,7 @@ impl Client {
 			let call = client.request(req.map(http::Body::into_boxed));
 
 			let map_error = |err: agent_pool::Error| {
-				if err.is_connect_timeout() {
-					ProxyError::UpstreamCallTimeout
-				} else if connect_tunnel::is_stale_assignment(&err) {
+				if connect_tunnel::is_stale_assignment(&err) {
 					ProxyError::StaleAssignment
 				} else {
 					ProxyError::UpstreamCallFailed(err)
@@ -1004,6 +1086,40 @@ mod tests {
 			.expect("deadline should be set");
 		assert!(deadline >= before + max_age - max_age / 10);
 		assert!(deadline <= std::time::Instant::now() + max_age);
+	}
+
+	#[test]
+	fn dynamic_backend_address_filter_rejects_unsafe_destinations() {
+		let blocked_cidrs = crate::BackendConfig::default().dynamic_backend_blocked_cidrs;
+		for address in [
+			"0.0.0.0:0",
+			"0.1.2.3:80",
+			"127.0.0.1:80",
+			"169.254.169.254:80",
+			"[::]:80",
+			"[::1]:80",
+			"[fe80::1]:80",
+			"[fd20:ce::254]:80",
+			"[fd00:ec2::254]:80",
+			"[fd00:ec2::23]:80",
+			"[::ffff:127.0.0.1]:80",
+		] {
+			assert!(
+				check_dynamic_backend_address(address.parse().unwrap(), &blocked_cidrs).is_err(),
+				"{address} should be denied"
+			);
+		}
+		for address in [
+			"10.0.0.1:80",
+			"192.168.1.1:80",
+			"[fd00::1]:80",
+			"1.1.1.1:80",
+		] {
+			assert!(
+				check_dynamic_backend_address(address.parse().unwrap(), &blocked_cidrs).is_ok(),
+				"{address} should be allowed"
+			);
+		}
 	}
 
 	#[test]

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"log"
 
@@ -33,6 +34,11 @@ func main() {
 		},
 	}
 	cmd.Flags().BoolVarP(&agentgatewayVersion, "version", "v", false, "Print the version of agentgateway")
+
+	if flag.Lookup("kubeconfig") == nil {
+		flag.String("kubeconfig", "", "Path to a kubeconfig file")
+	}
+	cmd.Flags().AddGoFlag(flag.Lookup("kubeconfig"))
 
 	if err := cmd.Execute(); err != nil {
 		log.Fatal(err)

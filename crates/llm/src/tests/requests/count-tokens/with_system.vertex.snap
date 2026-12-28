@@ -10,15 +10,15 @@ info:
 ---
 {
   "request": {
+    "model": "anthropic/claude-sonnet-4-5",
+    "anthropic_version": "vertex-2023-10-16",
+    "system": "You are a helpful assistant.",
     "messages": [
       {
         "role": "user",
         "content": "What is the weather today?"
       }
-    ],
-    "model": "anthropic/claude-sonnet-4-5",
-    "system": "You are a helpful assistant.",
-    "anthropic_version": "vertex-2023-10-16"
+    ]
   },
   "parsed": {
     "input_format": "CountTokens",

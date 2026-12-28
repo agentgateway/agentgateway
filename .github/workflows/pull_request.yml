@@ -34,7 +34,7 @@ jobs:
     strategy:
       matrix:
         include:
-        - os: blacksmith-4vcpu-ubuntu-2404
+        - os: blacksmith-8vcpu-ubuntu-2404
           name: "Proxy Test"
         - os: windows-2025
           name: "Proxy Test (Windows)"
@@ -54,6 +54,11 @@ jobs:
         cache-key: proxy-test
         # PRs restore the default branch cache; only postsubmit rolls it forward.
         save: ${{ github.ref == 'refs/heads/main' }}
+    - name: Install nextest
+      if: ${{ startsWith(matrix.os, 'blacksmith-') }}
+      uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      with:
+        tool: nextest@0.9.152
     - name: Start validation dependencies
       if: ${{ startsWith(matrix.os, 'blacksmith-') }}
       run: tools/manage-validation-deps.sh start
@@ -63,13 +68,19 @@ jobs:
         docker run -d --name agw-test-postgres -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:17-alpine
         timeout 60 bash -c 'until docker exec agw-test-postgres pg_isready -U postgres -h 127.0.0.1; do sleep 1; done'
     - name: Test
+      if: ${{ startsWith(matrix.os, 'blacksmith-') }}
+      env:
+        KEYCLOAK_AVAILABLE: "1"
+        AGW_TEST_POSTGRES_URL: postgres://postgres:test@127.0.0.1:55432/postgres
+        AGW_TEST_REQUIRE_POSTGRES: "1"
+      run: |
+        cargo nextest run --profile ci --tests --examples --timings
+        # Keep the Divan and Criterion smoke tests on their custom harnesses.
+        cargo test --bench bench_tests --bench runtime
+    - name: Test with Cargo
+      if: ${{ !startsWith(matrix.os, 'blacksmith-') }}
       run: make test
       env:
-        KEYCLOAK_AVAILABLE: ${{ startsWith(matrix.os, 'blacksmith-') && '1' || '' }}
-        # Postgres integration tests run only where the step above starts the database.
-        AGW_TEST_POSTGRES_URL: ${{ startsWith(matrix.os, 'blacksmith-') && 'postgres://postgres:test@127.0.0.1:55432/postgres' || '' }}
-        AGW_TEST_REQUIRE_POSTGRES: ${{ startsWith(matrix.os, 'blacksmith-') && '1' || '' }}
-        # Generate Cargo's per-crate build report for the artifact below.
         TIMINGS: true
     - name: Upload cargo timings
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -85,7 +96,9 @@ jobs:
       run: tools/manage-validation-deps.sh stop
 
   proxy-lint:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       with:
@@ -103,6 +116,15 @@ jobs:
     - name: Lint
       run: make lint
 
+  semconv-live-check:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        persist-credentials: false
+    - name: Check span attributes against the pinned semantic conventions
+      run: make semconv-live-check
+
   #### UI jobs ####
   ui-lint:
     runs-on: ubuntu-24.04
@@ -118,11 +140,21 @@ jobs:
         node-version-file: ui/.nvmrc
     - name: Lint
       run: |
-        corepack enable
+        npm install -g "$(node -p 'require("./package.json").packageManager')"
         pnpm install --frozen-lockfile
         pnpm lint
+    - name: Get Playwright version
+      id: playwright-version
+      run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+    - name: Cache Playwright browsers
+      id: playwright-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
     - name: Install Playwright browser
-      run: pnpm exec playwright install --with-deps chromium
+      if: steps.playwright-cache.outputs.cache-hit != 'true'
+      run: pnpm exec playwright install chromium
     - name: End-to-end tests
       run: pnpm test:e2e
     - name: Upload Playwright traces
@@ -135,7 +167,7 @@ jobs:
 
   #### Controller jobs ####
   controller-test:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       with:
@@ -148,7 +180,20 @@ jobs:
         GORACE: atexit_sleep_ms=0
         # Linking is heavy, make it smaller
         GOFLAGS: -ldflags=-s
-      run: go test -race ./...
+      shell: bash
+      run: |
+        # Start the slow packages first. Go deduplicates matches from ./...
+        go test -race -debug-actiongraph="$RUNNER_TEMP/go-build.json" \
+          ./controller/test/helm ./controller/api/tests \
+          ./controller/pkg/agentgateway/translator ./controller/pkg/agentgateway/plugins \
+          ./controller/test/deployer ./... | tee "$RUNNER_TEMP/go-test.log"
+    - name: Report Go test timings
+      if: ${{ !cancelled() }}
+      run: |
+        if [[ -s "$RUNNER_TEMP/go-build.json" ]]; then
+          jq -r --rawfile log "$RUNNER_TEMP/go-test.log" -f tools/go-test-timings.jq \
+            "$RUNNER_TEMP/go-build.json" >> "$GITHUB_STEP_SUMMARY"
+        fi
 
   controller-lint:
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -158,6 +203,11 @@ jobs:
         persist-credentials: false
     - name: Set up controller toolchain
       uses: ./.github/actions/controller-build-cache
+    - name: Cache golangci-lint-custom
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: controller/_output/golangci-lint-custom
+        key: golangci-lint-custom-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'controller/.custom-gcl.yml') }}
     - name: Lint
       run: make -C controller analyze
     - name: go mod tidy
@@ -170,26 +220,35 @@ jobs:
         make -C controller verify
 
   controller-e2e:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    env:
+      TEST_MODE: e2e
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       with:
         persist-credentials: false
         # git-restore-mtime needs full history to find each file's latest change.
         fetch-depth: 0
-    - name: Set up controller toolchains
-      uses: ./.github/actions/controller-build-cache
-      with:
-        rust: "true"
-        # Only postsubmit rolls the Rust build cache forward.
-        save: ${{ github.ref == 'refs/heads/main' }}
-    - name: Setup
-      run: TEST_MODE=e2e ./controller/test/setup/setup-kind-ci.sh
+    - &controller-toolchains
+      parallel:
+        - name: Set up Go and start Kind
+          uses: ./.github/actions/controller-build-cache
+          with:
+            integration: "true"
+        - name: Set up Rust build cache
+          uses: ./.github/actions/rust-build-cache
+          with:
+            cache-key: controller-e2e
+            # Only the E2E job on main rolls the shared Rust cache forward.
+            save: ${{ github.job == 'controller-e2e' && github.ref == 'refs/heads/main' }}
+    - &setup-kind
+      name: Setup
+      run: ./controller/test/setup/setup-kind-ci.sh
     - name: E2E
       run: |
         CGO_ENABLED=0 PERSIST_INSTALL=true go test -trimpath -tags=e2e,agent,disable_pgv -v ./controller/test/e2e
     - name: Verify Kind images
-      run: TEST_MODE=e2e ./controller/test/setup/verify-kind-images.sh
+      run: ./controller/test/setup/verify-kind-images.sh
     - name: Archive bug report directory on failure
       if: ${{ failure() }}
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -209,24 +268,22 @@ jobs:
         cat controller/_test/ci-step-timings.log >> $GITHUB_STEP_SUMMARY
 
   controller-conformance:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    env:
+      TEST_MODE: conformance
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       with:
         persist-credentials: false
         # git-restore-mtime needs full history to find each file's latest change.
         fetch-depth: 0
-    - name: Set up controller toolchains
-      uses: ./.github/actions/controller-build-cache
-      with:
-        rust: "true"
-    - name: Setup
-      run: TEST_MODE=conformance ./controller/test/setup/setup-kind-ci.sh
+    - *controller-toolchains
+    - *setup-kind
     - name: Conformance
       run: |
         make -C controller agw-conformance
     - name: Verify Kind images
-      run: TEST_MODE=conformance ./controller/test/setup/verify-kind-images.sh
+      run: ./controller/test/setup/verify-kind-images.sh
     - name: Debug Info
       if: ${{ failure() }}
       run: |
@@ -262,6 +319,8 @@ jobs:
         cat controller/_test/ci-step-timings.log >> $GITHUB_STEP_SUMMARY
 
   controller-gie-conformance:
+    env:
+      TEST_MODE: gie-conformance
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -269,17 +328,13 @@ jobs:
         persist-credentials: false
         # git-restore-mtime needs full history to find each file's latest change.
         fetch-depth: 0
-    - name: Set up controller toolchains
-      uses: ./.github/actions/controller-build-cache
-      with:
-        rust: "true"
-    - name: Setup
-      run: TEST_MODE=gie-conformance ./controller/test/setup/setup-kind-ci.sh
+    - *controller-toolchains
+    - *setup-kind
     - name: GIE Conformance
       run: |
         make -C controller gie-conformance
     - name: Verify Kind images
-      run: TEST_MODE=gie-conformance ./controller/test/setup/verify-kind-images.sh
+      run: ./controller/test/setup/verify-kind-images.sh
     - name: Debug Info
       if: ${{ failure() }}
       run: |

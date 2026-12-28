@@ -168,7 +168,15 @@ impl Process {
 						Some((msg, ctx, rejected)) => match proc.send(msg, &ctx).await {
 							Ok(()) => {},
 							// Rejected before anything was sent, so the transport is still usable.
-							Err(e) if e.is_client_bearer_token_rejection() => {
+							Err(e)
+								if e.is_client_bearer_token_rejection()
+									|| matches!(
+										e,
+										UpstreamError::Http(crate::mcp::ClientError::Proxy(
+											crate::proxy::ProxyError::AuthorizationFailed
+										))
+									) =>
+							{
 								let _ = rejected.send(e);
 							},
 							Err(e) => {

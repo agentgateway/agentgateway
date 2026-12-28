@@ -21,5 +21,8 @@ data: {"type":"message_stop"}
   "response_id": "chatcmpl_filtered",
   "finish_reasons": [
     "content_filter"
+  ],
+  "completion": [
+    ""
   ]
 }

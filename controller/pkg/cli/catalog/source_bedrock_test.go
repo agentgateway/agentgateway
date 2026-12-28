@@ -134,24 +134,23 @@ func TestParseMDModelCardFormatTagsPerEndpointTable(t *testing.T) {
 	}
 }
 
-// Older cards only have a summary "APIs supported" column with no endpoint split. We keep the APIs
-// Mantle serves (Chat Completions) and drop Runtime-only ones (Invoke/Converse). Modeled on
-// model-card-deepseek-deepseek-v3-1.
+// Summary tables use both plain API names and names followed by an explicit support status.
 func TestParseMDModelCardFormatTagsSummaryTable(t *testing.T) {
 	card := `| **Input Modalities** | **Output Modalities** | **[APIs supported](apis.html)** | **[Endpoints supported](endpoints.html)** |
 | --- | --- | --- | --- |
 | ![](icon-no.png) Image | ![](icon-no.png) Image | ![](icon-yes.png) Chat Completions | ![](icon-yes.png) bedrock-mantle |
+| ![supported](icon-yes.png) Audio — Yes | ![not-supported](icon-no.png) Audio — No | ![supported](icon-yes.png) Responses — Yes |  |
 | ![](icon-yes.png) Text | ![](icon-yes.png) Text | ![](icon-yes.png) Invoke | ![](icon-yes.png) bedrock-runtime |
 | ![](icon-no.png) Video | ![](icon-no.png) Video | ![](icon-yes.png) Converse |  |
 
 | **Endpoint** | **Model ID** | **In-Region endpoint URL** |
 | --- | --- | --- |
-| bedrock-mantle | deepseek.v3.1 | https://bedrock-mantle.{region}.api.aws | `
+| bedrock-mantle | google.gemma-4-e2b | https://bedrock-mantle.{region}.api.aws | `
 
 	got, _ := awsMDParseModelCard(strings.NewReader(card))
-	mantle := got["deepseek.v3.1"]
+	mantle := got["google.gemma-4-e2b"]
 	slices.Sort(mantle)
-	want := []string{mantleTag, openaiCompletionsTag}
+	want := []string{mantleTag, openaiCompletionsTag, openaiResponsesTag}
 	if !slices.Equal(mantle, want) {
 		t.Fatalf("mantle id tags = %v, want %v", mantle, want)
 	}

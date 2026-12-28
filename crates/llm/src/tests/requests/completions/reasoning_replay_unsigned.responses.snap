@@ -1,0 +1,83 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/completions/reasoning_replay_unsigned.json
+info:
+  model: "anthropic.claude-3-7-sonnet-20250219-v1:0"
+  messages:
+    - role: user
+      content: Hi
+    - role: assistant
+      content: Hello
+      reasoning_content: no signature here
+    - role: user
+      content: Continue
+---
+{
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Hi"
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "id": "msg_redacted",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "Hello",
+            "annotations": []
+          }
+        ],
+        "status": "completed"
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Continue"
+          }
+        ]
+      }
+    ],
+    "model": "anthropic.claude-3-7-sonnet-20250219-v1:0",
+    "stream": false,
+    "store": false
+  },
+  "parsed": {
+    "input_format": "Completions",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "anthropic.claude-3-7-sonnet-20250219-v1:0",
+    "provider": "responses",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Hi"
+      },
+      {
+        "role": "assistant",
+        "content": "Hello"
+      },
+      {
+        "role": "user",
+        "content": "Continue"
+      }
+    ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[1].reasoning_content"
+    ]
+  }
+}

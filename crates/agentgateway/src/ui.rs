@@ -25,7 +25,11 @@ use crate::config_store::{
 	ConfigResourceUpsertRequest, ConfigResourcesResponse, PreparedResource,
 };
 use crate::llm::catalog::ModelCatalog;
+use crate::types::local::RuntimeConfigInfo;
 use crate::{Config, ConfigSource, ConfigStoreMode, yaml};
+
+pub(crate) mod client_setup;
+mod model_hints;
 
 const BASE_COSTS_FILE: &str = "base-costs.json";
 const CONFIG_SCHEMA_HEADER: &str =
@@ -89,20 +93,11 @@ pub fn router(
 		model_catalog,
 	};
 	let router = Router::new()
-		// OIDC intercepts this path to start login; without OIDC, return to the UI.
-		.route(
-			"/api/auth/login",
-			get(|base_path: Option<Extension<UiBasePath>>| async move {
-				Redirect::to(&format!("{}/ui", ui_base_path(base_path.as_deref())))
-			}),
-		)
-		.route("/api/runtime", get(get_runtime))
 		.route("/api/config", get(get_config).post(write_config))
 		.route(
 			"/api/config/raw",
 			get(get_raw_config).post(write_raw_config),
 		)
-		.route("/api/config/effective", get(get_effective_config))
 		.route("/api/config/resources", get(list_config_resources))
 		.route(
 			"/api/config/resources/{kind}",
@@ -112,6 +107,15 @@ pub fn router(
 			"/api/config/resources/{kind}/{id}",
 			put(update_config_resource).delete(delete_config_resource),
 		)
+		.route_layer(axum::middleware::from_fn(wait_for_reload))
+		// OIDC intercepts this path to start login; without OIDC, return to the UI.
+		.route(
+			"/api/auth/login",
+			get(|base_path: Option<Extension<UiBasePath>>| async move {
+				Redirect::to(&format!("{}/ui", ui_base_path(base_path.as_deref())))
+			}),
+		)
+		.route("/api/runtime", get(get_runtime))
 		// Legacy path
 		.route("/cel", axum::routing::post(handle_cel))
 		.route("/api/cel", axum::routing::post(handle_cel))
@@ -120,6 +124,7 @@ pub fn router(
 		.route("/api/logs/tail", post(tail_logs))
 		.route("/api/logs/analytics/summary", post(analytics_summary))
 		.route("/api/costs/models", get(cost_models))
+		.route("/api/costs/catalog", get(cost_catalog))
 		.route("/api/costs/refresh-base", post(refresh_base_costs))
 		.route("/api/budgets/status", get(budget_status));
 	let router = if assets_dir.entries().is_empty() {
@@ -149,6 +154,96 @@ pub fn router(
 		.with_state(app)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigWriteOptions {
+	#[serde(default)]
+	wait_for_reload: bool,
+}
+
+tokio::task_local! {
+	// Scoped to one opted-in request. Unchanged writes leave the receiver empty.
+	static RELOAD_WAITER: std::cell::Cell<Option<tokio::sync::oneshot::Receiver<Result<(), String>>>>;
+}
+
+struct PendingWrite<'a>(Option<tokio::sync::MutexGuard<'a, crate::ReloadWaiters>>);
+
+impl PendingWrite<'_> {
+	// Prevent the watcher from draining waiters between persistence and registration.
+	async fn begin(app: &App) -> PendingWrite<'_> {
+		PendingWrite(if RELOAD_WAITER.try_with(|_| ()).is_ok() {
+			Some(app.state.config_reload_status.waiters.lock().await)
+		} else {
+			None
+		})
+	}
+
+	fn committed(self) {
+		if let Some(mut waiters) = self.0 {
+			let (tx, rx) = tokio::sync::oneshot::channel();
+			waiters.retain(|w| !w.is_closed());
+			waiters.push(tx);
+			RELOAD_WAITER.with(|slot| slot.set(Some(rx)));
+		}
+	}
+}
+
+/// Config writes return after persistence unless the caller opts into ?waitForReload=true.
+async fn wait_for_reload(
+	request: axum::extract::Request,
+	next: axum::middleware::Next,
+) -> Result<Response, ErrorResponse> {
+	use axum::http::Method;
+	if !matches!(
+		*request.method(),
+		Method::POST | Method::PUT | Method::DELETE
+	) || request.uri().query().is_none()
+	{
+		return Ok(next.run(request).await);
+	}
+	let Query(options) = Query::<ConfigWriteOptions>::try_from_uri(request.uri())
+		.map_err(|e| ErrorResponse::Status(StatusCode::BAD_REQUEST, e.to_string()))?;
+	if !options.wait_for_reload {
+		return Ok(next.run(request).await);
+	}
+	let (response, waiter) = RELOAD_WAITER
+		.scope(std::cell::Cell::new(None), async {
+			let response = next.run(request).await;
+			(response, RELOAD_WAITER.with(std::cell::Cell::take))
+		})
+		.await;
+	let Some(rx) = waiter.filter(|_| response.status().is_success()) else {
+		return Ok(response);
+	};
+	let outcome = async {
+		rx.await
+			.unwrap_or_else(|_| Err("reload interrupted".into()))
+	};
+	let (status, error) = match tokio::time::timeout(Duration::from_secs(30), outcome).await {
+		Ok(Ok(())) => return Ok(response),
+		Ok(Err(error)) => (
+			StatusCode::INTERNAL_SERVER_ERROR,
+			format!("Configuration saved, but reload failed: {error}"),
+		),
+		Err(_) => (
+			StatusCode::GATEWAY_TIMEOUT,
+			"Configuration saved, but timed out waiting for reload".into(),
+		),
+	};
+	// The original JSON may contain a generated API key that can only be returned once.
+	let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+		.await
+		.map_err(anyhow::Error::from)?;
+	let saved: Value = serde_json::from_slice(&body).map_err(anyhow::Error::from)?;
+	Ok(
+		(
+			status,
+			Json(serde_json::json!({"error": error, "response": saved})),
+		)
+			.into_response(),
+	)
+}
+
 #[derive(Clone, Default)]
 struct AuthorizationContext {
 	user: Option<String>,
@@ -162,7 +257,7 @@ impl AuthorizationContext {
 		_old_id: &str,
 		old: Option<&Value>,
 	) -> Result<(), ErrorResponse> {
-		if prepared.kind == ConfigResourceKind::LlmApiKey {
+		if crate::config_store::is_api_key_kind(prepared.kind) {
 			let owner = match old {
 				Some(old) => old
 					.pointer("/metadata/agentgateway.dev~1owner")
@@ -218,20 +313,12 @@ struct RuntimeInfo {
 	user: Option<RuntimeUser>,
 	build: RuntimeBuildInfo,
 	ui: RuntimeUiInfo,
-	/// Absent when there is no local config or it cannot be read.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	model_hints: Option<&'static model_hints::ModelHints>,
+	/// Summary of the last successfully loaded local config.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	config: Option<RuntimeConfigInfo>,
 	config_reload: RuntimeConfigReloadInfo,
-}
-
-/// Which sections the effective config sets.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RuntimeConfigInfo {
-	llm: bool,
-	mcp: bool,
-	traffic: bool,
-	binds: bool,
 }
 
 /// Standalone config reload outcome, mirroring the `config_synchronized` metric.
@@ -267,6 +354,8 @@ struct RuntimeBuildInfo {
 struct RuntimeUiInfo {
 	gateway_mode: GatewayRuntimeMode,
 	config_store_mode: ConfigStoreMode,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	client_setup: Option<client_setup::ClientSetup>,
 }
 
 #[derive(Serialize)]
@@ -415,19 +504,12 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 			can_logout: session.is_some_and(|session| session.can_logout),
 		}
 	});
-	let config = effective_config(&app).await.ok().map(|config| {
-		let set = |key: &str| config.get(key).is_some_and(|value| !value.is_null());
-		let binds = config
-			.get("binds")
-			.and_then(Value::as_array)
-			.is_some_and(|binds| !binds.is_empty());
-		RuntimeConfigInfo {
-			llm: set("llm"),
-			mcp: set("mcp"),
-			traffic: binds || set("gateways") || set("routes") || set("tcpRoutes"),
-			binds,
-		}
-	});
+	let model_hints = if app.state.storage.mode == ConfigStoreMode::ReadOnly {
+		None
+	} else {
+		Some(model_hints::get().await)
+	};
+	let reload = app.state.config_reload_status.state.read().unwrap();
 	let build = BuildInfo::new();
 	(
 		[("cache-control", "no-store")],
@@ -447,14 +529,16 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 					GatewayRuntimeMode::Standalone
 				},
 				config_store_mode: app.state.storage.mode,
+				client_setup: reload
+					.config
+					.as_ref()
+					.and_then(|config| config.client_setup.clone()),
 			},
-			config,
-			config_reload: {
-				let last_error = app.state.config_reload_status.last_error();
-				RuntimeConfigReloadInfo {
-					synchronized: last_error.is_none(),
-					last_error,
-				}
+			model_hints,
+			config: reload.config.clone(),
+			config_reload: RuntimeConfigReloadInfo {
+				synchronized: reload.last_error.is_none(),
+				last_error: reload.last_error.clone(),
 			},
 		}),
 	)
@@ -565,25 +649,6 @@ async fn get_config(State(app): State<App>) -> Result<Json<Value>, ErrorResponse
 	Ok(Json(read_file_config(&app).await?))
 }
 
-async fn get_effective_config(State(app): State<App>) -> Result<Json<Value>, ErrorResponse> {
-	effective_config(&app).await.map(Json)
-}
-
-async fn effective_config(app: &App) -> Result<Value, ErrorResponse> {
-	let base = app.cfg()?.read_to_string().await?;
-	let config = if app.state.storage.mode == ConfigStoreMode::Hybrid {
-		let resources = app
-			.config_resource_store()?
-			.list(None)
-			.await
-			.map_err(resource_api_error)?;
-		crate::config_store::materialize_config(&base, &resources).map_err(resource_api_error)?
-	} else {
-		base
-	};
-	yaml::from_str(&config).map_err(ErrorResponse::Anyhow)
-}
-
 async fn write_config(
 	State(app): State<App>,
 	Json(config_json): Json<Value>,
@@ -680,9 +745,11 @@ async fn write_validated_config(
 		return Err(ErrorResponse::String(e.to_string()));
 	}
 
+	let pending = PendingWrite::begin(app).await;
 	fs_err::tokio::write(file_path, yaml_file_content)
 		.await
 		.map_err(|e| ErrorResponse::Anyhow(e.into()))?;
+	pending.committed();
 	Ok(())
 }
 
@@ -736,13 +803,24 @@ async fn upsert_config_resources_by_kind(
 	State(app): State<App>,
 	Extension(auth): Extension<AuthorizationContext>,
 	Path(kind): Path<String>,
-	Json(request): Json<ConfigResourceUpsertRequest>,
+	headers: HeaderMap,
+	Json(mut request): Json<ConfigResourceUpsertRequest>,
 ) -> Result<Json<UiConfigResourcesResponse>, ErrorResponse> {
 	app.ensure_writable()?;
 	let kind = parse_api_kind(&kind)?;
-	upsert_config_resources(&app, &auth, kind, request, None)
-		.await
-		.map(Json)
+	let create_only = parse_if_none_match(&headers)?;
+	let generated = if crate::config_store::is_api_key_kind(kind) {
+		crate::config_store::generate_api_keys(&mut request).map_err(resource_api_error)?
+	} else {
+		Vec::new()
+	};
+	let mut response = upsert_config_resources(&app, &auth, kind, request, None, create_only).await?;
+	for (resource, key) in response.resources.iter_mut().zip(generated) {
+		if let Some(key) = key {
+			resource.value["key"] = key.into();
+		}
+	}
+	Ok(Json(response))
 }
 
 async fn upsert_config_resources(
@@ -751,6 +829,7 @@ async fn upsert_config_resources(
 	kind: ConfigResourceKind,
 	mut request: ConfigResourceUpsertRequest,
 	expected: Option<i64>,
+	create_only: bool,
 ) -> Result<UiConfigResourcesResponse, ErrorResponse> {
 	if app.state.storage.mode == ConfigStoreMode::Hybrid && kind.settings_fields().is_some() {
 		let file_config = read_file_config(app).await?;
@@ -766,6 +845,7 @@ async fn upsert_config_resources(
 			let old = crate::config_store::file_config_resource(&config, kind, &resource.id);
 			let id = resource.id.clone();
 			auth.authorize_write(resource, &id, old)?;
+			ensure_absent(create_only, kind, &id, old.is_some())?;
 			crate::config_store::upsert_file_config_resource(&mut config, resource, None)
 				.map_err(resource_api_error)?;
 		}
@@ -781,25 +861,108 @@ async fn upsert_config_resources(
 			crate::config_store::prepare_resources(kind, request.clone()).map_err(resource_api_error)?;
 		let snapshot = store.snapshot(None).await.map_err(resource_api_error)?;
 		ensure_expected_generation(expected, snapshot.generation)?;
+		let file_config = if create_only {
+			Some(read_file_config(app).await?)
+		} else {
+			None
+		};
+		let mut seen = std::collections::HashSet::new();
 		for resource in &mut prepared {
 			let old = snapshot
 				.resources
 				.iter()
 				.find(|old| old.kind == kind && old.id == resource.id);
 			let id = resource.id.clone();
+			let in_file = file_config.as_ref().is_some_and(|config| {
+				crate::config_store::file_config_resource(config, kind, &id).is_some()
+			});
+			let repeated = !seen.insert(id.clone());
 			auth.authorize_write(resource, &id, old.map(|old| &old.value))?;
+			ensure_absent(create_only, kind, &id, old.is_some() || in_file || repeated)?;
 		}
 
 		let candidate = crate::config_store::apply_prepared_upsert(snapshot.resources, &prepared)
 			.map_err(resource_api_error)?;
 		validate_materialized_config(app, &candidate).await?;
+		let pending = PendingWrite::begin(app).await;
 		let response = store
 			.upsert_prepared(prepared, Some(snapshot.generation))
 			.await
 			.map_err(resource_api_error)?;
+		if response.changed() {
+			pending.committed();
+		}
 		Ok(response.into())
 	})
 	.await
+}
+
+/// The revision an item write's `If-Match` requires. File resources have no revision, so file
+/// mode ignores it.
+fn parse_if_match(headers: &HeaderMap) -> Result<Option<i64>, ErrorResponse> {
+	let Some(value) = headers.get(axum::http::header::IF_MATCH) else {
+		return Ok(None);
+	};
+	let value = value.to_str().unwrap_or_default().trim();
+	if value == "*" {
+		return Ok(None);
+	}
+	let value = value.strip_prefix("W/").unwrap_or(value).trim_matches('"');
+	value.parse().map(Some).map_err(|_| {
+		ErrorResponse::Status(
+			StatusCode::BAD_REQUEST,
+			"If-Match must be a revision".into(),
+		)
+	})
+}
+
+/// Whether a collection write must only create resources: `If-None-Match: *`.
+fn parse_if_none_match(headers: &HeaderMap) -> Result<bool, ErrorResponse> {
+	let Some(value) = headers.get(axum::http::header::IF_NONE_MATCH) else {
+		return Ok(false);
+	};
+	if value.to_str().unwrap_or_default().trim() == "*" {
+		return Ok(true);
+	}
+	Err(ErrorResponse::Status(
+		StatusCode::BAD_REQUEST,
+		"If-None-Match must be *".into(),
+	))
+}
+
+fn ensure_absent(
+	create_only: bool,
+	kind: ConfigResourceKind,
+	id: &str,
+	exists: bool,
+) -> Result<(), ErrorResponse> {
+	if create_only && exists {
+		return Err(resource_api_error(ConfigResourceError::Conflict(format!(
+			"{kind}/{id} already exists"
+		))));
+	}
+	Ok(())
+}
+
+/// Rejects a write after a stale read. Writes require the generation of the snapshot `row` came
+/// from, so `row` cannot change between this check and the write.
+fn ensure_revision(
+	if_match: Option<i64>,
+	kind: ConfigResourceKind,
+	id: &str,
+	row: Option<&ConfigResource>,
+) -> Result<(), ErrorResponse> {
+	let stale = match (if_match, row) {
+		(Some(revision), Some(row)) => row.revision != revision, // modified since read
+		(Some(_), None) => true,                                 // deleted since read
+		(None, _) => false,
+	};
+	if stale {
+		return Err(resource_api_error(ConfigResourceError::StaleRevision(
+			format!("{kind}/{id} was modified concurrently"),
+		)));
+	}
+	Ok(())
 }
 
 fn ensure_expected_generation(expected: Option<i64>, found: i64) -> Result<(), ErrorResponse> {
@@ -815,10 +978,12 @@ async fn update_config_resource(
 	State(app): State<App>,
 	Extension(auth): Extension<AuthorizationContext>,
 	Path((kind, id)): Path<(String, String)>,
+	headers: HeaderMap,
 	Json(mut resource): Json<crate::config_store::ConfigResourceUpsert>,
 ) -> Result<Json<UiConfigResourcesResponse>, ErrorResponse> {
 	app.ensure_writable()?;
 	let kind = parse_api_kind(&kind)?;
+	let if_match = parse_if_match(&headers)?;
 	if app.state.storage.mode == ConfigStoreMode::Hybrid && kind.settings_fields().is_some() {
 		remove_file_owned_settings(kind, &read_file_config(&app).await?, &mut resource.value)?;
 	}
@@ -842,13 +1007,23 @@ async fn update_config_resource(
 			.resources
 			.iter()
 			.find(|old| old.kind == kind && old.id == id);
+		ensure_revision(if_match, kind, &id, old)?;
 		let mut prepared = prepare_stored_update(old, kind, &id, resource.value.clone())?;
 		auth.authorize_write(&mut prepared, &id, old.map(|old| &old.value))?;
 
 		if old.is_none() && !is_policy {
-			return Err(resource_api_error(ConfigResourceError::Conflict(format!(
-				"file-owned config resource cannot be updated in hybrid mode: {kind}/{id}"
-			))));
+			let file_config = read_file_config(&app).await?;
+			return Err(resource_api_error(
+				if crate::config_store::file_config_resource(&file_config, kind, &id).is_some() {
+					ConfigResourceError::Conflict(format!(
+						"file-owned config resource cannot be updated in hybrid mode: {kind}/{id}"
+					))
+				} else {
+					ConfigResourceError::NotFound(format!(
+						"config resource not found: {kind}/{id}; create it with PUT /api/config/resources/{kind}"
+					))
+				},
+			));
 		}
 		let renamed = prepared.id != id;
 		let candidate = if renamed {
@@ -860,6 +1035,7 @@ async fn update_config_resource(
 			crate::config_store::apply_prepared_upsert(candidate, std::slice::from_ref(&prepared))
 				.map_err(resource_api_error)?;
 		validate_materialized_config(&app, &candidate).await?;
+		let pending = PendingWrite::begin(&app).await;
 		let response = if renamed {
 			store
 				.rename_prepared(kind, &id, prepared, Some(snapshot.generation))
@@ -871,6 +1047,9 @@ async fn update_config_resource(
 				.await
 				.map_err(resource_api_error)?
 		};
+		if response.changed() {
+			pending.committed();
+		}
 		Ok(response.into())
 	})
 	.await
@@ -886,13 +1065,16 @@ async fn update_file_config_resource(
 ) -> Result<UiConfigResourcesResponse, ErrorResponse> {
 	let mut config = read_file_config(app).await?;
 	let mut prepared = match kind {
-		ConfigResourceKind::LlmApiKey => crate::config_store::prepare_file_api_key_update(
-			id.to_string(),
-			value,
-			crate::config_store::file_api_key_created_at(&config, id),
-			crate::config_store::file_config_resource(&config, kind, id),
-		)
-		.map_err(resource_api_error)?,
+		ConfigResourceKind::LlmApiKey | ConfigResourceKind::IdentityApiKey => {
+			crate::config_store::prepare_file_api_key_update(
+				kind,
+				id.to_string(),
+				value,
+				crate::config_store::file_api_key_created_at(&config, kind, id),
+				crate::config_store::file_config_resource(&config, kind, id),
+			)
+			.map_err(resource_api_error)?
+		},
 		ConfigResourceKind::LlmPolicy
 		| ConfigResourceKind::McpPolicy
 		| ConfigResourceKind::UiPolicy
@@ -922,7 +1104,7 @@ fn prepare_stored_update(
 	value: Value,
 ) -> Result<PreparedResource, ErrorResponse> {
 	match kind {
-		ConfigResourceKind::LlmApiKey => {
+		ConfigResourceKind::LlmApiKey | ConfigResourceKind::IdentityApiKey => {
 			let existing = existing.ok_or_else(|| {
 				resource_api_error(ConfigResourceError::NotFound(format!(
 					"config resource not found: {kind}/{id}"
@@ -931,6 +1113,7 @@ fn prepare_stored_update(
 			let created_at = crate::config_store::api_key_created_at(&existing.value)
 				.or_else(|| Some(existing.created_at.timestamp()));
 			crate::config_store::prepare_api_key_update(
+				kind,
 				id.to_string(),
 				value,
 				created_at,
@@ -982,9 +1165,11 @@ fn remove_file_owned_settings(
 async fn delete_config_resource(
 	State(app): State<App>,
 	Path((kind, id)): Path<(String, String)>,
+	headers: HeaderMap,
 ) -> Result<Json<Value>, ErrorResponse> {
 	app.ensure_writable()?;
 	let kind = parse_api_kind(&kind)?;
+	let if_match = parse_if_match(&headers)?;
 	if app.state.storage.mode == ConfigStoreMode::File {
 		let mut config = read_file_config(&app).await?;
 		if !crate::config_store::delete_file_config_resource(&mut config, kind, &id)
@@ -1003,21 +1188,25 @@ async fn delete_config_resource(
 	let store = app.config_resource_store()?;
 	with_generation_retry(None, || async {
 		let snapshot = store.snapshot(None).await.map_err(resource_api_error)?;
-		if !snapshot
+		let Some(old) = snapshot
 			.resources
 			.iter()
-			.any(|resource| resource.kind == kind && resource.id == id)
-		{
+			.find(|resource| resource.kind == kind && resource.id == id)
+		else {
 			return Err(resource_api_error(ConfigResourceError::NotFound(format!(
 				"config resource not found: {kind}/{id}"
 			))));
-		}
+		};
+		ensure_revision(if_match, kind, &id, Some(old))?;
 		let candidate = crate::config_store::apply_delete(snapshot.resources, kind, &id);
 		validate_materialized_config(&app, &candidate).await?;
-		store
+		let pending = PendingWrite::begin(&app).await;
+		let generation = store
 			.delete(kind, &id, Some(snapshot.generation))
 			.await
-			.map_err(resource_api_error)
+			.map_err(resource_api_error)?;
+		pending.committed();
+		Ok(generation)
 	})
 	.await?;
 	Ok(Json(serde_json::json!({
@@ -1071,6 +1260,7 @@ fn resource_api_error(err: impl Into<anyhow::Error>) -> ErrorResponse {
 		Some(ConfigResourceError::GenerationConflict { .. }) => {
 			return ErrorResponse::GenerationConflict(message);
 		},
+		Some(ConfigResourceError::StaleRevision(_)) => StatusCode::PRECONDITION_FAILED,
 		None => StatusCode::INTERNAL_SERVER_ERROR,
 	};
 	ErrorResponse::Status(status, message)
@@ -1142,6 +1332,7 @@ async fn refresh_base_costs(
 					resources: vec![crate::config_store::ConfigResourceUpsert { value }],
 				},
 				Some(snapshot.generation),
+				false,
 			)
 			.await
 			.map(|_| ())
@@ -1189,6 +1380,11 @@ async fn refresh_base_costs(
 		);
 	}
 	Ok(Json(response))
+}
+
+async fn cost_catalog(State(app): State<App>) -> Response {
+	let snapshot = app.model_catalog.snapshot();
+	Json(snapshot.catalog()).into_response()
 }
 
 async fn cost_models(
@@ -1470,6 +1666,58 @@ mod tests {
 		}
 	}
 
+	#[tokio::test(start_paused = true)]
+	async fn saved_api_key_survives_reload_errors() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.yaml");
+		let mut app = test_app(false);
+		Arc::get_mut(&mut app.state).unwrap().xds.local_config = Some(ConfigSource::File(path.clone()));
+		for status in [
+			StatusCode::INTERNAL_SERVER_ERROR,
+			StatusCode::GATEWAY_TIMEOUT,
+		] {
+			fs_err::write(&path, "{}").unwrap();
+			let router = router(
+				app.state.clone(),
+				app.model_catalog.clone(),
+				None,
+				app.resource_manager.clone(),
+				&EMPTY_ASSETS_DIR,
+			);
+			let request =
+				axum::extract::Request::put("/api/config/resources/llm.apiKey?waitForReload=true")
+					.header("content-type", "application/json")
+					.body(axum::body::Body::from(
+						r#"{"resources":[{"value":{"metadata":{"name":"test"}}}]}"#,
+					))
+					.unwrap();
+			let write = tokio::spawn(router.oneshot(request));
+			if status == StatusCode::INTERNAL_SERVER_ERROR {
+				while !write.is_finished() {
+					if let Some(waiter) = app.state.config_reload_status.waiters.lock().await.pop() {
+						waiter.send(Err("reload failed".into())).unwrap();
+						break;
+					}
+					tokio::task::yield_now().await;
+				}
+			}
+			let response = write.await.unwrap().unwrap();
+			assert_eq!(response.status(), status);
+			let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+				.await
+				.unwrap();
+			let body: Value = serde_json::from_slice(&bytes).unwrap();
+			assert!(body["error"].is_string(), "{body}");
+			let resource = &body["response"]["resources"][0];
+			assert!(resource["id"].is_string());
+			assert!(
+				resource["value"]["key"]
+					.as_str()
+					.is_some_and(|key| !key.is_empty())
+			);
+		}
+	}
+
 	#[tokio::test]
 	async fn config_resource_api_does_not_require_client_generations() {
 		let dir = tempfile::tempdir().unwrap();
@@ -1503,7 +1751,7 @@ mod tests {
 			),
 			(
 				"PUT",
-				"/api/config/resources/modelCatalog/default",
+				"/api/config/resources/modelCatalog/default?waitForReload=true",
 				r#"{"value":{"custom":{}}}"#,
 			),
 			("GET", "/api/config/resources", ""),
@@ -1517,7 +1765,6 @@ mod tests {
 						.method(method)
 						.uri(uri)
 						.header("content-type", "application/json")
-						.header("if-match", "0")
 						.body(axum::body::Body::from(body))
 						.unwrap(),
 				)
@@ -1536,6 +1783,118 @@ mod tests {
 				assert_eq!(returned_uid, *uid.get_or_insert(returned_uid));
 			}
 		}
+	}
+
+	// Two admins open the same resource; the second save must not silently overwrite the first.
+	#[tokio::test]
+	async fn if_match_rejects_stale_item_writes() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.yaml");
+		fs_err::write(&path, "{}").unwrap();
+		let mut app = test_app(false);
+		let state = Arc::get_mut(&mut app.state).unwrap();
+		state.storage.mode = ConfigStoreMode::Hybrid;
+		state.xds.local_config = Some(ConfigSource::File(path));
+		app.config_resource_store = Some(
+			crate::config_store::setup(&crate::database::DatabaseConfig {
+				url: format!("sqlite://{}", dir.path().join("config.db").display()),
+				max_connections: None,
+			})
+			.await
+			.unwrap(),
+		);
+		let router = router(
+			app.state.clone(),
+			app.model_catalog.clone(),
+			app.config_resource_store.clone(),
+			app.resource_manager.clone(),
+			&EMPTY_ASSETS_DIR,
+		);
+		let send = async |method: &str, uri: &str, if_match: Option<&str>, body: &'static str| {
+			let mut request = axum::extract::Request::builder()
+				.method(method)
+				.uri(uri)
+				.header("content-type", "application/json");
+			if let Some(if_match) = if_match {
+				request = request.header("if-match", if_match);
+			}
+			router
+				.clone()
+				.oneshot(request.body(axum::body::Body::from(body)).unwrap())
+				.await
+				.unwrap()
+				.status()
+		};
+		let item = "/api/config/resources/modelCatalog/default";
+		let value = r#"{"value":{"custom":{}}}"#;
+		assert_eq!(
+			send(
+				"PUT",
+				"/api/config/resources/modelCatalog",
+				None,
+				r#"{"resources":[{"value":{"custom":{}}}]}"#
+			)
+			.await,
+			StatusCode::OK
+		);
+		for (if_match, status) in [
+			("2", StatusCode::PRECONDITION_FAILED),
+			("1", StatusCode::OK),
+			("\"1\"", StatusCode::OK),
+			("W/\"1\"", StatusCode::OK),
+			("*", StatusCode::OK),
+			("nope", StatusCode::BAD_REQUEST),
+		] {
+			assert_eq!(
+				send("PUT", item, Some(if_match), value).await,
+				status,
+				"PUT with If-Match {if_match}"
+			);
+		}
+		assert_eq!(
+			send("DELETE", item, Some("2"), "").await,
+			StatusCode::PRECONDITION_FAILED
+		);
+		assert_eq!(send("DELETE", item, Some("1"), "").await, StatusCode::OK);
+
+		let policy = "/api/config/resources/llm.policy/apiKey";
+		let value = r#"{"value":{"mode":"optional"}}"#;
+		assert_eq!(send("PUT", policy, None, value).await, StatusCode::OK);
+		assert_eq!(send("DELETE", policy, Some("1"), "").await, StatusCode::OK);
+		assert_eq!(
+			send("PUT", policy, Some("1"), value).await,
+			StatusCode::PRECONDITION_FAILED
+		);
+	}
+
+	#[tokio::test]
+	async fn if_none_match_rejects_existing_collection_writes() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("config.yaml");
+		fs_err::write(&path, "{}").unwrap();
+		let mut app = test_app(false);
+		Arc::get_mut(&mut app.state).unwrap().xds.local_config = Some(ConfigSource::File(path));
+		let router = router(
+			app.state.clone(),
+			app.model_catalog.clone(),
+			app.config_resource_store.clone(),
+			app.resource_manager.clone(),
+			&EMPTY_ASSETS_DIR,
+		);
+		let create = async || {
+			let request = axum::extract::Request::builder()
+				.method("PUT")
+				.uri("/api/config/resources/llm.model")
+				.header("content-type", "application/json")
+				.header("if-none-match", "*")
+				.body(axum::body::Body::from(
+					r#"{"resources":[{"value":{"name":"openai/*","provider":"openai"}}]}"#,
+				))
+				.unwrap();
+			router.clone().oneshot(request).await.unwrap().status()
+		};
+		assert_eq!(create().await, StatusCode::OK);
+		assert_eq!(create().await, StatusCode::CONFLICT);
 	}
 
 	#[tokio::test]
@@ -1630,19 +1989,6 @@ mod tests {
 				.unwrap(),
 			db_key
 		);
-	}
-
-	#[tokio::test]
-	async fn effective_config_reports_the_on_disk_file() {
-		let dir = tempfile::tempdir().unwrap();
-		let path = dir.path().join("config.yaml");
-		let on_disk = "binds:\n- port: 7070\n  listeners: []\n";
-		fs_err::write(&path, on_disk).unwrap();
-		let mut app = test_app(false);
-		Arc::get_mut(&mut app.state).unwrap().xds.local_config = Some(ConfigSource::File(path));
-
-		let Json(value) = get_effective_config(State(app)).await.unwrap();
-		assert_eq!(value, yaml::from_str::<Value>(on_disk).unwrap());
 	}
 
 	#[tokio::test]

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
@@ -26,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	"sigs.k8s.io/gateway-api/conformance"
+	"sigs.k8s.io/gateway-api/conformance/tests"
 	"sigs.k8s.io/gateway-api/conformance/utils/suite"
 	"sigs.k8s.io/gateway-api/pkg/features"
 	"sigs.k8s.io/yaml"
@@ -44,7 +46,7 @@ func TestConformance(t *testing.T) {
 	}
 
 	// Configure profiles and exempt features based on detected channel
-	profiles := sets.New(suite.GatewayGRPCConformanceProfileName, suite.GatewayHTTPConformanceProfileName, suite.GatewayTCPConformanceProfileName)
+	profiles := sets.New(suite.GatewayGRPCConformanceProfileName, suite.GatewayHTTPConformanceProfileName, suite.GatewayTCPConformanceProfileName, suite.GatewayUDPConformanceProfileName)
 	if channel == features.FeatureChannelExperimental {
 		profiles.Insert(suite.GatewayTLSConformanceProfileName)
 	}
@@ -84,6 +86,19 @@ func TestConformance(t *testing.T) {
 	options.Debug = true
 	// The cluster is torn down after the run, so don't wait on namespace deletion.
 	options.CleanupBaseResources = false
+	// Keep per-attempt request timeouts short so dropped initial UDP/TLS probes retry quickly.
+	options.TimeoutConfig.RequestTimeout = 2 * time.Second
+	options.TimeoutConfig.DefaultPollInterval = 25 * time.Millisecond
+	if os.Getenv("GITHUB_EVENT_NAME") == "pull_request" {
+		options.TimeoutConfig.RequiredConsecutiveSuccesses = 1
+		// Enable upstream parallel execution for audited tests that provision
+		// isolated Gateways and resources without colliding on shared state.
+		for i := range tests.ConformanceTests {
+			if presubmitParallelTests.Has(tests.ConformanceTests[i].ShortName) {
+				tests.ConformanceTests[i].Parallel = true
+			}
+		}
+	}
 
 	t.Logf("Running conformance tests with\nprofiles: %+v %v\n", profiles, options.RunTest)
 	conformance.RunConformanceWithOptions(t, options)
@@ -447,3 +462,42 @@ func serviceAddresses(svc corev1.Service) []string {
 	}
 	return addresses
 }
+
+var presubmitParallelTests = sets.New(
+	"GRPCRouteListenerHostnameMatching",
+	"GRPCRouteMultipleRoutesAttachmentSameHostnameIntersection",
+	"HTTPRouteHostnameIntersection",
+	"HTTPRouteMultipleRoutesAttachmentSameHostnameIntersection",
+	"ListenerSetDualParentRefIndependence",
+	"ListenerSetGatewayParentSectionNameNotFound",
+	"TCPRouteInvalidBackendRefNonexistent",
+	"TCPRouteInvalidCrossNamespaceBackendRef",
+	"TCPRouteInvalidNonTCPListener",
+	"TCPRouteMultipleRoutesAttachment",
+	"TCPRouteParentRefAttachAll",
+	"TCPRouteParentRefPortAndSectionName",
+	"TCPRouteReferenceGrant",
+	"TCPRouteWeightedRouting",
+	"TLSRouteHostnameIntersection",
+	"TLSRouteInvalidBackendRefNonexistent",
+	"TLSRouteInvalidBackendRefUnknownKind",
+	"TLSRouteInvalidNoMatchingListener",
+	"TLSRouteInvalidNoMatchingListenerHostname",
+	"TLSRouteListenerMixedTerminationNotSupported",
+	"TLSRouteListenerPassthroughSupportedKinds",
+	"TLSRouteListenerTerminateNotSupported",
+	"TLSRouteListenerTerminateSupportedKinds",
+	"TLSRouteMixedTerminationSameNamespace",
+	"TLSRouteMultipleRoutesAttachmentSameHostnameIntersection",
+	"TLSRouteSimpleSameNamespace",
+	"TLSRouteTerminateSimpleSameNamespace",
+	"UDPRoute",
+	"UDPRouteInvalidBackendRefNonexistent",
+	"UDPRouteInvalidCrossNamespaceBackendRef",
+	"UDPRouteMultipleRoutesAttachment",
+	"UDPRouteNotAllowedByListeners",
+	"UDPRouteParentRefAttachAllListeners",
+	"UDPRouteParentRefPortAndSectionName",
+	"UDPRouteReferenceGrant",
+	"UDPRouteWeightedRouting",
+)

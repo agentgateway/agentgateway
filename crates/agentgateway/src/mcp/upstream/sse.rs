@@ -153,14 +153,13 @@ impl ClientCore {
 	}
 }
 impl Client {
-	pub fn new(http_client: super::McpHttpClient, path: Strng) -> Self {
+	pub fn new(http_client: super::McpHttpClient, path: Strng) -> anyhow::Result<Self> {
 		let hp = http_client.backend().hostport();
-		let uri = format!("http://{}{}", hp, path);
-		let uri = uri.parse().expect("invalid URI");
-		Self {
+		let uri = format!("http://{}{}", hp, path).parse()?;
+		Ok(Self {
 			client: ClientCore { http_client, uri },
 			active_stream: Default::default(),
-		}
+		})
 	}
 
 	/// Shares `prev`'s open stream and pinned endpoint.

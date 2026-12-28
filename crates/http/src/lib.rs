@@ -250,8 +250,6 @@ pub mod x_headers {
 	}
 
 	fn insert_header(hm: &mut HeaderMap<HeaderValue>, name: HeaderName, value: u64) {
-		if let Ok(hv) = HeaderValue::try_from(value.to_string()) {
-			hm.insert(name, hv);
-		}
+		hm.insert(name, HeaderValue::from(value));
 	}
 }

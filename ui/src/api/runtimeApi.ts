@@ -10,8 +10,17 @@ export interface RuntimeUser {
 	canLogout: boolean;
 }
 
+export interface ClientOAuthDefaults {
+	issuer?: string;
+	clientId?: string;
+	scopes?: string[];
+	authorizationUrl?: string;
+	tokenUrl?: string;
+}
+
 export interface RuntimeInfo {
 	user?: RuntimeUser | null;
+	modelHints?: ModelHints;
 	build: {
 		version: string;
 		gitRevision: string;
@@ -20,15 +29,28 @@ export interface RuntimeInfo {
 		buildTarget: string;
 	};
 	ui: {
+		clientSetup?: {
+			llm?: { baseUrl?: string; oauth?: ClientOAuthDefaults };
+			mcp?: { baseUrl?: string };
+		};
 		gatewayMode: 'standalone' | 'xds';
 		configStoreMode: 'file' | 'hybrid' | 'readOnly';
 	};
-	/** Which sections the effective config sets. Absent when the config cannot be read. */
+	/** Summary of the last successfully loaded local config. */
 	config?: {
 		llm: boolean;
 		mcp: boolean;
+		/** Whether the config has a ui section. */
+		ui: boolean;
 		traffic: boolean;
 		binds: boolean;
+		/** Whether config.database is set. */
+		database: boolean;
+		/** Where the browser reaches each surface. A surface the config does not set has none. */
+		endpoints: {
+			llm?: RuntimeEndpoint;
+			mcp?: RuntimeEndpoint;
+		};
 	};
 	/** Standalone config reload state; mirrors the config_synchronized metric. */
 	configReload: {
@@ -39,6 +61,21 @@ export interface RuntimeInfo {
 	};
 }
 
+export type RuntimeEndpoint =
+	// Served by the listener that serves the UI, below ui.basePath.
+	| { kind: 'sameOrigin'; basePath: string; port: number }
+	// Served on another port of the host the UI was loaded from.
+	| { kind: 'listener'; port: number; scheme: 'http' | 'https' };
+
 export function getRuntimeInfo() {
 	return requestJson<RuntimeInfo>('/api/runtime');
+}
+
+export interface ModelHints {
+	apiKeyEnvVars: string[];
+	clouds: {
+		aws: { credentials: boolean; region?: string };
+		gcp: { credentials: boolean; project?: string; location?: string };
+		azure: { credentials: boolean };
+	};
 }

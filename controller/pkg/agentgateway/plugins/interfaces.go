@@ -65,6 +65,13 @@ type PolicyPlugin struct {
 type ModelSource struct {
 	GVK    schema.GroupVersionKind
 	Models krt.Collection[*agentgateway.AgentgatewayModel]
+
+	// Policies optionally translates additional inline provider policies for a
+	// concrete model, including when it is embedded in a failover backend.
+	// The model owns references resolved through ctx.
+	Policies func(ctx PolicyCtx, model *agentgateway.AgentgatewayModel) ([]*api.BackendPolicySpec, error)
+	// BackendReferences optionally reports backends referenced by those policies.
+	BackendReferences func(ctx krt.HandlerContext, model *agentgateway.AgentgatewayModel, add func(gwv1.BackendObjectReference))
 }
 
 // AgwPolicy wraps an Agw policy for collection handling

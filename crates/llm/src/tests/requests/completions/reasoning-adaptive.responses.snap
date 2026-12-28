@@ -1,0 +1,48 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/completions/reasoning-adaptive.json
+info:
+  model: custom-adaptive-model
+  messages:
+    - role: user
+      content: Think carefully.
+  reasoning_effort: high
+---
+{
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Think carefully."
+          }
+        ]
+      }
+    ],
+    "model": "custom-adaptive-model",
+    "stream": false,
+    "reasoning": {
+      "effort": "high"
+    },
+    "store": false
+  },
+  "parsed": {
+    "input_format": "Completions",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "custom-adaptive-model",
+    "provider": "responses",
+    "streaming": false,
+    "params": {
+      "reasoning_effort": "high"
+    },
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Think carefully."
+      }
+    ]
+  }
+}

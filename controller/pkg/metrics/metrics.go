@@ -2,13 +2,10 @@
 package metrics
 
 import (
-	"reflect"
-	"sync"
 	"sync/atomic"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
-	"sigs.k8s.io/controller-runtime/pkg/metrics"
 )
 
 const (
@@ -18,8 +15,7 @@ const (
 
 var (
 	// registry is the global metrics registry.
-	registry     RegistererGatherer = prometheus.NewRegistry()
-	registryLock                    = sync.RWMutex{}
+	registry = prometheus.NewRegistry()
 
 	// DefaultBuckets defines the default buckets used for histograms.
 	DefaultBuckets = prometheus.DefBuckets
@@ -68,9 +64,6 @@ func NewCounter(opts CounterOpts, labels []string) Counter {
 		m:      prometheus.NewCounterVec(prometheus.CounterOpts(opts), labels),
 		labels: labels,
 	}
-
-	registryLock.RLock()
-	defer registryLock.RUnlock()
 
 	if err := registry.Register(c.m); err != nil {
 		panic("failed to register counter metric " + opts.Name + ": " + err.Error())
@@ -161,9 +154,6 @@ func NewHistogram(opts HistogramOpts, labels []string) Histogram {
 		labels: labels,
 	}
 
-	registryLock.RLock()
-	defer registryLock.RUnlock()
-
 	if err := registry.Register(h.m); err != nil {
 		panic("failed to register histogram metric " + opts.Name + ": " + err.Error())
 	}
@@ -219,9 +209,6 @@ func NewGauge(opts GaugeOpts, labels []string) Gauge {
 		m:      prometheus.NewGaugeVec(prometheus.GaugeOpts(opts), labels),
 		labels: labels,
 	}
-
-	registryLock.RLock()
-	defer registryLock.RUnlock()
 
 	if err := registry.Register(g.m); err != nil {
 		panic("failed to register gauge metric " + opts.Name + ": " + err.Error())
@@ -298,52 +285,7 @@ func Active() bool {
 	return disabled.Load() == 0
 }
 
-// RegistererGatherer combines the Registerer and Gatherer interfaces from the
-// Prometheus metrics library.
-// These values can be used as metrics registries.
-type RegistererGatherer metrics.RegistererGatherer
-
 // Registry returns the global metrics registry.
-func Registry() RegistererGatherer {
-	registryLock.RLock()
-	defer registryLock.RUnlock()
-
+func Registry() *prometheus.Registry {
 	return registry
-}
-
-// NewRegistry creates a new metrics registry.
-func NewRegistry() RegistererGatherer {
-	return prometheus.NewRegistry()
-}
-
-// SetRegistry sets the global metrics registry.
-func SetRegistry(useBuiltinRegistry bool, r RegistererGatherer) {
-	registryLock.Lock()
-	defer registryLock.Unlock()
-
-	// Always point controller-runtime's metrics to our local registry,
-	// which already has process/go collectors and all init-registered metrics.
-	metrics.Registry = registry
-
-	if isNil(r) {
-		// Keep using our local registry.
-		return
-	}
-	registry = r
-	// Also update controller-runtime to use the external registry.
-	metrics.Registry = r
-}
-
-// isNil checks if the provided interface contains nil or a nil value.
-func isNil(arg any) bool {
-	if v := reflect.ValueOf(arg); !v.IsValid() || ((v.Kind() == reflect.Pointer ||
-		v.Kind() == reflect.Interface ||
-		v.Kind() == reflect.Slice ||
-		v.Kind() == reflect.Map ||
-		v.Kind() == reflect.Chan ||
-		v.Kind() == reflect.Func) && v.IsNil()) {
-		return true
-	}
-
-	return false
 }

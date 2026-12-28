@@ -3,6 +3,7 @@ import { Menu } from 'antd';
 
 export const settingsTabs = [
 	{ to: '/settings/ui', label: 'UI' },
+	{ to: '/settings/client-setup', label: 'Client Setup' },
 	{ to: '/settings/observability', label: 'Observability' }
 ] as const;
 

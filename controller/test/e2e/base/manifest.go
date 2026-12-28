@@ -19,10 +19,10 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer/yaml"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	apitests "github.com/agentgateway/agentgateway/controller/api/tests"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/fsutils"
 	"github.com/agentgateway/agentgateway/controller/test/e2e/testutils/assertions"
 	"github.com/agentgateway/agentgateway/controller/test/testutils"
@@ -58,7 +58,7 @@ func (s *Test) applyManifests(manifests ...string) {
 	s.waitForResources(s.loadManifestResources(manifests...))
 }
 
-func (s *Test) waitForResources(resources []client.Object) {
+func (s *Test) waitForResources(resources []common.KubeObject) {
 	dynamicResources := s.loadDynamicResources(resources)
 	allResources := slices.Concat(resources, dynamicResources)
 	for _, resource := range allResources {
@@ -184,18 +184,16 @@ func (s *Test) deleteManifests(manifests ...string) {
 		istioassert.NoError(s, err)
 		contents = append(contents, string(data))
 	}
-	nf := stripNamespaceResources(s, contents...)
-	fp := filepath.Join(s.TestInstallation.GeneratedFiles.TempDir, "delete_manifests.yaml")
-	istioassert.NoError(s, os.WriteFile(fp, []byte(nf), 0o644)) //nolint:gosec // G306: Golden test file can be readable
-
-	err := s.TestInstallation.ClusterContext.Client.DeleteYAMLFiles("", fp)
-	istioassert.NoError(s, err)
+	s.deleteYAML(contents...)
 }
 
 func (s *Test) deleteYAML(contents ...string) {
 	nf := stripNamespaceResources(s, contents...)
-	fp := filepath.Join(s.TestInstallation.GeneratedFiles.TempDir, "delete_manifests.yaml")
-	istioassert.NoError(s, os.WriteFile(fp, []byte(nf), 0o644)) //nolint:gosec // G306: Golden test file can be readable
+	if nf == "" {
+		return
+	}
+	fp := filepath.Join(s.TempDir(), "delete_manifests.yaml")
+	istioassert.NoError(s, os.WriteFile(fp, []byte(nf), 0o600))
 
 	err := s.TestInstallation.ClusterContext.Client.DeleteYAMLFiles("", fp)
 	istioassert.NoError(s, err)
@@ -206,8 +204,8 @@ func (s *Test) setupHelpers() {
 	s.validator = apitests.NewAgentgatewayValidatorSkipMissing(s)
 }
 
-func (s *Test) loadManifestResources(manifests ...string) []client.Object {
-	var resources []client.Object
+func (s *Test) loadManifestResources(manifests ...string) []common.KubeObject {
+	var resources []common.KubeObject
 	for _, manifest := range manifests {
 		objs, err := testutils.LoadFromFiles(manifest, s.TestInstallation.ClusterContext.ControllerClient.Scheme(), s.validator)
 		istioassert.NoError(s, err)
@@ -216,8 +214,8 @@ func (s *Test) loadManifestResources(manifests ...string) []client.Object {
 	return resources
 }
 
-func (s *Test) loadYAMLResources(contents ...string) []client.Object {
-	var resources []client.Object
+func (s *Test) loadYAMLResources(contents ...string) []common.KubeObject {
+	var resources []common.KubeObject
 	for _, data := range contents {
 		objs, err := testutils.LoadFromBytes([]byte(data), s.TestInstallation.ClusterContext.ControllerClient.Scheme(), s.validator)
 		istioassert.NoError(s, err)
@@ -226,15 +224,15 @@ func (s *Test) loadYAMLResources(contents ...string) []client.Object {
 	return resources
 }
 
-func (s *Test) loadDynamicResources(manifestResources []client.Object) []client.Object {
-	var dynamicResources []client.Object
+func (s *Test) loadDynamicResources(manifestResources []common.KubeObject) []common.KubeObject {
+	var dynamicResources []common.KubeObject
 	for _, obj := range manifestResources {
 		if gw, ok := obj.(*gwv1.Gateway); ok {
 			proxyObjectMeta := metav1.ObjectMeta{
 				Name:      gw.GetName(),
 				Namespace: gw.GetNamespace(),
 			}
-			proxyResources := []client.Object{
+			proxyResources := []common.KubeObject{
 				&appsv1.Deployment{ObjectMeta: proxyObjectMeta},
 				&corev1.Service{ObjectMeta: proxyObjectMeta},
 			}

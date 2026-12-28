@@ -27,10 +27,10 @@ use crate::proxy::httpproxy::PolicyClient;
 use crate::store::{BackendPolicy, HasExpressions, PolicyExpressions, RequestPolicy};
 use crate::types::agent::{
 	A2aPolicy, Backend, BackendKey, BackendTargetRef, BackendTrafficPolicy, BackendWithPolicies,
-	Bind, BindKey, BindSnapshot, FrontendPolicy, JwtAuthentication, Listener, ListenerKey,
-	ListenerName, ListenerSet, McpAuthentication, PolicyInheritance, PolicyKey, PolicyTarget, Route,
-	RouteBackendReference, RouteGroupKey, RouteKey, RouteName, RouteSet, TCPRoute, TCPRouteSet,
-	TargetedPolicy, TrafficPolicy,
+	Bind, BindKey, BindProtocol, BindSnapshot, FrontendPolicy, JwtAuthentication, Listener,
+	ListenerKey, ListenerName, ListenerSet, McpAuthentication, PolicyInheritance, PolicyKey,
+	PolicyTarget, Route, RouteBackendReference, RouteGroupKey, RouteKey, RouteName, RouteSet,
+	TCPRoute, TCPRouteSet, TargetedPolicy, TrafficPolicy, UDPRoute,
 };
 use crate::types::agent_xds::Diagnostics;
 use crate::types::discovery::NamespacedHostname;
@@ -48,6 +48,7 @@ enum ResourceKind {
 	Bind(BindKey),
 	Route(RouteKey),
 	TcpRoute(RouteKey),
+	UdpRoute(RouteKey),
 	ModelRoute(RouteKey),
 	ModelRouter(RouteKey),
 	Listener(ListenerKey),
@@ -60,6 +61,7 @@ fn xds_resource_kind(resource: &ADPResource) -> &'static str {
 		Some(XdsKind::Listener(_)) => "listener",
 		Some(XdsKind::Route(_)) => "route",
 		Some(XdsKind::TcpRoute(_)) => "tcp_route",
+		Some(XdsKind::UdpRoute(_)) => "udp_route",
 		Some(XdsKind::ModelRoute(_)) => "model_route",
 		Some(XdsKind::Backend(_)) => "backend",
 		Some(XdsKind::Policy(_)) => "policy",
@@ -111,6 +113,7 @@ pub struct Store {
 	ipv6_enabled: bool,
 	core_ids: Option<Vec<core_affinity::CoreId>>,
 	dynamic_ca_cert_cache: crate::DynamicCaCertCacheConfig,
+	oidc_cookie_encoder: Option<crate::http::sessionpersistence::Encoder>,
 	binds: HashMap<BindKey, Arc<Bind>>,
 	resources: HashMap<Strng, ResourceKind>,
 
@@ -124,6 +127,8 @@ pub struct Store {
 	listeners: HashMap<BindKey, Arc<ListenerSet>>,
 	http_routes: HbHashMap<RouteTarget, Arc<RouteSet>>,
 	tcp_routes: HbHashMap<RouteTarget, Arc<TCPRouteSet>>,
+	// Ordered by key, so the first route is the oldest.
+	udp_routes: HashMap<ListenerKey, BTreeMap<RouteKey, Arc<UDPRoute>>>,
 	listener_change_tx: watch::Sender<u64>,
 	listener_change_rx: watch::Receiver<u64>,
 
@@ -142,12 +147,17 @@ pub enum BindEvent {
 pub enum BindListeners {
 	Single(StdTcpListener),
 	PerCore(HashMap<core_affinity::CoreId, StdTcpListener>),
+	Udp(Vec<std::net::UdpSocket>),
 }
 
 impl BindListeners {
 	fn local_port(&self) -> Option<u16> {
 		match self {
 			Self::Single(l) => l.local_addr().ok().map(|a| a.port()),
+			Self::Udp(s) => s
+				.first()
+				.and_then(|s| s.local_addr().ok())
+				.map(|a| a.port()),
 			Self::PerCore(m) => m
 				.values()
 				.next()
@@ -397,13 +407,14 @@ impl BackendPolicies {
 #[serde(rename_all = "camelCase")]
 pub struct RoutePolicies {
 	pub local_rate_limit: RequestPolicy<http::localratelimit::RateLimits>,
+	pub concurrency_limit: RequestPolicy<http::concurrencylimit::ConcurrencyLimits>,
 	pub remote_rate_limit: RequestPolicy<remoteratelimit::RemoteRateLimit>,
 	pub authorization: RequestPolicy<HTTPAuthorizationSet>,
+	pub require_authentication: RequestPolicy<http::require_authentication::RequireAuthentication>,
 	pub jwt: RequestPolicy<JwtAuthentication>,
-	pub oidc: RequestPolicy<oidc::OidcPolicy>,
+	pub oidc: RequestPolicy<oidc::OidcAuthentication>,
 	pub basic_auth: RequestPolicy<http::basicauth::BasicAuthentication>,
 	pub api_key: RequestPolicy<http::apikey::APIKeyAuthentication>,
-	pub budget: RequestPolicy<http::budget::BudgetPolicy>,
 	pub ext_authz: RequestPolicy<ext_authz::ExtAuthz>,
 	pub substrate_egress: RequestPolicy<substrate::SubstrateEgress>,
 	pub substrate_ingress: RequestPolicy<substrate::SubstrateIngress>,
@@ -433,14 +444,14 @@ pub struct RoutePolicies {
 pub struct GatewayPolicies {
 	pub cors: RequestPolicy<http::cors::Cors>,
 	pub ext_proc: RequestPolicy<ext_proc::ExtProc>,
-	pub oidc: RequestPolicy<oidc::OidcPolicy>,
+	pub oidc: RequestPolicy<oidc::OidcAuthentication>,
 	pub jwt: RequestPolicy<JwtAuthentication>,
 	pub authorization: RequestPolicy<HTTPAuthorizationSet>,
+	pub require_authentication: RequestPolicy<http::require_authentication::RequireAuthentication>,
 	pub ext_authz: RequestPolicy<ext_authz::ExtAuthz>,
 	pub transformation: RequestPolicy<http::transformation_cel::Transformation>,
 	pub basic_auth: RequestPolicy<http::basicauth::BasicAuthentication>,
 	pub api_key: RequestPolicy<http::apikey::APIKeyAuthentication>,
-	pub budget: RequestPolicy<http::budget::BudgetPolicy>,
 	pub buffer: RequestPolicy<http::buffer::Buffer>,
 }
 
@@ -452,11 +463,11 @@ impl GatewayPolicies {
 			&self.oidc as &dyn PolicyExpressions,
 			&self.jwt as &dyn PolicyExpressions,
 			&self.authorization as &dyn PolicyExpressions,
+			&self.require_authentication as &dyn PolicyExpressions,
 			&self.ext_authz as &dyn PolicyExpressions,
 			&self.transformation as &dyn PolicyExpressions,
 			&self.basic_auth as &dyn PolicyExpressions,
 			&self.api_key as &dyn PolicyExpressions,
-			&self.budget as &dyn PolicyExpressions,
 		]
 		.into_iter()
 	}
@@ -472,13 +483,14 @@ impl RoutePolicies {
 	pub fn iter(&self) -> impl Iterator<Item = &dyn PolicyExpressions> {
 		[
 			&self.local_rate_limit as &dyn PolicyExpressions,
+			&self.concurrency_limit as &dyn PolicyExpressions,
 			&self.remote_rate_limit as &dyn PolicyExpressions,
 			&self.authorization as &dyn PolicyExpressions,
+			&self.require_authentication as &dyn PolicyExpressions,
 			&self.jwt as &dyn PolicyExpressions,
 			&self.oidc as &dyn PolicyExpressions,
 			&self.basic_auth as &dyn PolicyExpressions,
 			&self.api_key as &dyn PolicyExpressions,
-			&self.budget as &dyn PolicyExpressions,
 			&self.ext_authz as &dyn PolicyExpressions,
 			&self.substrate_egress as &dyn PolicyExpressions,
 			&self.substrate_ingress as &dyn PolicyExpressions,
@@ -653,7 +665,48 @@ impl Store {
 		Ok(listeners)
 	}
 
-	fn bind_listeners(&self, address: std::net::SocketAddr) -> anyhow::Result<BindListeners> {
+	/// Opens one UDP socket per CPU on the same port. The kernel hashes each client address to
+	/// one socket, so all of a session's datagrams arrive on the same receive loop.
+	fn bind_udp_sockets(
+		mut address: std::net::SocketAddr,
+	) -> anyhow::Result<Vec<std::net::UdpSocket>> {
+		let count = if cfg!(target_family = "unix") {
+			std::thread::available_parallelism().map_or(1, |n| n.get())
+		} else {
+			1
+		};
+		let mut sockets = Vec::with_capacity(count);
+		for _ in 0..count {
+			let socket = socket2::Socket::new(
+				socket2::Domain::for_address(address),
+				socket2::Type::DGRAM,
+				None,
+			)
+			.with_context(|| format!("create udp socket for {address}"))?;
+			#[cfg(target_family = "unix")]
+			socket.set_reuse_port(true)?;
+			socket
+				.bind(&address.into())
+				.with_context(|| format!("bind udp socket for {address}"))?;
+			socket
+				.set_nonblocking(true)
+				.with_context(|| format!("set nonblocking on {address}"))?;
+			let socket: std::net::UdpSocket = socket.into();
+			// With port 0, the remaining sockets must join the port the first one was given.
+			address.set_port(socket.local_addr()?.port());
+			sockets.push(socket);
+		}
+		Ok(sockets)
+	}
+
+	fn bind_listeners(
+		&self,
+		address: std::net::SocketAddr,
+		protocol: BindProtocol,
+	) -> anyhow::Result<BindListeners> {
+		if protocol == BindProtocol::udp {
+			return Ok(BindListeners::Udp(Self::bind_udp_sockets(address)?));
+		}
 		match self.core_ids.as_deref() {
 			Some(core_ids) => Ok(BindListeners::PerCore(Self::bind_listener_per_core(
 				core_ids, address,
@@ -667,6 +720,7 @@ impl Store {
 			ipv6_enabled,
 			crate::ThreadingMode::Multithreaded,
 			Default::default(),
+			None,
 		)
 	}
 
@@ -674,12 +728,14 @@ impl Store {
 		ipv6_enabled: bool,
 		threading_mode: crate::ThreadingMode,
 		dynamic_ca_cert_cache: crate::DynamicCaCertCacheConfig,
+		oidc_cookie_encoder: Option<crate::http::sessionpersistence::Encoder>,
 	) -> Self {
 		let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
 		let (listener_change_tx, listener_change_rx) = watch::channel(0);
 		Self {
 			ipv6_enabled,
 			dynamic_ca_cert_cache,
+			oidc_cookie_encoder,
 			core_ids: match threading_mode {
 				crate::ThreadingMode::Multithreaded => None,
 				crate::ThreadingMode::ThreadPerCore => {
@@ -696,6 +752,7 @@ impl Store {
 			listeners: Default::default(),
 			http_routes: Default::default(),
 			tcp_routes: Default::default(),
+			udp_routes: Default::default(),
 			listener_change_tx,
 			listener_change_rx,
 			tx,
@@ -729,6 +786,14 @@ impl Store {
 		self
 			.tcp_routes
 			.get(&Self::listener_target_ref(listener))
+			.cloned()
+	}
+
+	pub fn get_listener_udp_route(&self, listener: &ListenerKey) -> Option<Arc<UDPRoute>> {
+		self
+			.udp_routes
+			.get(listener)
+			.and_then(|routes| routes.values().next())
 			.cloned()
 	}
 
@@ -894,9 +959,11 @@ impl Store {
 			.as_deref()
 			.is_some_and(|old| old.mode != agent::BindMode::Internal)
 			&& bind.mode == agent::BindMode::Internal;
-		let address_changed = old_bind
-			.as_deref()
-			.is_some_and(|old| old.address != bind.address);
+		// UDP binds use a different socket type, so moving to or from UDP replaces the socket.
+		let address_changed = old_bind.as_deref().is_some_and(|old| {
+			old.address != bind.address
+				|| (old.protocol == BindProtocol::udp) != (bind.protocol == BindProtocol::udp)
+		});
 		let active_config_changed = old_bind.as_deref().is_some_and(|old| {
 			old.mode == agent::BindMode::Standard
 				&& bind.mode == agent::BindMode::Standard
@@ -922,7 +989,7 @@ impl Store {
 		} else if old_bind.is_some() && !was_internal && !address_changed {
 			None
 		} else {
-			match self.bind_listeners(bind.address) {
+			match self.bind_listeners(bind.address, bind.protocol) {
 				Ok(listeners) => {
 					// When port 0 is used, update the address with the actual bound port.
 					if bind.address.port() == 0
@@ -1064,6 +1131,11 @@ impl Store {
 						.local_rate_limit
 						.merge_with_inheritance(p, lock_inheritance);
 				},
+				TrafficPolicy::ConcurrencyLimit(p) => {
+					pol
+						.concurrency_limit
+						.merge_with_inheritance(p, lock_inheritance);
+				},
 				TrafficPolicy::ExtAuthz(p) => {
 					pol.ext_authz.merge_with_inheritance(p, lock_inheritance);
 				},
@@ -1087,9 +1159,6 @@ impl Store {
 				TrafficPolicy::APIKey(p) => {
 					pol.api_key.merge_with_inheritance(p, lock_inheritance);
 				},
-				TrafficPolicy::Budget(p) => {
-					pol.budget.merge_with_inheritance(p, lock_inheritance);
-				},
 				TrafficPolicy::Transformation(p) => {
 					pol
 						.transformation
@@ -1108,6 +1177,11 @@ impl Store {
 				},
 				TrafficPolicy::Csrf(p) => {
 					pol.csrf.merge_with_inheritance(p, lock_inheritance);
+				},
+				TrafficPolicy::RequireAuthentication(p) => {
+					pol
+						.require_authentication
+						.merge_with_inheritance(p, lock_inheritance);
 				},
 
 				TrafficPolicy::Timeout(p) => {
@@ -1239,8 +1313,8 @@ impl Store {
 				TrafficPolicy::APIKey(p) => {
 					pol.api_key.set_if_unset(p);
 				},
-				TrafficPolicy::Budget(p) => {
-					pol.budget.set_if_unset(p);
+				TrafficPolicy::RequireAuthentication(p) => {
+					pol.require_authentication.set_if_unset(p);
 				},
 				TrafficPolicy::Authorization(p) => {
 					authz.push(p.clone().0);
@@ -1591,8 +1665,8 @@ impl Store {
 			.map(|bind| self.bind_snapshot(bind))
 	}
 
-	pub fn bind_addresses(&self) -> Vec<std::net::SocketAddr> {
-		self.binds.values().map(|b| b.address).collect()
+	pub fn bind_address(&self, key: &str) -> Option<std::net::SocketAddr> {
+		self.binds.get(key).map(|b| b.address)
 	}
 
 	/// find_bind looks up a bind by address. Typically, this is done by the kernel for us, but in some cases
@@ -1601,6 +1675,7 @@ impl Store {
 		self
 			.binds
 			.values()
+			.filter(|b| b.protocol != BindProtocol::udp)
 			.find(|b| {
 				let have = b.address;
 				if have.ip().is_unspecified() {
@@ -1622,6 +1697,7 @@ impl Store {
 		self
 			.binds
 			.values()
+			.filter(|b| b.protocol != BindProtocol::udp)
 			.find(|b| b.address.ip().is_unspecified() && b.address.port() == port)
 			.cloned()
 			.map(|bind| self.bind_snapshot(bind))
@@ -1763,6 +1839,13 @@ impl Store {
 		self.remove_tcp_route_from_targets(&tcp_route);
 	}
 
+	pub fn remove_udp_route(&mut self, udp_route: RouteKey) {
+		self.udp_routes.retain(|_, routes| {
+			routes.remove(&udp_route);
+			!routes.is_empty()
+		});
+	}
+
 	#[instrument(
         level = Level::INFO,
         name="remove_model_route",
@@ -1896,6 +1979,16 @@ impl Store {
 		self.insert_tcp_route_target(RouteTarget::Listener(ln), r);
 	}
 
+	pub fn insert_udp_route(&mut self, r: UDPRoute, ln: ListenerKey) {
+		debug!(listener=%ln,route=%r.key, "insert udp route");
+		self.remove_udp_route(r.key.clone());
+		self
+			.udp_routes
+			.entry(ln)
+			.or_default()
+			.insert(r.key.clone(), Arc::new(r));
+	}
+
 	pub fn insert_service_route(&mut self, r: Route, service_key: NamespacedHostname) {
 		debug!(service=%service_key, route=%r.key, "insert service route");
 		self.insert_http_route_target(RouteTarget::Service(service_key), r);
@@ -1928,6 +2021,7 @@ impl Store {
 			ResourceKind::Bind(n) => self.remove_bind(n),
 			ResourceKind::Route(n) => self.remove_route(n),
 			ResourceKind::TcpRoute(n) => self.remove_tcp_route(n),
+			ResourceKind::UdpRoute(n) => self.remove_udp_route(n),
 			ResourceKind::ModelRoute(n) => self.remove_model_route(n),
 			ResourceKind::ModelRouter(n) => self.remove_model_router(n),
 			ResourceKind::Listener(n) => self.remove_listener(n),
@@ -1966,6 +2060,14 @@ impl Store {
 					.resources
 					.insert(name, ResourceKind::TcpRoute(strng::new(&w.key)));
 				self.insert_xds_tcp_route(w, diagnostics)
+			},
+			Some(XdsKind::UdpRoute(w)) => {
+				self
+					.resources
+					.insert(name, ResourceKind::UdpRoute(strng::new(&w.key)));
+				let (route, listener) = UDPRoute::from_xds(&w)?;
+				self.insert_udp_route(route, listener);
+				Ok(())
 			},
 			Some(XdsKind::ModelRoute(w)) => {
 				self
@@ -2010,8 +2112,12 @@ impl Store {
 		raw: XdsListener,
 		diagnostics: &mut Diagnostics,
 	) -> anyhow::Result<()> {
-		let (lis, bind_name) =
-			Listener::from_xds(&raw, diagnostics, self.dynamic_ca_cert_cache.clone())?;
+		let (lis, bind_name) = Listener::from_xds(
+			&raw,
+			diagnostics,
+			self.dynamic_ca_cert_cache.clone(),
+			self.oidc_cookie_encoder.as_ref(),
+		)?;
 		self.insert_listener(lis, bind_name);
 		Ok(())
 	}
@@ -2020,7 +2126,8 @@ impl Store {
 		raw: XdsRoute,
 		diagnostics: &mut Diagnostics,
 	) -> anyhow::Result<()> {
-		let (route, listener_name, rgk) = Route::from_xds(&raw, diagnostics)?;
+		let (route, listener_name, rgk) =
+			Route::from_xds(&raw, self.oidc_cookie_encoder.as_ref(), diagnostics)?;
 		if let Some(rgk) = rgk {
 			// use group over service key here, the leaf route has a service key for policy
 			self.insert_route_into_group(route, rgk);
@@ -2090,7 +2197,11 @@ impl Store {
 		raw: XdsPolicy,
 		diagnostics: &mut Diagnostics,
 	) -> anyhow::Result<()> {
-		let policy = crate::types::agent_xds::targeted_policy_from_proto(&raw, diagnostics)?;
+		let policy = crate::types::agent_xds::targeted_policy_from_proto(
+			&raw,
+			self.oidc_cookie_encoder.as_ref(),
+			diagnostics,
+		)?;
 		self.insert_policy(policy);
 		Ok(())
 	}
@@ -2115,6 +2226,8 @@ pub struct DumpListener {
 	pub routes: Option<Arc<RouteSet>>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub tcp_routes: Option<Arc<TCPRouteSet>>,
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub udp_routes: Vec<Arc<UDPRoute>>,
 }
 
 #[apply(schema_ser_schema!)]
@@ -2178,6 +2291,11 @@ impl StoreUpdater {
 								listener: listener.clone(),
 								routes: store.get_listener_routes(&listener.key),
 								tcp_routes: store.get_listener_tcp_routes(&listener.key),
+								udp_routes: store
+									.udp_routes
+									.get(&listener.key)
+									.map(|routes| routes.values().cloned().collect())
+									.unwrap_or_default(),
 							},
 						)
 					})
@@ -2246,6 +2364,7 @@ impl StoreUpdater {
 		binds: Vec<BindSnapshot>,
 		listener_routes: Vec<(ListenerKey, Vec<Route>)>,
 		listener_tcp_routes: Vec<(ListenerKey, Vec<TCPRoute>)>,
+		listener_udp_routes: Vec<(ListenerKey, Vec<UDPRoute>)>,
 		policies: Vec<TargetedPolicy>,
 		backends: Vec<BackendWithPolicies>,
 		route_groups: Vec<(RouteGroupKey, Vec<Route>)>,
@@ -2256,6 +2375,7 @@ impl StoreUpdater {
 		let mut old_binds = prev.binds;
 		let mut old_routes = prev.routes;
 		let mut old_tcp_routes = prev.tcp_routes;
+		let mut old_udp_routes = prev.udp_routes;
 		let mut old_pols = prev.policies;
 		let mut old_backends = prev.backends;
 		let mut old_route_groups = prev.route_groups;
@@ -2263,6 +2383,7 @@ impl StoreUpdater {
 			binds: Default::default(),
 			routes: Default::default(),
 			tcp_routes: Default::default(),
+			udp_routes: Default::default(),
 			policies: Default::default(),
 			backends: Default::default(),
 			route_groups: Default::default(),
@@ -2275,7 +2396,14 @@ impl StoreUpdater {
 		let mut bind_errors = Vec::new();
 		for snapshot in binds {
 			let BindSnapshot { bind, listeners } = snapshot;
-			let b = Arc::unwrap_or_clone(bind);
+			let mut b = Arc::unwrap_or_clone(bind);
+			// The key keeps the configured port (e.g. bind/0), so reloads can find the assigned port.
+			if b.address.port() == 0
+				&& let Some(old) = s.binds.get(&b.key)
+				&& old.address.ip() == b.address.ip()
+			{
+				b.address.set_port(old.address.port());
+			}
 			let is_new_bind = !prev_bind_keys.contains(&b.key);
 			old_binds.remove(&b.key);
 			next_state.binds.insert(b.key.clone());
@@ -2314,6 +2442,13 @@ impl StoreUpdater {
 				s.insert_tcp_route(route, listener_key.clone());
 			}
 		}
+		for (listener_key, routes) in listener_udp_routes {
+			for route in routes {
+				old_udp_routes.remove(&route.key);
+				next_state.udp_routes.insert(route.key.clone());
+				s.insert_udp_route(route, listener_key.clone());
+			}
+		}
 		for p in policies {
 			old_pols.remove(&p.key);
 			next_state.policies.insert(p.key.clone());
@@ -2335,6 +2470,9 @@ impl StoreUpdater {
 		}
 		for remaining_route in old_tcp_routes {
 			s.remove_tcp_route(remaining_route);
+		}
+		for remaining_route in old_udp_routes {
+			s.remove_udp_route(remaining_route);
 		}
 		for remaining_policy in old_pols {
 			s.remove_policy(remaining_policy);
@@ -2360,6 +2498,7 @@ pub struct PreviousState {
 	pub binds: HashSet<BindKey>,
 	pub routes: HashSet<RouteKey>,
 	pub tcp_routes: HashSet<RouteKey>,
+	pub udp_routes: HashSet<RouteKey>,
 	pub policies: HashSet<PolicyKey>,
 	pub backends: HashSet<BackendKey>,
 	pub route_groups: HashSet<RouteGroupKey>,
@@ -2419,6 +2558,7 @@ impl agent_xds::Handler<ADPResource> for StoreUpdater {
 			listeners,
 			http_routes,
 			tcp_routes,
+			udp_routes,
 		);
 
 		if rejects.is_empty() {
@@ -3505,6 +3645,7 @@ mod tests {
 				vec![],
 				vec![],
 				vec![],
+				vec![],
 				Default::default(),
 			)
 			.expect_err("bind on an occupied port must fail");
@@ -3515,22 +3656,36 @@ mod tests {
 	}
 
 	#[test]
-	fn sync_local_bind_success_returns_ok() {
+	fn sync_local_preserves_ephemeral_listener_on_reload() {
 		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(false))));
-		let prev = updater
-			.sync_local(
-				vec![standard_bind("127.0.0.1:0".parse().unwrap())],
-				vec![],
-				vec![],
-				vec![],
-				vec![],
-				vec![],
-				Default::default(),
-			)
-			.expect("bind on an ephemeral port should succeed");
+		let mut events = updater.write().rx.take().unwrap();
+		let sync = |prev| {
+			updater
+				.sync_local(
+					vec![standard_bind("127.0.0.1:0".parse().unwrap())],
+					vec![],
+					vec![],
+					vec![],
+					vec![],
+					vec![],
+					vec![],
+					prev,
+				)
+				.unwrap()
+		};
+		let prev = sync(Default::default());
+		let address = updater.read().binds["bind"].address;
+		assert_ne!(address.port(), 0);
+		let BindEvent::Add(_, _listeners) = events.try_recv().unwrap() else {
+			panic!("expected a new listener");
+		};
+
+		let prev = sync(prev);
+		assert_eq!(updater.read().binds["bind"].address, address);
+		assert!(events.is_empty(), "reload should keep the same listener");
 
 		updater
-			.sync_local(vec![], vec![], vec![], vec![], vec![], vec![], prev)
+			.sync_local(vec![], vec![], vec![], vec![], vec![], vec![], vec![], prev)
 			.expect("removing the bind should succeed");
 		assert!(
 			updater.read().listeners.is_empty(),
@@ -3552,6 +3707,7 @@ mod tests {
 				vec![],
 				vec![],
 				vec![],
+				vec![],
 				Default::default(),
 			)
 			.expect("initial bind should succeed");
@@ -3561,6 +3717,7 @@ mod tests {
 		let err = updater
 			.sync_local(
 				vec![standard_bind("127.0.0.1:0".parse().unwrap()), new_bind],
+				vec![],
 				vec![],
 				vec![],
 				vec![],
@@ -3592,6 +3749,7 @@ mod tests {
 		let _err = updater
 			.sync_local(
 				vec![standard_bind(addr)],
+				vec![],
 				vec![],
 				vec![],
 				vec![],
@@ -4323,7 +4481,8 @@ mod tests {
 						port: 12345,
 						raw_address: "10.1.2.3".parse().unwrap(),
 						raw_port: 12345,
-						tls: None,
+						tls_info: None,
+						tls_handshake: None,
 						unverified_workload: None,
 						connect_headers: http::HeaderMap::new(),
 					}
@@ -4338,7 +4497,8 @@ mod tests {
 						port: 12345,
 						raw_address: "192.168.1.2".parse().unwrap(),
 						raw_port: 12345,
-						tls: None,
+						tls_info: None,
+						tls_handshake: None,
 						unverified_workload: None,
 						connect_headers: http::HeaderMap::new(),
 					}
@@ -4353,7 +4513,8 @@ mod tests {
 						port: 12345,
 						raw_address: "172.16.0.1".parse().unwrap(),
 						raw_port: 12345,
-						tls: None,
+						tls_info: None,
+						tls_handshake: None,
 						unverified_workload: None,
 						connect_headers: http::HeaderMap::new(),
 					}
@@ -4666,6 +4827,10 @@ mod tests {
 			routes,
 			..Default::default()
 		}));
+		let rules: Arc<Vec<RegexRule>> = vec![RegexRule::Regex {
+			pattern: regex::Regex::new("secret").unwrap(),
+		}]
+		.into();
 		let prompt_guard_policy = BackendTrafficPolicy::AI(Arc::new(llm::Policy {
 			prompt_guard: Some(PromptGuard {
 				tokenization: None,
@@ -4675,9 +4840,7 @@ mod tests {
 					scope: default_content_scope(),
 					kind: RequestGuardKind::Regex(RegexRules {
 						action: Default::default(),
-						rules: vec![RegexRule::Regex {
-							pattern: regex::Regex::new("secret").unwrap(),
-						}],
+						rules: rules.clone(),
 					}),
 				}],
 				response: vec![],
@@ -4702,6 +4865,11 @@ mod tests {
 			policy.prompt_guard.is_some(),
 			"prompt guard config should be preserved"
 		);
+		let RequestGuardKind::Regex(merged) = &policy.prompt_guard.as_ref().unwrap().request[0].kind
+		else {
+			panic!("expected a regex guard");
+		};
+		assert!(Arc::ptr_eq(&merged.rules, &rules));
 		assert_eq!(policy.resolve_route("/v1/messages"), RouteType::Messages);
 		assert_eq!(policy.resolve_route("/v1/models"), RouteType::Passthrough);
 	}
@@ -4727,7 +4895,8 @@ mod tests {
 							action: Default::default(),
 							rules: vec![RegexRule::Regex {
 								pattern: regex::Regex::new("blocked-word").unwrap(),
-							}],
+							}]
+							.into(),
 						}),
 					}],
 					response: vec![],

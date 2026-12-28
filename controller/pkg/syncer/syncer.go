@@ -1,6 +1,7 @@
 package syncer
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"sync/atomic"
@@ -20,7 +21,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/api"
@@ -29,6 +29,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/translator"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/deployer"
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
@@ -41,8 +42,8 @@ import (
 )
 
 var (
-	logger                                = logging.New("agentgateway/syncer")
-	_      manager.LeaderElectionRunnable = &Syncer{}
+	logger                               = logging.New("agentgateway/syncer")
+	_      common.LeaderElectionRunnable = &Syncer{}
 )
 
 // Syncer synchronizes Kubernetes Gateway API resources with xDS for agentgateway proxies.
@@ -284,7 +285,7 @@ func (s *Syncer) buildFinalListenerSetStatus(
 			Name:        gwl.ParentObject.Name,
 			SectionName: gwl.ParentInfo.SectionName,
 		}}
-	}).AsCollection(append(krtopts.ToOptions("translator/ListenerSetListenersByParentSection"), utils.SectionedNamespacedNameIndexCollectionFunc)...)
+	})
 	return krt.NewCollection(listenerSetStatus,
 		func(ctx krt.HandlerContext, i krt.ObjectWithStatus[*gwv1.ListenerSet, gwv1.ListenerSetStatus]) *krt.ObjectWithStatus[*gwv1.ListenerSet, gwv1.ListenerSetStatus] {
 			// Skip if listenerset not allowed
@@ -304,7 +305,7 @@ func (s *Syncer) buildFinalListenerSetStatus(
 				counts[r.ListenerName]++
 			}
 			for idx, l := range i.Obj.Spec.Listeners {
-				gatewayListeners := krtutil.FetchIndexObjects(ctx, gatewayIndex, utils.SectionedNamespacedName{
+				gatewayListeners := gatewayIndex.Fetch(ctx, utils.SectionedNamespacedName{
 					Namespace:   i.Obj.Namespace,
 					Name:        i.Obj.Name,
 					SectionName: l.Name,
@@ -669,6 +670,7 @@ func (s *Syncer) buildAgwResources(
 		s.agwCollections.GRPCRoutes,
 		s.agwCollections.TCPRoutes,
 		s.agwCollections.TLSRoutes,
+		s.agwCollections.UDPRoutes,
 		s.agwCollections.Models,
 		krtopts,
 	)
@@ -683,7 +685,7 @@ func (s *Syncer) buildAgwResources(
 	}
 	listeners := krt.JoinCollection(listenerCollections, krtopts.ToOptions("resources/Listeners")...)
 
-	baseAgwRoutes, routeAttachments, ancestorBackends := translator.AgwRouteCollection(s.statusCollections, s.agwCollections.HTTPRoutes, s.agwCollections.GRPCRoutes, s.agwCollections.TCPRoutes, s.agwCollections.TLSRoutes, routeInputs, krtopts)
+	baseAgwRoutes, routeAttachments, ancestorBackends := translator.AgwRouteCollection(s.statusCollections, s.agwCollections.HTTPRoutes, s.agwCollections.GRPCRoutes, s.agwCollections.TCPRoutes, s.agwCollections.TLSRoutes, s.agwCollections.UDPRoutes, routeInputs, krtopts)
 	routeCollections := []krt.Collection[agwir.AgwResource]{baseAgwRoutes}
 	modelResources, modelAttachments, modelAncestors := translator.AgwModelCollection(s.statusCollections, s.agwCollections.Models, routeInputs, krtopts)
 	routeAttachments = krt.JoinCollection([]krt.Collection[*plugins.RouteAttachment]{routeAttachments, modelAttachments}, krtopts.ToOptions("translator/RouteAttachmentsWithModels")...)
@@ -706,7 +708,7 @@ func (s *Syncer) buildAgwResources(
 	agwRoutes := krt.JoinCollection(routeCollections, krtopts.ToOptions("resources/Routes")...)
 	routeAttachmentsIndex := krt.NewIndex(routeAttachments, "from", func(o *plugins.RouteAttachment) []utils.TypedNamespacedName {
 		return []utils.TypedNamespacedName{o.From}
-	}).AsCollection(append(krtopts.ToOptions("translator/RouteAttachmentsBySource"), utils.TypedNamespacedNameIndexCollectionFunc)...)
+	})
 
 	listenerFilterAncestors := krt.NewManyCollection(gatewayParents, func(krtctx krt.HandlerContext, object krt.IndexObject[string, *translator.GatewayListener]) []*utils.AncestorBackend {
 		if len(object.Objects) == 0 {
@@ -719,7 +721,6 @@ func (s *Syncer) buildAgwResources(
 	ancestorsIndex := krt.NewIndex(ancestorBackends, "ancestors", func(o *utils.AncestorBackend) []utils.TypedNamespacedName {
 		return []utils.TypedNamespacedName{o.Backend}
 	})
-	ancestorCollection := ancestorsIndex.AsCollection(append(krtopts.ToOptions("translator/AncestorBackendsByBackend"), utils.TypedNamespacedNameIndexCollectionFunc)...)
 
 	// Build a per-ListenerSet → parent-Gateway attachment index.
 	// Each entry maps the ListenerSet identity to its parent Gateway so that
@@ -746,9 +747,9 @@ func (s *Syncer) buildAgwResources(
 	listenerSetAttachmentsIdx := krt.NewIndex(listenerSetAttachments, "ls-to-gateway",
 		func(o *plugins.RouteAttachment) []utils.TypedNamespacedName {
 			return []utils.TypedNamespacedName{o.To}
-		}).AsCollection(append(krtopts.ToOptions("translator/ListenerSetGatewayAttachmentsByTarget"), utils.TypedNamespacedNameIndexCollectionFunc)...)
+		})
 
-	referenceIndex := plugins.BuildReferenceIndex(ancestorCollection, routeAttachmentsIndex, referenceTypes)
+	referenceIndex := plugins.BuildReferenceIndex(ancestorsIndex, routeAttachmentsIndex, referenceTypes)
 
 	// Phase 1: Collect policy references (e.g. ext_proc backendRefs) BEFORE building
 	// policies. This ensures BackendTLSPolicy can look up gateways for backends that
@@ -759,8 +760,7 @@ func (s *Syncer) buildAgwResources(
 	policyReferencesIndex := krt.NewIndex(joinedPolicyReferences, "policyReferences", func(o *plugins.PolicyAttachment) []utils.TypedNamespacedName {
 		return []utils.TypedNamespacedName{o.Backend}
 	})
-	policyReferencesIndexCollection := policyReferencesIndex.AsCollection(append(krtopts.ToOptions("references/PolicyReferencesByBackend"), utils.TypedNamespacedNameIndexCollectionFunc)...)
-	referenceIndex = referenceIndex.WithPolicyAttachments(policyReferencesIndexCollection)
+	referenceIndex = referenceIndex.WithPolicyAttachments(policyReferencesIndex)
 	referenceIndex = referenceIndex.WithListenerSetAttachments(listenerSetAttachmentsIdx)
 
 	// Phase 2: Build policies with the fully-populated reference index.
@@ -800,9 +800,9 @@ func (s *Syncer) buildBindsFromGateway(listeners []*translator.GatewayListener) 
 		tunnelProtocol api.Bind_TunnelProtocol
 		sawInternal    bool
 	}
-	byPort := map[uint32]*bindInfo{}
+	byPort := map[translator.BindPort]*bindInfo{}
 	for _, listener := range listeners {
-		port := uint32(listener.ParentInfo.Port) //nolint:gosec // G115: port is always in valid port range
+		port := translator.ListenerBindPort(listener.ParentInfo)
 		bi, ok := byPort[port]
 		if !ok {
 			// Initialize bindInfo with default zero values of protocol and tunnelProtocol enums
@@ -829,7 +829,10 @@ func (s *Syncer) buildBindsFromGateway(listeners []*translator.GatewayListener) 
 	}
 
 	binds := make([]agwir.AgwResource, 0, len(byPort))
-	for _, port := range slices.Sort(maps.Keys(byPort)) { // sorted for deterministic output
+	ports := slices.SortFunc(maps.Keys(byPort), func(a, b translator.BindPort) int { // sorted for deterministic output
+		return cmp.Or(cmp.Compare(a.Port, b.Port), cmp.Compare(a.BindKey(parentGateway), b.BindKey(parentGateway)))
+	})
+	for _, port := range ports {
 		bi := byPort[port]
 		mode := api.Bind_STANDARD
 		if bi.sawInternal {
@@ -837,8 +840,8 @@ func (s *Syncer) buildBindsFromGateway(listeners []*translator.GatewayListener) 
 		}
 		bind := translator.AgwBind{
 			Bind: &api.Bind{
-				Key:            fmt.Sprint(port) + "/" + parentGateway.String(),
-				Port:           port,
+				Key:            port.BindKey(parentGateway),
+				Port:           uint32(port.Port), //nolint:gosec // G115: port is always in valid port range
 				Protocol:       bi.protocol,
 				TunnelProtocol: bi.tunnelProtocol,
 				Mode:           mode,
@@ -859,7 +862,7 @@ func (s *Syncer) buildListenerFromGateway(obj *translator.GatewayListener) *agwi
 	l := &api.Listener{
 		Key:             obj.ResourceName(),
 		Name:            listenerName,
-		BindKey:         fmt.Sprint(obj.ParentInfo.Port) + "/" + obj.ParentGateway.Namespace + "/" + obj.ParentGateway.Name,
+		BindKey:         translator.ListenerBindPort(obj.ParentInfo).BindKey(obj.ParentGateway),
 		Hostname:        obj.ParentInfo.OriginalHostname,
 		TrafficPolicies: obj.FilterResult.Policies,
 	}
@@ -908,9 +911,8 @@ func defaultBuildAddressCollections(cols *plugins.AgwCollections, krtopts krtuti
 	}
 	serviceEntryVisibility := model.ServiceEntryVisibilityCollection(meshConfig.AsCollection(), opts)
 
-	waypoints := builder.WaypointsCollection(clusterId, cols.Gateways, cols.GatewayClasses, cols.Pods, opts)
+	waypoints := builder.WaypointsCollection(cols.Gateways, cols.GatewayClasses, cols.Pods, opts)
 	services := builder.ServicesCollection(
-		clusterId,
 		cols.Services,
 		cols.ServiceEntries,
 		waypoints,
@@ -1003,6 +1005,7 @@ func (s *Syncer) Start(ctx context.Context) error {
 
 	s.ready.Store(true)
 	<-ctx.Done()
+	s.NackPublisher.Shutdown()
 	return nil
 }
 

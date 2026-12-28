@@ -151,12 +151,7 @@ impl TCPProxy {
 				TransportProtocol::tcp
 			},
 		};
-		self
-			.inputs
-			.metrics
-			.downstream_connection
-			.get_or_create(&tcp_labels)
-			.inc();
+		let transport_metrics = self.inputs.metrics.track_downstream_connection(&tcp_labels);
 
 		let selected_listener = self.selected_listener.clone();
 		let inputs = self.inputs.clone();
@@ -243,7 +238,7 @@ impl TCPProxy {
 
 		// export rx/tx bytes on drop
 		let mut connection = connection;
-		connection.set_transport_metrics(self.inputs.metrics.clone(), tcp_labels);
+		connection.set_transport_metrics(transport_metrics);
 
 		inputs
 			.upstream
@@ -357,7 +352,10 @@ fn resolve_tunnel_backend_call(
 ) -> Result<BackendCall, ProxyError> {
 	let backend = super::resolve_tunnel_backend(&tunnel.proxy, inputs)?;
 	let policies = get_backend_policies(inputs, &backend, &tunnel.policies, None);
-	TCPProxy::build_backend_call(log, destination, inputs, &backend.backend, policies, None)
+	let mut call =
+		TCPProxy::build_backend_call(log, destination, inputs, &backend.backend, policies, None)?;
+	call.dynamic_backend = matches!(backend.backend, Backend::Dynamic(_, _));
+	Ok(call)
 }
 
 // Preserve TLS metadata authenticated by an outer transport layer while recording
@@ -542,7 +540,7 @@ fn select_tcp_backend(route: &TCPRoute) -> Option<TCPRouteBackendReference> {
 		.cloned()
 }
 
-fn resolve_backend(
+pub(super) fn resolve_backend(
 	b: TCPRouteBackendReference,
 	pi: &ProxyInputs,
 ) -> Result<TCPRouteBackend, ProxyError> {

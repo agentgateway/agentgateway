@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+binds:
+- port: 3000
+  listeners:
+  - routes:
+    - policies:
+        jwtAuth:
+          issuer: $AS_A_ISSUER
+          audiences:
+          - $AS_A_AUDIENCE
+          jwks:
+            url: $AS_A_JWKS_URL
+
+        backendAuth:
+          crossAppAccess:
+            profile: identityChaining
+            subjectToken:
+              # jwtAuth strips the inbound header after validation.
+              source:
+                expression: jwt.rawToken.unredacted()
+              tokenType: urn:ietf:params:oauth:token-type:access_token
+            identityProvider:
+              host: $AS_A_TOKEN_URL
+              clientAuth:
+                clientId: $AS_A_CLIENT_ID
+                method: clientSecretPost
+                clientSecret: $AS_A_CLIENT_SECRET
+            resourceAuthorizationServer:
+              host: $AS_B_TOKEN_URL
+              clientAuth:
+                clientId: $AS_B_CLIENT_ID
+                method: clientSecretPost
+                clientSecret: $AS_B_CLIENT_SECRET
+            # AS A binds the grant to this audience.
+            audience: $AS_B_ISSUER
+            scopes:
+            - $MCP_B_SCOPE
+
+      backends:
+      - mcp:
+          targets:
+          - name: domain-b
+            mcp:
+              host: $MCP_B_URL

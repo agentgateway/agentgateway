@@ -3,9 +3,7 @@ package utils
 import (
 	"fmt"
 	"strconv"
-	"strings"
 
-	"istio.io/istio/pkg/kube/krt"
 	"k8s.io/apimachinery/pkg/types"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -205,18 +203,6 @@ func TypedBackendTarget[T ~string](kind, backendNamespace, backendName string, s
 	}
 }
 
-var TypedNamespacedNameIndexCollectionFunc = krt.WithIndexCollectionFromString(func(s string) TypedNamespacedName {
-	parts := strings.Split(s, "/")
-	if len(parts) != 3 {
-		panic("invalid TypedNamespacedName: " + s)
-	}
-	return TypedNamespacedName{
-		Namespace: parts[1],
-		Name:      parts[2],
-		Kind:      parts[0],
-	}
-})
-
 type TypedNamespacedName struct {
 	types.NamespacedName
 	Kind string
@@ -225,18 +211,6 @@ type TypedNamespacedName struct {
 func (n TypedNamespacedName) String() string {
 	return n.Kind + "/" + n.NamespacedName.String()
 }
-
-var SectionedNamespacedNameIndexCollectionFunc = krt.WithIndexCollectionFromString(func(s string) SectionedNamespacedName {
-	parts := strings.Split(s, "/")
-	if len(parts) != 3 {
-		panic("invalid SectionedNamespacedName: " + s)
-	}
-	return SectionedNamespacedName{
-		Namespace:   parts[0],
-		Name:        parts[1],
-		SectionName: gwv1.SectionName(parts[2]),
-	}
-})
 
 type SectionedNamespacedName struct {
 	types.NamespacedName

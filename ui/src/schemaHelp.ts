@@ -5,14 +5,7 @@ import configSchema from '@/generated/schema.json';
 type JsonObject = { [key: string]: unknown };
 const schema = configSchema as JsonObject;
 type Primitive =
-	| string
-	| number
-	| boolean
-	| bigint
-	| symbol
-	| null
-	| undefined
-	| ((...args: never[]) => unknown);
+	string | number | boolean | bigint | symbol | null | undefined | ((...args: never[]) => unknown);
 type DotPrefix<T extends string> = T extends '' ? '' : `.${T}`;
 type KnownStringKeys<T> = {
 	[K in keyof T]: K extends string ? (string extends K ? never : K) : never;
@@ -46,6 +39,9 @@ export type SchemaHelp = {
 		fallback?: string
 	): string | undefined;
 	objectProperties(path: Array<string | number>): string[];
+	// The description of the oneOf/anyOf variant of a definition selected by `key`: a property
+	// it has, its const value, or the const value of one of its properties.
+	variant(defName: string, key: string, fallback?: string): string | undefined;
 };
 
 const helpOverrides: Record<string, string> = {
@@ -108,10 +104,57 @@ export function useSchemaHelp(): SchemaHelp {
 				const properties = (value as { properties?: unknown }).properties;
 				if (!properties || typeof properties !== 'object') return [];
 				return Object.keys(properties);
+			},
+			variant(defName: string, key: string, fallback?: string) {
+				const description = variantDescription(schema, readPath(schema, ['$defs', defName]), key);
+				return description ? plainDescription(description) : fallback;
 			}
 		}),
 		[]
 	);
+}
+
+function variantDescription(
+	schema: JsonObject | null,
+	node: unknown,
+	key: string
+): string | undefined {
+	const resolved = resolveSchemaNode(schema, node) as JsonObject | undefined;
+	const variants = [resolved?.oneOf, resolved?.anyOf].flatMap(list =>
+		Array.isArray(list) ? list : []
+	);
+	for (const variant of variants) {
+		const option = resolveSchemaNode(schema, variant) as JsonObject | undefined;
+		if (!option) continue;
+		const properties = (option.properties ?? {}) as Record<string, JsonObject>;
+		const matches =
+			option.const === key ||
+			key in properties ||
+			Object.values(properties).some(property => constsOf(schema, property).includes(key));
+		const description = typeof option.description === 'string' ? option.description.trim() : '';
+		if (matches && description) return description;
+		const nested =
+			variantDescription(schema, option, key) ??
+			Object.values(properties)
+				.map(property => variantDescription(schema, property, key))
+				.find(Boolean);
+		if (nested) return nested;
+	}
+	return undefined;
+}
+
+// Schema descriptions are Rust doc comments: hard-wrapped, with `code` spans.
+export function plainDescription(text: string) {
+	return text.replace(/`([^`]+)`/g, '$1').replace(/\s*\n\s*/g, ' ');
+}
+
+function constsOf(schema: JsonObject | null, node: unknown): unknown[] {
+	const resolved = resolveSchemaNode(schema, node) as JsonObject | undefined;
+	if (!resolved) return [];
+	const variants = [resolved.oneOf, resolved.anyOf].flatMap(list =>
+		Array.isArray(list) ? list : []
+	);
+	return [resolved.const, ...variants.flatMap(variant => constsOf(schema, variant))];
 }
 
 function schemaDescription(schema: JsonObject | null, path: Array<string | number>) {

@@ -17,6 +17,13 @@ binds:
                 endpoint: your-resource-name.cognitiveservices.azure.com
                 analyzeText:
                   severityThreshold: 2
+                  # Alternative: per-category thresholds (mutually exclusive with
+                  # severityThreshold). Omitted categories are never blocked.
+                  # categoryThresholds:
+                  #   hate: 4
+                  #   selfHarm: 2
+                  #   sexual: 4
+                  #   violence: 6
                 detectJailbreak: {}
             response:
             - azureContentSafety:

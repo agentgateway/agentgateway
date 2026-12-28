@@ -46,5 +46,10 @@ info:
         "content": "Output exactly: BEFORE STOPPROBE AFTER"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "top_k"
+    ]
   }
 }

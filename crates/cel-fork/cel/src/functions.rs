@@ -176,7 +176,7 @@ pub fn size<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<
 	let size = match value {
 		Value::List(l) => l.len(),
 		Value::Map(m) => m.len(),
-		Value::String(s) => s.as_ref().len(),
+		Value::String(s) => s.as_ref().chars().count(),
 		Value::Bytes(b) => b.as_ref().len(),
 		value => return Err(ftx.error(format!("cannot determine the size of {value:?}"))),
 	};
@@ -223,9 +223,11 @@ pub fn contains<'a>(
 	let arg: Value<'a> = arg.load_value(ftx)?;
 	Ok(Value::Bool(match this {
 		Value::List(v) => v.as_ref().contains(&arg),
-		Value::Map(v) => v.contains_key(
-			&KeyRef::try_from(&arg).map_err(|v| ExecutionError::UnsupportedKeyType(v.as_static()))?,
-		),
+		Value::Map(v) => match KeyRef::try_from(&arg) {
+			Ok(key) => v.get(&key).is_some(),
+			Err(Value::Float(_)) => false,
+			Err(v) => return Err(ExecutionError::UnsupportedKeyType(v.as_static())),
+		},
 		Value::String(s) => {
 			if let Value::String(arg) = arg {
 				s.as_ref().contains(arg.as_ref())
@@ -278,8 +280,13 @@ pub fn string<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 		Value::UInt(v) => Value::String(v.to_string().into()),
 		Value::Float(v) => Value::String(v.to_string().into()),
 		Value::Bytes(v) => Value::String(StringValue::Owned(Arc::from(
-			String::from_utf8_lossy(v.as_ref()).as_ref(),
+			std::str::from_utf8(v.as_ref()).map_err(|e| ftx.error(format!("invalid UTF-8: {e}")))?,
 		))),
+		// Opaque types may provide their own `string` conversion.
+		Value::Object(o) => match o.call_function("string", ftx) {
+			Some(res) => return res,
+			None => return Err(ftx.error(format!("cannot convert {o:?} to string"))),
+		},
 		v => return Err(ftx.error(format!("cannot convert {v:?} to string"))),
 	})
 }
@@ -287,6 +294,11 @@ pub fn string<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 pub fn type_<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 	let value = ftx.this_or_arg_value()?;
 	Ok(Value::Type(crate::objects::type_of_value(&value)))
+}
+
+/// `dyn(x)` returns `x` unchanged; it only affects type checking.
+pub fn dyn_<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
+	ftx.value_unmaterialized(0)
 }
 
 pub fn bytes<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
@@ -320,7 +332,8 @@ pub fn uint<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 			.map(Value::UInt)
 			.map_err(|e| ftx.error(format!("string parse error: {e}")))?,
 		Value::Float(v) => {
-			if v > u64::MAX as f64 || v < u64::MIN as f64 {
+			// `u64::MAX as f64` rounds up to 2^64, so the exclusive bound also rejects saturating values. NaN fails both comparisons.
+			if !(v >= 0.0 && v < u64::MAX as f64) {
 				return Err(ftx.error("unsigned integer overflow"));
 			}
 			Value::UInt(v as u64)
@@ -335,6 +348,21 @@ pub fn uint<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 }
 
 // Performs a type conversion on the target.
+pub fn bool<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
+	let this = ftx.this_or_arg_value()?;
+	Ok(match this {
+		Value::Bool(v) => Value::Bool(v),
+		// The same strings cel-cpp and cel-java accept.
+		Value::String(v) => match v.as_ref() {
+			"1" | "t" | "true" | "TRUE" | "True" => Value::Bool(true),
+			"0" | "f" | "false" | "FALSE" | "False" => Value::Bool(false),
+			s => return Err(ftx.error(format!("cannot convert {s:?} to bool"))),
+		},
+		v => return Err(ftx.error(format!("cannot convert {v:?} to bool"))),
+	})
+}
+
+// Performs a type conversion on the target.
 pub fn int<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 	let this = ftx.this_or_arg_value()?;
 	Ok(match this {
@@ -344,13 +372,15 @@ pub fn int<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 			.map(Value::Int)
 			.map_err(|e| ftx.error(format!("string parse error: {e}")))?,
 		Value::Float(v) => {
-			if v > i64::MAX as f64 || v < i64::MIN as f64 {
+			// `i64::MAX as f64` rounds up to 2^63, so the exclusive bounds also reject saturating values. NaN fails both comparisons.
+			if !(v > i64::MIN as f64 && v < i64::MAX as f64) {
 				return Err(ftx.error("integer overflow"));
 			}
 			Value::Int(v as i64)
 		},
 		Value::Int(v) => Value::Int(v),
 		Value::UInt(v) => Value::Int(v.try_into().map_err(|_| ftx.error("integer overflow"))?),
+		Value::Timestamp(t) => Value::Int(t.timestamp()),
 		v => return Err(ftx.error(format!("cannot convert {v:?} to int"))),
 	})
 }
@@ -522,7 +552,7 @@ pub mod time {
 	/// Timestamp converts the provided argument into a [`Value::Timestamp`] value.
 	pub fn timestamp<'a>(ftx: &mut FunctionContext<'a, '_>, value: Argument) -> ResolveResult<'a> {
 		let value: Value = value.load_value(ftx)?;
-		Ok(Value::Timestamp(match value {
+		let ts = match value {
 			Value::String(value) => _timestamp(value.as_ref())?,
 			Value::Timestamp(value) => value,
 			Value::Int(value) => chrono::FixedOffset::east_opt(0)
@@ -531,14 +561,30 @@ pub mod time {
 				.single()
 				.ok_or_else(|| ftx.error("timestamp out of range"))?,
 			v => return Err(ftx.error(format!("cannot convert {v:?} to timestamp"))),
-		}))
+		};
+		if crate::types::time::out_of_range(&ts) {
+			return Err(ftx.error("timestamp out of range"));
+		}
+		Ok(Value::Timestamp(ts))
 	}
 
-	/// A wrapper around [`parse_duration`] that converts errors into [`ExecutionError`].
-	/// and only returns the duration, rather than returning the remaining input.
+	/// A wrapper around [`parse_duration`] that converts errors into [`ExecutionError`],
+	/// and rejects trailing input and durations outside the CEL range.
 	fn _duration(i: &str) -> Result<chrono::Duration> {
-		let (_, duration) = crate::duration::parse_duration(i)
+		let (rest, duration) = crate::duration::parse_duration(i)
 			.map_err(|e| ExecutionError::function_error("duration", e.to_string()))?;
+		if !rest.is_empty() {
+			return Err(ExecutionError::function_error(
+				"duration",
+				format!("invalid duration: trailing input {rest:?}"),
+			));
+		}
+		if crate::duration::out_of_range(&duration) {
+			return Err(ExecutionError::function_error(
+				"duration",
+				"range error parsing duration",
+			));
+		}
 		Ok(duration)
 	}
 
@@ -547,13 +593,27 @@ pub mod time {
 			.map_err(|e| ExecutionError::function_error("timestamp", e.to_string()))
 	}
 	//
+	/// Timezone arguments (`ts.getHours('America/New_York')`) are not supported.
+	fn reject_timezone(ftx: &FunctionContext) -> Result<()> {
+		if ftx.args.len() > usize::from(ftx.this.is_none()) {
+			return Err(ftx.error("timezone argument is not supported"));
+		}
+		Ok(())
+	}
+
 	pub fn timestamp_year<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
-		let this: chrono::DateTime<chrono::FixedOffset> = this.load_or_arg(ftx)?;
+		reject_timezone(ftx)?;
+		let this = this
+			.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?
+			.naive_utc();
 		Ok(Value::Int(this.year() as i64))
 	}
 
 	pub fn timestamp_month<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
-		let this: chrono::DateTime<chrono::FixedOffset> = this.load_or_arg(ftx)?;
+		reject_timezone(ftx)?;
+		let this = this
+			.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?
+			.naive_utc();
 		Ok(Value::Int(this.month0() as i64))
 	}
 
@@ -561,7 +621,10 @@ pub mod time {
 		ftx: &mut FunctionContext<'a, '_>,
 		this: This,
 	) -> ResolveResult<'a> {
-		let this: chrono::DateTime<chrono::FixedOffset> = this.load_or_arg(ftx)?;
+		reject_timezone(ftx)?;
+		let this = this
+			.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?
+			.naive_utc();
 		Ok(Value::Int(this.ordinal0() as i64))
 	}
 
@@ -569,52 +632,65 @@ pub mod time {
 		ftx: &mut FunctionContext<'a, '_>,
 		this: This,
 	) -> ResolveResult<'a> {
-		let this: chrono::DateTime<chrono::FixedOffset> = this.load_or_arg(ftx)?;
+		reject_timezone(ftx)?;
+		let this = this
+			.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?
+			.naive_utc();
 		Ok(Value::Int(this.day0() as i64))
 	}
 
 	pub fn timestamp_date<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
-		let this: chrono::DateTime<chrono::FixedOffset> = this.load_or_arg(ftx)?;
+		reject_timezone(ftx)?;
+		let this = this
+			.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?
+			.naive_utc();
 		Ok(Value::Int(this.day() as i64))
 	}
 
 	pub fn timestamp_weekday<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
-		let this: chrono::DateTime<chrono::FixedOffset> = this.load_or_arg(ftx)?;
+		reject_timezone(ftx)?;
+		let this = this
+			.load_or_arg::<chrono::DateTime<chrono::FixedOffset>>(ftx)?
+			.naive_utc();
 		Ok(Value::Int(this.weekday().num_days_from_sunday() as i64))
 	}
 
 	pub fn get_hours<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
+		reject_timezone(ftx)?;
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
-			Value::Timestamp(ts) => (ts.hour() as i32).into(),
-			Value::Duration(d) => (d.num_hours() as i32).into(),
+			Value::Timestamp(ts) => (ts.naive_utc().hour() as i32).into(),
+			Value::Duration(d) => Value::Int(d.num_hours()),
 			_ => return Err(ftx.error("expected timestamp or duration")),
 		})
 	}
 
 	pub fn get_minutes<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
+		reject_timezone(ftx)?;
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
-			Value::Timestamp(ts) => (ts.minute() as i32).into(),
-			Value::Duration(d) => (d.num_minutes() as i32).into(),
+			Value::Timestamp(ts) => (ts.naive_utc().minute() as i32).into(),
+			Value::Duration(d) => Value::Int(d.num_minutes()),
 			_ => return Err(ftx.error("expected timestamp or duration")),
 		})
 	}
 
 	pub fn get_seconds<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
+		reject_timezone(ftx)?;
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
-			Value::Timestamp(ts) => (ts.second() as i32).into(),
-			Value::Duration(d) => (d.num_seconds() as i32).into(),
+			Value::Timestamp(ts) => (ts.naive_utc().second() as i32).into(),
+			Value::Duration(d) => Value::Int(d.num_seconds()),
 			_ => return Err(ftx.error("expected timestamp or duration")),
 		})
 	}
 
 	pub fn get_milliseconds<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
+		reject_timezone(ftx)?;
 		let this: Value = this.load_or_arg_value(ftx)?;
 		Ok(match this {
 			Value::Timestamp(ts) => (ts.timestamp_subsec_millis() as i32).into(),
-			Value::Duration(d) => (d.num_milliseconds() as i32).into(),
+			Value::Duration(d) => Value::Int(d.num_milliseconds()),
 			_ => return Err(ftx.error("expected timestamp or duration")),
 		})
 	}
@@ -737,6 +813,7 @@ mod tests {
 			("size of list", "size([1, 2, 3]) == 3"),
 			("size of map", "size({'a': 1, 'b': 2, 'c': 3}) == 3"),
 			("size of string", "size('foo') == 3"),
+			("size of string counts code points", "size('héllo') == 5"),
 			("size of bytes", "size(b'foo') == 3"),
 			("size as a list method", "[1, 2, 3].size() == 3"),
 			("size as a string method", "'foobar'.size() == 6"),
@@ -973,6 +1050,10 @@ mod tests {
 				"timestamp('2023-05-28T00:00:00Z').getDayOfWeek() == 0",
 			),
 			(
+				"timestamp getters use UTC",
+				"timestamp('2023-05-28T02:00:00+05:00').getHours() == 21 && timestamp('2023-05-28T02:00:00+05:00').getDate() == 27",
+			),
+			(
 				"timestamp getHours",
 				"timestamp('2023-05-28T02:00:00Z').getHours() == 2",
 			),
@@ -1014,6 +1095,26 @@ mod tests {
                 "Overflow from binary operator 'sub': Timestamp(0001-01-01T00:00:00+00:00), Duration(TimeDelta { secs: 1, nanos: 0 })",
             ),
             (
+                "timestamp before year 1",
+                "timestamp('0000-01-01T00:00:00Z')",
+                "Error executing function 'timestamp': timestamp out of range",
+            ),
+            (
+                "timestamp after year 9999",
+                "timestamp(253402300800)",
+                "Error executing function 'timestamp': timestamp out of range",
+            ),
+            (
+                "duration plus timestamp overflow",
+                "duration('1s') + timestamp('9999-12-31T23:59:59Z')",
+                "Overflow from binary operator 'add': Timestamp(9999-12-31T23:59:59+00:00), Duration(TimeDelta { secs: 1, nanos: 0 })",
+            ),
+            (
+                "timezone argument",
+                "timestamp('2023-05-28T00:00:00Z').getHours('America/New_York')",
+                "Error executing function 'getHours': timezone argument is not supported",
+            ),
+            (
                 "timestamp underflow",
                 "timestamp('0001-01-01T00:00:00Z') + duration('-1s')",
                 "Overflow from binary operator 'add': Timestamp(0001-01-01T00:00:00+00:00), Duration(TimeDelta { secs: -1, nanos: 0 })",
@@ -1053,6 +1154,10 @@ mod tests {
 				"duration('1s500ms').getMilliseconds() == 1500",
 			),
 			(
+				"duration getMilliseconds beyond i32",
+				"duration('600h').getMilliseconds() == 2160000000",
+			),
+			(
 				"duration getHours overflow",
 				"duration('25h').getHours() == 25",
 			),
@@ -1068,9 +1173,28 @@ mod tests {
 				"duration duration",
 				"duration(duration('13s')).getSeconds() == 13",
 			),
+			(
+				"duration beyond 292 years",
+				"duration('80000000h').getHours() == 80000000",
+			),
 		]
 		.iter()
 		.for_each(assert_script);
+
+		[
+			(
+				"trailing input",
+				"duration('1sfoo')",
+				"Error executing function 'duration': invalid duration: trailing input \"foo\"",
+			),
+			(
+				"out of range",
+				"duration('100000000000h')",
+				"Error executing function 'duration': range error parsing duration",
+			),
+		]
+		.iter()
+		.for_each(assert_error);
 	}
 
 	#[test]
@@ -1185,6 +1309,11 @@ mod tests {
 		]
 		.iter()
 		.for_each(assert_script);
+		assert_error(&(
+			"invalid UTF-8",
+			"string(b'\\xff')",
+			"Error executing function 'string': invalid UTF-8: invalid utf-8 sequence of 1 bytes from index 0",
+		));
 	}
 
 	#[test]
@@ -1225,9 +1354,53 @@ mod tests {
 			("int", "10.int() == 10"),
 			("uint", "10.uint().int() == 10"),
 			("double", "10.5.int() == 10"),
+			("timestamp", "int(timestamp('1970-01-01T00:01:00Z')) == 60"),
 		]
 		.iter()
 		.for_each(assert_script);
+		[
+			(
+				"NaN",
+				"int(double('NaN'))",
+				"Error executing function 'int': integer overflow",
+			),
+			(
+				"saturating double",
+				"int(9223372036854775807.0)",
+				"Error executing function 'int': integer overflow",
+			),
+			(
+				"NaN to uint",
+				"uint(double('NaN'))",
+				"Error executing function 'uint': unsigned integer overflow",
+			),
+		]
+		.iter()
+		.for_each(assert_error);
+	}
+
+	#[test]
+	fn test_dyn() {
+		assert_script(&("dyn", "dyn(1) == 1 && dyn([1]).size() == 1"));
+	}
+
+	#[test]
+	fn test_bool() {
+		[
+			("bool", "bool(true)"),
+			(
+				"string",
+				"bool('true') && bool('True') && bool('t') && bool('1')",
+			),
+			("string false", "!bool('FALSE') && !bool('f') && !bool('0')"),
+		]
+		.iter()
+		.for_each(assert_script);
+		assert_error(&(
+			"invalid string",
+			"bool('yes')",
+			"Error executing function 'bool': cannot convert \"yes\" to bool",
+		));
 	}
 
 	#[test]

@@ -34,5 +34,8 @@ data: {"type":"message_stop"}
   "response_id": "9W7VaabzK7KPjMcPnYGiuAU",
   "finish_reasons": [
     "stop"
+  ],
+  "completion": [
+    "Neptune was found by mathematics."
   ]
 }

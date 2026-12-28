@@ -9,20 +9,18 @@ import (
 	"log/slog"
 	"strings"
 
-	chartv2 "helm.sh/helm/v4/pkg/chart/v2"
 	"istio.io/istio/pkg/kube/kclient"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	agwplugins "github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/deployer/strategicpatch"
-	"github.com/agentgateway/agentgateway/controller/pkg/helm"
 )
 
 // Inputs is the set of options used to configure gateway/inference pool deployment.
@@ -45,12 +43,16 @@ type InMemoryGatewayParametersConfig struct {
 
 var (
 	// ErrNoValidPorts is returned when no valid ports are found for the Gateway
-	ErrNoValidPorts = errors.New("no valid ports")
-	// ErrSessionKey is returned when the Gateway's managed session key Secret cannot be read or created
-	ErrSessionKey = errors.New("session key unavailable")
+	ErrNoValidPorts        = errors.New("no valid ports")
+	ErrResourceUnavailable = errors.New("required resource unavailable")
+	// ErrManagedKey is returned when one of the Gateway's managed key Secrets cannot be read or created
+	ErrManagedKey = fmt.Errorf("%w: managed key unavailable", ErrResourceUnavailable)
 )
 
-const sessionKeyChecksumAnnotation = "checksum/session-key"
+const (
+	sessionKeyChecksumAnnotation    = "checksum/session-key"
+	oidcCookieKeyChecksumAnnotation = "checksum/oidc-cookie-key"
+)
 
 func NewGatewayParameters(cli apiclient.Client, inputs *Inputs) *GatewayParameters {
 	gp := &GatewayParameters{
@@ -75,6 +77,7 @@ func (gp *GatewayParameters) WithHelmValuesGeneratorOverride(generator HelmValue
 func (gp *GatewayParameters) WithSessionKeyGenerator(generator func() (string, error)) *GatewayParameters {
 	if gp.agwHelmValuesGenerator != nil && generator != nil {
 		gp.agwHelmValuesGenerator.sessionKeys.SetGenerator(generator)
+		gp.agwHelmValuesGenerator.oidcCookieKeys.SetGenerator(generator)
 	}
 	return gp
 }
@@ -88,11 +91,7 @@ func (gp *GatewayParameters) GetAgentgatewayParametersClient() kclient.Client[*a
 	return nil
 }
 
-func LoadAgentgatewayChart() (*chartv2.Chart, error) {
-	return loadChart(helm.AgentgatewayHelmChart)
-}
-
-func (gp *GatewayParameters) GetValues(ctx context.Context, obj client.Object) (map[string]any, error) {
+func (gp *GatewayParameters) GetValues(ctx context.Context, obj common.KubeObject) (map[string]any, error) {
 	generator, err := gp.getHelmValuesGenerator(obj)
 	if err != nil {
 		return nil, err
@@ -117,7 +116,7 @@ func (gp *GatewayParameters) GetCacheSyncHandlers() []cache.InformerSynced {
 // It applies GatewayParameters or AgentgatewayParameters overlays to the rendered objects.
 // When both GatewayClass and Gateway have parameters, the overlays
 // are applied in order: GatewayClass first, then Gateway on top.
-func (gp *GatewayParameters) PostProcessObjects(ctx context.Context, obj client.Object, rendered []client.Object) ([]client.Object, error) {
+func (gp *GatewayParameters) PostProcessObjects(ctx context.Context, obj common.KubeObject, rendered []common.KubeObject) ([]common.KubeObject, error) {
 	// Check if override implements ObjectPostProcessor and delegate to it
 	if gp.helmValuesGeneratorOverride != nil {
 		if postProcessor, ok := gp.helmValuesGeneratorOverride.(ObjectPostProcessor); ok {
@@ -168,28 +167,31 @@ func (gp *GatewayParameters) PostProcessObjects(ctx context.Context, obj client.
 		if err := gp.agwHelmValuesGenerator.sessionKeys.Apply(ctx, gw, rendered); err != nil {
 			return nil, err
 		}
+		if err := gp.agwHelmValuesGenerator.oidcCookieKeys.Apply(ctx, gw, rendered); err != nil {
+			return nil, err
+		}
 	}
 
 	return rendered, nil
 }
 
-// Apply creates the managed session key when the rendered workload references it
+// Apply creates the managed key when the rendered workload references it
 // and adds its checksum to the workload pod template.
-func (s *SessionKeys) Apply(ctx context.Context, gw *gwv1.Gateway, rendered []client.Object) error {
-	if !referencesManagedSessionKey(rendered, SessionKeySecretName(gw.Name)) {
+func (s *SessionKeys) Apply(ctx context.Context, gw *gwv1.Gateway, rendered []common.KubeObject) error {
+	if !referencesManagedKey(rendered, s.secretName(gw.Name)) {
 		return nil
 	}
 
 	key, err := s.Get(ctx, gw)
 	if err != nil {
-		return fmt.Errorf("%w for Gateway %s/%s: %w", ErrSessionKey, gw.Namespace, gw.Name, err)
+		return fmt.Errorf("%w (%s) for Gateway %s/%s: %w", ErrManagedKey, s.secretName(gw.Name), gw.Namespace, gw.Name, err)
 	}
-	AddSessionKeyChecksum(rendered, key)
+	AddKeyChecksum(rendered, s.checksumAnnotation, key)
 	return nil
 }
 
-// AddSessionKeyChecksum annotates workload pod templates so proxies restart when the key changes.
-func AddSessionKeyChecksum(rendered []client.Object, key string) {
+// AddKeyChecksum annotates workload pod templates so proxies restart when the key changes.
+func AddKeyChecksum(rendered []common.KubeObject, annotation, key string) {
 	sum := sha256.Sum256([]byte(key))
 	checksum := hex.EncodeToString(sum[:])
 
@@ -206,11 +208,11 @@ func AddSessionKeyChecksum(rendered []client.Object, key string) {
 		if template.Annotations == nil {
 			template.Annotations = map[string]string{}
 		}
-		template.Annotations[sessionKeyChecksumAnnotation] = checksum
+		template.Annotations[annotation] = checksum
 	}
 }
 
-func referencesManagedSessionKey(rendered []client.Object, secretName string) bool {
+func referencesManagedKey(rendered []common.KubeObject, secretName string) bool {
 	for _, obj := range rendered {
 		var template *corev1.PodTemplateSpec
 		switch workload := obj.(type) {
@@ -221,25 +223,22 @@ func referencesManagedSessionKey(rendered []client.Object, secretName string) bo
 		default:
 			continue
 		}
-		for _, container := range template.Spec.Containers {
-			for _, env := range container.Env {
-				if env.Name == sessionKeyEnvVar && env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil &&
-					env.ValueFrom.SecretKeyRef.Name == secretName && env.ValueFrom.SecretKeyRef.Key == "key" {
-					return true
-				}
+		for _, volume := range template.Spec.Volumes {
+			if volume.Secret != nil && volume.Secret.SecretName == secretName {
+				return true
 			}
 		}
 	}
 	return false
 }
 
-func GatewayReleaseNameAndNamespace(obj client.Object) (string, string) {
+func GatewayReleaseNameAndNamespace(obj common.KubeObject) (string, string) {
 	// A helm release is never installed, only a template is generated, so the name doesn't matter
 	// Use a hard-coded name to avoid going over the 53 character name limit
 	return "release-name-placeholder", obj.GetNamespace()
 }
 
-func (gp *GatewayParameters) getHelmValuesGenerator(obj client.Object) (HelmValuesGenerator, error) {
+func (gp *GatewayParameters) getHelmValuesGenerator(obj common.KubeObject) (HelmValuesGenerator, error) {
 	gw, ok := obj.(*gwv1.Gateway)
 	if !ok {
 		return nil, fmt.Errorf("expected a Gateway resource, got %s", obj.GetObjectKind().GroupVersionKind().String())

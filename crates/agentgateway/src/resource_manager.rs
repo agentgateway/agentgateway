@@ -577,7 +577,7 @@ impl ResourceManager {
 		let FetchResult { content, next } = match result {
 			Ok(result) => result,
 			Err(e) => {
-				warn!(resource = %resource_key(&resource), "failed to refresh resource: {e}");
+				warn!(resource = %resource_key(&resource), "failed to refresh resource: {e:#}");
 				if !self.is_active(&resource) {
 					return;
 				}

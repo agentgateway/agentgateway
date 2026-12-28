@@ -68,5 +68,11 @@ info:
         "content": "Return CACHE_CONTROL_OK"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "system[1].cache_control",
+      "messages[0].content[0].cache_control"
+    ]
   }
 }

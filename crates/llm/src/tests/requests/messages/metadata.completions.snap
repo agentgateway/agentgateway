@@ -44,5 +44,10 @@ info:
         "content": "Hello"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "metadata.department"
+    ]
   }
 }
