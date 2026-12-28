@@ -690,13 +690,6 @@ func ProcessParentReferences[T any](
 ) []agwir.AgwResource {
 	resources := make([]agwir.AgwResource, 0, len(parentRefs))
 
-	// Build the "allowed" set from FilteredReferences (listener-scoped).
-	allowed := make(map[string]struct{})
-	for _, p := range FilteredReferences(parentRefs) {
-		k := fmt.Sprintf("%s/%s/%s/%s", p.ParentKey.Namespace, p.ParentKey.Name, p.ParentKey.Kind, string(p.ParentSection))
-		allowed[k] = struct{}{}
-	}
-
 	// Aggregate per parentRef target for status; also track whether any raw parent was cross-namespace.
 	// A ListenerSet and its parent Gateway may resolve to the same data-plane Gateway, but their
 	// Route Accepted conditions must be evaluated independently.
@@ -731,25 +724,16 @@ func ProcessParentReferences[T any](
 
 	// Consider each raw parentRef (listener-scoped) for mapping.
 	for _, parent := range parentRefs {
-		gwNN := parent.ParentGateway
-		listener := string(parent.ParentSection)
-		keyStr := fmt.Sprintf("%s/%s/%s/%s", parent.ParentKey.Namespace, parent.ParentKey.Name, parent.ParentKey.Kind, listener)
-		_, isAllowed := allowed[keyStr]
-
-		if isAllowed {
-			if a := agg[parentStatusKey(parent)]; a != nil {
-				a.anyAllowed = true
-			}
-		}
-		// Only attach resources when listener is allowed. Even if ResolvedRefs is false,
+		// Only attach resources when the parent accepted the route. Even if ResolvedRefs is false,
 		// we still attach so any DirectResponse policy can return 5xx as required.
-		if !isAllowed {
+		if parent.DeniedReason != nil {
 			continue
 		}
+		agg[parentStatusKey(parent)].anyAllowed = true
 		routes := gwResult.Routes
 		for i := range routes {
 			if r := resourceMapper(routes[i], parent); r != nil {
-				resources = append(resources, ToResourceForGateway(gwNN, r))
+				resources = append(resources, ToResourceForGateway(parent.ParentGateway, r))
 			}
 		}
 	}

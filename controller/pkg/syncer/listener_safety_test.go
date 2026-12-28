@@ -134,6 +134,47 @@ func TestListenerSafetyServiceParentResolver(t *testing.T) {
 	}
 }
 
+func TestServiceParentResolverMultipleGateways(t *testing.T) {
+	service := &corev1.Service{Name: "api", Namespace: "payments", Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 80}}}}
+	route := &gwv1.HTTPRoute{
+		Name: "service-route", Namespace: "infra-a",
+		Spec: gwv1.HTTPRouteSpec{
+			CommonRouteSpec: gwv1.CommonRouteSpec{ParentRefs: []gwv1.ParentReference{{
+				Group: new(gwv1.Group("")), Kind: new(gwv1.Kind("Service")), Namespace: new(gwv1.Namespace("payments")), Name: "api",
+			}}},
+			Rules: []gwv1.HTTPRouteRule{{}},
+		},
+	}
+	allowedGateway := types.NamespacedName{Namespace: "infra-a", Name: "waypoint"}
+	deniedGateway := types.NamespacedName{Namespace: "infra-b", Name: "waypoint"}
+	inputs := []any{gatewayClassYAML, service, route, &corev1.Namespace{Name: "payments"}}
+	var parents []*plugins.ParentInfo
+	for _, name := range []types.NamespacedName{allowedGateway, deniedGateway} {
+		gw := safetyGateway()
+		gw.Namespace, gw.Name = name.Namespace, name.Name
+		inputs = append(inputs, gw, &corev1.Namespace{Name: name.Namespace})
+		parents = append(parents, &plugins.ParentInfo{
+			ParentGateway: name,
+			ServiceKey:    &types.NamespacedName{Namespace: service.Namespace, Name: service.Name},
+			AllowedKinds:  []gwv1.RouteGroupKind{{Kind: "HTTPRoute"}},
+		})
+	}
+	ctx := testutils.BuildMockPolicyContext(t, inputs)
+	_, s := testutils.SyncerWithExtensions(t, ctx, nil, plugins.AgwPlugin{
+		AddResourceExtension: &plugins.AddResourcesPlugin{ParentResolvers: []plugins.ParentResolver{testExtensionResolver{parents: parents, kind: "Service"}}},
+	}, nil, syncer.WithBuildReferenceTypes(func(_ *plugins.AgwCollections, base plugins.ReferenceTypes) plugins.ReferenceTypes {
+		base.AllowedParentReferences.Insert(schema.GroupKind{Kind: "Service"})
+		return base
+	}))
+	var routeGateways []types.NamespacedName
+	for _, resource := range s.Outputs.Resources.List() {
+		if resource.Resource.GetRoute() != nil {
+			routeGateways = append(routeGateways, resource.Gateway)
+		}
+	}
+	assert.Equal(t, []types.NamespacedName{allowedGateway}, routeGateways)
+}
+
 func TestListenerSafetyExtensionResolverAndDormantRoutes(t *testing.T) {
 	for _, conflicted := range []bool{false, true} {
 		name := "programmed"
