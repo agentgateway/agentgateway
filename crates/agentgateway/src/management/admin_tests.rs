@@ -83,9 +83,10 @@ async fn trace_sse_stream_does_not_repoll_after_eof() {
 
 #[tokio::test]
 async fn effective_policies() {
-	use crate::types::proto::agent::Resource;
 	use agent_xds::{Handler, XdsResource, XdsUpdate};
 	use prost_reflect::DynamicMessage;
+
+	use crate::types::proto::agent::Resource;
 
 	let descriptor = protox::Compiler::new(["../protos/proto"])
 		.unwrap()
