@@ -691,6 +691,10 @@ pub struct LocalUIConfig {
 	#[serde(default, deserialize_with = "de_gateway_refs")]
 	#[cfg_attr(feature = "schema", schemars(with = "LocalGatewayRefs"))]
 	gateways: Vec<Strng>,
+	/// hostnames restricts which hostnames the UI is served on when attached to a gateway. Can include wildcards.
+	/// If unset, any hostname is served.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	hostnames: Vec<Strng>,
 	/// policies defines route-level policies for the UI and required UI API routes.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	policies: Option<LocalUIPolicy>,
@@ -4861,7 +4865,7 @@ async fn convert_attached_ui(
 			rule_name: None,
 			kind: None,
 		},
-		hostnames: vec![],
+		hostnames: ui_config.hostnames,
 		matches: route_matches,
 		backends: vec![RouteBackendReference {
 			weight: 1,

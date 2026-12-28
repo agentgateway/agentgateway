@@ -15477,6 +15477,13 @@
           "$ref": "#/$defs/LocalGatewayRefs",
           "default": []
         },
+        "hostnames": {
+          "description": "hostnames restricts which hostnames the UI is served on when attached to a gateway. Can include wildcards.\nIf unset, any hostname is served.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "policies": {
           "description": "policies defines route-level policies for the UI and required UI API routes.",
           "anyOf": [

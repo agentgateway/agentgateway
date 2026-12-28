@@ -167,7 +167,7 @@ pub async fn run_with_ui_assets(
 		info!("serving UI at {url}");
 		if open {
 			warn!(
-				"the UI has no authentication and is reachable from other machines; set `ui.policies`, or set `bindAddress: 127.0.0.1` on its gateway"
+				"the UI has no authentication and is reachable from other machines; set `ui.policies`, or set `bindAddress: 127.0.0.1` on its gateway and `ui.hostnames: [localhost]`"
 			);
 		}
 	}
