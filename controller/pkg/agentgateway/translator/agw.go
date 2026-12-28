@@ -1,6 +1,7 @@
 package translator
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -404,13 +405,13 @@ func CreateAgwGRPCHeadersMatch(match gwv1.GRPCRouteMatch) ([]*api.HeaderMatch, *
 }
 
 // BuildAgwGRPCTrafficPolicies constructs gRPC route filters for agent gateway based on the input filters and route context.
+// The first condition reports mirrors that were left out because their backend is invalid; the policies remain usable.
+// The second reports a filter that cannot be enforced; no policies are returned and matching requests must be failed.
 func BuildAgwGRPCTrafficPolicies(
 	ctx RouteContext,
 	ns string,
 	inputFilters []gwv1.GRPCRouteFilter,
-) ([]*api.TrafficPolicySpec, *reporter.RouteCondition) {
-	var policies []*api.TrafficPolicySpec
-	var mirrorBackendErr *reporter.RouteCondition
+) (policies []*api.TrafficPolicySpec, mirrorErr *reporter.RouteCondition, filterErr *reporter.RouteCondition) {
 	// Collect multiples of same-type filters to merge
 	var mergedReqHdr *api.HeaderModifier
 	var mergedRespHdr *api.HeaderModifier
@@ -436,13 +437,13 @@ func BuildAgwGRPCTrafficPolicies(
 				Kind:    "GRPCRoute",
 			})
 			if err != nil {
-				mirrorBackendErr = err
+				mirrorErr = cmp.Or(mirrorErr, err)
 			} else {
 				mergedMirror = append(mergedMirror, h)
 			}
 		// TODO(npolshak): add ExtensionRef support for TrafficPolicy https://github.com/kgateway-dev/kgateway/issues/12037
 		default:
-			return nil, &reporter.RouteCondition{
+			return nil, nil, &reporter.RouteCondition{
 				Type:    gwv1.RouteConditionAccepted,
 				Status:  metav1.ConditionFalse,
 				Reason:  gwv1.RouteReasonIncompatibleFilters,
@@ -459,17 +460,17 @@ func BuildAgwGRPCTrafficPolicies(
 	if mergedMirror != nil {
 		policies = append(policies, &api.TrafficPolicySpec{Kind: &api.TrafficPolicySpec_RequestMirror{RequestMirror: &api.RequestMirrors{Mirrors: mergedMirror}}})
 	}
-	return policies, mirrorBackendErr
+	return policies, mirrorErr, nil
 }
 
 // BuildAgwGRPCBackendPolicies constructs gRPC route filters for agent gateway based on the input filters and route context.
+// The first condition reports mirrors that were left out because their backend is invalid; the policies remain usable.
+// The second reports a filter that cannot be enforced; no policies are returned and matching requests must be failed.
 func BuildAgwGRPCBackendPolicies(
 	ctx RouteContext,
 	ns string,
 	inputFilters []gwv1.GRPCRouteFilter,
-) ([]*api.BackendPolicySpec, *reporter.RouteCondition) {
-	var policies []*api.BackendPolicySpec
-	var mirrorBackendErr *reporter.RouteCondition
+) (policies []*api.BackendPolicySpec, mirrorErr *reporter.RouteCondition, filterErr *reporter.RouteCondition) {
 	// Collect multiples of same-type filters to merge
 	var mergedReqHdr *api.HeaderModifier
 	var mergedRespHdr *api.HeaderModifier
@@ -495,13 +496,13 @@ func BuildAgwGRPCBackendPolicies(
 				Kind:    "GRPCRoute",
 			})
 			if err != nil {
-				mirrorBackendErr = err
+				mirrorErr = cmp.Or(mirrorErr, err)
 			} else {
 				mergedMirror = append(mergedMirror, h)
 			}
 		// TODO(npolshak): add ExtensionRef support for TrafficPolicy https://github.com/kgateway-dev/kgateway/issues/12037
 		default:
-			return nil, &reporter.RouteCondition{
+			return nil, nil, &reporter.RouteCondition{
 				Type:    gwv1.RouteConditionAccepted,
 				Status:  metav1.ConditionFalse,
 				Reason:  gwv1.RouteReasonIncompatibleFilters,
@@ -519,7 +520,7 @@ func BuildAgwGRPCBackendPolicies(
 	if mergedMirror != nil {
 		policies = append(policies, &api.BackendPolicySpec{Kind: &api.BackendPolicySpec_RequestMirror{RequestMirror: &api.RequestMirrors{Mirrors: mergedMirror}}})
 	}
-	return policies, mirrorBackendErr
+	return policies, mirrorErr, nil
 }
 
 func buildAgwGRPCDestination(
@@ -552,11 +553,13 @@ func buildAgwGRPCDestination(
 			}
 		}
 		if dst != nil {
-			policies, err := BuildAgwGRPCBackendPolicies(ctx, ns, fwd.Filters)
-			if err != nil {
-				return nil, nil, err
+			policies, mirrorErr, filterErr := BuildAgwGRPCBackendPolicies(ctx, ns, fwd.Filters)
+			if filterErr != nil {
+				// Requests that select an unset backend receive a 500
+				dst.Backend = nil
 			}
 			dst.BackendPolicies = policies
+			invalidBackendErr = cmp.Or(filterErr, invalidBackendErr, mirrorErr)
 		}
 		res = append(res, dst)
 	}
