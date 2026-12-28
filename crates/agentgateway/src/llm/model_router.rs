@@ -6,7 +6,6 @@ use bytes::Bytes;
 use futures_util::stream;
 use headers::{ContentEncoding, HeaderMapExt};
 use itertools::Itertools;
-use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use rand::seq::IndexedRandom;
 use serde_json::Value;
 
@@ -1274,7 +1273,7 @@ pub(crate) fn rewrite_path_model(path: &str, target: &str) -> Option<String> {
 	if let Some((prefix, _, method)) = llm::types::detect::vertex_publisher_model_path(path) {
 		return Some(format!(
 			"{prefix}/models/{}:{method}",
-			encode_model_path_segment(target)
+			agent_llm::model_path::encode_segment(target)
 		));
 	}
 	if path.ends_with(":generateContent")
@@ -1289,7 +1288,7 @@ pub(crate) fn rewrite_path_model(path: &str, target: &str) -> Option<String> {
 		let (_, suffix) = rest.split_once(':')?;
 		return Some(format!(
 			"{prefix}/models/{}:{suffix}",
-			encode_model_path_segment(target)
+			agent_llm::model_path::encode_segment(target)
 		));
 	}
 	for suffix in [
@@ -1303,16 +1302,11 @@ pub(crate) fn rewrite_path_model(path: &str, target: &str) -> Option<String> {
 		{
 			return Some(format!(
 				"{prefix}/model/{}{suffix}",
-				encode_model_path_segment(target)
+				agent_llm::model_path::encode_segment(target)
 			));
 		}
 	}
 	None
-}
-
-fn encode_model_path_segment(model: &str) -> String {
-	const MODEL_SEGMENT: &AsciiSet = &CONTROLS.add(b'/').add(b'%');
-	utf8_percent_encode(model, MODEL_SEGMENT).to_string()
 }
 
 pub fn multipart_boundary(req: &Request) -> Option<String> {
