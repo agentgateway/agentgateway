@@ -172,6 +172,13 @@ pub fn run() -> anyhow::Result<()> {
 pub(crate) fn read_config_contents(
 	config: &ConfigArgs,
 ) -> anyhow::Result<(String, Option<ConfigSource>)> {
+	read_config_contents_from(config, std::io::stdin())
+}
+
+fn read_config_contents_from(
+	config: &ConfigArgs,
+	mut stdin: impl std::io::Read,
+) -> anyhow::Result<(String, Option<ConfigSource>)> {
 	match (&config.config, &config.file) {
 		(Some(_), Some(_)) => anyhow::bail!("only one of --config or --file"),
 		(Some(config), None) => Ok((
@@ -179,11 +186,16 @@ pub(crate) fn read_config_contents(
 			Some(ConfigSource::Static(config.clone().into())),
 		)),
 		(None, Some(file)) => {
-			let file = if file == std::path::Path::new("-") {
-				&PathBuf::from("/dev/stdin")
-			} else {
-				file
-			};
+			if file == std::path::Path::new("-") {
+				// Read stdin directly: /dev/stdin does not exist on Windows, and stdin can only
+				// be read once, so the config source must be static.
+				let mut contents = String::new();
+				std::io::Read::read_to_string(&mut stdin, &mut contents)?;
+				return Ok((
+					contents.clone(),
+					Some(ConfigSource::Static(contents.into())),
+				));
+			}
 
 			let contents = fs_err::read_to_string(file)?;
 			let source = if is_read_once_path(file) {
@@ -332,7 +344,9 @@ mod tests {
 	use std::ffi::OsString;
 	use std::path::PathBuf;
 
-	use super::home_dir_in;
+	use agentgateway::ConfigSource;
+
+	use super::{ConfigArgs, home_dir_in, read_config_contents_from};
 
 	/// Builds a lookup over a fixed set of variables, so the tests never touch the process
 	/// environment.
@@ -342,6 +356,21 @@ mod tests {
 			.map(|(k, v)| ((*k).to_string(), (*v).to_string()))
 			.collect();
 		move |name| vars.get(name).map(OsString::from)
+	}
+
+	#[test]
+	fn dash_file_reads_stdin_as_static_source() {
+		let args = ConfigArgs {
+			config: None,
+			file: Some(PathBuf::from("-")),
+		};
+		let yaml = "config:\n  adminAddr: localhost:3929\n";
+		let (contents, source) = read_config_contents_from(&args, yaml.as_bytes()).unwrap();
+		assert_eq!(contents, yaml);
+		match source {
+			Some(ConfigSource::Static(data)) => assert_eq!(data.as_ref(), yaml.as_bytes()),
+			other => panic!("expected static config source, got {other:?}"),
+		}
 	}
 
 	// The platform branch is `cfg!`-selected inside home_dir_in, so each build tests its own
