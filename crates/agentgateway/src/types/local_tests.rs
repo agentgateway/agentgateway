@@ -886,6 +886,37 @@ llm:
 }
 
 #[tokio::test]
+async fn test_llm_model_preset_without_default_endpoint_requires_base_url() {
+	let err = normalize_test_config(
+		r#"
+llm:
+  models:
+  - name: "@cf/*"
+    provider: workersai
+"#,
+	)
+	.await
+	.expect_err("workersai without baseUrl should fail");
+	assert!(
+		err.to_string().contains("must set params.baseUrl"),
+		"{err:?}"
+	);
+
+	normalize_test_config(
+		r#"
+llm:
+  models:
+  - name: "@cf/*"
+    provider: workersai
+    params:
+      baseUrl: https://api.cloudflare.com/client/v4/accounts/acct/ai/v1
+"#,
+	)
+	.await
+	.expect("workersai with baseUrl should be accepted");
+}
+
+#[tokio::test]
 async fn test_llm_model_rejects_duplicate_id() {
 	let err = normalize_test_config(
 		r#"

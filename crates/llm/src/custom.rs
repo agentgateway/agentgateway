@@ -70,11 +70,12 @@ pub enum ProviderPreset {
 	Typesafe,
 	Nebius,
 	Coreweave,
+	Workersai,
 }
 
 impl ProviderPreset {
-	pub const fn base_url(self) -> &'static str {
-		match self {
+	pub const fn base_url(self) -> Option<&'static str> {
+		Some(match self {
 			Self::Cohere => "https://api.cohere.ai",
 			Self::Ollama => "http://localhost:11434/v1",
 			Self::Baseten => "https://inference.baseten.co/v1",
@@ -93,7 +94,8 @@ impl ProviderPreset {
 			Self::Typesafe => "https://api.typesafe.ai/v1",
 			Self::Nebius => "https://api.tokenfactory.nebius.com/v1",
 			Self::Coreweave => "https://api.inference.wandb.ai/v1",
-		}
+			Self::Workersai => return None,
+		})
 	}
 
 	pub fn provider(self, model: Option<Strng>) -> Provider {
@@ -203,6 +205,10 @@ impl ProviderPreset {
 				vec![format(Completions, None), format(Embeddings, None)],
 			),
 			Self::Coreweave => ("coreweave", vec![format(Completions, None)]),
+			Self::Workersai => (
+				"workersai",
+				vec![format(Completions, None), format(Embeddings, None)],
+			),
 		};
 		Provider {
 			model_override: model,
@@ -342,7 +348,10 @@ mod tests {
 		);
 
 		let provider = ProviderPreset::Cohere.provider(None);
-		assert_eq!(ProviderPreset::Cohere.base_url(), "https://api.cohere.ai");
+		assert_eq!(
+			ProviderPreset::Cohere.base_url(),
+			Some("https://api.cohere.ai")
+		);
 		assert_eq!(
 			provider.path_for(ProviderFormat::Rerank),
 			Some("/v2/rerank")
@@ -350,12 +359,13 @@ mod tests {
 		assert!(provider.supports(ProviderFormat::Embeddings));
 		assert_eq!(
 			ProviderPreset::Ollama.base_url(),
-			"http://localhost:11434/v1"
+			Some("http://localhost:11434/v1")
 		);
 		assert!(
 			ProviderPreset::Ollama
 				.provider(None)
 				.supports(ProviderFormat::Responses)
 		);
+		assert_eq!(ProviderPreset::Workersai.base_url(), None);
 	}
 }

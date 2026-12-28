@@ -26,6 +26,7 @@ import togetheraiIcon from '@/assets/providers/togetherai.svg';
 import typesafeIcon from '@/assets/providers/typesafe.svg';
 import typesafeDarkIcon from '@/assets/providers/typesafe-dark.svg';
 import vertexIcon from '@/assets/providers/vertex.svg';
+import workersaiIcon from '@/assets/providers/workersai.svg';
 import xaiIcon from '@/assets/providers/xai.svg';
 import { providerDisplayName } from '@/config';
 import type { ProviderName } from '@/types';
@@ -58,6 +59,7 @@ const providerIcons: Record<string, string> = {
 	perplexity: perplexityIcon,
 	nebius: nebiusIcon,
 	coreweave: coreweaveIcon,
+	workersai: workersaiIcon,
 	custom: agwIcon
 };
 

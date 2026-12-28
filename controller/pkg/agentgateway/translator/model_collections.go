@@ -975,6 +975,9 @@ func validateModelBaseURL(model *agentgateway.AgentgatewayModelSpec) error {
 	if model.Provider != nil && *model.Provider == agentgateway.ModelProviderOllama && baseURL == "" {
 		return fmt.Errorf("ollama requires baseURL")
 	}
+	if model.Provider != nil && *model.Provider == agentgateway.ModelProviderWorkersAI && baseURL == "" {
+		return fmt.Errorf("workersai requires baseURL")
+	}
 	if baseURL == "" {
 		return nil
 	}
@@ -1046,6 +1049,8 @@ func modelProviderPreset(provider agentgateway.ModelProvider) (api.AIBackend_Pro
 		return api.AIBackend_PROVIDER_PRESET_NEBIUS, true
 	case agentgateway.ModelProviderCoreWeave:
 		return api.AIBackend_PROVIDER_PRESET_COREWEAVE, true
+	case agentgateway.ModelProviderWorkersAI:
+		return api.AIBackend_PROVIDER_PRESET_WORKERSAI, true
 	default:
 		return api.AIBackend_PROVIDER_PRESET_UNSPECIFIED, false
 	}

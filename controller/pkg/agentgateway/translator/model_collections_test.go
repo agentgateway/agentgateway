@@ -348,6 +348,8 @@ func TestValidateModelBaseURL(t *testing.T) {
 	}{
 		{name: "public address", provider: agentgateway.ModelProviderOpenAI, baseURL: new(agentgateway.LongString("https://api.example.com/v1"))},
 		{name: "ollama requires base URL", provider: agentgateway.ModelProviderOllama, wantErr: "ollama requires baseURL"},
+		{name: "workersai requires base URL", provider: agentgateway.ModelProviderWorkersAI, wantErr: "workersai requires baseURL"},
+		{name: "workersai account URL", provider: agentgateway.ModelProviderWorkersAI, baseURL: new(agentgateway.LongString("https://api.cloudflare.com/client/v4/accounts/acct/ai/v1"))},
 		{name: "localhost", provider: agentgateway.ModelProviderOllama, baseURL: new(agentgateway.LongString("http://localhost:11434/v1")), wantErr: "cannot target localhost, loopback, link-local, or unspecified"},
 		{name: "loopback IPv4", provider: agentgateway.ModelProviderOpenAI, baseURL: new(agentgateway.LongString("https://127.0.0.1/v1")), wantErr: "cannot target localhost, loopback, link-local, or unspecified"},
 		{name: "loopback IPv6", provider: agentgateway.ModelProviderOpenAI, baseURL: new(agentgateway.LongString("https://[::1]/v1")), wantErr: "cannot target localhost, loopback, link-local, or unspecified"},
