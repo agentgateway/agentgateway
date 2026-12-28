@@ -51,6 +51,8 @@ thread_local! {
 thread_local! {
 	/// Number of shard locks this thread holds. Shard locks must not nest, so this is only ever 0 or 1.
 	static SHARD_LOCKS_HELD: Cell<usize> = const { Cell::new(0) };
+	/// Whether this thread is running deferred drops.
+	static DRAINING: Cell<bool> = const { Cell::new(false) };
 	static DEFERRED_DROPS: RefCell<Vec<Box<dyn Any>>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -111,11 +113,27 @@ impl Drop for HeldShard {
 	fn drop(&mut self) {
 		let held = SHARD_LOCKS_HELD.get() - 1;
 		SHARD_LOCKS_HELD.set(held);
-		if held == 0 {
-			// Each drop may lock again and defer more; those run when that lock is released.
-			let deferred = DEFERRED_DROPS.try_with(|d| d.take()).unwrap_or_default();
-			drop(deferred);
+		if held == 0 && !DRAINING.replace(true) {
+			let _draining = Draining;
+			// Each drop may lock again and defer more; the outermost drain runs those too, so the stack
+			// does not grow with the number of drops.
+			loop {
+				let deferred = DEFERRED_DROPS.try_with(|d| d.take()).unwrap_or_default();
+				if deferred.is_empty() {
+					break;
+				}
+				drop(deferred);
+			}
 		}
+	}
+}
+
+/// Clears `DRAINING` when dropped, including when a deferred drop panics.
+struct Draining;
+
+impl Drop for Draining {
+	fn drop(&mut self) {
+		DRAINING.set(false);
 	}
 }
 
@@ -640,7 +658,9 @@ impl<K: Key> HostPool<K> {
 		}
 
 		// The freed slot goes to the oldest waiter, even while a dial for it is still pending.
-		self.waiters.retain(|w| !w.is_canceled());
+		while self.waiters.front().is_some_and(|w| w.is_canceled()) {
+			self.waiters.pop_front();
+		}
 		if !self.waiters.is_empty()
 			&& let Some(h2) = self.active_h2.reserve(settings.timer.now())
 			&& let Some(tx) = self.waiters.pop_front()
