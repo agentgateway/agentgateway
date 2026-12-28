@@ -107,6 +107,11 @@ fn test_hostname_matching() {
 			vec!["Mixed.Example.org"],
 			basic_match.clone(),
 		),
+		(
+			"trailing-dot-hostname",
+			vec!["dotted.example.org."],
+			basic_match.clone(),
+		),
 	];
 
 	struct TestCase {
@@ -131,6 +136,21 @@ fn test_hostname_matching() {
 			name: "configured hostname is case-insensitive",
 			host: "mixed.example.org",
 			expected_route: Some("mixed-case-hostname"),
+		},
+		TestCase {
+			name: "exact hostname match ignores a trailing dot",
+			host: "test.example.com.",
+			expected_route: Some("exact-hostname"),
+		},
+		TestCase {
+			name: "wildcard hostname match ignores a trailing dot",
+			host: "sub.example.com.",
+			expected_route: Some("wildcard-hostname"),
+		},
+		TestCase {
+			name: "configured hostname ignores a trailing dot",
+			host: "dotted.example.org",
+			expected_route: Some("trailing-dot-hostname"),
 		},
 		// Test wildcard hostname matching
 		TestCase {
