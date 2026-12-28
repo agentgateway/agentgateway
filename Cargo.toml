@@ -25,6 +25,7 @@ members = [
     "crates/protos",
     "crates/xds",
     "crates/xtask",
+    "fuzz",
 ]
 default-members = [
     "crates/agentgateway",

@@ -28,6 +28,7 @@ COPY schema C:/app/schema
 WORKDIR C:/app
 COPY Makefile Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY fuzz ./fuzz
 COPY common ./common
 
 # Build the Rust project for Windows
