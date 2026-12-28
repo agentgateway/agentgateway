@@ -1,9 +1,12 @@
+use std::any::Any;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::error::Error as StdError;
 use std::fmt::{self, Debug, Formatter};
 use std::future::Future;
 use std::hash::{Hash, Hasher};
+use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -83,6 +86,77 @@ impl<K: Key> Deliveries<K> {
 	}
 }
 
+thread_local! {
+	/// Number of shard locks this thread holds. Shard locks must not nest, so this is only ever 0 or 1.
+	static SHARD_LOCKS_HELD: Cell<usize> = const { Cell::new(0) };
+	static DEFERRED_DROPS: RefCell<Vec<Box<dyn Any>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Values whose drop takes a shard lock (`Pooled`, `H2CapacityGuard`, `ShouldConnect`) can be dropped
+/// while this thread already holds one: anything the pool owns, such as a connection's send queue,
+/// can own them. The locks are not reentrant, so while this thread holds any shard lock, their drops
+/// hand themselves to `defer_drop` instead, to be dropped once it holds none.
+fn holding_shard_lock() -> bool {
+	SHARD_LOCKS_HELD.get() > 0
+}
+
+fn defer_drop<T: 'static>(value: T) {
+	let mut value = Some(Box::new(value) as Box<dyn Any>);
+	if DEFERRED_DROPS
+		.try_with(|d| d.borrow_mut().extend(value.take()))
+		.is_err()
+	{
+		// Thread-locals are being torn down; dropping it here could deadlock.
+		std::mem::forget(value);
+	}
+}
+
+/// A held shard lock. The lock is released before `_held` drops and runs deferred drops.
+/// It must not be held across an `.await`, since the count of held locks is per thread.
+struct ShardGuard<G> {
+	guard: G,
+	_held: HeldShard,
+}
+
+impl<G: Deref> Deref for ShardGuard<G> {
+	type Target = G::Target;
+	fn deref(&self) -> &G::Target {
+		&self.guard
+	}
+}
+
+impl<G: DerefMut> DerefMut for ShardGuard<G> {
+	fn deref_mut(&mut self) -> &mut G::Target {
+		&mut self.guard
+	}
+}
+
+struct HeldShard(PhantomData<*const ()>);
+
+impl HeldShard {
+	fn lock<T>(m: &Mutex<T>) -> ShardGuard<MutexGuard<'_, T>> {
+		debug_assert!(!holding_shard_lock(), "shard locks must not nest");
+		let guard = m.lock();
+		SHARD_LOCKS_HELD.set(SHARD_LOCKS_HELD.get() + 1);
+		ShardGuard {
+			guard,
+			_held: HeldShard(PhantomData),
+		}
+	}
+}
+
+impl Drop for HeldShard {
+	fn drop(&mut self) {
+		let held = SHARD_LOCKS_HELD.get() - 1;
+		SHARD_LOCKS_HELD.set(held);
+		if held == 0 {
+			// Each drop may lock again and defer more; those run when that lock is released.
+			let deferred = DEFERRED_DROPS.try_with(|d| d.take()).unwrap_or_default();
+			drop(deferred);
+		}
+	}
+}
+
 /// Shard the host map to avoid one mega-mutex contention.
 /// While under extremely high concurrency, this shows ~20% improvement in throughput and is pretty low cost.
 /// Note: a key is deterministically in a single shard; this does not increase the number of outbound connections.
@@ -102,23 +176,25 @@ impl<K: Key> HostShards<K> {
 		key.shard() % SHARD_COUNT
 	}
 
-	fn lock_shard(&self, key: &K) -> MutexGuard<'_, HostMap<K>> {
-		self.shards[Self::shard_index(key)].lock()
+	fn lock_shard(&self, key: &K) -> ShardGuard<MutexGuard<'_, HostMap<K>>> {
+		HeldShard::lock(&self.shards[Self::shard_index(key)])
 	}
 
-	fn lock_host(&self, key: &K) -> MappedMutexGuard<'_, HostPool<K>> {
-		MutexGuard::map(self.lock_shard(key), |hosts| match hosts.entry_ref(key) {
+	fn lock_host(&self, key: &K) -> ShardGuard<MappedMutexGuard<'_, HostPool<K>>> {
+		let ShardGuard { guard, _held } = self.lock_shard(key);
+		let guard = MutexGuard::map(guard, |hosts| match hosts.entry_ref(key) {
 			EntryRef::Occupied(entry) => entry.into_mut(),
 			EntryRef::Vacant(entry) => {
 				entry.insert_with_key(key.clone(), HostPool::new(key.expected_capacity()))
 			},
-		})
+		});
+		ShardGuard { guard, _held }
 	}
 
 	fn clear_expired(&self, settings: &PoolSettings) {
 		let now = settings.timer.now();
 		for shard in &self.shards {
-			let mut hosts = shard.lock();
+			let mut hosts = HeldShard::lock(shard);
 			Pool::<K>::clear_expired(settings, now, &mut hosts);
 		}
 	}
@@ -176,10 +252,13 @@ impl<K: Key> Pool<K> {
 			!empty
 		});
 	}
-	fn lock_hosts<'a>(hosts: &'a HostShards<K>, k: &K) -> MappedMutexGuard<'a, HostPool<K>> {
+	fn lock_hosts<'a>(
+		hosts: &'a HostShards<K>,
+		k: &K,
+	) -> ShardGuard<MappedMutexGuard<'a, HostPool<K>>> {
 		hosts.lock_host(k)
 	}
-	fn host(&self, k: &K) -> MappedMutexGuard<'_, HostPool<K>> {
+	fn host(&self, k: &K) -> ShardGuard<MappedMutexGuard<'_, HostPool<K>>> {
 		Pool::<K>::lock_hosts(self.hosts.as_ref(), k)
 	}
 }
@@ -793,6 +872,10 @@ impl<K: Key> Drop for ShouldConnect<K> {
 		let Some(inner) = self.inner.take() else {
 			return;
 		};
+		if holding_shard_lock() {
+			defer_drop(ShouldConnect { inner: Some(inner) });
+			return;
+		}
 		if let Some(pool) = inner.pool.upgrade() {
 			let mut hosts = Pool::lock_hosts(pool.as_ref(), &inner.key);
 			hosts.forget_pending_connection(inner.key, inner.expected_capacity, None, false);
@@ -1187,6 +1270,15 @@ impl<K: Key> Drop for Pooled<K> {
 			// Already handled
 			return;
 		};
+		if holding_shard_lock() {
+			defer_drop(Pooled {
+				value: Some((k, value)),
+				is_reused: self.is_reused,
+				pool: self.pool.clone(),
+				settings: self.settings.clone(),
+			});
+			return;
+		}
 		let Some(pool) = self.pool.upgrade() else {
 			trace!("pool dropped, dropping pooled ({:?})", k);
 			return;
@@ -1214,6 +1306,14 @@ impl<K: Key> Drop for H2CapacityGuard<K> {
 			// Already handled
 			return;
 		};
+		if holding_shard_lock() {
+			defer_drop(H2CapacityGuard {
+				value: Some((k, value)),
+				pool: self.pool.clone(),
+				settings: self.settings.clone(),
+			});
+			return;
+		}
 		let Some(pool) = self.pool.upgrade() else {
 			trace!("pool dropped, dropping pooled ({:?})", k);
 			return;
@@ -2884,5 +2984,97 @@ mod tests {
 			2,
 			"max_idle_per_host should cap idle HTTP/1 connections"
 		);
+	}
+
+	/// Runs `f` on another thread, failing instead of hanging if it deadlocks.
+	fn no_deadlock<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+		let (tx, rx) = std::sync::mpsc::channel();
+		std::thread::spawn(move || {
+			let _ = tx.send(f());
+		});
+		match rx.recv_timeout(Duration::from_secs(5)) {
+			Ok(v) => v,
+			Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("panicked"),
+			// The stuck thread holds a lock that teardown would wait on, so do not unwind.
+			Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+				eprintln!("deadlocked");
+				std::process::abort()
+			},
+		}
+	}
+
+	type Stash = Arc<std::sync::Mutex<Option<H2CapacityGuard<KeyImpl>>>>;
+
+	/// An h2 connection whose `Connected` info holds a stash. A guard put in it is dropped along with the
+	/// last handle to the connection, like a request stranded in a dead connection's send queue.
+	async fn stashing_http2_connection(
+		max_streams: usize,
+	) -> (HttpConnection, MockHttp2Control, Stash) {
+		let (conn, control) = mock_http2_connection_with_control(max_streams).await;
+		let HttpConnection::Http2(c) = conn else {
+			unreachable!("mock is http2")
+		};
+		let stash = Stash::default();
+		let conn = HttpConnection::Http2(ReservedHttp2Connection {
+			info: c.info.extra(stash.clone()),
+			tx: c.tx,
+			load: c.load,
+		});
+		(conn, control, stash)
+	}
+
+	#[tokio::test]
+	async fn test_h2_checkout_drops_dead_connection_with_stranded_stream() {
+		let pool = pool_with_expected_h2_capacity(2);
+		let key = host_key_h2("foo");
+		let (sc, w) = must_want_new_connection(&pool, key.clone());
+		let (conn, control, stash) = stashing_http2_connection(2).await;
+		pool.insert_new_connection(sc, conn);
+		let (h2, guard) = w.await.unwrap().unwrap().into_h2_parts();
+		let load = h2.load.clone();
+		*stash.lock().unwrap() = Some(guard);
+		drop((h2, stash));
+		control.close().await;
+
+		// Checkout drops the dead connection, and with it the stranded stream's guard.
+		let (p, k) = (pool.clone(), key.clone());
+		let (_sc, _w) = no_deadlock(move || must_want_new_connection(&p, k));
+		assert_eq!(load.active_streams.load(Ordering::Acquire), 0);
+		assert!(pool.host(&key).active_h2.0.is_empty());
+	}
+
+	#[tokio::test]
+	async fn test_drops_under_shard_lock_run_after_unlock() {
+		let pool = pool_with_expected_h2_capacity(1);
+		let key = host_key_h2("foo");
+		let (sc, w1) = must_want_new_connection(&pool, key.clone());
+		pool.insert_new_connection(sc, mock_http2_connection(1).await);
+		let (h2, guard) = w1.await.unwrap().unwrap().into_h2_parts();
+		let (sc2, mut w2) = must_want_new_connection(&pool, key.clone());
+		let (_sc3, w3) = must_want_new_connection(&pool, key.clone());
+
+		// Each of these drops takes the shard lock this thread already holds.
+		let (p, k) = (pool.clone(), key.clone());
+		let load = h2.load.clone();
+		let (mut w2, mut w3) = no_deadlock(move || {
+			let host = p.host(&k);
+			drop(guard);
+			drop(sc2);
+			assert_eq!(
+				load.active_streams.load(Ordering::Acquire),
+				1,
+				"deferred while locked"
+			);
+			assert!(w2.try_recv().unwrap().is_none());
+			drop(host);
+			assert!(!holding_shard_lock());
+			(w2, w3)
+		});
+		// The released stream went to the oldest waiter; the cancelled dial errored the next one.
+		let r2 = w2.try_recv().unwrap().expect("w2 woken");
+		let r3 = w3.try_recv().unwrap().expect("w3 woken");
+		assert!(r2.is_ok(), "w2 should get the released stream");
+		assert!(r3.is_err(), "w3 should be told its dial is gone");
+		drop(h2);
 	}
 }
