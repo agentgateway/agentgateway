@@ -3325,6 +3325,18 @@ impl ResourceMetadata {
 
 		Value::Object(map)
 	}
+
+	pub fn scope_param(&self) -> Option<String> {
+		let (_, value) = self
+			.extra
+			.iter()
+			.find(|(key, _)| key.to_snake_case() == "scopes_supported")?;
+		let scopes: Vec<String> = match value {
+			Value::String(json) => serde_json::from_str(json).ok()?,
+			value => serde_json::from_value(value.clone()).ok()?,
+		};
+		(!scopes.is_empty()).then(|| scopes.join(" "))
+	}
 }
 
 #[derive(Debug, Clone, Serialize)]
