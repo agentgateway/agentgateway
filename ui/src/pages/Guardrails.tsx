@@ -1,5 +1,5 @@
 import { useBlocker } from '@tanstack/react-router';
-import { Button, Checkbox, Input, InputNumber, Select } from 'antd';
+import { Button, Checkbox, Input, InputNumber, Select, Tag } from 'antd';
 import {
 	Braces,
 	ChevronDown,
@@ -332,6 +332,41 @@ export function GuardrailsPage() {
 							</Panel>
 						);
 					})}
+					<Panel>
+						<section className="guard-section">
+							<header>
+								<div>
+									<h3>
+										Data tokenization <Tag color="warning">(Beta)</Tag>
+									</h3>
+									<p>
+										Replace sensitive data with temporary tokens before sending it to the model.
+										Restore original values in replies, including streaming replies.
+									</p>
+								</div>
+								<Button
+									icon={<Pencil size={15} />}
+									disabled={saving || fileOwned}
+									onClick={() => setDrawer('tokenization')}
+								>
+									Edit tokenization
+								</Button>
+							</header>
+							<p>Email addresses: {policy.tokenization?.email ? 'Enabled' : 'Disabled'}</p>
+						</section>
+					</Panel>
+					{drawer === 'tokenization' && !fileOwned && (
+						<TokenizationDrawer
+							policy={policy}
+							config={config.data}
+							databaseBacked={hybrid}
+							stale={stale}
+							saving={saving}
+							error={saveError}
+							onSave={save}
+							onClose={close}
+						/>
+					)}
 					{editing && !fileOwned && (
 						<GuardDrawer
 							key={drawer}
@@ -369,6 +404,82 @@ export function GuardrailsPage() {
 				</>
 			)}
 		</div>
+	);
+}
+
+function TokenizationDrawer(props: {
+	policy: LlmGuardrail;
+	config?: GatewayConfig | null;
+	databaseBacked: boolean;
+	stale: boolean;
+	saving: boolean;
+	error?: string;
+	onSave: (next: LlmGuardrail) => void;
+	onClose: () => void;
+}) {
+	const [email, setEmail] = useState(props.policy.tokenization?.email ?? false);
+	const dirty = email !== (props.policy.tokenization?.email ?? false);
+	const next = cleanEmpty({
+		...props.policy,
+		tokenization: email ? { email: true } : undefined
+	}) as LlmGuardrail;
+	const blocker = useBlocker({
+		shouldBlockFn: ({ current, next }) =>
+			dirty && !props.saving && current.pathname !== next.pathname,
+		enableBeforeUnload: false,
+		withResolver: true
+	});
+	return (
+		<>
+			{blocker.status === 'blocked' && (
+				<ConfirmDialog
+					title="Discard unsaved changes?"
+					destructive
+					confirmLabel="Discard changes"
+					onCancel={blocker.reset}
+					onConfirm={blocker.proceed}
+				>
+					<p>Your guard changes will be lost.</p>
+				</ConfirmDialog>
+			)}
+			<Drawer
+				title="Data tokenization (Beta)"
+				onClose={props.onClose}
+				dirty={dirty}
+				saving={props.saving}
+				error={props.error}
+				footer={requestClose => (
+					<ConfigDiffSaveActions
+						config={props.config}
+						resourceDiff={
+							props.databaseBacked ? { original: props.policy, modified: next } : undefined
+						}
+						diffTitle="Guardrails config diff"
+						saveLabel="Save tokenization"
+						saving={props.saving}
+						saveDisabled={!dirty || props.stale}
+						diffDisabled={!dirty}
+						onCancel={requestClose}
+						onSave={() => props.onSave(next)}
+						applyDiff={config => setLlmGuardrails(config, next)}
+					/>
+				)}
+			>
+				<Checkbox checked={email} onChange={event => setEmail(event.target.checked)}>
+					Email addresses
+				</Checkbox>
+				<p className="muted-copy">
+					Detects standard ASCII email addresses in message text and tool arguments. Repeated
+					addresses reuse the same token within a request. Tokens are private to each request.
+				</p>
+				<p className="muted-copy">
+					This early feature applies only to Chat Completions, including streaming replies. Other
+					APIs continue normally without email tokenization and can send email addresses to the
+					provider unchanged. Images, attachments, metadata and tool definitions are not inspected.
+					Request guards run before tokenization. Response guards run before restoration.
+				</p>
+			</Drawer>
+		</>
 	);
 }
 

@@ -11,6 +11,7 @@ async fn webhook_fail_open_emits_single_metric() {
 	use crate::types::agent::{SimpleBackendReference, SimpleBackendReferenceWithPolicies};
 
 	let guard = PromptGuard {
+		tokenization: None,
 		streaming: Default::default(),
 		request: vec![RequestGuard {
 			rejection: Default::default(),
@@ -319,6 +320,7 @@ fn azure_guard_with_analyze(at: AnalyzeTextConfig) -> AzureContentSafety {
 #[cfg(test)]
 fn prompt_guard_with_azure_request(at: AnalyzeTextConfig) -> PromptGuard {
 	PromptGuard {
+		tokenization: None,
 		streaming: Default::default(),
 		request: vec![RequestGuard {
 			rejection: Default::default(),
@@ -355,6 +357,7 @@ fn azure_category_thresholds_mutually_exclusive_on_response_guard() {
 		halt_on_blocklist_hit: None,
 	};
 	let pg = PromptGuard {
+		tokenization: None,
 		streaming: Default::default(),
 		request: vec![],
 		response: vec![ResponseGuard {
@@ -413,6 +416,7 @@ fn azure_guard_without_a_check_is_rejected() {
 #[test]
 fn azure_response_guard_requires_analyze_text_only() {
 	let response_guard = |acs| PromptGuard {
+		tokenization: None,
 		streaming: Default::default(),
 		request: vec![],
 		response: vec![ResponseGuard {

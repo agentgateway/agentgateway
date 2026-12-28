@@ -2472,6 +2472,66 @@ test('login loads without protected API requests and preserves the return destin
 	await expect(page.getByText('OAuth started')).toBeVisible();
 });
 
+test('email tokenization saves and reloads without changing existing guards', async ({ page }) => {
+	const config = emptyConfig();
+	const original = {
+		streaming: 'Enabled',
+		response: [{ regex: { action: 'audit', rules: [{ builtin: 'email' }] } }]
+	};
+	(config.llm as Record<string, unknown>).policies = { guardrails: original };
+	const gateway = await mockGateway(page, config);
+	await page.goto('/llm/guardrails');
+	await expect(
+		page.getByRole('heading', { name: 'Data tokenization (Beta)', exact: true })
+	).toBeVisible();
+	await page.getByRole('button', { name: 'Edit tokenization', exact: true }).click();
+	await expect(
+		page.getByText(/Other APIs continue normally without email tokenization/)
+	).toBeVisible();
+	await page.getByRole('checkbox', { name: 'Email addresses' }).check();
+	await page.getByRole('button', { name: 'Save tokenization', exact: true }).click();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect.poll(() => gateway.postedConfigs.length).toBe(1);
+	expect(gateway.postedConfigs[0]).toMatchObject({
+		llm: { policies: { guardrails: { ...original, tokenization: { email: true } } } }
+	});
+	await page.reload();
+	await page.getByRole('button', { name: 'Edit tokenization', exact: true }).click();
+	await expect(page.getByRole('checkbox', { name: 'Email addresses' })).toBeChecked();
+	await page.getByRole('checkbox', { name: 'Email addresses' }).uncheck();
+	await page.getByRole('button', { name: 'Save tokenization', exact: true }).click();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect.poll(() => gateway.postedConfigs.length).toBe(2);
+	expect(gateway.postedConfigs[1]).toMatchObject({ llm: { policies: { guardrails: original } } });
+	await page.reload();
+	await page.getByRole('button', { name: 'Edit tokenization', exact: true }).click();
+	await expect(page.getByRole('checkbox', { name: 'Email addresses' })).not.toBeChecked();
+});
+
+test('email tokenization respects file-owned guardrails in hybrid storage', async ({ page }) => {
+	const config = emptyConfig();
+	(config.llm as Record<string, unknown>).policies = {
+		guardrails: { tokenization: { email: true } }
+	};
+	const gateway = await mockGateway(page, config);
+	gateway.useHybridStore();
+	await page.goto('/llm/guardrails');
+	await expect(page.getByText('Email addresses: Enabled', { exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Edit tokenization', exact: true })).toBeDisabled();
+	expect(gateway.postedConfigs).toHaveLength(0);
+});
+
+test('email tokenization is hidden when LLM policy access is forbidden', async ({ page }) => {
+	const gateway = await mockGateway(page, emptyConfig());
+	await page.route('**/api/config/resources/llm.policy**', route =>
+		route.fulfill({ status: 403, json: { message: 'forbidden' } })
+	);
+	await page.goto('/llm/guardrails');
+	await expect(page.getByText('Guardrails are hidden', { exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Edit tokenization', exact: true })).toHaveCount(0);
+	expect(gateway.postedConfigs).toHaveLength(0);
+});
+
 test('group by collapses extra values into a +n tag without clipping', async ({ page }) => {
 	await mockGateway(page);
 	const summary = page.waitForResponse('**/api/logs/analytics/summary');
