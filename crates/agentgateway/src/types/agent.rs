@@ -146,11 +146,17 @@ impl Listener {
 	}
 
 	pub fn matches(&self, hostname: &str) -> bool {
-		self.hostname.eq_ignore_ascii_case(hostname)
-			|| self.hostname.is_empty()
-			|| (self.hostname.starts_with("*")
-				&& ends_with_ignore_ascii_case(hostname, &self.hostname[1..]))
+		let own = trim_root_dot(&self.hostname);
+		let hostname = trim_root_dot(hostname);
+		own.eq_ignore_ascii_case(hostname)
+			|| own.is_empty()
+			|| (own.starts_with("*") && ends_with_ignore_ascii_case(hostname, &own[1..]))
 	}
+}
+
+/// `example.com.` and `example.com` name the same host, so matching ignores the final dot.
+fn trim_root_dot(hostname: &str) -> &str {
+	hostname.strip_suffix('.').unwrap_or(hostname)
 }
 
 fn ends_with_ignore_ascii_case(s: &str, suffix: &str) -> bool {
@@ -2393,11 +2399,12 @@ impl ListenerSet {
 		host: &str,
 		filter: impl Fn(&ListenerProtocol) -> bool,
 	) -> Option<Arc<Listener>> {
+		let host = trim_root_dot(host);
 		if let Some(best) = self
 			.inner
 			.values()
 			.filter(|l| filter(&l.protocol))
-			.find(|l| l.hostname.eq_ignore_ascii_case(host))
+			.find(|l| trim_root_dot(&l.hostname).eq_ignore_ascii_case(host))
 		{
 			trace!("found best match for {host} (exact)");
 			return Some(best.clone());
@@ -2408,7 +2415,7 @@ impl ListenerSet {
 			.filter(|l| {
 				filter(&l.protocol)
 					&& l.hostname.starts_with("*")
-					&& ends_with_ignore_ascii_case(host, &l.hostname.as_str()[1..])
+					&& ends_with_ignore_ascii_case(host, &trim_root_dot(&l.hostname)[1..])
 			})
 			.max_by_key(|l| l.hostname.len())
 		{
@@ -2491,7 +2498,7 @@ impl<'a> From<&'a HostnameMatch> for HostnameMatchRef<'a> {
 impl From<Strng> for HostnameMatch {
 	fn from(s: Strng) -> Self {
 		// Hostnames are case-insensitive; requests are looked up lowercased.
-		let s = s.to_ascii_lowercase();
+		let s = trim_root_dot(&s).to_ascii_lowercase();
 		if let Some(s) = s.strip_prefix("*.") {
 			HostnameMatch::Wildcard(strng::new(s))
 		} else {
@@ -2513,6 +2520,7 @@ impl HostnameMatch {
 		Self::all_actual_matches(hostname).chain(std::iter::once(HostnameMatchRef::None))
 	}
 	fn all_actual_matches<'a>(hostname: &'a str) -> impl Iterator<Item = HostnameMatchRef<'a>> + '_ {
+		let hostname = trim_root_dot(hostname);
 		let has_wildcard_prefix = hostname.starts_with("*.");
 
 		let exact_match = if has_wildcard_prefix {
@@ -4519,6 +4527,9 @@ jwtValidationOptions:
 		]);
 		let m = set.best_match("a.example.com").expect("match");
 		assert_eq!(m.key.as_str(), "exact");
+		let m = set.best_match("a.example.com.").expect("match");
+		assert_eq!(m.key.as_str(), "exact");
+		assert!(m.matches("a.example.com."));
 	}
 
 	#[test]
