@@ -1898,6 +1898,154 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn scoped_tokenization_survives_config_resource_round_trips() {
+		use serde_json::json;
+
+		for mode in [ConfigStoreMode::File, ConfigStoreMode::Hybrid] {
+			let dir = tempfile::tempdir().unwrap();
+			let path = dir.path().join("config.yaml");
+			fs_err::write(&path, "{}").unwrap();
+			let mut app = test_app(false);
+			let state = Arc::get_mut(&mut app.state).unwrap();
+			state.storage.mode = mode;
+			state.xds.local_config = Some(ConfigSource::File(path));
+			if mode == ConfigStoreMode::Hybrid {
+				app.config_resource_store = Some(
+					crate::config_store::setup(&crate::database::DatabaseConfig {
+						url: format!("sqlite://{}", dir.path().join("config.db").display()),
+						max_connections: None,
+					})
+					.await
+					.unwrap(),
+				);
+			}
+			let router = router(
+				app.state.clone(),
+				app.model_catalog.clone(),
+				app.config_resource_store.clone(),
+				app.resource_manager.clone(),
+				&EMPTY_ASSETS_DIR,
+			);
+			let call = async |method: &str, path: &str, content_type: &str, body: String| {
+				let response = router
+					.clone()
+					.oneshot(
+						axum::extract::Request::builder()
+							.method(method)
+							.uri(path)
+							.header("content-type", content_type)
+							.body(axum::body::Body::from(body))
+							.unwrap(),
+					)
+					.await
+					.unwrap();
+				let status = response.status();
+				let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+					.await
+					.unwrap();
+				assert_eq!(status, StatusCode::OK, "{method} {path}: {body:?}");
+				body
+			};
+			let put = async |path: &str, body: Value| {
+				call("PUT", path, "application/json", body.to_string()).await;
+			};
+			let resources = async || {
+				let body = call(
+					"GET",
+					"/api/config/resources",
+					"application/json",
+					String::new(),
+				)
+				.await;
+				let response: Value = serde_json::from_slice(&body).unwrap();
+				response["resources"]
+					.as_array()
+					.unwrap()
+					.iter()
+					.map(|resource| {
+						(
+							format!(
+								"{}:{}",
+								resource["kind"].as_str().unwrap(),
+								resource["id"].as_str().unwrap()
+							),
+							resource["value"].clone(),
+						)
+					})
+					.collect::<serde_json::Map<String, Value>>()
+			};
+			let file_config = async || {
+				let body = call("GET", "/api/config", "application/json", String::new()).await;
+				serde_json::from_slice::<Value>(&body).unwrap()
+			};
+			let provider = json!({"name": "test", "provider": "openAI", "defaults": {"guardrails": {"tokenization": {"email": true}}}});
+			let opted_out = json!({"id": "off", "name": "off", "provider": {"reference": "test"}, "guardrails": {"tokenization": {"email": false}}});
+			let inherited = json!({"id": "inherit", "name": "inherit", "provider": {"reference": "test"}, "guardrails": {"tokenization": {}}});
+			put(
+				"/api/config/resources/llm.provider",
+				json!({"resources": [{"value": provider}]}),
+			)
+			.await;
+			put(
+				"/api/config/resources/llm.model",
+				json!({"resources": [{"value": opted_out}, {"value": inherited}]}),
+			)
+			.await;
+			for global in [true, false] {
+				put(
+					"/api/config/resources/llm.policy/guardrails",
+					json!({"value": {"tokenization": {"email": global}}}),
+				)
+				.await;
+				let saved = resources().await;
+				assert_eq!(
+					saved["llm.policy:guardrails"]["tokenization"]["email"],
+					global
+				);
+				assert_eq!(saved["llm.provider:test"], provider);
+				assert_eq!(saved["llm.model:off"], opted_out);
+				assert_eq!(saved["llm.model:inherit"], inherited);
+				if mode == ConfigStoreMode::File {
+					let config = file_config().await;
+					call(
+						"POST",
+						"/api/config",
+						"application/json",
+						config.to_string(),
+					)
+					.await;
+					assert_eq!(file_config().await, config);
+					assert_eq!(resources().await, saved);
+					let raw = call("GET", "/api/config/raw", "application/yaml", String::new()).await;
+					call(
+						"POST",
+						"/api/config/raw",
+						"application/yaml",
+						String::from_utf8(raw.to_vec()).unwrap(),
+					)
+					.await;
+					assert_eq!(file_config().await, config);
+					assert_eq!(resources().await, saved);
+				}
+			}
+			put(
+				"/api/config/resources/llm.provider/test",
+				json!({"value": {"name": "test", "provider": "openAI", "defaults": {}}}),
+			)
+			.await;
+			put(
+				"/api/config/resources/llm.model/off",
+				json!({"value": {"id": "off", "name": "off", "provider": {"reference": "test"}}}),
+			)
+			.await;
+			let saved = resources().await;
+			assert_eq!(saved["llm.provider:test"]["defaults"], json!({}));
+			assert!(saved["llm.model:off"].get("guardrails").is_none());
+			assert_eq!(saved["llm.model:inherit"], inherited);
+		}
+	}
+
+	#[tokio::test]
 	async fn cel_playground_sample_context_evaluates() {
 		let data: Value =
 			serde_json::from_str(include_str!("../../../ui/src/pages/celSampleContext.json")).unwrap();

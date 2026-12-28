@@ -3191,32 +3191,65 @@ frontendPolicies:
 		.unwrap();
 }
 
-#[test]
-fn merged_prompt_guards_preserve_email_tokenization() {
-	let enabled: llm::policy::PromptGuard = serde_json::from_value(serde_json::json!({
-		"tokenization": {"email": true}
-	}))
-	.unwrap();
-	let disabled: llm::policy::PromptGuard = serde_json::from_value(serde_json::json!({
-		"tokenization": {"email": false}
-	}))
-	.unwrap();
-	for (shared, model) in [(enabled.clone(), disabled.clone()), (disabled, enabled)] {
-		let merged = super::merge_prompt_guards(Some(shared), Some(model))
-			.unwrap()
-			.unwrap();
-		assert!(merged.email_tokenization_enabled());
+#[tokio::test]
+async fn email_tokenization_uses_the_most_specific_explicit_value() {
+	use serde_json::json;
+
+	let guardrails = |email: Option<bool>| match email {
+		Some(email) => json!({"tokenization": {"email": email}}),
+		None => json!({"tokenization": {}}),
+	};
+	for global in [None, Some(false), Some(true)] {
+		for provider in [None, Some(false), Some(true)] {
+			for model in [None, Some(false), Some(true)] {
+				let config = json!({"llm": {
+					"policies": {"guardrails": guardrails(global)},
+					"providers": [{"name": "test", "provider": "openAI", "defaults": {"guardrails": guardrails(provider)}}],
+					"models": [{"name": "concrete", "provider": {"reference": "test"}, "guardrails": guardrails(model)}]
+				}});
+				let normalized = normalize_test_config(&config.to_string()).await.unwrap();
+				let backend = normalized.backends.iter().find(|backend| {
+					matches!(&backend.backend, Backend::AI(name, _) if name.name == "llm:model:concrete:0")
+				}).unwrap();
+				let guard = backend
+					.inline_policies
+					.iter()
+					.find_map(|policy| match policy {
+						BackendTrafficPolicy::AI(policy) => policy.prompt_guard.as_ref(),
+						_ => None,
+					})
+					.unwrap();
+				assert_eq!(
+					guard.email_tokenization_enabled(),
+					model.or(provider).or(global).unwrap_or(false),
+					"global={global:?}, provider={provider:?}, model={model:?}"
+				);
+			}
+		}
 	}
 }
 
 #[test]
 fn tokenization_yaml_round_trips_and_rejects_the_removed_key() {
-	let guard: llm::policy::PromptGuard =
-		serde_norway::from_str("tokenization:\n  email: true\n").unwrap();
-	assert!(guard.email_tokenization_enabled());
-	let serialized = serde_norway::to_string(&guard).unwrap();
-	let value: serde_json::Value = serde_norway::from_str(&serialized).unwrap();
-	assert_eq!(value["tokenization"]["email"], true);
+	for input in [
+		"tokenization: {email: true}",
+		"tokenization: {email: false}",
+		"tokenization: {}",
+		"{}",
+	] {
+		let guard: llm::policy::PromptGuard = serde_norway::from_str(input).unwrap();
+		let serialized = serde_norway::to_string(&guard).unwrap();
+		let value: serde_json::Value = serde_norway::from_str(&serialized).unwrap();
+		assert_eq!(
+			value,
+			serde_norway::from_str::<serde_json::Value>(input).unwrap()
+		);
+	}
+	for invalid in ["null", "'true'", "1", "{}", "[]"] {
+		let guard = format!("tokenization: {{email: {invalid}}}");
+		assert!(serde_norway::from_str::<llm::policy::PromptGuard>(&guard).is_err());
+		assert!(serde_norway::from_str::<super::LocalLLMProviderGuardrails>(&guard).is_err());
+	}
 	let error =
 		serde_norway::from_str::<llm::policy::PromptGuard>("pseudonymization:\n  email: true\n")
 			.unwrap_err();

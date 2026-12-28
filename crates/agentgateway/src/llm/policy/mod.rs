@@ -314,6 +314,7 @@ pub struct PromptEnrichment {
 }
 
 #[apply(schema!)]
+#[derive(Default)]
 pub struct PromptGuard {
 	/// Reversible replacement of sensitive text before provider calls.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -330,8 +331,12 @@ pub struct PromptGuard {
 }
 
 impl PromptGuard {
+	pub(crate) fn email_tokenization(&self) -> Option<bool> {
+		self.tokenization.as_ref().and_then(|p| p.email)
+	}
+
 	pub fn email_tokenization_enabled(&self) -> bool {
-		self.tokenization.as_ref().is_some_and(|p| p.email)
+		self.email_tokenization().unwrap_or_default()
 	}
 
 	pub(crate) fn validate(&self) -> Result<(), String> {

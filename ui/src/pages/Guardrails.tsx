@@ -352,7 +352,11 @@ export function GuardrailsPage() {
 									Edit tokenization
 								</Button>
 							</header>
-							<p>Email addresses: {policy.tokenization?.email ? 'Enabled' : 'Disabled'}</p>
+							<p>
+								Global default for email addresses:{' '}
+								{policy.tokenization?.email ? 'Enabled' : 'Disabled'}
+							</p>
+							<p className="muted-copy">Provider and model settings can override this default.</p>
 						</section>
 					</Panel>
 					{drawer === 'tokenization' && !fileOwned && (

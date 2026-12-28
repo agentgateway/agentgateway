@@ -5,6 +5,7 @@ use agent_llm::parse::sse_decoder::{SseDecoder, SseFrame};
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
 use http_body_util::BodyDataStream;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use tokio_util::codec::Decoder;
 
@@ -16,8 +17,17 @@ use crate::*;
 #[apply(schema!)]
 pub struct Tokenization {
 	/// Replace standard email addresses in Chat Completions text with request-scoped tokens and restore them in replies, including streams.
-	#[serde(default)]
-	pub email: bool,
+	#[serde(
+		default,
+		deserialize_with = "deserialize_email",
+		skip_serializing_if = "Option::is_none"
+	)]
+	#[cfg_attr(feature = "schema", schemars(with = "bool"))]
+	pub email: Option<bool>,
+}
+
+fn deserialize_email<'de, D: Deserializer<'de>>(de: D) -> Result<Option<bool>, D::Error> {
+	bool::deserialize(de).map(Some)
 }
 
 pub struct EmailTokens {

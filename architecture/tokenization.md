@@ -14,6 +14,33 @@ llm:
         email: true
 ```
 
+The selected concrete model's `guardrails.tokenization.email` takes precedence over its referenced named provider's `defaults.guardrails.tokenization.email`, then the global value. The default is disabled. `false` explicitly disables tokenization. Removing `email` restores inheritance, including when `tokenization: {}` is present. Virtual models use the value of the concrete target selected for each attempt.
+
+```yaml
+llm:
+  policies:
+    guardrails:
+      tokenization:
+        email: true
+  providers:
+  - name: example-provider
+    provider: openAI
+    defaults:
+      guardrails:
+        tokenization:
+          email: false
+  models:
+  - name: inherits-provider
+    provider:
+      reference: example-provider
+  - name: enables-tokenization
+    provider:
+      reference: example-provider
+    guardrails:
+      tokenization:
+        email: true
+```
+
 This configuration applies only to incoming Chat Completions requests, normally sent to `POST /v1/chat/completions`, including streaming requests. Clients request streaming with the JSON request body field `"stream": true`; no provider streaming setting is required in YAML. Other APIs, such as `POST /v1/responses`, `POST /v1/messages` and `POST /v1/embeddings`, continue to work normally without email tokenization. Email addresses in those requests can reach the provider unchanged. The provider can use a different wire format internally, provided the gateway translates it to and from Chat Completions
 
 The gateway replaces standard email addresses in system messages, conversation text, tool results and tool arguments. It reuses the built-in ASCII email recognizer. Internationalized email addresses are outside this first version. It does not inspect images, audio, attachments, headers, metadata or tool definitions, and it does not decode obfuscated addresses or JSON escapes inside tool argument strings. This is a scoped text transformation, not a complete data loss prevention system

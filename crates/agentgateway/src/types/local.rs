@@ -550,6 +550,16 @@ pub struct LocalLLMProviderDefaults {
 	/// Cache-point insertion for LLM providers that support prompt caching.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	prompt_caching: Option<PromptCachingConfig>,
+	/// Guardrail defaults for models referencing this provider.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	guardrails: Option<LocalLLMProviderGuardrails>,
+}
+
+#[apply(schema_de!)]
+struct LocalLLMProviderGuardrails {
+	/// Reversible replacement of sensitive text before provider calls.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	tokenization: Option<llm::policy::tokenization::Tokenization>,
 }
 
 #[apply(schema_de!)]
@@ -1152,6 +1162,16 @@ impl LocalLLMModels {
 			self.health = self.health.take().or(defaults.health);
 			self.backend_tunnel = self.backend_tunnel.take().or(defaults.backend_tunnel);
 			self.prompt_caching = self.prompt_caching.take().or(defaults.prompt_caching);
+			if let Some(tokenization) = defaults
+				.guardrails
+				.and_then(|guardrails| guardrails.tokenization)
+				.filter(|tokenization| tokenization.email.is_some())
+			{
+				let guardrails = self.guardrails.get_or_insert_with(PromptGuard::default);
+				if guardrails.email_tokenization().is_none() {
+					guardrails.tokenization = Some(tokenization);
+				}
+			}
 		}
 		Ok(())
 	}
@@ -4531,7 +4551,7 @@ fn merge_prompt_guards(
 			if model.streaming.is_enabled() {
 				shared.streaming = model.streaming;
 			}
-			if model.email_tokenization_enabled() {
+			if model.email_tokenization().is_some() {
 				shared.tokenization = model.tokenization;
 			}
 			shared.request.extend(model.request);
