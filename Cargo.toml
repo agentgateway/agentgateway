@@ -80,8 +80,8 @@ aws-smithy-runtime-api = { version = "1.22", features = ["client", "http-1x"] }
 aws-smithy-types = "1.9"
 aws-lc-rs = "1.19"
 # SymCrypt backend: symcrypt 0.5.1 dynamic-links the system libsymcrypt by default (requires libsymcrypt installed).
-symcrypt = "0.5.1"
-rustls-symcrypt = { version = "0.2.3", features = ["chacha", "x25519"] }
+symcrypt = "0.6.0"
+rustls-symcrypt = { version = "0.3.0", features = ["chacha", "x25519"] }
 axum = { version = "0.8", features = ["macros"] }
 axum-core = "0.5"
 axum-extra = { version = "0.12", features = ["json-lines", "typed-header"] }
@@ -134,7 +134,7 @@ include_dir = "0.7"
 indexmap = { version = "2.13", features = ["serde"] }
 insta = { version = "1.47", features = ["json", "redactions", "filters", "yaml"] }
 ipnet = { version = "2.12", features = ["serde"] }
-itertools = "0.15"
+itertools = "0.16"
 jsonwebtoken = { version = "12" }
 lazy_static = "1.5"
 libc = "0.2"

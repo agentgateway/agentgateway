@@ -25,7 +25,7 @@ paste = "1.0"
 hashbrown = "0.17.1"
 indexmap = "2.13"
 vector-map = { version = "1.1.0", features = ["serde_impl"] }
-itertools = "0.15.0"
+itertools = "0.16.0"
 http = "1.4.1"
 cel-derive = { path = "../cel-derive" }
 arcstr = "1.2.0"
