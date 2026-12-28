@@ -294,12 +294,20 @@ fn ensure_default_config_file(path: &std::path::Path) -> anyhow::Result<()> {
 
 fn default_config_contents(dir: &std::path::Path) -> anyhow::Result<String> {
 	let db = dir.join("data.db");
-	let config =
+	let mut config =
 		agentgateway::types::local::default_standalone_config(&format!("sqlite://{}", db.display()));
+	let mut header =
+		"# yaml-language-server: $schema=https://agentgateway.dev/schema/config\n".to_string();
+	// Published container ports are only reachable when listening on all interfaces.
+	if !running_in_official_container() {
+		config["gateways"]["default"]["bindAddress"] = "127.0.0.1".into();
+		header.push_str(
+			"# Only this machine can connect. To accept other connections, remove bindAddress and secure the UI:\n\
+			 # https://agentgateway.dev/docs/standalone/latest/documentation/setup/ui/secure-ui/\n",
+		);
+	}
 	let yaml = agentgateway::yaml::to_string(&config)?;
-	Ok(format!(
-		"# yaml-language-server: $schema=https://agentgateway.dev/schema/config\n{yaml}"
-	))
+	Ok(format!("{header}{yaml}"))
 }
 
 fn existing_writable_dir(path: &std::path::Path) -> bool {

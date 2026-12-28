@@ -162,9 +162,14 @@ pub async fn run_with_ui_assets(
 	.await
 	.context("admin server starts")?;
 	if !ui_assets.entries().is_empty()
-		&& let Some(url) = ui_url(config.as_ref()).await
+		&& let Some((url, open)) = ui_url(config.as_ref()).await
 	{
 		info!("serving UI at {url}");
+		if open {
+			warn!(
+				"the UI has no authentication and is reachable from other machines; set `ui.policies`, or set `bindAddress: 127.0.0.1` on its gateway"
+			);
+		}
 	}
 
 	let metrics_server = crate::management::metrics_server::Server::new(
@@ -225,11 +230,12 @@ pub async fn run_with_ui_assets(
 	})
 }
 
-async fn ui_url(config: &Config) -> Option<String> {
+/// The URL of the UI, and whether it is served beyond this machine with no authentication configured.
+async fn ui_url(config: &Config) -> Option<(String, bool)> {
 	let admin_url = || {
 		config
 			.admin_ui_enabled
-			.then(|| format!("http://{}/ui", config.admin_addr))
+			.then(|| (format!("http://{}/ui", config.admin_addr), false))
 	};
 	let Some(local_config) = &config.xds.local_config else {
 		return admin_url();
@@ -299,7 +305,32 @@ async fn ui_url(config: &Config) -> Option<String> {
 	} else {
 		"http"
 	};
-	Some(format!("{scheme}://{hostname}:{port}/ui"))
+	let loopback = gateway
+		.get("bindAddress")
+		.and_then(serde_json::Value::as_str)
+		.and_then(|address| address.parse::<std::net::IpAddr>().ok())
+		.is_some_and(|address| address.is_loopback());
+	// Gateway policies also apply to the UI.
+	let authenticated = [local.pointer("/ui/policies"), Some(endpoint)]
+		.into_iter()
+		.flatten()
+		.any(|policies| {
+			[
+				"requireAuthentication",
+				"oidc",
+				"jwtAuth",
+				"basicAuth",
+				"apiKey",
+				"authorization",
+				"extAuthz",
+			]
+			.iter()
+			.any(|policy| policies.get(policy).is_some())
+		});
+	Some((
+		format!("{scheme}://{hostname}:{port}/ui"),
+		!loopback && !authenticated,
+	))
 }
 
 pub struct Bound {
