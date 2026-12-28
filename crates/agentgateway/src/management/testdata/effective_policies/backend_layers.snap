@@ -1,0 +1,91 @@
+---
+source: crates/agentgateway/src/management/admin_tests.rs
+---
+listeners:
+  default/gw.web:
+    routes:
+      default/api.0.http:
+        backends:
+          - backend: default/mcp
+            policies:
+              authorization:
+                - inline:
+                    index: 1
+                    layer: 0
+                - attached: backend/default/gateway-auth
+              http:
+                - inline:
+                    index: 0
+                    layer: 0
+              mcpAuthorization:
+                - inline:
+                    index: 2
+                    layer: 0
+                - attached: backend/default/mcp-auth
+              tcp:
+                - attached: backend/default/route-tcp
+            sections:
+              other:
+                authorization:
+                  - inline:
+                      index: 1
+                      layer: 0
+                  - attached: backend/default/gateway-auth
+                http:
+                  - inline:
+                      index: 0
+                      layer: 0
+                mcpAuthorization:
+                  - inline:
+                      index: 2
+                      layer: 0
+                  - attached: backend/default/mcp-auth
+                tcp:
+                  - attached: backend/default/route-tcp
+              tools:
+                authorization:
+                  - inline:
+                      index: 1
+                      layer: 0
+                  - attached: backend/default/gateway-auth
+                  - subBackendInline:
+                      index: 1
+                http:
+                  - subBackendInline:
+                      index: 0
+                mcpAuthorization:
+                  - inline:
+                      index: 2
+                      layer: 0
+                  - attached: backend/default/mcp-auth
+                  - subBackendInline:
+                      index: 2
+                tcp:
+                  - attached: backend/default/tools-tcp
+          - backend: default/server
+            policies:
+              authorization:
+                - inline:
+                    index: 1
+                    layer: 0
+                - attached: backend/default/gateway-auth
+              http:
+                - inline:
+                    index: 0
+                    layer: 1
+              mcpAuthorization:
+                - inline:
+                    index: 2
+                    layer: 0
+              tcp:
+                - attached: backend/default/route-tcp
+          - policies:
+              authorization:
+                - attached: backend/default/gateway-auth
+              http:
+                - attached: backend/default/service-http
+              tcp:
+                - attached: backend/default/route-tcp
+            service:
+              name: default/api.default.svc.cluster.local
+              port: 8080

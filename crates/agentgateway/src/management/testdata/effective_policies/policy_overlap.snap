@@ -1,0 +1,29 @@
+---
+source: crates/agentgateway/src/management/admin_tests.rs
+---
+listeners:
+  default/gw.web:
+    gateway:
+      authorization:
+        - attached: traffic/default/authz-deny-debug
+        - attached: traffic/default/authz-deny-admin
+      cors:
+        - listenerInline:
+            index: 0
+    routes:
+      default/api.0.http:
+        traffic:
+          cors:
+            - attached: traffic/default/api-cors
+          requestHeaderModifier:
+            - attached: traffic/default/hdr-team-old
+          timeout:
+            - routeInline:
+                index: 1
+                route: 0
+      default/static.0.http:
+        traffic:
+          requestHeaderModifier:
+            - attached: traffic/default/hdr-team-old
+          timeout:
+            - attached: traffic/default/gw-default-timeout

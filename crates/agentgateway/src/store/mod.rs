@@ -3,9 +3,10 @@ mod binds;
 use std::sync::{Arc, OnceLock};
 
 pub use binds::{
-	BackendPolicies, BindEvent, BindListeners, FrontendPolices, GatewayPolicies, LLMRequestPolicies,
-	LLMResponsePolicies, RoutePath, RoutePolicies, Store as BindStore,
-	StoreUpdater as BindStoreUpdater,
+	BackendPolicies, BackendPolicySource, BackendPolicySources, BindEvent, BindListeners,
+	FrontendPolices, GatewayPolicies, LLMRequestPolicies, LLMResponsePolicies,
+	RecordedBackendPolicies, RoutePath, RoutePolicies, Store as BindStore,
+	StoreUpdater as BindStoreUpdater, TrafficPolicySource, TrafficPolicySources,
 };
 use serde::{Serialize, Serializer};
 mod discovery;

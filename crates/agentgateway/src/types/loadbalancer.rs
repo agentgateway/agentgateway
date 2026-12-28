@@ -636,6 +636,15 @@ impl<T: Clone + Sync + Send + 'static> EndpointSet<T> {
 		false
 	}
 
+	pub(crate) fn for_each_endpoint(&self, mut visit: impl FnMut(&T)) {
+		for bucket in &self.buckets {
+			let group = bucket.load();
+			for entry in group.active.values().chain(group.rejected.values()) {
+				visit(&entry.endpoint);
+			}
+		}
+	}
+
 	pub fn iter(&self) -> ActiveEndpointsIter<T> {
 		ActiveEndpointsIter(self.best_bucket())
 	}

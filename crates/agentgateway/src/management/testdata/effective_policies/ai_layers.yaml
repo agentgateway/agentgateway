@@ -1,0 +1,33 @@
+- bind: {key: 3100/default/gw, port: 3100, mode: INTERNAL}
+- listener:
+    key: default/gw.web
+    bindKey: 3100/default/gw
+    name: {gatewayName: gw, gatewayNamespace: default, listenerName: web}
+    protocol: HTTP
+- backend:
+    key: default/models
+    name: {name: models, namespace: default}
+    ai:
+      providerGroups:
+      - providers:
+        - name: primary
+          openai: {model: primary}
+      - providers:
+        - name: fallback
+          openai: {model: fallback}
+          inlinePolicies:
+          - ai: {defaults: {temperature: "0.8"}, overrides: {stream: "false"}}
+    inlinePolicies:
+    - ai: {defaults: {temperature: "0.2"}, overrides: {stream: "true"}}
+    - ai: {modelAliases: {fast: primary}}
+- route:
+    key: default/chat
+    listenerKey: default/gw.web
+    name: {kind: HTTPRoute, name: chat, namespace: default}
+    backends:
+    - backend: {backend: default/models}
+      weight: 1
+- policy:
+    key: backend/default/fallback-guard
+    target: {backend: {name: models, namespace: default, section: fallback}}
+    backend: {ai: {promptGuard: {streaming: ENABLED}}}

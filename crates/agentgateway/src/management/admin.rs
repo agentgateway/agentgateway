@@ -204,6 +204,7 @@ fn admin_router(state: Arc<AdminState>, ui_assets: &'static include_dir::Dir<'st
 		.route("/debug/tasks", get(handle_tokio_tasks))
 		.route("/debug/trace", post(handle_debug_trace))
 		.route("/config_dump", get(handle_config_dump))
+		.route("/effective_policies", get(handle_effective_policies))
 		.route("/logging", post(handle_logging))
 		.with_state(state.clone());
 
@@ -263,6 +264,10 @@ pub(crate) async fn handle_dashboard(_req: Request) -> Response {
 		("memory", "dump allocator and process memory statistics"),
 		("quitquitquit", "shut down the server"),
 		("config_dump", "dump the current agentgateway configuration"),
+		(
+			"effective_policies",
+			"show effective policy sources by listener and HTTP route",
+		),
 		("logging", "query/changing logging levels"),
 	];
 
@@ -518,6 +523,12 @@ async fn handle_tokio_tasks(
 			.body("task dump is not available".into())
 			.expect("builder with known status code should not fail"),
 	)
+}
+
+async fn handle_effective_policies(
+	AxumState(state): AxumState<Arc<AdminState>>,
+) -> impl IntoResponse {
+	axum::Json(state.stores.binds.effective_policies())
 }
 
 async fn handle_config_dump(

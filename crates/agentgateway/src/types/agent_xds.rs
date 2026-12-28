@@ -4559,7 +4559,7 @@ fn conditional_traffic_policy_to_policy(
 	}
 }
 
-fn traffic_policy_kind_name(policy: &TrafficPolicy) -> &'static str {
+pub(crate) fn traffic_policy_kind_name(policy: &TrafficPolicy) -> &'static str {
 	match policy {
 		TrafficPolicy::Timeout(_) => "timeout",
 		TrafficPolicy::Retry(_) => "retry",
