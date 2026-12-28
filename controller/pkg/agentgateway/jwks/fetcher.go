@@ -169,7 +169,7 @@ func makeFetchClient(tlsConfig *tls.Config, proxyURL string, proxyTLSConfig *tls
 
 // proxyTLSDialContext returns a DialContext function that wraps TCP connections
 // in TLS using the given proxy TLS configuration. This is used when the tunnel
-// proxy backend has a TLS policy, so the CONNECT request is sent over TLS.
+// proxy has its own TLS configuration, so the CONNECT request is sent over TLS.
 func proxyTLSDialContext(
 	dialContext func(context.Context, string, string) (net.Conn, error),
 	proxyTLSConfig *tls.Config,
