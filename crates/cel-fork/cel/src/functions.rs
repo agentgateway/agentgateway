@@ -90,8 +90,7 @@ impl<'a, 'vars: 'a, 'rf> FunctionContext<'vars, 'rf> {
 	}
 
 	pub fn arg<T: FromValue<'a>>(&self, index: usize) -> Result<T> {
-		let v = self.value(index)?;
-		T::from_value(&v)
+		T::from_owned_value(self.value(index)?)
 	}
 
 	pub fn ident(&self, index: usize) -> Result<&'a str> {

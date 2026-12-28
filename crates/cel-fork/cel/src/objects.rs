@@ -1056,7 +1056,6 @@ impl<'a> Value<'a> {
 
 				// Try call_function first for opaque and dynamic objects.
 				if let Some(Value::Object(ob)) = &tgt {
-					let ob = ob.clone();
 					let mut fctx = FunctionContext::new(&call.func_name, None, ctx, &call.args, resolver);
 					if let Some(result) = ob.call_function(call.func_name.as_str(), &mut fctx) {
 						return result;
@@ -1076,8 +1075,7 @@ impl<'a> Value<'a> {
 						call.func_name.clone().into(),
 					));
 				};
-				let mut fctx =
-					FunctionContext::new(&call.func_name, tgt.clone(), ctx, &call.args, resolver);
+				let mut fctx = FunctionContext::new(&call.func_name, tgt, ctx, &call.args, resolver);
 				(func)(&mut fctx)
 			},
 		}
