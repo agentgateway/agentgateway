@@ -113,20 +113,30 @@ impl<'de> Deserialize<'de> for RequestWithContext {
 	}
 }
 
-/// Scan consecutive unsigned visible text parts together so guard patterns can span parts.
-fn visit_content_text(content: &mut typed::Content, f: &mut dyn FnMut(&mut String)) {
+/// Whether `visit_content_text` visits text parts that carry a signature.
+#[derive(Clone, Copy, PartialEq)]
+enum SignedText {
+	Visit,
+	Skip,
+}
+
+/// Scan consecutive visible text parts together so guard patterns can span parts.
+fn visit_content_text(
+	content: &mut typed::Content,
+	signed_text: SignedText,
+	f: &mut dyn FnMut(&mut String),
+) {
 	crate::types::scan_text_runs(
 		&mut content.parts,
 		"\n",
-		|p| match p {
-			typed::Part::Text(tp)
-				if tp.thought != Some(true)
-					&& tp.thought_signature.as_ref().is_none_or(String::is_empty)
-					&& !crate::types::has_signature(&tp.rest) =>
-			{
-				Some(&mut tp.text)
-			},
-			_ => None,
+		|p| {
+			if signed_text == SignedText::Skip && p.has_signature() {
+				return None;
+			}
+			match p {
+				typed::Part::Text(tp) if tp.thought != Some(true) => Some(&mut tp.text),
+				_ => None,
+			}
 		},
 		|_| None,
 		&[],
@@ -154,7 +164,9 @@ fn visit_audio_transcription(
 // unknown items should be logged for future review
 // https://ai.google.dev/api/generate-content#Part
 fn visit_tool_part_text(part: &mut typed::Part, f: &mut dyn FnMut(ContentScope, &mut String)) {
-	if !part.has_signature() {
+	let signed_thought =
+		matches!(part, typed::Part::Text(p) if p.thought == Some(true)) && part.has_signature();
+	if !signed_thought {
 		visit_part_text(part, f);
 	}
 }
@@ -328,14 +340,16 @@ impl RequestType for RequestWithContext {
 				next_message += 1;
 				RequestText::in_message(ContentScope::SystemPrompt, 0)
 			};
-			visit_content_text(system, &mut |text| f(text_ref, text));
+			// The client writes the system prompt, so a signature on it means nothing.
+			visit_content_text(system, SignedText::Visit, &mut |text| f(text_ref, text));
 		}
 		for (index, content) in self.inner.contents.iter_mut().enumerate() {
 			for part in &mut content.parts {
 				visit_tool_part_text(part, &mut |scope, text| f(scope.into(), text));
 			}
 			let text_ref = RequestText::in_message(ContentScope::Messages, next_message + index);
-			visit_content_text(content, &mut |text| f(text_ref, text));
+			// The client can put a signature on any text, so it can't exempt that text from guards.
+			visit_content_text(content, SignedText::Visit, &mut |text| f(text_ref, text));
 		}
 	}
 }
@@ -669,7 +683,10 @@ impl ResponseType for Response {
 						visit_part_text(part, &mut visit);
 					}
 				}
-				visit_content_text(content, &mut |text| f(ContentScope::Messages.into(), text));
+				// The loop above already visited signed text, marked as signed so it isn't edited.
+				visit_content_text(content, SignedText::Skip, &mut |text| {
+					f(ContentScope::Messages.into(), text)
+				});
 			}
 		}
 	}

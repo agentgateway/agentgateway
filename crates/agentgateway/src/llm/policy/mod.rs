@@ -1747,7 +1747,8 @@ impl Policy {
 			replacements.push(None);
 		});
 
-		// signed text isn't visited, so patching around it would forward what the webhook masked
+		// The webhook also sees text we can't edit, such as thoughts. If it masked a message
+		// containing any, rebuild the request so the original text isn't forwarded.
 		let all_editable = (0..sent.len()).filter(|&i| changed[i]).all(|i| {
 			slots[i]
 				.iter()
