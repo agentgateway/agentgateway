@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use std::convert::{TryFrom, TryInto};
 use std::fmt::{Debug, Display, Formatter};
 use std::ops;
-use std::ops::Deref;
+use std::ops::{ControlFlow, Deref};
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -54,7 +54,7 @@ pub enum Value<'a> {
 	Timestamp(chrono::DateTime<chrono::FixedOffset>),
 
 	/// User-defined object values implementing [`Opaque`].
-	Object(OpaqueValue),
+	Object(OpaqueValue<'a>),
 	Dynamic(DynamicValue<'a>),
 
 	String(StringValue<'a>),
@@ -211,11 +211,9 @@ fn _assert_covariant<'short>(v: Value<'static>) -> Value<'short> {
 
 impl PartialEq for Value<'_> {
 	fn eq(&self, other: &Self) -> bool {
-		// Materialize Dynamic values before comparison
-		let self_mat = self.always_materialize();
-		let other_mat = other.always_materialize();
-
-		match (self_mat.as_ref(), other_mat.as_ref()) {
+		match (self, other) {
+			(Value::Dynamic(a), b) => a.materialize() == *b,
+			(a, Value::Dynamic(b)) => *a == b.materialize(),
 			(Value::Map(a), Value::Map(b)) => a == b,
 			(Value::List(a), Value::List(b)) => {
 				a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| a == b)
@@ -296,44 +294,43 @@ fn append_step(
 	}
 }
 
-/// For `all()` / `exists()`, whose loop step is `@result && x` / `@result || x`, the step value
-/// that decides the result even if another element errored: `false` for `&&`, `true` for `||`.
-fn absorbing_value(comprehension: &crate::common::ast::ComprehensionExpr) -> Option<bool> {
-	let Expr::Call(call) = &comprehension.loop_step.expr else {
+/// For `all()` / `exists()`, which fold `@result && x` / `@result || x` until it is decided, the value
+/// of `x` that decides the result (`false` for `&&`, `true` for `||`) and `x` itself. Until then
+/// `@result` is always the opposite value.
+fn quantifier(
+	comprehension: &crate::common::ast::ComprehensionExpr,
+) -> Option<(bool, &Expression)> {
+	let is_accu = |e: &Expression| matches!(&e.expr, Expr::Ident(n) if *n == comprehension.accu_var);
+	let (Expr::Call(cond), Expr::Call(step)) =
+		(&comprehension.loop_cond.expr, &comprehension.loop_step.expr)
+	else {
 		return None;
 	};
-	let folds_accu = call.target.is_none()
-		&& matches!(call.args.first().map(|a| &a.expr), Some(Expr::Ident(n)) if *n == comprehension.accu_var);
-	match call.func_name.as_str() {
-		operators::LOGICAL_AND if folds_accu => Some(false),
-		operators::LOGICAL_OR if folds_accu => Some(true),
+	let deciding = match step.func_name.as_str() {
+		operators::LOGICAL_AND => false,
+		operators::LOGICAL_OR => true,
+		_ => return None,
+	};
+	let init = match &comprehension.accu_init.expr {
+		Expr::Literal(CelVal::Boolean(b)) | Expr::Inline(Value::Bool(b)) => *b,
+		_ => return None,
+	};
+	match step.args.as_slice() {
+		[accu, x]
+			if init != deciding
+				&& cond.func_name == operators::NOT_STRICTLY_FALSE
+				&& is_accu(accu)
+				&& is_accu(&comprehension.result) =>
+		{
+			Some((deciding, x))
+		},
 		_ => None,
 	}
 }
 
-/// Applies one comprehension loop step. As in cel-go, an error from an `all()` / `exists()` element
-/// is held as pending and only surfaces if no later element produces the absorbing value.
-fn fold_step<'a>(
-	step: ResolveResult<'a>,
-	absorbing: Option<bool>,
-	pending: &mut Option<ExecutionError>,
-	accu: &mut Value<'a>,
-) -> Result<(), ExecutionError> {
-	match (step, absorbing) {
-		(Err(err), Some(_)) => *pending = Some(err),
-		(Err(err), None) => return Err(err),
-		(Ok(v), Some(a)) if pending.is_some() && v != Value::Bool(a) => {},
-		(Ok(v), _) => {
-			*pending = None;
-			*accu = v;
-		},
-	}
-	Ok(())
-}
-
 /// Applies an ordering operator. NaN compared against any number is false.
-fn compare<'a>(left: Value<'_>, right: Value<'_>, op: fn(Ordering) -> bool) -> ResolveResult<'a> {
-	match left.partial_cmp(&right) {
+fn compare<'a>(left: &Value<'_>, right: &Value<'_>, op: fn(Ordering) -> bool) -> ResolveResult<'a> {
+	match left.partial_cmp(right) {
 		Some(o) => Ok(Value::Bool(op(o))),
 		None
 			if matches!(left, Value::Int(_) | Value::UInt(_) | Value::Float(_))
@@ -352,11 +349,9 @@ impl Eq for Value<'_> {}
 
 impl PartialOrd for Value<'_> {
 	fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-		// Materialize Dynamic values before comparison
-		let self_mat = self.always_materialize();
-		let other_mat = other.always_materialize();
-
-		match (self_mat.as_ref(), other_mat.as_ref()) {
+		match (self, other) {
+			(Value::Dynamic(a), b) => a.materialize().partial_cmp(b),
+			(a, Value::Dynamic(b)) => a.partial_cmp(&b.materialize()),
 			(Value::Int(a), Value::Int(b)) => Some(a.cmp(b)),
 			(Value::UInt(a), Value::UInt(b)) => Some(a.cmp(b)),
 			(Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
@@ -618,9 +613,11 @@ impl<'a> Value<'a> {
 				ListValue::PartiallyOwned(items) => Value::List(ListValue::Owned(
 					items.iter().map(|v| v.as_static()).collect(),
 				)),
+				ListValue::Shared(items) => Value::List(ListValue::Owned(Arc::clone(items))),
 				ListValue::Owned(items) => Value::List(ListValue::Owned(items.clone())),
 			},
 			Value::Map(m) => match m {
+				MapValue::Shared(map) => Value::Map(MapValue::Owned(Arc::clone(map))),
 				MapValue::Owned(map) => Value::Map(MapValue::Owned(map.clone())),
 				MapValue::Borrow(_) => Value::Map(MapValue::Owned(Arc::new(m.iter_owned().collect()))),
 			},
@@ -628,7 +625,7 @@ impl<'a> Value<'a> {
 			Value::UInt(u) => Value::UInt(*u),
 			Value::Float(f) => Value::Float(*f),
 			Value::Bool(b) => Value::Bool(*b),
-			Value::Object(obj) => Value::Object(obj.clone()),
+			Value::Object(obj) => Value::Object(obj.as_static()),
 			Value::Dynamic(d) => d.materialize().as_static(),
 
 			Value::Duration(d) => Value::Duration(*d),
@@ -637,6 +634,7 @@ impl<'a> Value<'a> {
 			Value::Type(t) => Value::Type(t.clone()),
 			Value::String(s) => match s {
 				StringValue::Borrowed(str_ref) => Value::String(StringValue::Owned(Arc::from(*str_ref))),
+				StringValue::Shared(owned) => Value::String(StringValue::Owned(Arc::clone(owned))),
 				StringValue::Owned(owned) => Value::String(StringValue::Owned(owned.clone())),
 			},
 			Value::Bytes(b) => match b {
@@ -645,6 +643,19 @@ impl<'a> Value<'a> {
 				BytesValue::Bytes(bytes) => Value::Bytes(BytesValue::Bytes(bytes.clone())),
 			},
 			Value::Null => Value::Null,
+		}
+	}
+
+	/// Returns `value` without cloning what it points to. Threads that evaluate the same expression
+	/// share its constants, and would contend on their reference counts.
+	pub fn shared(value: &'a Value<'static>) -> Value<'a> {
+		match value {
+			Value::String(StringValue::Owned(s)) => Value::String(StringValue::Shared(s)),
+			Value::List(ListValue::Owned(l)) => Value::List(ListValue::Shared(l)),
+			Value::Map(MapValue::Owned(m)) => Value::Map(MapValue::Shared(m)),
+			Value::Object(o) => Value::Object(o.shared()),
+			Value::Bytes(BytesValue::Owned(b)) => Value::Bytes(BytesValue::Borrowed(b)),
+			v => v.clone(),
 		}
 	}
 
@@ -669,17 +680,14 @@ impl<'a> Value<'a> {
 			} => match resolver.resolve_direct(optimized) {
 				Some(Some(v)) => Ok(v),
 				Some(None) => match optimized {
-					OptimizedExpr::HeaderLookup { request, header } => {
-						let t = if *request { "request" } else { "response" };
-						Err(ExecutionError::NoSuchKey(
-							format!("{t}.headers['{header}']").into(),
-						))
+					OptimizedExpr::HeaderLookup { missing_key, .. } => {
+						Err(ExecutionError::NoSuchKey(missing_key.clone()))
 					},
 				},
 				None => resolve(original),
 			},
 			Expr::Literal(val) => Ok(val.clone().into()),
-			Expr::Inline(val) => Ok(val.clone()),
+			Expr::Inline(val) => Ok(Value::shared(val)),
 			Expr::Call(call) => Self::resolve_call(call, ctx, resolver),
 			Expr::Ident(name) => {
 				if let Some(v) = resolver.resolve(name) {
@@ -695,7 +703,7 @@ impl<'a> Value<'a> {
 				if !select.test {
 					if let Expr::Ident(name) = &left_op.expr {
 						if let Some(v) = resolver.resolve_member(name, &select.field) {
-							return Ok(v);
+							return v.ok_or_else(|| ExecutionError::NoSuchKey(select.field.clone()));
 						}
 					}
 				}
@@ -706,7 +714,7 @@ impl<'a> Value<'a> {
 					}
 					match left.always_materialize().as_ref() {
 						Value::Map(map) => {
-							let b = map.contains_key(&KeyRef::String(select.field.as_str().into()));
+							let b = map.contains_key(&KeyRef::String(select.field.as_ref().into()));
 							Ok(Value::Bool(b))
 						},
 						_ => Ok(Value::Bool(false)),
@@ -733,6 +741,14 @@ impl<'a> Value<'a> {
 	) -> ResolveResult<'a> {
 		let resolve = |e| Value::resolve(e, ctx, resolver);
 		let resolve_materialized = |e| Value::resolve_materialized(e, ctx, resolver);
+		// For operands that are only read: constants are used in place.
+		let resolve_operand =
+			|e: &'vars Expression| -> Result<Cow<'vars, Value<'vars>>, ExecutionError> {
+				match &e.expr {
+					Expr::Inline(v) => Ok(Cow::Borrowed(v)),
+					_ => Ok(Cow::Owned(resolve_materialized(e)?)),
+				}
+			};
 		if call.args.len() == 3 && call.func_name == operators::CONDITIONAL {
 			let cond = resolve(&call.args[0])?;
 			return if cond.to_bool()? {
@@ -750,7 +766,7 @@ impl<'a> Value<'a> {
 				| operators::MODULO) => {
 					// Parser builds `a op b op c op ...` as a left-recursive tree; walk the
 					// left spine iteratively so deep chains don't recurse (and overflow).
-					let mut rhs_rev = vec![&call.args[1]];
+					let mut rhs_rev = Vec::new();
 					let mut leftmost = &call.args[0];
 					while let Expr::Call(inner) = &leftmost.expr
 						&& inner.args.len() == 2
@@ -759,8 +775,24 @@ impl<'a> Value<'a> {
 						rhs_rev.push(&inner.args[1]);
 						leftmost = &inner.args[0];
 					}
-					let mut acc = resolve(leftmost)?;
-					for rhs in rhs_rev.into_iter().rev() {
+					let rest = rhs_rev.into_iter().rev().chain([&call.args[1]]);
+					let mut acc = resolve_materialized(leftmost)?;
+					if op == operators::ADD
+						&& let Value::String(first) = &acc
+					{
+						// Only a string can be added to a string, so the rest of the chain is appended to it.
+						let mut text = String::with_capacity(first.len() + 64);
+						text.push_str(first);
+						for rhs in rest {
+							match resolve_materialized(rhs)? {
+								Value::String(r) => text.push_str(&r),
+								// This addition always fails. It reports the text so far and `r` in the error.
+								r => return Value::from(text) + r,
+							}
+						}
+						return Ok(text.into());
+					}
+					for rhs in rest {
 						let r = resolve(rhs)?;
 						acc = match op {
 							operators::ADD => (acc + r)?,
@@ -774,54 +806,54 @@ impl<'a> Value<'a> {
 					return Ok(acc);
 				},
 				operators::EQUALS => {
-					let left = resolve_materialized(&call.args[0])?;
-					let right = resolve_materialized(&call.args[1])?;
+					let left = resolve_operand(&call.args[0])?;
+					let right = resolve_operand(&call.args[1])?;
 					return Value::Bool(left.eq(&right)).into();
 				},
 				operators::NOT_EQUALS => {
-					let left = resolve_materialized(&call.args[0])?;
-					let right = resolve_materialized(&call.args[1])?;
+					let left = resolve_operand(&call.args[0])?;
+					let right = resolve_operand(&call.args[1])?;
 					return Value::Bool(left.ne(&right)).into();
 				},
 				operators::LESS => {
-					let left = resolve_materialized(&call.args[0])?;
-					let right = resolve_materialized(&call.args[1])?;
-					return compare(left, right, |o| o == Ordering::Less);
+					let left = resolve_operand(&call.args[0])?;
+					let right = resolve_operand(&call.args[1])?;
+					return compare(&left, &right, |o| o == Ordering::Less);
 				},
 				operators::LESS_EQUALS => {
-					let left = resolve_materialized(&call.args[0])?;
-					let right = resolve_materialized(&call.args[1])?;
-					return compare(left, right, |o| o != Ordering::Greater);
+					let left = resolve_operand(&call.args[0])?;
+					let right = resolve_operand(&call.args[1])?;
+					return compare(&left, &right, |o| o != Ordering::Greater);
 				},
 				operators::GREATER => {
-					let left = resolve_materialized(&call.args[0])?;
-					let right = resolve_materialized(&call.args[1])?;
-					return compare(left, right, |o| o == Ordering::Greater);
+					let left = resolve_operand(&call.args[0])?;
+					let right = resolve_operand(&call.args[1])?;
+					return compare(&left, &right, |o| o == Ordering::Greater);
 				},
 				operators::GREATER_EQUALS => {
-					let left = resolve_materialized(&call.args[0])?;
-					let right = resolve_materialized(&call.args[1])?;
-					return compare(left, right, |o| o != Ordering::Less);
+					let left = resolve_operand(&call.args[0])?;
+					let right = resolve_operand(&call.args[1])?;
+					return compare(&left, &right, |o| o != Ordering::Less);
 				},
 				operators::IN => {
-					let left = resolve_materialized(&call.args[0])?;
+					let left = resolve_operand(&call.args[0])?;
 					let right = resolve(&call.args[1])?;
 					if let Value::Dynamic(d) = &right
-						&& let Value::String(k) = &left
+						&& let Value::String(k) = left.as_ref()
 						&& d.field(k.as_ref()).is_some()
 					{
 						// Optimistically attempt to lookup without materializing.
 						// This will fail for lists, string vs string, etc and fallback to slow path.
 						return Value::Bool(true).into();
 					}
-					match (left, right.always_materialize_owned()) {
+					match (left.as_ref(), right.always_materialize_owned()) {
 						(Value::String(l), Value::String(r)) => {
 							return Value::Bool(r.as_ref().contains(l.as_ref())).into();
 						},
 						(any, Value::List(v)) => {
-							return Value::Bool(v.as_ref().contains(&any)).into();
+							return Value::Bool(v.as_ref().contains(any)).into();
 						},
-						(any, Value::Map(m)) => match KeyRef::try_from(&any) {
+						(any, Value::Map(m)) => match KeyRef::try_from(any) {
 							Ok(key) => return Value::Bool(m.get(&key).is_some()).into(),
 							Err(_) => return Value::Bool(false).into(),
 						},
@@ -833,7 +865,7 @@ impl<'a> Value<'a> {
 				},
 				operators::LOGICAL_OR => {
 					let left = try_bool(resolve(&call.args[0]));
-					return if Ok(true) == left {
+					return if matches!(left, Ok(true)) {
 						Ok(true.into())
 					} else {
 						let right = if let Value::Bool(b) = resolve_materialized(&call.args[1])? {
@@ -850,7 +882,7 @@ impl<'a> Value<'a> {
 				},
 				operators::LOGICAL_AND => {
 					let left = try_bool(resolve(&call.args[0]));
-					return if Ok(false) == left {
+					return if matches!(left, Ok(false)) {
 						Ok(false.into())
 					} else {
 						let right = if let Value::Bool(b) = resolve_materialized(&call.args[1])? {
@@ -867,10 +899,12 @@ impl<'a> Value<'a> {
 				},
 				operators::INDEX | operators::OPT_INDEX => {
 					let mut value: Value<'a> = resolve(&call.args[0])?;
-					let idx = resolve_materialized(&call.args[1])?;
+					let idx = resolve_operand(&call.args[1])?;
 					let mut is_optional = call.func_name == operators::OPT_INDEX;
 
-					if let Ok(opt_val) = <&OptionalValue>::try_from(&value) {
+					if let Value::Object(obj) = &value
+						&& let Some(opt_val) = obj.downcast_ref::<OptionalValue>()
+					{
 						is_optional = true;
 						value = match opt_val.value() {
 							Some(inner) => inner.clone(),
@@ -880,18 +914,18 @@ impl<'a> Value<'a> {
 						};
 					}
 					if let Value::Dynamic(d) = &value
-						&& let Value::String(k) = idx
+						&& let Value::String(k) = idx.as_ref()
 					{
 						// TODO: in the future, if required, we could allow lookup of int for a list
 						let result = d
 							.field(k.as_ref())
-							.ok_or_else(|| ExecutionError::NoSuchKey(Arc::from(k.as_ref())));
+							.ok_or_else(|| ExecutionError::NoSuchKey(k.as_owned()));
 						return Self::maybe_optional(is_optional, result);
 					};
 
 					// Since we already established we cannot use dynamic, materialize
-					let result = match (value.always_materialize_owned(), idx) {
-						(Value::List(items), Value::Int(idx)) => {
+					let result = match (value.always_materialize_owned(), idx.as_ref()) {
+						(Value::List(items), &Value::Int(idx)) => {
 							if idx >= 0 && (idx as usize) < items.len() {
 								let x: Value<'a> = items.as_ref()[idx as usize].clone();
 								x.into()
@@ -899,14 +933,14 @@ impl<'a> Value<'a> {
 								Err(ExecutionError::IndexOutOfBounds(idx.into()))
 							}
 						},
-						(Value::List(items), Value::UInt(idx)) => {
+						(Value::List(items), &Value::UInt(idx)) => {
 							if (idx as usize) < items.len() {
 								items.as_ref()[idx as usize].clone().into()
 							} else {
 								Err(ExecutionError::IndexOutOfBounds(idx.into()))
 							}
 						},
-						(Value::List(items), Value::Float(idx)) => {
+						(Value::List(items), &Value::Float(idx)) => {
 							// Whole-number doubles index like an int.
 							if idx.fract() == 0.0 && idx >= 0.0 && idx < items.len() as f64 {
 								items.as_ref()[idx as usize].clone().into()
@@ -916,26 +950,26 @@ impl<'a> Value<'a> {
 								Err(ExecutionError::UnsupportedListIndex(idx.into()))
 							}
 						},
-						(Value::String(_), Value::Int(idx)) => {
+						(Value::String(_), &Value::Int(idx)) => {
 							Err(ExecutionError::NoSuchKey(idx.to_string().into()))
 						},
 						(Value::Map(map), Value::String(property)) => map
-							.get(&KeyRef::String(StringValue::Borrowed(&property)))
+							.get(&KeyRef::String(StringValue::Borrowed(property)))
 							.cloned()
 							.ok_or_else(|| ExecutionError::NoSuchKey(property.as_owned())),
-						(Value::Map(map), Value::Bool(property)) => map
+						(Value::Map(map), &Value::Bool(property)) => map
 							.get(&KeyRef::Bool(property))
 							.cloned()
 							.ok_or_else(|| ExecutionError::NoSuchKey(property.to_string().into())),
-						(Value::Map(map), Value::Int(property)) => map
+						(Value::Map(map), &Value::Int(property)) => map
 							.get(&KeyRef::Int(property))
 							.cloned()
 							.ok_or_else(|| ExecutionError::NoSuchKey(property.to_string().into())),
-						(Value::Map(map), Value::UInt(property)) => map
+						(Value::Map(map), &Value::UInt(property)) => map
 							.get(&KeyRef::Uint(property))
 							.cloned()
 							.ok_or_else(|| ExecutionError::NoSuchKey(property.to_string().into())),
-						(Value::Map(map), Value::Float(property)) => {
+						(Value::Map(map), &Value::Float(property)) => {
 							let idx = Value::Float(property);
 							match KeyRef::try_from(&idx) {
 								Ok(key) => map.get(&key).cloned(),
@@ -957,7 +991,7 @@ impl<'a> Value<'a> {
 					let operand = resolve(&call.args[0])?;
 					let field_literal = resolve_materialized(&call.args[1])?;
 					let field = match field_literal {
-						Value::String(s) => s,
+						Value::String(s) => s.as_owned(),
 						_ => {
 							return Err(ExecutionError::function_error(
 								"_?._",
@@ -991,11 +1025,7 @@ impl<'a> Value<'a> {
 						Value::Int(i) => i
 							.checked_neg()
 							.map(Value::Int)
-							.ok_or(ExecutionError::Overflow(
-								"negate",
-								Value::Int(i),
-								Value::Null,
-							)),
+							.ok_or_else(|| ExecutionError::Overflow("negate", Value::Int(i), Value::Null)),
 						Value::Float(f) => Ok(Value::Float(-f)),
 						value => Err(ExecutionError::UnsupportedUnaryOperator(
 							"minus",
@@ -1037,7 +1067,6 @@ impl<'a> Value<'a> {
 
 				// Try call_function first for opaque and dynamic objects.
 				if let Some(Value::Object(ob)) = &tgt {
-					let ob = ob.clone();
 					let mut fctx = FunctionContext::new(&call.func_name, None, ctx, &call.args, resolver);
 					if let Some(result) = ob.call_function(call.func_name.as_str(), &mut fctx) {
 						return result;
@@ -1057,8 +1086,7 @@ impl<'a> Value<'a> {
 						call.func_name.clone().into(),
 					));
 				};
-				let mut fctx =
-					FunctionContext::new(&call.func_name, tgt.clone(), ctx, &call.args, resolver);
+				let mut fctx = FunctionContext::new(&call.func_name, tgt, ctx, &call.args, resolver);
 				(func)(&mut fctx)
 			},
 		}
@@ -1107,8 +1135,7 @@ impl<'a> Value<'a> {
 				EntryExpr::StructField(_) => panic!("WAT?"),
 				EntryExpr::MapEntry(e) => (&e.key, &e.value, e.optional),
 			};
-			let key = Value::resolve(k, ctx, resolver)?
-				.as_static()
+			let key = Value::resolve_materialized(k, ctx, resolver)?
 				.try_into()
 				.map_err(ExecutionError::UnsupportedKeyType)?;
 			let value = Value::resolve(v, ctx, resolver)?.as_static();
@@ -1134,31 +1161,32 @@ impl<'a> Value<'a> {
 		ctx: &'vars Context,
 		resolver: &'rf dyn VariableResolver<'vars>,
 	) -> ResolveResult<'a> {
-		let accu_init = Value::resolve(&comprehension.accu_init, ctx, resolver)?;
-		let iter = Value::resolve_materialized(&comprehension.iter_range, ctx, resolver)?;
-		let mut accu = accu_init;
+		let mut accu = Value::resolve(&comprehension.accu_init, ctx, resolver)?;
+		let range = Value::resolve(&comprehension.iter_range, ctx, resolver)?;
 		if let Some((cond, elems)) = append_step(comprehension)
 			&& let Value::List(init) = &accu
 		{
 			let mut out = init.as_ref().to_vec();
-			let mut step = |item: Value<'vars>| -> Result<(), ExecutionError> {
+			range.for_each_item(|item| {
 				let with_iter = SingleVarResolver::new(resolver, &comprehension.iter_var, item);
 				if let Some(cond) = cond
 					&& !Value::resolve(cond, ctx, &with_iter)?.to_bool()?
 				{
-					return Ok(());
+					return Ok(ControlFlow::Continue(()));
 				}
-				match Value::resolve(elems, ctx, &with_iter)? {
-					Value::List(l) => out.extend(l.as_ref().iter().cloned()),
-					_ => return Err(ExecutionError::NoSuchOverload),
+				match &elems.expr {
+					Expr::List(l) => {
+						for e in &l.elements {
+							out.push(Value::resolve(e, ctx, &with_iter)?);
+						}
+					},
+					_ => match Value::resolve(elems, ctx, &with_iter)? {
+						Value::List(l) => out.extend(l.as_ref().iter().cloned()),
+						_ => return Err(ExecutionError::NoSuchOverload),
+					},
 				}
-				Ok(())
-			};
-			match iter {
-				Value::List(items) => items.as_ref().iter().try_for_each(|i| step(i.clone()))?,
-				Value::Map(map) => map.iter_keys().try_for_each(|k| step(Value::from(k)))?,
-				_ => return Err(crate::ExecutionError::NoSuchOverload),
-			}
+				Ok(ControlFlow::Continue(()))
+			})?;
 			let comp_resolver = SingleVarResolver::new(
 				resolver,
 				&comprehension.accu_var,
@@ -1166,42 +1194,62 @@ impl<'a> Value<'a> {
 			);
 			return Value::resolve(&comprehension.result, ctx, &comp_resolver);
 		}
-		let absorbing = absorbing_value(comprehension);
-		let mut pending = None;
-		match iter {
-			Value::List(items) => {
-				for item in items.as_ref() {
-					let comp_resolver =
-						SingleVarResolver::new(resolver, &comprehension.accu_var, accu.clone());
-					if !Value::resolve(&comprehension.loop_cond, ctx, &comp_resolver)?.to_bool()? {
-						break;
-					}
-					let with_iter =
-						SingleVarResolver::new(&comp_resolver, &comprehension.iter_var, item.clone());
-					let step = Value::resolve(&comprehension.loop_step, ctx, &with_iter);
-					fold_step(step, absorbing, &mut pending, &mut accu)?;
+		if let Some((deciding, predicate)) = quantifier(comprehension) {
+			let with_accu =
+				SingleVarResolver::new(resolver, &comprehension.accu_var, Value::Bool(!deciding));
+			// As in cel-go, an error only surfaces if no element decides the result.
+			let mut pending = None;
+			let mut decided = false;
+			range.for_each_item(|item| {
+				let with_iter = SingleVarResolver::new(&with_accu, &comprehension.iter_var, item);
+				match Value::resolve_materialized(predicate, ctx, &with_iter) {
+					Ok(Value::Bool(b)) if b == deciding => {
+						decided = true;
+						return Ok(ControlFlow::Break(()));
+					},
+					Ok(Value::Bool(_)) => {},
+					Ok(_) => pending = Some(ExecutionError::NoSuchOverload),
+					Err(err) => pending = Some(err),
 				}
-			},
-			Value::Map(map) => {
-				for key in map.iter_keys() {
-					let comp_resolver =
-						SingleVarResolver::new(resolver, &comprehension.accu_var, accu.clone());
-					if !Value::resolve(&comprehension.loop_cond, ctx, &comp_resolver)?.to_bool()? {
-						break;
-					}
-					let kv = Value::from(key);
-					let with_iter = SingleVarResolver::new(&comp_resolver, &comprehension.iter_var, kv);
-					let step = Value::resolve(&comprehension.loop_step, ctx, &with_iter);
-					fold_step(step, absorbing, &mut pending, &mut accu)?;
-				}
-			},
-			_ => return Err(crate::ExecutionError::NoSuchOverload),
+				Ok(ControlFlow::Continue(()))
+			})?;
+			return match pending {
+				Some(err) if !decided => Err(err),
+				_ => Ok(Value::Bool(decided == deciding)),
+			};
 		}
-		if let Some(err) = pending {
-			return Err(err);
-		}
+		range.for_each_item(|item| {
+			let comp_resolver = SingleVarResolver::new(resolver, &comprehension.accu_var, accu.clone());
+			if !Value::resolve(&comprehension.loop_cond, ctx, &comp_resolver)?.to_bool()? {
+				return Ok(ControlFlow::Break(()));
+			}
+			let with_iter = SingleVarResolver::new(&comp_resolver, &comprehension.iter_var, item);
+			accu = Value::resolve(&comprehension.loop_step, ctx, &with_iter)?;
+			Ok(ControlFlow::Continue(()))
+		})?;
 		let comp_resolver = SingleVarResolver::new(resolver, &comprehension.accu_var, accu);
 		Value::resolve(&comprehension.result, ctx, &comp_resolver)
+	}
+
+	/// Calls `f` for the items of a list, or for the keys of a map.
+	fn for_each_item(
+		self,
+		mut f: impl FnMut(Value<'a>) -> Result<ControlFlow<()>, ExecutionError>,
+	) -> Result<(), ExecutionError> {
+		let mut visit = |items: &mut dyn Iterator<Item = Value<'a>>| {
+			for item in items {
+				if f(item)?.is_break() {
+					break;
+				}
+			}
+			Ok(())
+		};
+		match self.always_materialize_owned() {
+			Value::List(ListValue::Shared(items)) => visit(&mut items.iter().map(Value::shared)),
+			Value::List(items) => visit(&mut items.as_ref().iter().cloned()),
+			Value::Map(map) => visit(&mut map.iter_keys().map(Value::from)),
+			_ => Err(ExecutionError::NoSuchOverload),
+		}
 	}
 
 	fn maybe_optional(is_optional: bool, result: Result<Value, ExecutionError>) -> ResolveResult {
@@ -1215,7 +1263,7 @@ impl<'a> Value<'a> {
 		}
 	}
 
-	fn member(self, name: &str) -> ResolveResult<'a> {
+	fn member(self, name: &Arc<str>) -> ResolveResult<'a> {
 		// This will always either be because we're trying to access
 		// a property on self, or a method on self.
 		let child = match self {
@@ -1230,7 +1278,7 @@ impl<'a> Value<'a> {
 		if let Some(child) = child {
 			child.into()
 		} else {
-			ExecutionError::NoSuchKey(Arc::from(name)).into()
+			ExecutionError::NoSuchKey(name.clone()).into()
 		}
 	}
 
@@ -1293,12 +1341,12 @@ impl<'a> ops::Add<Value<'a>> for Value<'a> {
 		) {
 			(Value::Int(l), Value::Int(r)) => l
 				.checked_add(r)
-				.ok_or(ExecutionError::Overflow("add", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("add", l.into(), r.into()))
 				.map(Value::Int),
 
 			(Value::UInt(l), Value::UInt(r)) => l
 				.checked_add(r)
-				.ok_or(ExecutionError::Overflow("add", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("add", l.into(), r.into()))
 				.map(Value::UInt),
 
 			(Value::Float(l), Value::Float(r)) => Value::Float(l + r).into(),
@@ -1324,7 +1372,7 @@ impl<'a> ops::Add<Value<'a>> for Value<'a> {
 
 			(Value::Duration(l), Value::Duration(r)) => l
 				.checked_add(&r)
-				.ok_or(ExecutionError::Overflow("add", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("add", l.into(), r.into()))
 				.map(Value::Duration),
 
 			(Value::Timestamp(l), Value::Duration(r)) => checked_op(TsOp::Add, &l, &r),
@@ -1350,19 +1398,19 @@ impl<'a> ops::Sub<Value<'a>> for Value<'a> {
 		) {
 			(Value::Int(l), Value::Int(r)) => l
 				.checked_sub(r)
-				.ok_or(ExecutionError::Overflow("sub", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("sub", l.into(), r.into()))
 				.map(Value::Int),
 
 			(Value::UInt(l), Value::UInt(r)) => l
 				.checked_sub(r)
-				.ok_or(ExecutionError::Overflow("sub", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("sub", l.into(), r.into()))
 				.map(Value::UInt),
 
 			(Value::Float(l), Value::Float(r)) => Value::Float(l - r).into(),
 
 			(Value::Duration(l), Value::Duration(r)) => l
 				.checked_sub(&r)
-				.ok_or(ExecutionError::Overflow("sub", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("sub", l.into(), r.into()))
 				.map(Value::Duration),
 
 			(Value::Timestamp(l), Value::Duration(r)) => checked_op(TsOp::Sub, &l, &r),
@@ -1393,14 +1441,14 @@ impl<'a> ops::Div<Value<'a>> for Value<'a> {
 					Err(ExecutionError::DivisionByZero(l.into()))
 				} else {
 					l.checked_div(r)
-						.ok_or(ExecutionError::Overflow("div", l.into(), r.into()))
+						.ok_or_else(|| ExecutionError::Overflow("div", l.into(), r.into()))
 						.map(Value::Int)
 				}
 			},
 
 			(Value::UInt(l), Value::UInt(r)) => l
 				.checked_div(r)
-				.ok_or(ExecutionError::DivisionByZero(l.into()))
+				.ok_or_else(|| ExecutionError::DivisionByZero(l.into()))
 				.map(Value::UInt),
 
 			(Value::Float(l), Value::Float(r)) => Value::Float(l / r).into(),
@@ -1425,12 +1473,12 @@ impl<'a> ops::Mul<Value<'a>> for Value<'a> {
 		) {
 			(Value::Int(l), Value::Int(r)) => l
 				.checked_mul(r)
-				.ok_or(ExecutionError::Overflow("mul", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("mul", l.into(), r.into()))
 				.map(Value::Int),
 
 			(Value::UInt(l), Value::UInt(r)) => l
 				.checked_mul(r)
-				.ok_or(ExecutionError::Overflow("mul", l.into(), r.into()))
+				.ok_or_else(|| ExecutionError::Overflow("mul", l.into(), r.into()))
 				.map(Value::UInt),
 
 			(Value::Float(l), Value::Float(r)) => Value::Float(l * r).into(),
@@ -1458,14 +1506,14 @@ impl<'a> ops::Rem<Value<'a>> for Value<'a> {
 					Err(ExecutionError::RemainderByZero(l.into()))
 				} else {
 					l.checked_rem(r)
-						.ok_or(ExecutionError::Overflow("rem", l.into(), r.into()))
+						.ok_or_else(|| ExecutionError::Overflow("rem", l.into(), r.into()))
 						.map(Value::Int)
 				}
 			},
 
 			(Value::UInt(l), Value::UInt(r)) => l
 				.checked_rem(r)
-				.ok_or(ExecutionError::RemainderByZero(l.into()))
+				.ok_or_else(|| ExecutionError::RemainderByZero(l.into()))
 				.map(Value::UInt),
 
 			(left, right) => Err(ExecutionError::UnsupportedBinaryOperator(
@@ -1636,6 +1684,10 @@ mod tests {
 		test_execution_error(
 			"'foo' + 10",
 			ExecutionError::UnsupportedBinaryOperator("add", "foo".into(), Value::Int(10)),
+		);
+		test_execution_error(
+			"'foo' + 'bar' + 'baz' + 10",
+			ExecutionError::UnsupportedBinaryOperator("add", "foobarbaz".into(), Value::Int(10)),
 		);
 	}
 

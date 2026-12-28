@@ -63,11 +63,7 @@ pub(crate) fn checked_op<'a>(
 		TsOp::Add => lhs.checked_add_signed(*rhs),
 		TsOp::Sub => lhs.checked_sub_signed(*rhs),
 	}
-	.ok_or(ExecutionError::Overflow(
-		op.str(),
-		(*lhs).into(),
-		(*rhs).into(),
-	))?;
+	.ok_or_else(|| ExecutionError::Overflow(op.str(), (*lhs).into(), (*rhs).into()))?;
 
 	// Check for cel-spec limits
 	if out_of_range(&result) {

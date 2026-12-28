@@ -46,7 +46,7 @@ pub struct Executor<'a> {
 
 	pub proxy: ExtensionOrDirect<'a, ProxyContext>,
 
-	pub env: EnvContext,
+	pub env: &'a EnvContext,
 
 	pub source: ExtensionOrDirect<'a, SourceContext>,
 
@@ -283,6 +283,13 @@ impl Default for EnvContext {
 			namespace: (!ENV.pod_namespace.is_empty()).then(|| ENV.pod_namespace.clone()),
 			gateway: (!ENV.gateway.is_empty()).then(|| ENV.gateway.clone()),
 		}
+	}
+}
+
+impl Default for &EnvContext {
+	fn default() -> Self {
+		static CONTEXT: Lazy<EnvContext> = Lazy::new(EnvContext::default);
+		&CONTEXT
 	}
 }
 
@@ -546,22 +553,30 @@ impl<'a> VariableResolver<'a> for ExecutorResolver<'a> {
 			_ => None,
 		}
 	}
-	// A bit annoying, but a nice speed up for us
-	fn resolve_member(&self, expr: &str, member: &str) -> Option<Value<'a>> {
-		match expr {
-			"request" => self.executor.request.as_ref().and_then(|r| r.field(member)),
-			"response" => self
-				.executor
-				.response
-				.as_ref()
-				.and_then(|r| r.field(member)),
-			_ => None,
-		}
+	// Skips the intermediate Value for the variable, for the ones most expressions read. A variable
+	// that is not set has no members.
+	fn resolve_member(&self, expr: &str, member: &str) -> Option<Option<Value<'a>>> {
+		let e = self.executor;
+		Some(match expr {
+			"request" => e.request.field(member),
+			"response" => e.response.field(member),
+			"jwt" => e.jwt.field(member),
+			"apiKey" => e.api_key.field(member),
+			"basicAuth" => e.basic_auth.field(member),
+			"source" => e.source.field(member),
+			"backend" => e.backend.field(member),
+			"llm" => e.llm.field(member),
+			"llmRequest" => e.llm_request.field(member),
+			"mcp" => e.mcp.field(member),
+			_ => return None,
+		})
 	}
 	fn resolve_direct(&self, field: &OptimizedExpr) -> Option<Option<Value<'a>>> {
 		match field {
 			// To avoid a conversion from a string key into a HeaderName, we have a hot path
-			OptimizedExpr::HeaderLookup { request, header } if *request => {
+			OptimizedExpr::HeaderLookup {
+				request, header, ..
+			} if *request => {
 				let Some(r) = self.executor.request.as_ref() else {
 					return Some(None);
 				};
@@ -791,19 +806,21 @@ impl<'a> Executor<'a> {
 		let resolver = ExecutorResolver { executor: self };
 		let start = dtrace::timed_start();
 		let res = Value::resolve(expr.ast(), context(), &resolver);
-		dtrace::trace(|t| {
-			t.cel_eval(
-				start,
-				Instant::now(),
-				// TODO: include the source policy of the expression
-				&expr.original_expression,
-				resolver.slow_debug(),
-				res
-					.clone()
-					.map(|v| v.json().unwrap_or_else(|e| json!({"error": e.to_string()})))
-					.unwrap_or_else(|e| json!({"error": e.to_string()})),
-			)
-		});
+		if start.is_some() {
+			dtrace::trace(|t| {
+				t.cel_eval(
+					start,
+					Instant::now(),
+					// TODO: include the source policy of the expression
+					&expr.original_expression,
+					resolver.slow_debug(),
+					res
+						.clone()
+						.map(|v| v.json().unwrap_or_else(|e| json!({"error": e.to_string()})))
+						.unwrap_or_else(|e| json!({"error": e.to_string()})),
+				)
+			});
+		}
 		match res {
 			Ok(v) => Ok(v),
 			Err(e) => {
@@ -2055,23 +2072,11 @@ impl<'a> Headers<'a> {
 		Err(ExecutionError::no_such_key(name))
 	}
 
-	fn raw_values(&self, name: &str) -> Option<Vec<Cow<'_, str>>> {
-		let values = self
-			.as_ref()
-			.get_all(name)
-			.iter()
-			.map(|value| {
-				if self.redact_sensitive && value.is_sensitive() {
-					Some(Cow::Borrowed(Self::REDACTED))
-				} else {
-					Some(Cow::Borrowed(std::str::from_utf8(value.as_bytes()).ok()?))
-				}
-			})
-			.collect::<Option<Vec<_>>>()?;
-		if values.is_empty() {
-			None
+	fn text(&self, value: &'a http::HeaderValue) -> Option<&'a str> {
+		if self.redact_sensitive && value.is_sensitive() {
+			Some(Self::REDACTED)
 		} else {
-			Some(values)
+			std::str::from_utf8(value.as_bytes()).ok()
 		}
 	}
 
@@ -2129,8 +2134,17 @@ impl<'a> Headers<'a> {
 		Value::List(ListValue::PartiallyOwned(items.into()))
 	}
 
-	fn lookup_value(&self, name: &str) -> Option<Value<'_>> {
-		let values = self.raw_values(name)?;
+	fn lookup_value(&self, name: impl http::header::AsHeaderName) -> Option<Value<'_>> {
+		let mut values = self.headers.get_all(name).iter();
+		let first = self.text(values.next()?)?;
+		let mut rest = values.peekable();
+		if rest.peek().is_none() && matches!(self.mode, HeadersMode::First | HeadersMode::Join) {
+			return Some(Value::from(first));
+		}
+		let values = std::iter::once(Some(first))
+			.chain(rest.map(|value| self.text(value)))
+			.map(|text| text.map(Cow::Borrowed))
+			.collect::<Option<Vec<_>>>()?;
 		match self.mode {
 			HeadersMode::First => Some(Self::default_value(values)),
 			HeadersMode::Join => Some(Self::joined_value(values)),
@@ -2153,12 +2167,8 @@ impl DynamicType for Headers<'_> {
 	fn materialize(&self) -> Value<'_> {
 		let mut map = vector_map::VecMap::with_capacity(self.as_ref().len());
 		for name in self.as_ref().keys() {
-			let key = cel::objects::KeyRef::from(name.as_str());
-			if map.contains_key(&key) {
-				continue;
-			}
-			if let Some(value) = self.lookup_value(name.as_str()) {
-				map.insert(key, value);
+			if let Some(value) = self.lookup_value(name) {
+				map.insert(cel::objects::KeyRef::from(name.as_str()), value);
 			}
 		}
 		Value::Map(cel::objects::MapValue::Borrow(map))
@@ -2432,7 +2442,7 @@ impl ExecutorSerde {
 	pub fn as_executor(&self) -> Executor<'_> {
 		let mut exec = Executor::new_empty();
 		if let Some(env) = &self.env {
-			exec.env = env.clone();
+			exec.env = env;
 		}
 
 		// Set request if present

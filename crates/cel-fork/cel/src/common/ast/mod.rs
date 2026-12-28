@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::Value;
 use crate::common::value::CelVal;
@@ -59,6 +60,8 @@ pub enum OptimizedExpr {
 		request: bool,
 		#[serde(serialize_with = "serialize_header_name")]
 		header: http::HeaderName,
+		/// The key reported in the error when the header is absent.
+		missing_key: Arc<str>,
 	},
 }
 
@@ -120,7 +123,8 @@ pub struct CallExpr {
 #[serde(rename_all = "camelCase")]
 pub struct SelectExpr {
 	pub operand: Box<IdedExpr>,
-	pub field: String,
+	/// Shared so that a missing field can be reported without copying its name.
+	pub field: Arc<str>,
 	pub test: bool,
 }
 

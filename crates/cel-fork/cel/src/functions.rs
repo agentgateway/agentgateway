@@ -85,16 +85,12 @@ impl<'a, 'vars: 'a, 'rf> FunctionContext<'vars, 'rf> {
 		let arg = self
 			.args
 			.get(index)
-			.ok_or(ExecutionError::invalid_argument_count(
-				index + 1,
-				self.args.len(),
-			))?;
+			.ok_or_else(|| ExecutionError::invalid_argument_count(index + 1, self.args.len()))?;
 		Value::resolve(arg, self.ptx, self.variables)
 	}
 
 	pub fn arg<T: FromValue<'a>>(&self, index: usize) -> Result<T> {
-		let v = self.value(index)?;
-		T::from_value(&v)
+		T::from_owned_value(self.value(index)?)
 	}
 
 	pub fn ident(&self, index: usize) -> Result<&'a str> {
@@ -121,10 +117,7 @@ impl<'a, 'vars: 'a, 'rf> FunctionContext<'vars, 'rf> {
 		self
 			.args
 			.get(index)
-			.ok_or(ExecutionError::invalid_argument_count(
-				index + 1,
-				self.args.len(),
-			))
+			.ok_or_else(|| ExecutionError::invalid_argument_count(index + 1, self.args.len()))
 	}
 }
 
@@ -265,7 +258,7 @@ pub fn contains<'a>(
 pub fn string<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 	let this = ftx.this_or_arg_value()?;
 	Ok(match this {
-		Value::String(v) => Value::String(v.clone()),
+		Value::String(v) => Value::String(v),
 		Value::Type(v) => Value::String(v.name().into()),
 
 		Value::Timestamp(t) => Value::String(format_timestamp(&t).into()),
@@ -275,9 +268,9 @@ pub fn string<'a>(ftx: &mut FunctionContext<'a, '_>) -> ResolveResult<'a> {
 				.ok_or_else(|| ftx.error("duration too large to convert to string"))?
 				.into(),
 		),
-		Value::Bool(v) => Value::String(v.to_string().into()),
-		Value::Int(v) => Value::String(v.to_string().into()),
-		Value::UInt(v) => Value::String(v.to_string().into()),
+		Value::Bool(v) => Value::from(if v { "true" } else { "false" }),
+		Value::Int(v) => Value::from(Arc::<str>::from(itoa::Buffer::new().format(v))),
+		Value::UInt(v) => Value::from(Arc::<str>::from(itoa::Buffer::new().format(v))),
 		Value::Float(v) => Value::String(v.to_string().into()),
 		Value::Bytes(v) => Value::String(StringValue::Owned(Arc::from(
 			std::str::from_utf8(v.as_ref()).map_err(|e| ftx.error(format!("invalid UTF-8: {e}")))?,

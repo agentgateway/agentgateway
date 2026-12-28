@@ -5,6 +5,8 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Ord, PartialOrd)]
 pub enum StringValue<'a> {
 	Borrowed(&'a str),
+	/// Borrows the pointer rather than the string, so that making it owned does not copy the string.
+	Shared(&'a Arc<str>),
 	Owned(Arc<str>),
 }
 
@@ -12,7 +14,25 @@ impl<'a> StringValue<'a> {
 	pub fn as_owned(&self) -> Arc<str> {
 		match self {
 			StringValue::Borrowed(v) => Arc::from(*v),
+			StringValue::Shared(o) => Arc::clone(o),
 			StringValue::Owned(o) => Arc::clone(o),
+		}
+	}
+
+	/// Returns the part of this string that `f` selects, copying it only if this string is not
+	/// borrowed.
+	pub fn part(&self, f: impl for<'s> FnOnce(&'s str) -> &'s str) -> StringValue<'a> {
+		match self {
+			StringValue::Borrowed(v) => StringValue::Borrowed(f(v)),
+			StringValue::Shared(v) => StringValue::Borrowed(f(v)),
+			StringValue::Owned(o) => {
+				let part = f(o);
+				if part.len() == o.len() {
+					StringValue::Owned(Arc::clone(o))
+				} else {
+					StringValue::Owned(Arc::from(part))
+				}
+			},
 		}
 	}
 }
@@ -27,6 +47,7 @@ impl AsRef<str> for StringValue<'_> {
 	fn as_ref(&self) -> &str {
 		match self {
 			StringValue::Borrowed(s) => s,
+			StringValue::Shared(s) => s,
 			StringValue::Owned(s) => s.as_ref(),
 		}
 	}

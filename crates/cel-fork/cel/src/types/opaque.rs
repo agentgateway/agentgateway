@@ -109,32 +109,54 @@ impl dyn Opaque {
 /// let value: Value = obj.into();
 /// ```
 #[derive(Clone)]
-pub struct OpaqueValue(Arc<dyn Opaque>);
+pub struct OpaqueValue<'a>(OpaqueRef<'a>);
 
-impl Debug for OpaqueValue {
+#[derive(Clone)]
+enum OpaqueRef<'a> {
+	Shared(&'a Arc<dyn Opaque>),
+	Owned(Arc<dyn Opaque>),
+}
+
+impl Debug for OpaqueValue<'_> {
 	fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-		self.0.as_debug().fmt(f)
+		self.get().as_debug().fmt(f)
 	}
 }
-impl PartialEq for OpaqueValue {
+impl PartialEq for OpaqueValue<'_> {
 	fn eq(&self, other: &Self) -> bool {
-		self.0.opaque_eq(other.0.as_ref())
+		self.get().opaque_eq(other.get().as_ref())
 	}
 }
 
-impl OpaqueValue {
+impl OpaqueValue<'_> {
+	fn get(&self) -> &Arc<dyn Opaque> {
+		match &self.0 {
+			OpaqueRef::Shared(o) => o,
+			OpaqueRef::Owned(o) => o,
+		}
+	}
+
+	/// Returns this value without cloning it.
+	pub fn shared(&self) -> OpaqueValue<'_> {
+		OpaqueValue(OpaqueRef::Shared(self.get()))
+	}
+
+	pub fn as_static(&self) -> OpaqueValue<'static> {
+		OpaqueValue(OpaqueRef::Owned(Arc::clone(self.get())))
+	}
+
 	/// Create a new Object from a value implementing ObjectValue
 	pub fn new<T>(value: T) -> Self
 	where
 		T: Opaque,
 	{
 		let arc = Arc::new(value);
-		OpaqueValue(arc)
+		OpaqueValue(OpaqueRef::Owned(arc))
 	}
 
 	/// Returns the type name of the contained value.
 	pub fn type_name(&self) -> &'static str {
-		self.0.type_name()
+		self.get().type_name()
 	}
 
 	/// Resolves a method function by name.
@@ -143,16 +165,16 @@ impl OpaqueValue {
 		name: &str,
 		ftx: &mut FunctionContext<'a, 'rf>,
 	) -> Option<ResolveResult<'a>> {
-		self.0.call_function(name, ftx)
+		self.get().call_function(name, ftx)
 	}
 
 	/// Attempts to downcast to a concrete type.
 	pub fn downcast_ref<T: Any>(&self) -> Option<&T> {
-		self.0.downcast_ref::<T>()
+		self.get().downcast_ref::<T>()
 	}
 
 	/// Returns the JSON representation if available.
 	pub fn json(&self) -> Option<serde_json::Value> {
-		erased_serde::serialize(&*self.0, serde_json::value::Serializer).ok()
+		erased_serde::serialize(&**self.get(), serde_json::value::Serializer).ok()
 	}
 }

@@ -6,9 +6,10 @@ use crate::common::ast::{
 	CallExpr, ComprehensionExpr, EntryExpr, Expr, IdedEntryExpr, ListExpr, MapEntryExpr, MapExpr,
 	OptimizedExpr, SelectExpr, operators,
 };
+use crate::context::DefaultVariableResolver;
 use crate::objects::{ListValue, MapValue};
 use crate::parser::Expression;
-use crate::{IdedExpr, Value};
+use crate::{Context, IdedExpr, Value};
 
 fn is_lit(e: &Expr) -> bool {
 	matches!(e, Expr::Literal(_) | Expr::Inline(_))
@@ -21,6 +22,44 @@ fn as_value(e: IdedExpr) -> Value<'static> {
 		Expr::Inline(l) => l,
 		_ => unreachable!(),
 	}
+}
+
+/// Evaluates an operator whose operands are all constants. If this fails, it is left to fail when it is
+/// evaluated.
+fn evaluate_constant(e: &IdedExpr) -> Option<Expr> {
+	let Expr::Call(call) = &e.expr else {
+		return None;
+	};
+	let is_operator = matches!(
+		call.func_name.as_str(),
+		operators::CONDITIONAL
+			| operators::LOGICAL_AND
+			| operators::LOGICAL_OR
+			| operators::LOGICAL_NOT
+			| operators::ADD
+			| operators::SUBSTRACT
+			| operators::MULTIPLY
+			| operators::DIVIDE
+			| operators::MODULO
+			| operators::NEGATE
+			| operators::EQUALS
+			| operators::NOT_EQUALS
+			| operators::GREATER
+			| operators::GREATER_EQUALS
+			| operators::LESS
+			| operators::LESS_EQUALS
+			| operators::IN
+			| operators::INDEX
+	);
+	if !is_operator || !call.args.iter().all(|a| is_lit(&a.expr)) {
+		return None;
+	}
+	let ctx = Context {
+		functions: Default::default(),
+		qualified_functions: Default::default(),
+	};
+	let value = Value::resolve(e, &ctx, &DefaultVariableResolver).ok()?;
+	Some(Expr::Inline(value.as_static()))
 }
 
 /// An Optimizer is an input to the optimization process that defines user-specific optimizations.
@@ -69,9 +108,15 @@ impl Optimize {
 					args,
 					func_name: c.func_name,
 				};
-				let expr = Expr::Call(call);
-				let res = self.optimizer.optimize(&expr).unwrap_or(expr);
-				with_id(res)
+				let expr = with_id(Expr::Call(call));
+				let optimized = self
+					.optimizer
+					.optimize(&expr.expr)
+					.or_else(|| evaluate_constant(&expr));
+				match optimized {
+					Some(optimized) => with_id(optimized),
+					None => expr,
+				}
 			},
 			Expr::Comprehension(c) => {
 				let expr = Expr::Comprehension(Box::new(ComprehensionExpr {
@@ -169,13 +214,18 @@ impl Optimize {
 			&& !se.test
 			&& let Expr::Ident(base) = &se.operand.expr
 			&& (base == "request" || base == "response")
-			&& se.field == "headers"
+			&& &*se.field == "headers"
 			&& let Ok(header) = HeaderName::from_bytes(field.as_bytes())
 		{
 			let request = base == "request";
+			let missing_key = format!("{base}.headers['{header}']").into();
 			return with_id(Expr::Optimized {
 				original: Box::new(res),
-				optimized: OptimizedExpr::HeaderLookup { request, header },
+				optimized: OptimizedExpr::HeaderLookup {
+					request,
+					header,
+					missing_key,
+				},
 			});
 		}
 
