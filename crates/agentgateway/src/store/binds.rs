@@ -1,3 +1,5 @@
+mod effective;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 use std::net::TcpListener as StdTcpListener;
@@ -12,6 +14,7 @@ use itertools::{Either, Itertools};
 use tokio::sync::watch;
 use tracing::{Level, instrument, warn};
 
+use super::policy::MergeOutcome;
 use crate::cel::ContextBuilder;
 use crate::http::auth::BackendAuth;
 use crate::http::authorization::{HTTPAuthorizationSet, NetworkAuthorizationSet};
@@ -32,7 +35,7 @@ use crate::types::agent::{
 	PolicyTarget, Route, RouteBackendReference, RouteGroupKey, RouteKey, RouteName, RouteSet,
 	TCPRoute, TCPRouteSet, TargetedPolicy, TrafficPolicy, UDPRoute,
 };
-use crate::types::agent_xds::Diagnostics;
+use crate::types::agent_xds::{Diagnostics, traffic_policy_kind_name};
 use crate::types::discovery::NamespacedHostname;
 use crate::types::proto::agent::resource::Kind as XdsKind;
 use crate::types::proto::agent::{
@@ -310,9 +313,47 @@ pub struct BackendPolicies {
 	pub override_dest: Option<std::net::SocketAddr>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BackendPolicySource {
+	Attached(PolicyKey),
+	Inline { layer: usize, index: usize },
+	SubBackendInline { index: usize },
+}
+
+pub type BackendPolicySources = BTreeMap<&'static str, Vec<BackendPolicySource>>;
+
+#[derive(Clone, Debug, Default)]
+pub struct RecordedBackendPolicies {
+	pub policies: BackendPolicies,
+	pub sources: BackendPolicySources,
+}
+
+impl RecordedBackendPolicies {
+	pub fn merge(self, other: Self) -> Self {
+		let mut sources = self.sources;
+		let mut incoming = other.sources;
+		let policies = self.policies.merge_with(other.policies, |field| {
+			if let Some(extra) = incoming.remove(field) {
+				sources.entry(field).or_default().extend(extra);
+			}
+		});
+		sources.append(&mut incoming);
+		Self { policies, sources }
+	}
+}
+
 impl BackendPolicies {
 	// Merges self and other. Other has precedence
 	pub fn merge(self, other: BackendPolicies) -> BackendPolicies {
+		self.merge_with(other, |_| {})
+	}
+
+	fn merge_with(
+		self,
+		other: BackendPolicies,
+		mut compose: impl FnMut(&'static str),
+	) -> BackendPolicies {
 		Self {
 			backend_tls: other.backend_tls.or(self.backend_tls),
 			backend_auth: other.backend_auth.or(self.backend_auth),
@@ -327,15 +368,21 @@ impl BackendPolicies {
 				self.authorization.into_arc(),
 				other.authorization.into_arc(),
 			) {
-				(Some(left), Some(right)) => BackendPolicy::from_arc(Arc::new(
-					Arc::unwrap_or_clone(left).merge(Arc::unwrap_or_clone(right)),
-				)),
+				(Some(left), Some(right)) => {
+					compose("authorization");
+					BackendPolicy::from_arc(Arc::new(
+						Arc::unwrap_or_clone(left).merge(Arc::unwrap_or_clone(right)),
+					))
+				},
 				(Some(left), None) => BackendPolicy::from_arc(left),
 				(None, Some(right)) => BackendPolicy::from_arc(right),
 				(None, None) => BackendPolicy::default(),
 			},
 			mcp_authorization: match (self.mcp_authorization, other.mcp_authorization) {
-				(Some(base), Some(more)) => Some(base.merge(more)),
+				(Some(base), Some(more)) => {
+					compose("mcpAuthorization");
+					Some(base.merge(more))
+				},
 				(base, more) => more.or(base),
 			},
 			mcp_authentication: other.mcp_authentication.or(self.mcp_authentication),
@@ -546,8 +593,29 @@ impl LLMRequestPolicies {
 		preferred: &Arc<llm::Policy>,
 		fallback: &Arc<llm::Policy>,
 	) -> Arc<llm::Policy> {
+		Self::merge_llm_recorded(preferred, fallback, |_| {})
+	}
+
+	fn merge_llm_recorded(
+		preferred: &llm::Policy,
+		fallback: &llm::Policy,
+		mut record: impl FnMut(&'static str),
+	) -> Arc<llm::Policy> {
+		macro_rules! select {
+			($field:ident, $key:literal) => {
+				preferred.$field.clone().or_else(|| {
+					if fallback.$field.is_some() {
+						record($key);
+					}
+					fallback.$field.clone()
+				})
+			};
+		}
 		// Preferred aliases replace fallback aliases entirely (consistent with defaults/overrides).
 		let (merged_aliases, merged_wildcard_patterns) = if preferred.model_aliases.is_empty() {
+			if !fallback.model_aliases.is_empty() {
+				record("ai.modelAliases");
+			}
 			(
 				fallback.model_aliases.clone(),
 				Arc::clone(&fallback.wildcard_patterns),
@@ -560,37 +628,19 @@ impl LLMRequestPolicies {
 		};
 
 		Arc::new(llm::Policy {
-			prompt_guard: preferred
-				.prompt_guard
-				.clone()
-				.or_else(|| fallback.prompt_guard.clone()),
-			defaults: preferred
-				.defaults
-				.clone()
-				.or_else(|| fallback.defaults.clone()),
-			overrides: preferred
-				.overrides
-				.clone()
-				.or_else(|| fallback.overrides.clone()),
-			transformations: preferred
-				.transformations
-				.clone()
-				.or_else(|| fallback.transformations.clone()),
-			final_transformations: preferred
-				.final_transformations
-				.clone()
-				.or_else(|| fallback.final_transformations.clone()),
-			prompts: preferred
-				.prompts
-				.clone()
-				.or_else(|| fallback.prompts.clone()),
+			prompt_guard: select!(prompt_guard, "ai.promptGuard"),
+			defaults: select!(defaults, "ai.defaults"),
+			overrides: select!(overrides, "ai.overrides"),
+			transformations: select!(transformations, "ai.transformations"),
+			final_transformations: select!(final_transformations, "ai.finalTransformations"),
+			prompts: select!(prompts, "ai.prompts"),
 			model_aliases: merged_aliases,
 			wildcard_patterns: merged_wildcard_patterns,
-			prompt_caching: preferred
-				.prompt_caching
-				.clone()
-				.or_else(|| fallback.prompt_caching.clone()),
+			prompt_caching: select!(prompt_caching, "ai.promptCaching"),
 			routes: if preferred.routes.is_empty() {
+				if !fallback.routes.is_empty() {
+					record("ai.routes");
+				}
 				fallback.routes.clone()
 			} else {
 				preferred.routes.clone()
@@ -622,6 +672,42 @@ pub struct RoutePath<'a> {
 	pub service: Option<&'a NamespacedHostname>,
 	pub routes: Vec<&'a RouteName>,
 	pub route_inlines: Vec<&'a [TrafficPolicy]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TrafficPolicySource<K = PolicyKey> {
+	Attached(K),
+	RouteInline { route: usize, index: usize },
+	ListenerInline { index: usize },
+}
+
+pub type TrafficPolicySources = BTreeMap<&'static str, Vec<TrafficPolicySource>>;
+
+#[derive(Debug, Clone, Copy)]
+struct PolicyCandidate<'a> {
+	source: TrafficPolicySource<&'a PolicyKey>,
+	inheritance: PolicyInheritance,
+	policy: &'a TrafficPolicy,
+}
+
+impl PolicyCandidate<'_> {
+	fn record(self, sources: &mut TrafficPolicySources, outcome: MergeOutcome) {
+		use TrafficPolicySource::*;
+		let source = || match self.source {
+			Attached(key) => Attached(key.clone()),
+			RouteInline { route, index } => RouteInline { route, index },
+			ListenerInline { index } => ListenerInline { index },
+		};
+		let kind = traffic_policy_kind_name(self.policy);
+		match outcome {
+			MergeOutcome::Replaced => {
+				sources.insert(kind, vec![source()]);
+			},
+			MergeOutcome::Appended => sources.entry(kind).or_default().push(source()),
+			MergeOutcome::Skipped => {},
+		}
+	}
 }
 
 impl Store {
@@ -1063,35 +1149,50 @@ impl Store {
 	}
 
 	pub fn route_policies(&self, path: &RoutePath<'_>) -> RoutePolicies {
-		let listener_name = &path.listener;
+		self.route_policies_with(path, None)
+	}
+
+	pub fn route_policy_sources(&self, path: &RoutePath<'_>) -> TrafficPolicySources {
+		let mut sources = TrafficPolicySources::new();
+		self.route_policies_with(path, Some(&mut sources));
+		sources
+	}
+
+	fn route_policies_with(
+		&self,
+		path: &RoutePath<'_>,
+		mut sources: Option<&mut TrafficPolicySources>,
+	) -> RoutePolicies {
+		fn attached(p: &Arc<TargetedPolicy>) -> Option<PolicyCandidate<'_>> {
+			p.policy
+				.as_traffic_route_phase()
+				.map(|policy| PolicyCandidate {
+					source: TrafficPolicySource::Attached(&p.key),
+					inheritance: p.inheritance,
+					policy,
+				})
+		}
 
 		// Route policy fields are merged with last-writer-wins semantics. Visit policies at
 		// each attachment level newest first so the oldest policy is applied last and wins.
-		let mut route_rules = Vec::new();
-		for (idx, route) in path.routes.iter().enumerate() {
-			route_rules.extend(
-				self
-					.policies_for_target_newest_first(&route.as_route_target_ref())
-					.filter_map(|p| {
-						p.policy
-							.as_traffic_route_phase()
-							.map(|inner| (p.inheritance, inner))
-					}),
-			);
-			route_rules.extend(
-				self
-					.policies_for_target_newest_first(&route.as_route_rule_target_ref())
-					.filter_map(|p| {
-						p.policy
-							.as_traffic_route_phase()
-							.map(|inner| (p.inheritance, inner))
-					}),
-			);
-			if let Some(inline) = path.route_inlines.get(idx) {
-				route_rules.extend(inline.iter().map(|p| (PolicyInheritance::Default, p)));
-			}
-		}
-
+		let listener_name = path.listener;
+		let route_rules = path.routes.iter().enumerate().flat_map(|(idx, route)| {
+			let inline = path.route_inlines.get(idx).copied().unwrap_or_default();
+			self
+				.policies_for_target_newest_first(&route.as_route_target_ref())
+				.chain(self.policies_for_target_newest_first(&route.as_route_rule_target_ref()))
+				.filter_map(attached)
+				.chain(
+					inline
+						.iter()
+						.enumerate()
+						.map(move |(index, policy)| PolicyCandidate {
+							source: TrafficPolicySource::RouteInline { route: idx, index },
+							inheritance: PolicyInheritance::Default,
+							policy,
+						}),
+				)
+		});
 		let shared_rules =
 			self
 				.policies_for_target_newest_first(&listener_name.as_gateway_target_ref())
@@ -1111,145 +1212,91 @@ impl Store {
 				.chain(path.service.into_iter().flat_map(|service| {
 					self.policies_for_target_newest_first(&service.as_policy_target_ref())
 				}))
-				.filter_map(|p| {
-					p.policy
-						.as_traffic_route_phase()
-						.map(|inner| (p.inheritance, inner))
-				});
-
-		let rules = shared_rules.chain(route_rules);
+				.filter_map(attached);
 
 		let mut authz = Vec::new();
 		let mut authz_locked = false;
 		let mut pol = RoutePolicies::default();
-		for (inheritance, rule) in rules {
-			let lock_inheritance = inheritance == PolicyInheritance::Override;
-			match rule {
-				TrafficPolicy::LocalRateLimit(p) => {
-					pol
-						.local_rate_limit
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::ConcurrencyLimit(p) => {
-					pol
-						.concurrency_limit
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::ExtAuthz(p) => {
-					pol.ext_authz.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::ExtProc(p) => {
-					pol.ext_proc.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::RemoteRateLimit(p) => {
-					pol
-						.remote_rate_limit
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::JwtAuth(p) => {
-					pol.jwt.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::Oidc(p) => {
-					pol.oidc.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::BasicAuth(p) => {
-					pol.basic_auth.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::APIKey(p) => {
-					pol.api_key.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::Transformation(p) => {
-					pol
-						.transformation
-						.merge_with_inheritance(p, lock_inheritance);
-				},
+		for candidate in shared_rules.chain(route_rules) {
+			let lock_inheritance = candidate.inheritance == PolicyInheritance::Override;
+			let outcome = match candidate.policy {
+				TrafficPolicy::LocalRateLimit(p) => pol
+					.local_rate_limit
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::ConcurrencyLimit(p) => pol
+					.concurrency_limit
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::ExtAuthz(p) => pol.ext_authz.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::ExtProc(p) => pol.ext_proc.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::RemoteRateLimit(p) => pol
+					.remote_rate_limit
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::JwtAuth(p) => pol.jwt.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::Oidc(p) => pol.oidc.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::BasicAuth(p) => pol.basic_auth.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::APIKey(p) => pol.api_key.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::RequireAuthentication(p) => pol
+					.require_authentication
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::Transformation(p) => pol
+					.transformation
+					.merge_with_inheritance(p, lock_inheritance),
 				TrafficPolicy::Authorization(p) => {
-					if !authz_locked {
+					if authz_locked {
+						MergeOutcome::Skipped
+					} else {
 						authz.push(p.clone().0);
 						authz_locked = lock_inheritance;
+						MergeOutcome::Appended
 					}
 				},
-				TrafficPolicy::AI(p) => {
-					pol
-						.llm
-						.merge_with_inheritance(&RequestPolicy::single_arc(p.clone()), lock_inheritance);
-				},
-				TrafficPolicy::Csrf(p) => {
-					pol.csrf.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::RequireAuthentication(p) => {
-					pol
-						.require_authentication
-						.merge_with_inheritance(p, lock_inheritance);
-				},
+				TrafficPolicy::AI(p) => pol
+					.llm
+					.merge_with_inheritance(&RequestPolicy::single_arc(p.clone()), lock_inheritance),
+				TrafficPolicy::Csrf(p) => pol.csrf.merge_with_inheritance(p, lock_inheritance),
 
-				TrafficPolicy::Timeout(p) => {
-					pol
-						.timeout
-						.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance);
-				},
-				TrafficPolicy::Retry(p) => {
-					pol
-						.retry
-						.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance);
-				},
-				TrafficPolicy::Delay(p) => {
-					pol
-						.delay
-						.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance);
-				},
-				TrafficPolicy::RequestHeaderModifier(p) => {
-					pol
-						.request_header_modifier
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::ResponseHeaderModifier(p) => {
-					pol
-						.response_header_modifier
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::RequestRedirect(p) => {
-					pol
-						.request_redirect
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::UrlRewrite(p) => {
-					pol.url_rewrite.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::HostRewrite(p) => {
-					pol
-						.hostname_rewrite
-						.merge_with_inheritance(&RequestPolicy::single(*p), lock_inheritance);
-				},
-				TrafficPolicy::RequestMirror(p) => {
-					pol
-						.request_mirror
-						.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance);
-				},
-				TrafficPolicy::DirectResponse(p) => {
-					pol
-						.direct_response
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::CORS(p) => {
-					pol.cors.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::Buffer(p) => {
-					pol.buffer.merge_with_inheritance(p, lock_inheritance);
-				},
+				TrafficPolicy::Timeout(p) => pol
+					.timeout
+					.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance),
+				TrafficPolicy::Retry(p) => pol
+					.retry
+					.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance),
+				TrafficPolicy::Delay(p) => pol
+					.delay
+					.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance),
+				TrafficPolicy::RequestHeaderModifier(p) => pol
+					.request_header_modifier
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::ResponseHeaderModifier(p) => pol
+					.response_header_modifier
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::RequestRedirect(p) => pol
+					.request_redirect
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::UrlRewrite(p) => pol.url_rewrite.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::HostRewrite(p) => pol
+					.hostname_rewrite
+					.merge_with_inheritance(&RequestPolicy::single(*p), lock_inheritance),
+				TrafficPolicy::RequestMirror(p) => pol
+					.request_mirror
+					.merge_with_inheritance(&RequestPolicy::single(p.clone()), lock_inheritance),
+				TrafficPolicy::DirectResponse(p) => pol
+					.direct_response
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::CORS(p) => pol.cors.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::Buffer(p) => pol.buffer.merge_with_inheritance(p, lock_inheritance),
 				TrafficPolicy::Compression(p) => {
-					pol.compression.merge_with_inheritance(p, lock_inheritance);
+					pol.compression.merge_with_inheritance(p, lock_inheritance)
 				},
-				TrafficPolicy::SubstrateIngress(p) => {
-					pol
-						.substrate_ingress
-						.merge_with_inheritance(p, lock_inheritance);
-				},
-				TrafficPolicy::SubstrateEgress(p) => {
-					pol
-						.substrate_egress
-						.merge_with_inheritance(p, lock_inheritance);
-				},
+				TrafficPolicy::SubstrateIngress(p) => pol
+					.substrate_ingress
+					.merge_with_inheritance(p, lock_inheritance),
+				TrafficPolicy::SubstrateEgress(p) => pol
+					.substrate_egress
+					.merge_with_inheritance(p, lock_inheritance),
+			};
+			if let Some(sources) = sources.as_deref_mut() {
+				candidate.record(sources, outcome);
 			}
 		}
 		if !authz.is_empty() {
@@ -1266,12 +1313,31 @@ impl Store {
 	}
 
 	pub fn gateway_policies(&self, bind: &BindKey, listener: &Listener) -> GatewayPolicies {
-		let name = &listener.name;
 		// The serving listener may be a snapshot from connection setup; use the current inline policies.
 		let current = self.get_bind_listener(bind, &listener.key);
 		let inline = current
 			.as_deref()
 			.map_or(&listener.inline_policies, |l| &l.inline_policies);
+
+		self.gateway_policies_with(&listener.name, inline, None)
+	}
+
+	pub fn gateway_policy_sources(
+		&self,
+		name: &ListenerName,
+		inline: &[TrafficPolicy],
+	) -> TrafficPolicySources {
+		let mut sources = TrafficPolicySources::new();
+		self.gateway_policies_with(name, inline, Some(&mut sources));
+		sources
+	}
+
+	fn gateway_policies_with(
+		&self,
+		name: &ListenerName,
+		inline: &[TrafficPolicy],
+		mut sources: Option<&mut TrafficPolicySources>,
+	) -> GatewayPolicies {
 		// Gateway policy fields use first-writer-wins semantics. Visit policies at each
 		// attachment level oldest first so the oldest policy wins. Listener inline policies
 		// take precedence over policies attached to the listener.
@@ -1290,46 +1356,49 @@ impl Store {
 					.flat_map(|target| self.policies_for_target_oldest_first(&target)),
 			)
 			.chain(self.policies_for_target_oldest_first(&name.as_gateway_target_ref()))
-			.filter_map(|p| p.policy.as_traffic_gateway_phase());
-		let rules = inline.iter().chain(attached);
+			.filter_map(|p| {
+				p.policy
+					.as_traffic_gateway_phase()
+					.map(|policy| PolicyCandidate {
+						source: TrafficPolicySource::Attached(&p.key),
+						inheritance: p.inheritance,
+						policy,
+					})
+			});
+		let rules = inline
+			.iter()
+			.enumerate()
+			.map(|(index, policy)| PolicyCandidate {
+				source: TrafficPolicySource::ListenerInline { index },
+				inheritance: PolicyInheritance::Default,
+				policy,
+			})
+			.chain(attached);
 
 		let mut authz = Vec::new();
 		let mut pol = GatewayPolicies::default();
-		for rule in rules {
-			match rule {
-				TrafficPolicy::CORS(p) => {
-					pol.cors.set_if_unset(p);
-				},
-				TrafficPolicy::Oidc(p) => {
-					pol.oidc.set_if_unset(p);
-				},
-				TrafficPolicy::JwtAuth(p) => {
-					pol.jwt.set_if_unset(p);
-				},
-				TrafficPolicy::BasicAuth(p) => {
-					pol.basic_auth.set_if_unset(p);
-				},
-				TrafficPolicy::APIKey(p) => {
-					pol.api_key.set_if_unset(p);
-				},
-				TrafficPolicy::RequireAuthentication(p) => {
-					pol.require_authentication.set_if_unset(p);
-				},
+		for candidate in rules {
+			let outcome = match candidate.policy {
+				TrafficPolicy::CORS(p) => pol.cors.set_if_unset(p),
+				TrafficPolicy::Oidc(p) => pol.oidc.set_if_unset(p),
+				TrafficPolicy::JwtAuth(p) => pol.jwt.set_if_unset(p),
+				TrafficPolicy::BasicAuth(p) => pol.basic_auth.set_if_unset(p),
+				TrafficPolicy::APIKey(p) => pol.api_key.set_if_unset(p),
+				TrafficPolicy::RequireAuthentication(p) => pol.require_authentication.set_if_unset(p),
 				TrafficPolicy::Authorization(p) => {
 					authz.push(p.clone().0);
+					MergeOutcome::Appended
 				},
-				TrafficPolicy::ExtAuthz(p) => {
-					pol.ext_authz.set_if_unset(p);
-				},
-				TrafficPolicy::ExtProc(p) => {
-					pol.ext_proc.set_if_unset(p);
-				},
-				TrafficPolicy::Transformation(p) => {
-					pol.transformation.set_if_unset(p);
-				},
+				TrafficPolicy::ExtAuthz(p) => pol.ext_authz.set_if_unset(p),
+				TrafficPolicy::ExtProc(p) => pol.ext_proc.set_if_unset(p),
+				TrafficPolicy::Transformation(p) => pol.transformation.set_if_unset(p),
 				other => {
 					warn!("unexpected gateway policy: {:?}", other);
+					MergeOutcome::Skipped
 				},
+			};
+			if let Some(sources) = sources.as_deref_mut() {
+				candidate.record(sources, outcome);
 			}
 		}
 		if !authz.is_empty() {
@@ -1353,17 +1422,32 @@ impl Store {
 		sub_backend: BackendTargetRef,
 		inline_policies: Option<&[BackendTrafficPolicy]>,
 	) -> BackendPolicies {
+		self.sub_backend_policies_with(sub_backend, inline_policies, None)
+	}
+
+	pub fn sub_backend_policies_recorded(
+		&self,
+		sub_backend: BackendTargetRef,
+		inline_policies: Option<&[BackendTrafficPolicy]>,
+	) -> RecordedBackendPolicies {
+		let mut sources = BackendPolicySources::new();
+		let policies = self.sub_backend_policies_with(sub_backend, inline_policies, Some(&mut sources));
+		RecordedBackendPolicies { policies, sources }
+	}
+
+	fn sub_backend_policies_with(
+		&self,
+		sub_backend: BackendTargetRef,
+		inline_policies: Option<&[BackendTrafficPolicy]>,
+		sources: Option<&mut BackendPolicySources>,
+	) -> BackendPolicies {
 		self.internal_backend_policies(
 			"subBackend",
 			None,
 			Some(sub_backend),
-			if let Some(s) = &inline_policies {
-				std::slice::from_ref(s)
-			} else {
-				&[]
-			},
+			inline_policies.as_slice(),
 			None,
-			&[],
+			sources,
 		)
 	}
 
@@ -1378,7 +1462,7 @@ impl Store {
 			None,
 			std::slice::from_ref(&inline_policies),
 			None,
-			&[],
+			None,
 		)
 	}
 
@@ -1387,6 +1471,27 @@ impl Store {
 		backend: BackendTargetRef,
 		inline_policies: &[&[BackendTrafficPolicy]],
 		path: Option<RoutePath>,
+	) -> BackendPolicies {
+		self.backend_policies_with(backend, inline_policies, path, None)
+	}
+
+	pub fn backend_policies_recorded(
+		&self,
+		backend: BackendTargetRef,
+		inline_policies: &[&[BackendTrafficPolicy]],
+		path: Option<RoutePath>,
+	) -> RecordedBackendPolicies {
+		let mut sources = BackendPolicySources::new();
+		let policies = self.backend_policies_with(backend, inline_policies, path, Some(&mut sources));
+		RecordedBackendPolicies { policies, sources }
+	}
+
+	fn backend_policies_with(
+		&self,
+		backend: BackendTargetRef,
+		inline_policies: &[&[BackendTrafficPolicy]],
+		path: Option<RoutePath>,
+		sources: Option<&mut BackendPolicySources>,
 	) -> BackendPolicies {
 		let phase = match backend {
 			BackendTargetRef::Backend {
@@ -1400,12 +1505,11 @@ impl Store {
 			Some(backend.strip_section()),
 			Some(backend.clone()),
 			inline_policies,
-			path.as_ref().map(|p| p.listener),
-			path.as_ref().map(|p| p.routes.as_slice()).unwrap_or(&[]),
+			path,
+			sources,
 		)
 	}
 
-	#[allow(clippy::too_many_arguments)]
 	fn internal_backend_policies(
 		&self,
 		phase: &str,
@@ -1415,23 +1519,22 @@ impl Store {
 		// Note this differs from other types, where just one is passed in and we strip them
 		sub_backend: Option<BackendTargetRef>,
 		inline_policies: &[&[BackendTrafficPolicy]],
-		gateway: Option<&ListenerName>,
-		routes: &[&RouteName],
+		path: Option<RoutePath>,
+		mut sources: Option<&mut BackendPolicySources>,
 	) -> BackendPolicies {
-		// Collect route policies across the full delegation chain, child (most specific) first.
+		let gateway = path.as_ref().map(|p| p.listener);
+		let routes = path.map(|p| p.routes).unwrap_or_default();
 		// For each route: rule-level before route-level, matching route_policies() ordering.
-		let mut route_based_policies = Vec::new();
-		for route in routes.iter().rev() {
-			route_based_policies
-				.extend(self.policies_for_target_oldest_first(&route.as_route_rule_target_ref()));
-			route_based_policies
-				.extend(self.policies_for_target_oldest_first(&route.as_route_target_ref()));
-		}
+		let route_based_policies = routes.into_iter().rev().flat_map(|route| {
+			self
+				.policies_for_target_oldest_first(&route.as_route_rule_target_ref())
+				.chain(self.policies_for_target_oldest_first(&route.as_route_target_ref()))
+		});
 
+		let section_only = backend.is_none() && sub_backend.is_some();
 		// Route chain (child->parent) > SubBackend > Backend/Service > Gateway
 		let rules =
 			route_based_policies
-				.into_iter()
 				.chain(sub_backend.into_iter().flat_map(|target| {
 					self.policies_for_target_oldest_first(&PolicyTargetRef::Backend(target))
 				}))
@@ -1445,89 +1548,114 @@ impl Store {
 					self.policies_for_target_oldest_first(&target.as_gateway_target_ref())
 				}))
 				.unique_by(|policy| policy.key.clone())
-				.filter_map(|p| p.policy.as_backend());
+				.filter_map(|p| Some((p.policy.as_backend()?, Either::Left(&p.key))));
 		let rules = inline_policies
 			.iter()
+			.enumerate()
 			.rev()
-			.flat_map(|p| p.iter())
+			.flat_map(|(layer, policies)| {
+				policies
+					.iter()
+					.enumerate()
+					.map(move |(index, policy)| (policy, Either::Right((layer, index))))
+			})
 			.chain(rules);
 
 		let mut authz = Vec::new();
 		let mut mcp_authz = Vec::new();
 		let mut pol = BackendPolicies::default();
-		for rule in rules {
-			match &rule {
+		fn set<T: Clone>(slot: &mut Option<T>, value: &T) -> MergeOutcome {
+			if slot.is_some() {
+				return MergeOutcome::Skipped;
+			}
+			*slot = Some(value.clone());
+			MergeOutcome::Replaced
+		}
+
+		let recording = sources.is_some();
+		for (rule, origin) in rules {
+			let mut record = |field: &'static str| {
+				let Some(sources) = sources.as_deref_mut() else {
+					return;
+				};
+				let source = match origin {
+					Either::Left(key) => BackendPolicySource::Attached(key.clone()),
+					Either::Right((_, index)) if section_only => {
+						BackendPolicySource::SubBackendInline { index }
+					},
+					Either::Right((layer, index)) => BackendPolicySource::Inline { layer, index },
+				};
+				sources.entry(field).or_default().push(source);
+			};
+			let (field, outcome) = match rule {
 				BackendTrafficPolicy::Authorization(p) => {
 					authz.push(p.clone().0);
+					("authorization", MergeOutcome::Appended)
 				},
-				BackendTrafficPolicy::A2a(p) => {
-					pol.a2a.get_or_insert_with(|| p.clone());
-				},
-				BackendTrafficPolicy::BackendTLS(p) => {
-					pol.backend_tls.get_or_insert_with(|| p.clone());
-				},
+				BackendTrafficPolicy::A2a(p) => ("a2a", set(&mut pol.a2a, p)),
+				BackendTrafficPolicy::BackendTLS(p) => ("backendTLS", set(&mut pol.backend_tls, p)),
 				BackendTrafficPolicy::BackendAuth(auth) => {
-					pol.backend_auth.get_or_insert_with(|| auth.clone());
+					("backendAuth", set(&mut pol.backend_auth, auth))
 				},
 				BackendTrafficPolicy::InferenceRouting(p) => {
-					pol.inference_routing.get_or_insert_with(|| p.clone());
+					("inferenceRouting", set(&mut pol.inference_routing, p))
 				},
-				BackendTrafficPolicy::ExtAuthz(p) => {
-					pol.ext_authz.set_if_unset(p);
-				},
+				BackendTrafficPolicy::ExtAuthz(p) => ("extAuthz", pol.ext_authz.set_if_unset(p)),
 				BackendTrafficPolicy::AI(p) => {
 					pol.llm = Some(match pol.llm.take() {
-						Some(existing) => LLMRequestPolicies::merge_llm_policies(&existing, p),
+						Some(existing) => LLMRequestPolicies::merge_llm_recorded(&existing, p, record),
+						None if recording => {
+							LLMRequestPolicies::merge_llm_recorded(&Default::default(), p, record)
+						},
 						None => p.clone(),
 					});
+					continue;
 				},
 
-				BackendTrafficPolicy::HTTP(p) => {
-					pol.http.get_or_insert_with(|| p.clone());
-				},
-				BackendTrafficPolicy::TCP(p) => {
-					pol.tcp.get_or_insert_with(|| p.clone());
-				},
-				BackendTrafficPolicy::Tunnel(p) => {
-					pol.tunnel.get_or_insert_with(|| p.clone());
-				},
+				BackendTrafficPolicy::HTTP(p) => ("http", set(&mut pol.http, p)),
+				BackendTrafficPolicy::TCP(p) => ("tcp", set(&mut pol.tcp, p)),
+				BackendTrafficPolicy::Tunnel(p) => ("tunnel", set(&mut pol.tunnel, p)),
 
-				BackendTrafficPolicy::RequestHeaderModifier(p) => {
-					pol.request_header_modifier.get_or_insert_with(|| p.clone());
-				},
-				BackendTrafficPolicy::ResponseHeaderModifier(p) => {
-					pol.response_header_modifier.set_if_unset(p);
-				},
+				BackendTrafficPolicy::RequestHeaderModifier(p) => (
+					"requestHeaderModifier",
+					set(&mut pol.request_header_modifier, p),
+				),
+				BackendTrafficPolicy::ResponseHeaderModifier(p) => (
+					"responseHeaderModifier",
+					pol.response_header_modifier.set_if_unset(p),
+				),
 				BackendTrafficPolicy::RequestRedirect(p) => {
-					pol.request_redirect.get_or_insert_with(|| p.clone());
+					("requestRedirect", set(&mut pol.request_redirect, p))
 				},
-				BackendTrafficPolicy::UrlRewrite(p) => {
-					pol.url_rewrite.get_or_insert_with(|| p.clone());
-				},
+				BackendTrafficPolicy::UrlRewrite(p) => ("urlRewrite", set(&mut pol.url_rewrite, p)),
 				BackendTrafficPolicy::Transformation(p) => {
-					pol.transformation.set_if_unset(p);
+					("transformation", pol.transformation.set_if_unset(p))
 				},
 				BackendTrafficPolicy::SessionAffinity(p) => {
-					pol.session_affinity.get_or_insert_with(|| p.clone());
+					("sessionAffinity", set(&mut pol.session_affinity, p))
 				},
-				BackendTrafficPolicy::Health(p) => {
-					pol.health.get_or_insert_with(|| p.clone());
-				},
+				BackendTrafficPolicy::Health(p) => ("health", set(&mut pol.health, p)),
 				BackendTrafficPolicy::RequestMirror(p) => {
-					if pol.request_mirror.is_empty() {
-						pol.request_mirror = p.clone();
+					if !pol.request_mirror.is_empty() || p.is_empty() {
+						continue;
 					}
+					pol.request_mirror = p.clone();
+					("requestMirror", MergeOutcome::Replaced)
 				},
 				BackendTrafficPolicy::McpAuthorization(p) => {
 					// Authorization composes to avoid erasing a broader deny
 					mcp_authz.push(p.clone().into_inner());
+					("mcpAuthorization", MergeOutcome::Appended)
 				},
 				BackendTrafficPolicy::McpAuthentication(p) => {
-					pol.mcp_authentication.get_or_insert_with(|| p.clone());
+					("mcpAuthentication", set(&mut pol.mcp_authentication, p))
 				},
 				BackendTrafficPolicy::McpGuardrails(p) => {
-					pol.mcp_guardrails.get_or_insert_with(|| p.clone());
+					("mcpGuardrails", set(&mut pol.mcp_guardrails, p))
 				},
+			};
+			if outcome != MergeOutcome::Skipped {
+				record(field);
 			}
 		}
 		if !authz.is_empty() {

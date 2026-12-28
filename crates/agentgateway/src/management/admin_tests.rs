@@ -6,9 +6,16 @@ use tokio::runtime::Handle;
 
 use super::*;
 
-async fn spawn_admin(cfg: &str) -> (SocketAddr, agent_core::drain::DrainTrigger) {
+async fn spawn_admin(
+	cfg: &str,
+) -> (
+	SocketAddr,
+	agent_core::drain::DrainTrigger,
+	crate::store::BindStoreUpdater,
+) {
 	let config = Arc::new(crate::config::parse_config(cfg.to_string(), None).unwrap());
 	let stores = crate::store::Stores::new(config.ipv6_enabled, config.threading_mode);
+	let binds = stores.binds.clone();
 	let client = crate::client::Client::new(&config.dns, None, Default::default(), None);
 	let resource_manager =
 		crate::resource_manager::ResourceManager::new(client).expect("resource manager");
@@ -29,7 +36,7 @@ async fn spawn_admin(cfg: &str) -> (SocketAddr, agent_core::drain::DrainTrigger)
 	.expect("admin server should bind");
 	let addr = svc.address().expect("admin server should have an address");
 	svc.spawn();
-	(addr, drain_tx)
+	(addr, drain_tx, binds)
 }
 
 #[tokio::test]
@@ -43,7 +50,7 @@ config:
       authorization: super-secret-otlp-token
       x-custom-header: visible-value
 "#;
-	let (addr, _drain_tx) = spawn_admin(cfg).await;
+	let (addr, _drain_tx, _) = spawn_admin(cfg).await;
 
 	let resp = reqwest::get(format!("http://{addr}/config_dump"))
 		.await
@@ -72,4 +79,55 @@ async fn trace_sse_stream_does_not_repoll_after_eof() {
 	);
 	assert!(body.frame().await.is_none(), "stream should report EOF");
 	assert!(body.frame().await.is_none(), "stream must remain at EOF");
+}
+
+#[tokio::test]
+async fn effective_policies() {
+	use agent_xds::{Handler, XdsResource, XdsUpdate};
+	use prost_reflect::DynamicMessage;
+
+	use crate::types::proto::agent::Resource;
+
+	let descriptor = protox::Compiler::new(["../protos/proto"])
+		.unwrap()
+		.open_file("resource.proto")
+		.unwrap()
+		.descriptor_pool()
+		.get_message_by_name("agentgateway.dev.resource.Resource")
+		.unwrap();
+	for name in [
+		"api_key_layers",
+		"policy_overlap",
+		"backend_layers",
+		"ai_layers",
+	] {
+		let (addr, _drain_tx, binds) = spawn_admin("config:\n  adminAddr: localhost:0").await;
+		let input = std::fs::read_to_string(format!(
+			"src/management/testdata/effective_policies/{name}.yaml"
+		))
+		.unwrap();
+		let resources: Vec<serde_json::Value> = crate::serdes::yaml::from_str(&input).unwrap();
+		let mut updates = resources.into_iter().enumerate().map(|(i, json)| {
+			let msg = DynamicMessage::deserialize(descriptor.clone(), json).unwrap();
+			XdsUpdate::Update(XdsResource {
+				name: format!("{name}/{i}").into(),
+				resource: msg.transcode_to::<Resource>().unwrap(),
+			})
+		});
+		binds.handle(Box::new(&mut updates)).unwrap();
+		let response = reqwest::get(format!("http://{addr}/effective_policies"))
+			.await
+			.unwrap()
+			.error_for_status()
+			.unwrap();
+		let body: serde_json::Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
+		insta::with_settings!({
+			omit_expression => true,
+			prepend_module_to_snapshot => false,
+			snapshot_path => "testdata/effective_policies",
+			sort_maps => true,
+		}, {
+			insta::assert_yaml_snapshot!(name, body);
+		});
+	}
 }

@@ -1,0 +1,26 @@
+---
+source: crates/agentgateway/src/management/admin_tests.rs
+---
+listeners:
+  default/gw.admin:
+    gateway:
+      apiKey:
+        - attached: traffic/default/gw-key-old
+    routes:
+      default/ops.0.http:
+        traffic:
+          apiKey:
+            - attached: traffic/default/admin-lock
+  default/gw.web:
+    gateway:
+      apiKey:
+        - attached: traffic/default/web-key
+    routes:
+      default/api.read.http:
+        traffic:
+          apiKey:
+            - attached: traffic/default/api-read-key
+      default/public.0.http:
+        traffic:
+          apiKey:
+            - attached: traffic/default/rt-gw-key-old

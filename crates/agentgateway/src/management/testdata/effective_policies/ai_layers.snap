@@ -1,0 +1,49 @@
+---
+source: crates/agentgateway/src/management/admin_tests.rs
+---
+listeners:
+  default/gw.web:
+    routes:
+      default/chat:
+        backends:
+          - backend: default/models
+            policies:
+              ai.defaults:
+                - inline:
+                    index: 0
+                    layer: 0
+              ai.modelAliases:
+                - inline:
+                    index: 1
+                    layer: 0
+              ai.overrides:
+                - inline:
+                    index: 0
+                    layer: 0
+            sections:
+              fallback:
+                ai.defaults:
+                  - subBackendInline:
+                      index: 0
+                ai.modelAliases:
+                  - inline:
+                      index: 1
+                      layer: 0
+                ai.overrides:
+                  - subBackendInline:
+                      index: 0
+                ai.promptGuard:
+                  - attached: backend/default/fallback-guard
+              primary:
+                ai.defaults:
+                  - inline:
+                      index: 0
+                      layer: 0
+                ai.modelAliases:
+                  - inline:
+                      index: 1
+                      layer: 0
+                ai.overrides:
+                  - inline:
+                      index: 0
+                      layer: 0

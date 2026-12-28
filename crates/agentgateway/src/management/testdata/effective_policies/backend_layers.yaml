@@ -1,0 +1,58 @@
+- bind: {key: 3100/default/gw, port: 3100, mode: INTERNAL}
+- listener:
+    key: default/gw.web
+    bindKey: 3100/default/gw
+    name: {gatewayName: gw, gatewayNamespace: default, listenerName: web}
+    protocol: HTTP
+- backend:
+    key: default/server
+    name: {name: server, namespace: default}
+    static: {host: server.example, port: 8080}
+    inlinePolicies:
+    - backendHttp: {requestTimeout: 5s}
+    - authorization: {deny: ["false"]}
+    - mcpAuthorization: {allow: ["true"]}
+- backend:
+    key: default/mcp
+    name: {name: mcp, namespace: default}
+    mcp:
+      targets:
+      - {name: tools, protocol: STREAMABLE_HTTP, path: /mcp, backend: {backend: default/server}}
+      - {name: other, protocol: STREAMABLE_HTTP, path: /mcp, backend: {inline: {hostname: other.example, port: 8080}}}
+    inlinePolicies:
+    - backendHttp: {requestTimeout: 30s}
+    - authorization: {allow: ["true"]}
+    - mcpAuthorization: {deny: ["false"]}
+- route:
+    key: default/api.0.http
+    listenerKey: default/gw.web
+    name: {kind: HTTPRoute, name: api, namespace: default}
+    backends:
+    - backend: {backend: default/mcp}
+      weight: 1
+    - backend: {backend: default/server}
+      weight: 1
+      backendPolicies:
+      - backendHttp: {requestTimeout: 10s}
+    - backend: {service: {namespace: default, hostname: api.default.svc.cluster.local}, port: 8080}
+      weight: 1
+- policy:
+    key: backend/default/tools-tcp
+    target: {backend: {name: mcp, namespace: default, section: tools}}
+    backend: {backendTcp: {connectTimeout: 2s}}
+- policy:
+    key: backend/default/route-tcp
+    target: {route: {kind: HTTPRoute, name: api, namespace: default}}
+    backend: {backendTcp: {connectTimeout: 4s}}
+- policy:
+    key: backend/default/service-http
+    target: {service: {hostname: api.default.svc.cluster.local, namespace: default, port: 8080}}
+    backend: {backendHttp: {requestTimeout: 1s}}
+- policy:
+    key: backend/default/gateway-auth
+    target: {gateway: {name: gw, namespace: default}}
+    backend: {authorization: {deny: ["false"]}}
+- policy:
+    key: backend/default/mcp-auth
+    target: {backend: {name: mcp, namespace: default}}
+    backend: {mcpAuthorization: {deny: ["false"]}}

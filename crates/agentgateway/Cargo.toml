@@ -202,6 +202,8 @@ pprof-alloc.workspace = true
 tokio = { workspace = true }
 
 [dev-dependencies]
+prost-reflect = { workspace = true, features = ["serde"] }
+protox.workspace = true
 # Enable the SPIFFE Workload API bindings for tests only (fake agent for SPIFFE dataplane tests).
 protos = { workspace = true, features = ["spiffe-test-server"] }
 assert_matches.workspace = true
