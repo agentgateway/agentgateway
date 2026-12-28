@@ -46,6 +46,10 @@ fn test_build_agent_path() {
 			"http://example.com:80/.well-known/agent-card.json",
 			"http://example.com:80",
 		),
+		(
+			"https://example.com/api/.well-known/agent-card.json?next=/api/.well-known/agent-card.json",
+			"https://example.com/api",
+		),
 	];
 
 	for (input_url, expected_output) in test_cases {
@@ -815,40 +819,10 @@ async fn test_apply_to_response_keeps_already_public_interface_path() {
 }
 
 #[tokio::test]
-async fn test_rewrite_agent_card_interface_queries() {
-	for (query, interface, expected) in [
-		("", "/bot?lang=zh", "/bot?lang=zh"),
-		("?rev=2", "/bot/rpc", "/bot/rpc?rev=2"),
-		("?rev=2", "/bot/rpc?lang=zh", "/bot/rpc?rev=2&lang=zh"),
-		(
-			"?next=/bot/.well-known/agent-card.json",
-			"/bot/r%2Fpc/?x=a+b%26c&x=%3d",
-			"/bot/r%2Fpc/?next=/bot/.well-known/agent-card.json&x=a+b%26c&x=%3d",
-		),
-	] {
-		let card = json!({"supportedInterfaces": [{"url": format!("http://backend{interface}")}]});
-		let body = rewrite_agent_card(
-			Body::from(card.to_string()),
-			1024,
-			format!("https://gateway/bot/.well-known/agent-card.json{query}")
-				.parse()
-				.unwrap(),
-			"/bot/.well-known/agent-card.json".into(),
-			None,
-		)
-		.await
-		.unwrap();
-		let card: Value = serde_json::from_slice(&body).unwrap();
-		assert_eq!(
-			card["supportedInterfaces"][0]["url"],
-			format!("https://gateway{expected}")
-		);
-	}
-}
-
-#[tokio::test]
 async fn test_rewrite_agent_card_prefix_queries() {
 	let card = json!({"supportedInterfaces": [
+		{"url": "http://backend/svc/bot/rpc"},
+		{"url": "http://backend/svc/bot/r%2Fpc?debug&x=a%20b%26c&x=%FF"},
 		{"url": "http://backend/svc?lang=zh"},
 		{"url": "http://backend/svc/?lang=zh"},
 		{"url": "http://backend/gw/bot?x=1"},
@@ -872,10 +846,12 @@ async fn test_rewrite_agent_card_prefix_queries() {
 	assert_eq!(
 		card["supportedInterfaces"],
 		json!([
-			{"url": "https://gateway/gw?rev=2&lang=zh"},
-			{"url": "https://gateway/gw/?rev=2&lang=zh"},
-			{"url": "https://gateway/gw/bot?rev=2&x=1"},
-			{"url": "https://gateway/gw/bot/svc-v2/rpc?rev=2&x=2"},
+			{"url": "https://gateway/gw/bot/rpc"},
+			{"url": "https://gateway/gw/bot/r%2Fpc?debug&x=a%20b%26c&x=%FF"},
+			{"url": "https://gateway/gw?lang=zh"},
+			{"url": "https://gateway/gw/?lang=zh"},
+			{"url": "https://gateway/gw/bot?x=1"},
+			{"url": "https://gateway/gw/bot/svc-v2/rpc?x=2"},
 		])
 	);
 }
@@ -885,18 +861,6 @@ fn test_strip_complete_path_prefix_normalizes_trailing_slashes() {
 	assert_eq!(
 		strip_complete_path_prefix("/svc/agent", "/svc/"),
 		Some("/agent")
-	);
-	assert_eq!(join_path_prefix("/gw/", "/svc/agent"), "/gw/svc/agent");
-}
-
-#[test]
-fn test_replace_path_changes_only_the_path() {
-	assert_eq!(
-		replace_path(
-			&"https://gateway.example/?redirect=/".parse().unwrap(),
-			"/gw/svc/agent".into()
-		),
-		"https://gateway.example/gw/svc/agent?redirect=/"
 	);
 }
 
