@@ -42,8 +42,9 @@ pub mod from_systemone {
 		}
 		let req: systemone::typed::Request =
 			json::convert(req).map_err(|err| AIError::RequestParsing(InputFormat::SystemOne, err))?;
+		let model = crate::vertex::strip_google_model_prefix(&req.model).to_string();
 		let mut state = State {
-			model: req.model.clone(),
+			model: model.clone(),
 			questions: IndexMap::new(),
 		};
 		let mut questions = IndexMap::new();
@@ -109,7 +110,7 @@ pub mod from_systemone {
 			state.questions.insert(key, (name, question_state));
 		}
 		let body = serde_json::to_vec(&google::Request {
-			model: req.model,
+			model,
 			input: google::Input::Text(text(req.state)),
 			questions,
 		})
@@ -229,6 +230,7 @@ pub mod from_decisions {
 			prompt_cache_options: _,
 		} = req;
 		let input = translate_input(input)?;
+		let model = crate::vertex::strip_google_model_prefix(&model).to_string();
 		let mut state = State {
 			model: model.clone(),
 			questions: IndexMap::new(),

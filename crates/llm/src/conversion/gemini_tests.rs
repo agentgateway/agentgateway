@@ -535,3 +535,38 @@ fn blank_choice_descriptions_use_the_value() {
 	assert_eq!(body["questions"]["q_0"]["criteria"]["o_000"], "first");
 	assert_eq!(body["questions"]["q_0"]["criteria"]["o_001"], "true");
 }
+
+#[rstest::rstest]
+#[case::bare("gemini-decision-2")]
+#[case::models_prefix("models/gemini-decision-2")]
+#[case::google_prefix("google/gemini-decision-2")]
+#[case::publishers_prefix("publishers/google/models/gemini-decision-2")]
+fn google_model_prefixes_are_stripped_for_decisions(#[case] raw_model: &str) {
+	let response = br#"{"answers":{"q_0":{"type":"noul","noul":0.9,"confidence":0.9}},"usage":{"total_input_tokens":5,"total_output_tokens":0}}"#;
+
+	let req = serde_json::from_value(json!({
+		"model": raw_model,
+		"input": "broken",
+		"questions": [{"type": "predicate", "instructions": "damaged?"}]
+	}))
+	.unwrap();
+	let (body, state) = from_decisions::translate(&req).unwrap();
+	let body: Value = serde_json::from_slice(&body).unwrap();
+	assert_eq!(body["model"], "gemini-decision-2");
+	let resp: Value =
+		serde_json::from_slice(&from_decisions::translate_response(response, &state).unwrap()).unwrap();
+	assert_eq!(resp["model"], "gemini-decision-2");
+
+	let req = serde_json::from_value(json!({
+		"model": raw_model,
+		"state": "broken",
+		"questions": {"damage": {"type": "noul", "instructions": "damaged?"}}
+	}))
+	.unwrap();
+	let (body, state) = from_systemone::translate(&req).unwrap();
+	let body: Value = serde_json::from_slice(&body).unwrap();
+	assert_eq!(body["model"], "gemini-decision-2");
+	let resp: Value =
+		serde_json::from_slice(&from_systemone::translate_response(response, &state).unwrap()).unwrap();
+	assert_eq!(resp["model"], "gemini-decision-2");
+}

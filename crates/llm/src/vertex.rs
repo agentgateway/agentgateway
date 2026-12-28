@@ -208,6 +208,13 @@ impl Provider {
 					location
 				)
 			},
+			(RouteType::Decisions, _, _) => {
+				strng::format!(
+					"/v1/projects/{}/locations/{}/decisions",
+					self.project_id,
+					location
+				)
+			},
 			(RouteType::Embeddings, _, _) => self.embeddings_path(request_model, false),
 			(_, Some(model), _) => {
 				strng::format!(
@@ -359,9 +366,8 @@ impl Provider {
 	}
 }
 
-/// Reduce a Google publisher model to its bare id, so callers can match on the model
-/// family regardless of how fully qualified the configured value is.
-fn strip_google_model_prefix(model: &str) -> &str {
+/// Reduce a Google publisher model to its bare id.
+pub(crate) fn strip_google_model_prefix(model: &str) -> &str {
 	model
 		.split_once("publishers/google/models/")
 		.map(|(_, m)| m)
@@ -642,6 +648,21 @@ mod tests {
 		};
 		// countTokens never streams and carries no native_gemini provider state.
 		let got = p.get_path_for_model(RouteType::GeminiCountTokens, req_model, false, false);
+		assert_eq!(got.as_str(), expected);
+	}
+
+	#[rstest::rstest]
+	#[case::global(None, "/v1/projects/p/locations/global/decisions")]
+	#[case::us_multi_region(Some("us"), "/v1/projects/p/locations/us/decisions")]
+	#[case::eu_multi_region(Some("eu"), "/v1/projects/p/locations/eu/decisions")]
+	#[case::regional(Some("us-central1"), "/v1/projects/p/locations/us-central1/decisions")]
+	fn test_get_path_for_gemini_decisions(#[case] region: Option<&str>, #[case] expected: &str) {
+		let p = Provider {
+			project_id: strng::new("p"),
+			model_override: None,
+			region: region.map(strng::new),
+		};
+		let got = p.get_path_for_model(RouteType::Decisions, "gemini-decision-2", false, false);
 		assert_eq!(got.as_str(), expected);
 	}
 
