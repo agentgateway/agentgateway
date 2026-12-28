@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
 use std::net::TcpListener as StdTcpListener;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use agent_xds::{RejectedConfig, XdsUpdate};
 use anyhow::Context;
 use futures_core::Stream;
 use hashbrown::{Equivalent, HashMap as HbHashMap};
-use itertools::{Either, Itertools};
+use itertools::Itertools;
 use tokio::sync::watch;
 use tracing::{Level, instrument, warn};
 
@@ -118,7 +118,8 @@ pub struct Store {
 	resources: HashMap<Strng, ResourceKind>,
 
 	policies_by_key: HashMap<PolicyKey, Arc<TargetedPolicy>>,
-	policies_by_target: hashbrown::HashMap<PolicyTarget, BTreeSet<PolicyKey>>,
+	/// Policies attached to each target, oldest first.
+	policies_by_target: hashbrown::HashMap<PolicyTarget, Vec<Arc<TargetedPolicy>>>,
 
 	backends: HashMap<BackendKey, Arc<BackendWithPolicies>>,
 	model_routes: HashMap<RouteKey, (ListenerKey, agent::ModelRoute)>,
@@ -1029,26 +1030,7 @@ impl Store {
 	where
 		Q: Hash + Equivalent<PolicyTarget> + ?Sized,
 	{
-		let keys = self.policies_by_target.get(target);
-		if keys.is_none_or(|keys| keys.len() <= 1) {
-			return Either::Left(
-				keys
-					.into_iter()
-					.flatten()
-					.filter_map(|key| self.policies_by_key.get(key)),
-			);
-		}
-		let mut policies = keys
-			.into_iter()
-			.flatten()
-			.filter_map(|key| self.policies_by_key.get(key))
-			.collect_vec();
-		policies.sort_unstable_by(|a, b| {
-			a.creation_timestamp
-				.cmp(&b.creation_timestamp)
-				.then_with(|| a.key.cmp(&b.key))
-		});
-		Either::Right(policies.into_iter())
+		self.policies_by_target.get(target).into_iter().flatten()
 	}
 
 	/// Returns policies newest first for route merging, where later policies overwrite earlier ones.
@@ -1444,7 +1426,7 @@ impl Store {
 				.chain(gateway.into_iter().flat_map(|target| {
 					self.policies_for_target_oldest_first(&target.as_gateway_target_ref())
 				}))
-				.unique_by(|policy| policy.key.clone())
+				.unique_by(|policy| Arc::as_ptr(policy))
 				.filter_map(|p| p.policy.as_backend());
 		let rules = inline_policies
 			.iter()
@@ -1744,12 +1726,16 @@ impl Store {
         fields(bind),
     )]
 	pub fn remove_policy(&mut self, pol: PolicyKey) {
-		if let Some(old) = self.policies_by_key.remove(&pol)
-			&& let Some(o) = self.policies_by_target.get_mut(&old.target)
-		{
-			o.remove(&pol);
-			if o.is_empty() {
-				self.policies_by_target.remove(&old.target);
+		if let Some(old) = self.policies_by_key.remove(&pol) {
+			self.detach_policy(&old);
+		}
+	}
+
+	fn detach_policy(&mut self, pol: &TargetedPolicy) {
+		if let Some(attached) = self.policies_by_target.get_mut(&pol.target) {
+			attached.retain(|p| p.key != pol.key);
+			if attached.is_empty() {
+				self.policies_by_target.remove(&pol.target);
 			}
 		}
 	}
@@ -1895,19 +1881,15 @@ impl Store {
 	pub fn insert_policy(&mut self, pol: TargetedPolicy) {
 		let pol = Arc::new(pol);
 		if let Some(old) = self.policies_by_key.insert(pol.key.clone(), pol.clone()) {
-			// Remove the old target. We may add it back, though.
-			if let Some(o) = self.policies_by_target.get_mut(&old.target) {
-				o.remove(&pol.key);
-				if o.is_empty() {
-					self.policies_by_target.remove(&old.target);
-				}
-			}
+			self.detach_policy(&old);
 		}
-		self
+		let attached = self
 			.policies_by_target
 			.entry(pol.target.clone())
-			.or_default()
-			.insert(pol.key.clone());
+			.or_default();
+		let idx = attached
+			.partition_point(|p| (p.creation_timestamp, &p.key) < (pol.creation_timestamp, &pol.key));
+		attached.insert(idx, pol);
 	}
 
 	pub fn insert_listener(&mut self, lis: Listener, bind_name: BindKey) {
@@ -3087,14 +3069,7 @@ mod tests {
 			policy: policy.into(),
 		};
 
-		store
-			.policies_by_key
-			.insert(policy_key.clone(), Arc::new(targeted));
-		store
-			.policies_by_target
-			.entry(target)
-			.or_default()
-			.insert(policy_key);
+		store.insert_policy(targeted);
 	}
 
 	fn create_access_log_policy(remove_item: &str) -> FrontendPolicy {
@@ -3815,22 +3790,14 @@ mod tests {
 
 		{
 			let mut store = updater.write();
-			store.policies_by_key.insert(
-				svc_policy_key.clone(),
-				Arc::new(TargetedPolicy {
-					key: svc_policy_key.clone(),
-					name: None,
-					target: svc_policy_target.clone(),
-					creation_timestamp: 0,
-					inheritance: Default::default(),
-					policy: TrafficPolicy::Timeout(svc_timeout.clone()).into(),
-				}),
-			);
-			store
-				.policies_by_target
-				.entry(svc_policy_target)
-				.or_default()
-				.insert(svc_policy_key);
+			store.insert_policy(TargetedPolicy {
+				key: svc_policy_key.clone(),
+				name: None,
+				target: svc_policy_target.clone(),
+				creation_timestamp: 0,
+				inheritance: Default::default(),
+				policy: TrafficPolicy::Timeout(svc_timeout.clone()).into(),
+			});
 			store
 				.insert_xds_route(xds_route, &mut Diagnostics::default())
 				.expect("insert_xds_route should succeed");
@@ -3916,14 +3883,7 @@ mod tests {
 			policy: agent::PolicyType::Frontend(policy),
 		};
 
-		store
-			.policies_by_key
-			.insert(policy_key.clone(), Arc::new(policy));
-		store
-			.policies_by_target
-			.entry(target.clone())
-			.or_default()
-			.insert(policy_key);
+		store.insert_policy(policy);
 	}
 
 	fn insert_gateway_level_frontend_policy(
@@ -4959,18 +4919,7 @@ mod tests {
 			inheritance: Default::default(),
 			policy: agent::PolicyType::Frontend(create_access_log_policy("ls_remove")),
 		};
-		store
-			.policies_by_key
-			.insert(policy_key.clone(), Arc::new(targeted));
-		store
-			.policies_by_target
-			.entry(PolicyTarget::ListenerSet(ListenerSetTarget {
-				name: strng::new("my-ls"),
-				namespace: strng::new("default"),
-				section: None,
-			}))
-			.or_default()
-			.insert(policy_key);
+		store.insert_policy(targeted);
 
 		// Create a ListenerName that belongs to the ListenerSet
 		let listener = ListenerName {
@@ -5012,18 +4961,7 @@ mod tests {
 			inheritance: Default::default(),
 			policy: agent::PolicyType::Frontend(create_access_log_policy("section_remove")),
 		};
-		store
-			.policies_by_key
-			.insert(policy_key.clone(), Arc::new(targeted));
-		store
-			.policies_by_target
-			.entry(PolicyTarget::ListenerSet(ListenerSetTarget {
-				name: strng::new("my-ls"),
-				namespace: strng::new("default"),
-				section: Some(strng::new("listener-a")),
-			}))
-			.or_default()
-			.insert(policy_key);
+		store.insert_policy(targeted);
 
 		// listener-a: should match
 		let listener_a = ListenerName {
