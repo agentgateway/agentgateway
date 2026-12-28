@@ -2524,6 +2524,12 @@ impl AIProvider {
 			&& let Some(body) = body.as_object_mut()
 		{
 			body.remove("model");
+			let path = parts.uri.path();
+			if let Some((_, _, "batchEmbedContents")) = gemini::model_path(path)
+				&& let Some(model) = types::detect::extract_model_from_path(path)
+			{
+				gemini::rewrite_batch_model(body, &model)?;
+			}
 		}
 
 		self

@@ -1,5 +1,6 @@
 use agent_core::strng;
 use agent_core::strng::Strng;
+use itertools::Itertools;
 
 use crate::{RouteType, apply};
 
@@ -28,6 +29,42 @@ pub fn path(route: RouteType) -> &'static str {
 		RouteType::Decisions => "/v1beta/decisions",
 		_ => "/v1beta/openai/chat/completions",
 	}
+}
+
+/// The prefix, model segment and method of a Gemini Developer API request.
+pub fn model_path(path: &str) -> Option<(&str, &str, &str)> {
+	if path.contains("/publishers/") {
+		return None;
+	}
+	let (prefix, rest) = path.split_once("/models/")?;
+	let (model, method) = rest.rsplit_once(':')?;
+	match method {
+		"generateContent"
+		| "streamGenerateContent"
+		| "countTokens"
+		| "embedContent"
+		| "batchEmbedContents" => Some((prefix, model, method)),
+		_ => None,
+	}
+}
+
+/// Gemini repeats the URL model in each batch item. Sets them all to `model`, rejecting a batch
+/// whose items name different models.
+pub fn rewrite_batch_model(
+	body: &mut serde_json::Map<String, serde_json::Value>,
+	model: &str,
+) -> Result<(), crate::AIError> {
+	if let Some(serde_json::Value::Array(requests)) = body.get_mut("requests") {
+		if !requests.iter().map(|r| r.get("model")).all_equal() {
+			return Err(crate::AIError::UnsupportedConversion(
+				"every batch item must use the same model".into(),
+			));
+		}
+		for field in requests.iter_mut().filter_map(|r| r.get_mut("model")) {
+			*field = format!("models/{model}").into();
+		}
+	}
+	Ok(())
 }
 
 /// Native `{model}:{method}` path, used instead of [`path`] when the request was rendered in the
