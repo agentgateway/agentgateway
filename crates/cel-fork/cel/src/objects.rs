@@ -1164,9 +1164,16 @@ impl<'a> Value<'a> {
 				{
 					return Ok(());
 				}
-				match Value::resolve(elems, ctx, &with_iter)? {
-					Value::List(l) => out.extend(l.as_ref().iter().cloned()),
-					_ => return Err(ExecutionError::NoSuchOverload),
+				match &elems.expr {
+					Expr::List(l) => {
+						for e in &l.elements {
+							out.push(Value::resolve(e, ctx, &with_iter)?);
+						}
+					},
+					_ => match Value::resolve(elems, ctx, &with_iter)? {
+						Value::List(l) => out.extend(l.as_ref().iter().cloned()),
+						_ => return Err(ExecutionError::NoSuchOverload),
+					},
 				}
 				Ok(())
 			};
