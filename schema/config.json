@@ -14347,7 +14347,8 @@
         "typesafe",
         "nebius",
         "coreweave",
-        "workersai"
+        "workersai",
+        "opencode"
       ]
     },
     "LocalLLMProviderDefaults": {

@@ -53,6 +53,7 @@ var modelsDevProviderIDs = map[string]string{
 	"nebius":                "nebius",
 	"wandb":                 "coreweave",
 	"cloudflare-workers-ai": "workersai",
+	"opencode":              "opencode",
 }
 
 // databricksUnityKeepsPrefix lists serving endpoint names whose Unity name keeps the databricks-

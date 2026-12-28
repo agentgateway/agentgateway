@@ -2899,6 +2899,7 @@ const (
 	AIBackend_PROVIDER_PRESET_NEBIUS      AIBackend_ProviderPreset = 17
 	AIBackend_PROVIDER_PRESET_COREWEAVE   AIBackend_ProviderPreset = 18
 	AIBackend_PROVIDER_PRESET_WORKERSAI   AIBackend_ProviderPreset = 19
+	AIBackend_PROVIDER_PRESET_OPENCODE    AIBackend_ProviderPreset = 20
 )
 
 // Enum value maps for AIBackend_ProviderPreset.
@@ -2924,6 +2925,7 @@ var (
 		17: "PROVIDER_PRESET_NEBIUS",
 		18: "PROVIDER_PRESET_COREWEAVE",
 		19: "PROVIDER_PRESET_WORKERSAI",
+		20: "PROVIDER_PRESET_OPENCODE",
 	}
 	AIBackend_ProviderPreset_value = map[string]int32{
 		"PROVIDER_PRESET_UNSPECIFIED": 0,
@@ -2946,6 +2948,7 @@ var (
 		"PROVIDER_PRESET_NEBIUS":      17,
 		"PROVIDER_PRESET_COREWEAVE":   18,
 		"PROVIDER_PRESET_WORKERSAI":   19,
+		"PROVIDER_PRESET_OPENCODE":    20,
 	}
 )
 
@@ -21721,7 +21724,7 @@ const file_resource_proto_rawDesc = "" +
 	"\x11agent_runtime_arn\x18\x01 \x01(\tR\x0fagentRuntimeArn\x12!\n" +
 	"\tqualifier\x18\x02 \x01(\tH\x00R\tqualifier\x88\x01\x01B\f\n" +
 	"\n" +
-	"_qualifier\"\xe6&\n" +
+	"_qualifier\"\x84'\n" +
 	"\tAIBackend\x12[\n" +
 	"\x0fprovider_groups\x18\x01 \x03(\v22.agentgateway.dev.resource.AIBackend.ProviderGroupR\x0eproviderGroups\x1a6\n" +
 	"\fHostOverride\x12\x12\n" +
@@ -21868,7 +21871,7 @@ const file_resource_proto_rawDesc = "" +
 	"\n" +
 	"IMAGE_EDIT\x10\x0e\x12\x13\n" +
 	"\x0fIMAGE_VARIATION\x10\x0f\x12\a\n" +
-	"\x03OCR\x10\x10\"\xe3\x04\n" +
+	"\x03OCR\x10\x10\"\x81\x05\n" +
 	"\x0eProviderPreset\x12\x1f\n" +
 	"\x1bPROVIDER_PRESET_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16PROVIDER_PRESET_COHERE\x10\x01\x12\x1a\n" +
@@ -21890,7 +21893,8 @@ const file_resource_proto_rawDesc = "" +
 	"\x18PROVIDER_PRESET_TYPESAFE\x10\x10\x12\x1a\n" +
 	"\x16PROVIDER_PRESET_NEBIUS\x10\x11\x12\x1d\n" +
 	"\x19PROVIDER_PRESET_COREWEAVE\x10\x12\x12\x1d\n" +
-	"\x19PROVIDER_PRESET_WORKERSAI\x10\x13\"\xb9\x04\n" +
+	"\x19PROVIDER_PRESET_WORKERSAI\x10\x13\x12\x1c\n" +
+	"\x18PROVIDER_PRESET_OPENCODE\x10\x14\"\xb9\x04\n" +
 	"\n" +
 	"MCPBackend\x12>\n" +
 	"\atargets\x18\x02 \x03(\v2$.agentgateway.dev.resource.MCPTargetR\atargets\x12W\n" +

@@ -7524,6 +7524,7 @@ spec:
                 - Nebius
                 - Ollama
                 - OpenAI
+                - OpenCode
                 - Openrouter
                 - Perplexity
                 - TogetherAI

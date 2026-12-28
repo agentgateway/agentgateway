@@ -71,6 +71,7 @@ pub enum ProviderPreset {
 	Nebius,
 	Coreweave,
 	Workersai,
+	Opencode,
 }
 
 impl ProviderPreset {
@@ -95,6 +96,7 @@ impl ProviderPreset {
 			Self::Nebius => "https://api.tokenfactory.nebius.com/v1",
 			Self::Coreweave => "https://api.inference.wandb.ai/v1",
 			Self::Workersai => return None,
+			Self::Opencode => "https://opencode.ai/inference/openai/v1",
 		})
 	}
 
@@ -208,6 +210,15 @@ impl ProviderPreset {
 			Self::Workersai => (
 				"workersai",
 				vec![format(Completions, None), format(Embeddings, None)],
+			),
+			Self::Opencode => (
+				"opencode",
+				vec![
+					format(Completions, None),
+					format(Messages, Some("/inference/anthropic/v1/messages")),
+					format(Responses, None),
+					format(Embeddings, None),
+				],
 			),
 		};
 		Provider {
@@ -367,5 +378,17 @@ mod tests {
 				.supports(ProviderFormat::Responses)
 		);
 		assert_eq!(ProviderPreset::Workersai.base_url(), None);
+		let opencode = ProviderPreset::Opencode.provider(None);
+		assert_eq!(
+			ProviderPreset::Opencode.base_url(),
+			Some("https://opencode.ai/inference/openai/v1")
+		);
+		assert!(opencode.supports(ProviderFormat::Completions));
+		assert!(opencode.supports(ProviderFormat::Responses));
+		assert!(opencode.supports(ProviderFormat::Embeddings));
+		assert_eq!(
+			opencode.path_for(ProviderFormat::Messages),
+			Some("/inference/anthropic/v1/messages")
+		);
 	}
 }

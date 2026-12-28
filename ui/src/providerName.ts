@@ -28,6 +28,7 @@ export const providerNames: ProviderName[] = [
 	'nebius',
 	'coreweave',
 	'workersai',
+	'opencode',
 	'custom'
 ];
 
@@ -49,6 +50,7 @@ export const apiKeyProviders: Record<string, Exclude<ProviderName, 'custom'>> = 
 	HF_TOKEN: 'huggingface',
 	MISTRAL_API_KEY: 'mistral',
 	OPENAI_API_KEY: 'openai',
+	OPENCODE_API_KEY: 'opencode',
 	OPENROUTER_API_KEY: 'openrouter',
 	PERPLEXITY_API_KEY: 'perplexity',
 	TOGETHER_API_KEY: 'togetherai',

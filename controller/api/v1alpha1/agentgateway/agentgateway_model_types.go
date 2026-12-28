@@ -294,6 +294,7 @@ const (
 	ModelProviderNebius      ModelProvider = "Nebius"
 	ModelProviderCoreWeave   ModelProvider = "CoreWeave"
 	ModelProviderWorkersAI   ModelProvider = "WorkersAI"
+	ModelProviderOpenCode    ModelProvider = "OpenCode"
 	ModelProviderCustom      ModelProvider = "Custom"
 )
 

@@ -3844,6 +3844,126 @@ fn setup_request_custom_path_override_wins_over_format_path() {
 	assert_eq!(req.uri().query(), None);
 }
 
+#[tokio::test]
+async fn opencode_preset_request_paths_and_headers() {
+	use crate::http::auth::BackendInfo;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+	use crate::types::agent::BackendTarget;
+
+	let base_url = url::Url::parse(custom::ProviderPreset::Opencode.base_url().unwrap()).unwrap();
+	let host = base_url.host_str().unwrap();
+	let port = base_url.port_or_known_default().unwrap();
+	let provider = AIProvider::Custom(custom::ProviderPreset::Opencode.provider(None));
+	let backend_info = BackendInfo {
+		target: BackendTarget::Invalid,
+		call_target: Target::from((host, port)),
+		inputs: setup_proxy_test("{}").unwrap().pi,
+	};
+
+	let cases: [(RouteType, &str, &str, &[u8]); 4] = [
+		(
+			RouteType::Completions,
+			"/v1/chat/completions",
+			"/inference/openai/v1/chat/completions",
+			br#"{"model":"glm-5.3-flash","messages":[{"role":"user","content":"hi"}]}"#,
+		),
+		(
+			RouteType::Responses,
+			"/v1/responses",
+			"/inference/openai/v1/responses",
+			br#"{"model":"gpt-5.4-nano","input":"hi"}"#,
+		),
+		(
+			RouteType::Embeddings,
+			"/v1/embeddings",
+			"/inference/openai/v1/embeddings",
+			br#"{"model":"text-embedding-3-small","input":"hi"}"#,
+		),
+		(
+			RouteType::Messages,
+			"/v1/messages",
+			"/inference/anthropic/v1/messages",
+			br#"{"model":"claude-haiku-4-5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}"#,
+		),
+	];
+
+	for (route_type, request_path, expected_path, body) in cases {
+		for session in [Some("ses_test_123"), None] {
+			let mut builder = ::http::Request::builder()
+				.method(http::Method::POST)
+				.uri(format!("https://{host}{request_path}"))
+				.header(header::CONTENT_TYPE, "application/json")
+				.header(header::AUTHORIZATION, "Bearer test-key");
+			if let Some(session) = session {
+				builder = builder.header("x-opencode-session", session);
+			}
+			let req = builder.body(Body::from(body.to_vec())).unwrap();
+
+			let result = match route_type {
+				RouteType::Completions => {
+					provider
+						.process_completions_request(&backend_info, None, req, false, &mut None, None)
+						.await
+				},
+				RouteType::Responses => {
+					provider
+						.process_responses_request(&backend_info, None, req, false, &mut None, None)
+						.await
+				},
+				RouteType::Embeddings => {
+					provider
+						.process_embeddings_request(&backend_info, None, req, false, &mut None)
+						.await
+				},
+				RouteType::Messages => {
+					provider
+						.process_messages_request(&backend_info, None, req, false, &mut None, None)
+						.await
+				},
+				_ => unreachable!(),
+			}
+			.expect("opencode request should process");
+
+			let RequestResult::Success {
+				request: mut forwarded,
+				llm_request,
+				upstream_route_type,
+			} = result
+			else {
+				panic!("expected forwarded request");
+			};
+
+			assert_eq!(upstream_route_type, route_type);
+			provider
+				.setup_request(
+					&mut forwarded,
+					upstream_route_type,
+					Some(&llm_request),
+					None,
+					Some(base_url.path()),
+					true,
+					None,
+					None,
+				)
+				.expect("setup_request should succeed");
+
+			assert_eq!(forwarded.uri().path(), expected_path);
+			assert_eq!(
+				forwarded.headers()[header::AUTHORIZATION],
+				"Bearer test-key"
+			);
+			assert!(!forwarded.headers().contains_key("x-api-key"));
+			assert_eq!(
+				forwarded
+					.headers()
+					.get("x-opencode-session")
+					.and_then(|v| v.to_str().ok()),
+				session
+			);
+		}
+	}
+}
+
 #[test]
 fn setup_request_drops_inbound_query_only_when_translated() {
 	let llm_request = LLMRequest {

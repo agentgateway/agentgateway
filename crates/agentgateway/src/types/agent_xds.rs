@@ -123,6 +123,7 @@ fn provider_preset_from_proto(
 		ProviderPreset::Nebius => Ok(llm::custom::ProviderPreset::Nebius),
 		ProviderPreset::Coreweave => Ok(llm::custom::ProviderPreset::Coreweave),
 		ProviderPreset::Workersai => Ok(llm::custom::ProviderPreset::Workersai),
+		ProviderPreset::Opencode => Ok(llm::custom::ProviderPreset::Opencode),
 		ProviderPreset::Unspecified => Err(ProtoError::Generic(format!(
 			"AI backend provider at index {provider_idx} requires a provider preset"
 		))),
@@ -7374,6 +7375,18 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgltxBTVDLg7C6vE1T
 				0,
 			)
 			.is_err()
+		);
+		let opencode = resolve_provider_connection(
+			Some(llm::custom::ProviderPreset::Opencode),
+			None,
+			None,
+			None,
+			false,
+			0,
+		)?;
+		assert_eq!(
+			opencode.path_prefix.as_deref(),
+			Some("/inference/openai/v1")
 		);
 		assert!(
 			resolve_provider_connection(None, Some("ftp://provider.example"), None, None, false, 0)
