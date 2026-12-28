@@ -7,7 +7,6 @@ controller/pkg/client/** linguist-generated=true
 controller/pkg/generated/** linguist-generated=true
 crates/llm/src/tests/** text eol=lf
 crates/llm/src/tests/**/*.bin -text
-crates/llm/src/tests/response/vertex-gemini/stream_thinking_tools.json -text
 schema/*.json linguist-generated=true
 schema/cel.md linguist-generated=true
 schema/config.md linguist-generated=true
