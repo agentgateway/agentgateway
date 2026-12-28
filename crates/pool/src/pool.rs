@@ -42,48 +42,10 @@ const SHARD_COUNT: usize = 16;
 type HostMap<K> = HashMap<K, HostPool<K>>;
 type Waiter<K> = oneshot::Sender<Result<Pooled<K>, ClientConnectError>>;
 
-/// Connections handed to waiters, to be sent with `deliver` once the host lock is released.
-/// This must not happen under the lock: if a waiter is dropped concurrently, the `Pooled` can be
-/// dropped by the sender, and returning it to the pool takes the lock.
-#[must_use]
-struct Deliveries<K: Key>(Vec<(Waiter<K>, Pooled<K>)>);
-
-impl<K: Key> Deliveries<K> {
-	fn none() -> Self {
-		Self(Vec::new())
-	}
-	/// In debug builds, take the host lock once, so a caller still holding it deadlocks in tests every
-	/// time, rather than only when a waiter is dropped concurrently.
-	fn check_host_unlocked(&self) {
-		if cfg!(debug_assertions)
-			&& let Some((_, pooled)) = self.0.first()
-			&& let (Some(pool), Some((key, _))) = (pooled.pool.upgrade(), pooled.value.as_ref())
-		{
-			drop(Pool::lock_hosts(&pool, key));
-		}
-	}
-	fn deliver(self) {
-		self.check_host_unlocked();
-		for (mut tx, mut pooled) in self.0 {
-			loop {
-				let Err(Ok(returned)) = tx.send(Ok(pooled)) else {
-					break;
-				};
-				pooled = returned;
-				// The waiter is gone; hand its reservation to the next waiter.
-				let next = pooled.pool.upgrade().and_then(|pool| {
-					let (key, _) = pooled.value.as_ref()?;
-					let mut host = Pool::lock_hosts(&pool, key);
-					std::iter::from_fn(|| host.waiters.pop_front()).find(|tx| !tx.is_canceled())
-				});
-				let Some(next) = next else {
-					// Nobody wants it; dropping it (outside the lock) returns it to the pool.
-					break;
-				};
-				tx = next;
-			}
-		}
-	}
+#[cfg(test)]
+thread_local! {
+	/// Runs in `send_connection` on this thread, until it returns false.
+	static SEND_CONNECTION_TEST_HOOK: Cell<Option<Box<dyn FnMut() -> bool>>> = const { Cell::new(None) };
 }
 
 thread_local! {
@@ -378,11 +340,6 @@ impl H2Pool {
 			self.0.push_front(v);
 		}
 	}
-	fn mark_active(&mut self, c: ReservedHttp2Connection) {
-		self.remove(&c);
-		// Push to the front of the queue; it will be the next connection to get used.
-		self.0.push_front(c);
-	}
 	/// maybe_insert_new inserts the connection as an active one (if it is HTTP2).
 	fn maybe_insert_new(&mut self, conn: HttpConnection, reserve: bool) -> HttpConnection {
 		if let HttpConnection::Http2(h) = conn {
@@ -667,7 +624,7 @@ impl<K: Key> HostPool<K> {
 		pool: Arc<HostShards<K>>,
 		k: K,
 		load: Arc<H2Load>,
-	) -> Deliveries<K> {
+	) {
 		let (remaining, was_at_max) = load.release_stream_slot();
 		if remaining == 0 {
 			if let Some(v) = self.active_h2.remove_by_load(&load) {
@@ -677,10 +634,25 @@ impl<K: Key> HostPool<K> {
 					trace!("skip moving h2 connection to idle; not open")
 				}
 			}
+			return;
 		} else if was_at_max {
 			self.active_h2.mark_active_by_load(&load);
 		}
-		Deliveries::none()
+
+		// The freed slot goes to the oldest waiter, even while a dial for it is still pending.
+		self.waiters.retain(|w| !w.is_canceled());
+		if !self.waiters.is_empty()
+			&& let Some(h2) = self.active_h2.reserve(settings.timer.now())
+			&& let Some(tx) = self.waiters.pop_front()
+		{
+			// If the waiter is gone, the deferred drop offers the slot to the next one.
+			let _ = tx.send(Ok(Pooled {
+				value: Some((k, HttpConnection::Http2(h2))),
+				is_reused: true,
+				pool: Arc::downgrade(&pool),
+				settings,
+			}));
+		}
 	}
 	fn return_connection(
 		&mut self,
@@ -688,19 +660,10 @@ impl<K: Key> HostPool<K> {
 		pool: Arc<HostShards<K>>,
 		k: K,
 		value: HttpConnection,
-	) -> Deliveries<K> {
+	) {
 		match value {
 			HttpConnection::Http1(h) => self.return_idle(settings, pool, k, HttpConnection::Http1(h)),
-			HttpConnection::Http2(h) => {
-				let (remaining, was_at_max) = h.load.release_stream_slot();
-				if remaining == 0 {
-					self.active_h2.remove(&h);
-					return self.return_idle(settings, pool, k, HttpConnection::Http2(h));
-				} else if was_at_max {
-					self.active_h2.mark_active(h);
-				}
-				Deliveries::none()
-			},
+			HttpConnection::Http2(h) => self.return_h2_stream(settings, pool, k, h.load),
 		}
 	}
 	fn return_dead_connection(&mut self, value: HttpConnection) {
@@ -780,17 +743,17 @@ impl<K: Key> HostPool<K> {
 		pool: Arc<HostShards<K>>,
 		key: K,
 		conn: HttpConnection,
-	) -> Deliveries<K> {
+	) {
 		// do not put expired conns back into the idle pool handing them
 		// to a request waiting for a connection
 		if conn.past_deadline(settings.timer.now()) {
 			debug!("dropping past-deadline connection for {:?}", key);
-			return Deliveries::none();
+			return;
 		}
 		trace!(waiters=%self.waiters.len(), "return idle");
 		// we are returning, so there should only ever been 1 additional spot free
 		let capacity = 1;
-		Pool::send_connection("idle", key, capacity, self, &pool, &settings, conn)
+		Pool::send_connection("idle", key, capacity, self, &pool, &settings, conn);
 	}
 
 	fn push_idle_with_cap(
@@ -891,18 +854,12 @@ pub(crate) enum CheckoutResult<K: Key> {
 
 impl<K: Key> Pool<K> {
 	#[cfg(test)]
-	fn send_connection_test_hook() -> &'static Mutex<Option<Box<dyn FnMut() -> bool + Send>>> {
-		static HOOK: Mutex<Option<Box<dyn FnMut() -> bool + Send>>> = Mutex::new(None);
-		&HOOK
-	}
-
-	#[cfg(test)]
 	fn run_send_connection_test_hook() {
-		let mut hook = Self::send_connection_test_hook().lock();
-		if let Some(hook_fn) = hook.as_mut()
-			&& !hook_fn()
+		let hook = SEND_CONNECTION_TEST_HOOK.take();
+		if let Some(mut hook_fn) = hook
+			&& hook_fn()
 		{
-			*hook = None;
+			SEND_CONNECTION_TEST_HOOK.set(Some(hook_fn));
 		}
 	}
 
@@ -963,7 +920,7 @@ impl<K: Key> Pool<K> {
 		let conn = host.active_h2.maybe_insert_new(conn, false);
 		trace!(waiters=%host.waiters.len(), "insert new");
 		// First, send to any waiters...
-		let deliveries = Pool::send_connection(
+		let sent = Pool::send_connection(
 			"new",
 			key.clone(),
 			capacity,
@@ -980,7 +937,7 @@ impl<K: Key> Pool<K> {
 		let capacity = if host.waiters.is_empty() {
 			peer_capacity
 		} else {
-			std::cmp::min(peer_capacity, deliveries.0.len())
+			std::cmp::min(peer_capacity, sent)
 		};
 		// Min of capacity and expected to handle the over-capacity case.
 		// For under capacity, we handle it below in forget_pending_connection
@@ -998,8 +955,6 @@ impl<K: Key> Pool<K> {
 			host.per_connection_capacity_cache = CapacityCache::Cached(peer_capacity);
 			host.forget_pending_connection(key, excess, None, true);
 		}
-		drop(host);
-		deliveries.deliver();
 	}
 
 	fn ensure_idle_interval(pool: &Arc<HostShards<K>>, settings: &Arc<PoolSettings>) {
@@ -1031,9 +986,8 @@ impl<K: Key> Pool<K> {
 		pool: &Arc<HostShards<K>>,
 		settings: &Arc<PoolSettings>,
 		original_con: HttpConnection,
-	) -> Deliveries<K> {
+	) -> usize {
 		let mut next_conn = Some(original_con);
-		let mut deliveries = Deliveries::none();
 		let mut sent = 0;
 		while capacity > 0 {
 			let Some(tx) = host.waiters.pop_front() else {
@@ -1063,7 +1017,8 @@ impl<K: Key> Pool<K> {
 			};
 			#[cfg(test)]
 			Self::run_send_connection_test_hook();
-			deliveries.0.push((tx, pooled));
+			// If the waiter is gone, the deferred drop of `pooled` returns it to the pool.
+			let _ = tx.send(Ok(pooled));
 			capacity -= 1;
 			sent += 1;
 			if let Some(HttpConnection::Http2(h2)) = &next_conn {
@@ -1084,7 +1039,7 @@ impl<K: Key> Pool<K> {
 			let now = settings.timer.now();
 			host.push_idle_with_cap(settings.max_idle_per_host, key, c, now);
 		}
-		deliveries
+		sent
 	}
 
 	pub(crate) fn checkout_or_register_waker(&self, key: K) -> CheckoutResult<K> {
@@ -1283,20 +1238,18 @@ impl<K: Key> Drop for Pooled<K> {
 			trace!("pool dropped, dropping pooled ({:?})", k);
 			return;
 		};
-		let deliveries = {
+		{
 			let mut hosts = Pool::lock_hosts(pool.as_ref(), &k);
 			if value.is_open() {
 				trace!(key=?k, "returning connection to pool");
-				hosts.return_connection(self.settings.clone(), pool.clone(), k, value)
+				hosts.return_connection(self.settings.clone(), pool.clone(), k, value);
 			} else {
 				trace!("connection already closed; skip idle pool insertion");
 				// If we *already* know the connection is done here,
 				// it shouldn't be re-inserted back into the pool.
 				hosts.return_dead_connection(value);
-				Deliveries::none()
 			}
-		};
-		deliveries.deliver();
+		}
 	}
 }
 
@@ -1318,11 +1271,10 @@ impl<K: Key> Drop for H2CapacityGuard<K> {
 			trace!("pool dropped, dropping pooled ({:?})", k);
 			return;
 		};
-		let deliveries = {
+		{
 			let mut hosts = Pool::lock_hosts(pool.as_ref(), &k);
 			hosts.return_h2_stream(self.settings.clone(), pool.clone(), k, value)
-		};
-		deliveries.deliver();
+		}
 	}
 }
 
@@ -1577,29 +1529,8 @@ mod tests {
 		pool_with_expected_h2_capacity_idle(expected_http2_capacity, Duration::from_secs(10))
 	}
 
-	fn install_send_connection_test_hook(f: impl FnMut() -> bool + Send + 'static) {
-		*Pool::<KeyImpl>::send_connection_test_hook().lock() = Some(Box::new(f));
-	}
-
-	fn clear_send_connection_test_hook() {
-		*Pool::<KeyImpl>::send_connection_test_hook().lock() = None;
-	}
-
-	struct SendConnectionTestHookGuard {
-		_guard: tokio::sync::MutexGuard<'static, ()>,
-	}
-
-	impl Drop for SendConnectionTestHookGuard {
-		fn drop(&mut self) {
-			clear_send_connection_test_hook();
-		}
-	}
-
-	async fn lock_send_connection_test_hook() -> SendConnectionTestHookGuard {
-		static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-		SendConnectionTestHookGuard {
-			_guard: TEST_LOCK.lock().await,
-		}
+	fn install_send_connection_test_hook(f: impl FnMut() -> bool + 'static) {
+		SEND_CONNECTION_TEST_HOOK.set(Some(Box::new(f)));
 	}
 
 	fn assert_h2_queue_invariants(pool: &Pool<KeyImpl>, key: &KeyImpl, context: &str) {
@@ -2271,38 +2202,34 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn test_h2_returned_active_capacity_does_not_wake_existing_waiter() {
+	async fn test_h2_returned_active_capacity_wakes_existing_waiter() {
 		let pool = pool_with_expected_h2_capacity(2);
 		let key = host_key_h2("foo");
-		let (sc1, w1) = must_want_new_connection(&pool, key.clone());
-		let w2 = must_wait_for_existing_connection(&pool, key.clone());
+		let (sc, first) = must_want_new_connection(&pool, key.clone());
+		let second = must_wait_for_existing_connection(&pool, key.clone());
+		pool.insert_new_connection(sc, mock_http2_connection(2).await);
+		let (_, guard) = first.await.unwrap().unwrap().into_h2_parts();
+		let held = second.await.unwrap().unwrap();
 
-		pool.insert_new_connection(sc1, mock_http2_connection(2).await);
-		let pooled1 = w1.await.expect("first waiter should receive h2 connection");
-		let pooled2 = w2
-			.await
-			.expect("second waiter should receive h2 connection");
+		// Keep the dial pending and one stream open. Each released slot goes to the oldest waiter.
+		let (_pending, mut third) = must_want_new_connection(&pool, key.clone());
+		let mut fourth = must_wait_for_existing_connection(&pool, key.clone());
+		drop(guard);
+		let third = third
+			.try_recv()
+			.unwrap()
+			.expect("stream release should wake the first waiter")
+			.unwrap();
+		assert!(fourth.try_recv().unwrap().is_none());
 
-		// One extra request starts another connect, and the next request parks
-		// behind it. If the current h2 connection regains capacity first, that
-		// parked waiter should be woken by the returned stream.
-		let (sc2, _w3) = must_want_new_connection(&pool, key.clone());
-		let mut w4 = Box::pin(must_wait_for_existing_connection(&pool, key.clone()));
-
-		drop(pooled1);
-
-		// This should probably be ready immediately instead of waiting for sc2... but its not a big deal.
-		assert!(
-			!futures_util::poll!(&mut w4).is_ready(),
-			"returning an h2 stream with a parked waiter should wake that waiter immediately"
-		);
-
-		drop(sc2);
-		drop(pooled2);
-		// Should get cancelled from sc2 dropping
-		w4.await
-			.expect("waiter should receive h2 connection")
-			.expect_err("should fail");
+		drop(third);
+		let _fourth = fourth
+			.try_recv()
+			.unwrap()
+			.expect("returning an unused reservation should wake the next waiter")
+			.unwrap();
+		assert_h2_queue_invariants(&pool, &key, "both slots in use while dial is pending");
+		drop(held);
 	}
 
 	#[tokio::test]
@@ -2312,33 +2239,37 @@ mod tests {
 		let (sc1, w1) = must_want_new_connection(&pool, key.clone());
 		let w2 = must_wait_for_existing_connection(&pool, key.clone());
 
-		pool.insert_new_connection(sc1, mock_http2_connection(2).await);
-		let pooled1 = w1.await.expect("first waiter should receive h2 connection");
-		let pooled2 = w2
-			.await
-			.expect("second waiter should receive h2 connection");
+		let peer_max = Arc::new(AtomicUsize::new(2));
+		let HttpConnection::Http2(mut h2) = mock_http2_connection(2).await else {
+			unreachable!("mock is http2")
+		};
+		h2.load = Arc::new(H2Load::new(2, {
+			let peer_max = peer_max.clone();
+			move || Some(peer_max.load(Ordering::Acquire))
+		}));
+		pool.insert_new_connection(sc1, HttpConnection::Http2(h2));
+		let pooled1 = w1.await.unwrap().unwrap();
+		let pooled2 = w2.await.unwrap().unwrap();
 
 		// With the first connection full, the next request starts another connect and
 		// a second request waits behind it.
 		let (sc2, w3) = must_want_new_connection(&pool, key.clone());
-		let mut w4 = Some(must_wait_for_existing_connection(&pool, key.clone()));
+		let w4 = must_wait_for_existing_connection(&pool, key.clone());
 
-		// Free one slot first, then return the last active stream. The last return
-		// will hand the idle connection directly to w3.
+		// The peer lowers its limit, so the first returned stream frees nothing; the last one
+		// hands the idle connection to w3.
+		peer_max.store(1, Ordering::Release);
 		drop(pooled1);
 		drop(pooled2);
-
 		let _pooled3 = w3
 			.await
 			.expect("first queued waiter should receive the returned h2 connection")
 			.unwrap();
 
-		// Remove the stale queued waiter so fairness does not mask whether the
-		// returned h2 connection still has its spare slot tracked.
-		drop(w4.take());
-
-		// The same h2 connection still has one more free stream slot, so an immediate
-		// checkout should reuse it instead of waiting for sc2's future connection.
+		// Once the limit recovers, the spare slot must still be tracked: an immediate checkout
+		// reuses it instead of waiting for sc2's future connection.
+		drop(w4);
+		peer_max.store(2, Ordering::Release);
 		let _pooled4 = must_checkout(&pool, key.clone());
 
 		drop(sc2);
@@ -2486,7 +2417,6 @@ mod tests {
 
 	#[tokio::test]
 	async fn test_h2_waiter_cancelled_race() {
-		let _guard = lock_send_connection_test_hook().await;
 		let pool = pool_with_expected_h2_capacity(2);
 		let key = host_key_h2("foo");
 		let (sc1, w1) = must_want_new_connection(&pool, key.clone());
@@ -2527,7 +2457,6 @@ mod tests {
 
 	#[tokio::test]
 	async fn test_h2_canceled_only_waiter_keeps_connection_in_idle_and_active() {
-		let _guard = lock_send_connection_test_hook().await;
 		let pool = pool_with_expected_h2_capacity(2);
 		let key = host_key_h2("foo");
 		let (sc1, w1) = must_want_new_connection(&pool, key.clone());
@@ -2548,7 +2477,6 @@ mod tests {
 
 	#[tokio::test]
 	async fn test_h2_peer_lowers_max_streams_while_sending_new_connection() {
-		let _guard = lock_send_connection_test_hook().await;
 		let pool = pool_with_expected_h2_capacity(100);
 		let key = host_key_h2("foo");
 		let (sc, first) = must_want_new_connection(&pool, key.clone());
@@ -2585,7 +2513,6 @@ mod tests {
 
 	#[tokio::test]
 	async fn test_h2_peer_limit_dips_and_recovers_while_sending_new_connection() {
-		let _guard = lock_send_connection_test_hook().await;
 		let pool = pool_with_expected_h2_capacity(3);
 		let key = host_key_h2("foo");
 		let (sc, first) = must_want_new_connection(&pool, key.clone());
@@ -2667,7 +2594,6 @@ mod tests {
 
 	#[tokio::test]
 	async fn test_h2_canceled_only_waiter_allows_duplicate_checkout_of_same_max1_connection() {
-		let _guard = lock_send_connection_test_hook().await;
 		let pool = pool_with_expected_h2_capacity(1);
 		let key = host_key_h2("foo");
 		let (sc1, w1) = must_want_new_connection(&pool, key.clone());
@@ -2687,7 +2613,6 @@ mod tests {
 
 	#[tokio::test]
 	async fn test_h2_first_send_race_cancellation_can_drop_active_tracking_for_second_waiter() {
-		let _guard = lock_send_connection_test_hook().await;
 		let pool = pool_with_expected_h2_capacity(2);
 		let key = host_key_h2("foo");
 		let (sc1, w1) = must_want_new_connection(&pool, key.clone());
@@ -2719,7 +2644,6 @@ mod tests {
 
 	#[tokio::test]
 	async fn test_h2_first_send_race_cancellation_can_starve_third_waiter_despite_free_capacity() {
-		let _guard = lock_send_connection_test_hook().await;
 		let pool = pool_with_expected_h2_capacity(2);
 		let key = host_key_h2("foo");
 		let (sc1, w1) = must_want_new_connection(&pool, key.clone());
