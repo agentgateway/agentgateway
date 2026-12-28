@@ -1,0 +1,75 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  namespace: default
+  name: deprecated-provider-guard
+spec:
+  ai:
+    groups:
+    - providers:
+      - name: openai
+        openai:
+          model: gpt-4o
+        policies:
+          ai:
+            promptGuard:
+              response:
+              - googleModelArmor:
+                  templateId: template
+                  projectId: project
+                  policies:
+                    auth:
+                      gcp: {}
+
+---
+# Output
+output:
+- gateway:
+    Name: basic
+    Namespace: default
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - inlinePolicies:
+            - ai:
+                promptGuard:
+                  response:
+                  - googleModelArmor:
+                      action: REJECT_AUDIT_ACTION_REJECT
+                      inlinePolicies:
+                      - auth:
+                          gcp:
+                            accessToken: {}
+                      location: us-central1
+                      projectId: project
+                      templateId: template
+            name: openai
+            openai:
+              model: gpt-4o
+      key: default/deprecated-provider-guard
+      name:
+        name: deprecated-provider-guard
+        namespace: default
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayBackend
+  metadata:
+    name: deprecated-provider-guard
+    namespace: default
+  spec: null
+  status:
+    conditions:
+    - lastTransitionTime: fake
+      message: Backend successfully accepted
+      reason: Accepted
+      status: "True"
+      type: Accepted
+    - lastTransitionTime: fake
+      message: spec.ai.groups[0].providers[0].policies.ai.promptGuard.response[0].googleModelArmor.policies
+        is deprecated. Use spec.ai.groups[0].providers[0].policies.ai.promptGuard.response[0].policies
+        instead.
+      reason: DeprecatedFields
+      status: "True"
+      type: Deprecated

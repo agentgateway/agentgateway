@@ -241,6 +241,24 @@ func BuildAgwBackend(
 	return nil, errors.Join(append(errs, errors.New("unknown backend"))...)
 }
 
+// backendDeprecations describes each deprecated field set on the backend, including on its LLM providers.
+func backendDeprecations(backend *agentgateway.AgentgatewayBackend) []string {
+	deprecations := plugins.BackendPolicyDeprecations(backend.Spec.Policies, "spec.policies")
+	if backend.Spec.AI == nil {
+		return deprecations
+	}
+	for i, group := range backend.Spec.AI.PriorityGroups {
+		for j, provider := range group.Providers {
+			if provider.Policies == nil || provider.Policies.AI == nil {
+				continue
+			}
+			path := fmt.Sprintf("spec.ai.groups[%d].providers[%d].policies.ai.promptGuard", i, j)
+			deprecations = append(deprecations, plugins.PromptGuardDeprecations(provider.Policies.AI.PromptGuard, path)...)
+		}
+	}
+	return deprecations
+}
+
 func TranslateAgwBackend(
 	ctx plugins.PolicyCtx,
 	backend *agentgateway.AgentgatewayBackend,
@@ -265,10 +283,15 @@ func TranslateAgwBackend(
 		if len(backends) == 0 {
 			condition.Status = metav1.ConditionFalse
 			condition.Reason = "TranslationError"
-			return &agentgateway.AgentgatewayBackendStatus{
-				Conditions: kstatus.UpdateConditionIfChanged(backend.Status.Conditions, condition),
-			}, results
 		}
+	}
+
+	conditions := kstatus.UpdateConditionIfChanged(backend.Status.Conditions, condition)
+	status := &agentgateway.AgentgatewayBackendStatus{
+		Conditions: plugins.UpdateDeprecatedCondition(conditions, backend.Generation, backendDeprecations(backend)),
+	}
+	if len(backends) == 0 {
+		return status, results
 	}
 
 	gtws := references.LookupGatewaysForBackend(ctx.Krt, utils.TypedNamespacedName{
@@ -288,9 +311,7 @@ func TranslateAgwBackend(
 		}
 	}
 
-	return &agentgateway.AgentgatewayBackendStatus{
-		Conditions: kstatus.UpdateConditionIfChanged(backend.Status.Conditions, condition),
-	}, results
+	return status, results
 }
 
 func applyMCPTargetSettings(targets []*api.MCPTarget, target agentgateway.McpTargetSelector) error {

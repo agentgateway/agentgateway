@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"fmt"
+	"strings"
 
 	"istio.io/istio/pilot/pkg/model/kstatus"
 	"istio.io/istio/pkg/maps"
@@ -9,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	"github.com/agentgateway/agentgateway/controller/pkg/reports"
 )
 
@@ -31,6 +33,73 @@ type Condition struct {
 type ConfigError struct {
 	Reason  string
 	Message string
+}
+
+// UpdateDeprecatedCondition reports the deprecated fields in use on a resource, and clears the
+// condition when there are none.
+func UpdateDeprecatedCondition(conditions []metav1.Condition, generation int64, deprecations []string) []metav1.Condition {
+	if len(deprecations) == 0 {
+		if kstatus.GetCondition(conditions, agentgateway.PolicyConditionDeprecated).Reason == agentgateway.PolicyReasonDeprecatedFields {
+			return kstatus.RemoveCondition(slices.Clone(conditions), agentgateway.PolicyConditionDeprecated)
+		}
+		return conditions
+	}
+	return kstatus.UpdateConditionIfChanged(conditions, metav1.Condition{
+		Type:               agentgateway.PolicyConditionDeprecated,
+		Status:             metav1.ConditionTrue,
+		Reason:             agentgateway.PolicyReasonDeprecatedFields,
+		Message:            reports.BoundConditionMessage(strings.Join(deprecations, " ")),
+		ObservedGeneration: generation,
+		LastTransitionTime: metav1.Now(),
+	})
+}
+
+// BackendPolicyDeprecations describes each deprecated field set on the backend policy at path.
+func BackendPolicyDeprecations(policy *agentgateway.BackendFull, path string) []string {
+	if policy == nil {
+		return nil
+	}
+	var deprecations []string
+	if policy.MCP != nil && policy.MCP.Authentication != nil {
+		deprecations = append(deprecations, path+".mcp.authentication is deprecated. Use spec.traffic.jwtAuthentication.mcp on an AgentgatewayPolicy instead.")
+	}
+	if policy.AI != nil {
+		deprecations = append(deprecations, PromptGuardDeprecations(policy.AI.PromptGuard, path+".ai.promptGuard")...)
+	}
+	return deprecations
+}
+
+// PromptGuardDeprecations describes each deprecated field set on the prompt guard at path.
+func PromptGuardDeprecations(guard *agentgateway.AIPromptGuard, path string) []string {
+	if guard == nil {
+		return nil
+	}
+	var deprecations []string
+	deprecated := func(entry, provider string) {
+		deprecations = append(deprecations, fmt.Sprintf("%s.%s.policies is deprecated. Use %s.policies instead.", entry, provider, entry))
+	}
+	for i, req := range guard.Request {
+		entry := fmt.Sprintf("%s.request[%d]", path, i)
+		if req.OpenAIModeration != nil && req.OpenAIModeration.Policies != nil {
+			deprecated(entry, "openAIModeration")
+		}
+		if req.BedrockGuardrails != nil && req.BedrockGuardrails.Policies != nil {
+			deprecated(entry, "bedrockGuardrails")
+		}
+		if req.GoogleModelArmor != nil && req.GoogleModelArmor.Policies != nil {
+			deprecated(entry, "googleModelArmor")
+		}
+	}
+	for i, resp := range guard.Response {
+		entry := fmt.Sprintf("%s.response[%d]", path, i)
+		if resp.BedrockGuardrails != nil && resp.BedrockGuardrails.Policies != nil {
+			deprecated(entry, "bedrockGuardrails")
+		}
+		if resp.GoogleModelArmor != nil && resp.GoogleModelArmor.Policies != nil {
+			deprecated(entry, "googleModelArmor")
+		}
+	}
+	return deprecations
 }
 
 // MergeAncestors merges an existing ancestor with in incoming one. We preserve order, prune stale references set by our controller,

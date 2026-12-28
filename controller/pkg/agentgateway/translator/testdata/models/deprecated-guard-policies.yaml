@@ -1,0 +1,290 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: llm-gateway
+  namespace: default
+spec:
+  gatewayClassName: agentgateway
+  listeners:
+  - name: llm
+    protocol: HTTP
+    port: 8080
+    allowedRoutes:
+      kinds:
+      - group: agentgateway.dev
+        kind: AgentgatewayModel
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: deprecated
+  namespace: default
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: llm-gateway
+    sectionName: llm
+  provider: OpenAI
+  policies:
+    promptGuard:
+      request:
+      - bedrockGuardrails:
+          identifier: guardrail
+          version: DRAFT
+          region: us-west-2
+          policies:
+            auth:
+              aws: {}
+---
+# Moving to guard-level policies clears the previous warning.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: migrated
+  namespace: default
+spec:
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: llm-gateway
+    namespace: default
+    sectionName: llm
+  provider: OpenAI
+  policies:
+    promptGuard:
+      request:
+      - bedrockGuardrails:
+          identifier: guardrail
+          version: DRAFT
+          region: us-west-2
+        policies:
+          auth:
+            aws: {}
+status:
+  parents:
+  - parentRef:
+      group: gateway.networking.k8s.io
+      kind: Gateway
+      name: llm-gateway
+      namespace: default
+      sectionName: llm
+    controllerName: agentgateway.dev/agentgateway
+    conditions:
+    - lastTransitionTime: "2026-04-22T17:57:23Z"
+      message: spec.policies.promptGuard.request[0].bedrockGuardrails.policies is deprecated.
+      reason: DeprecatedFields
+      status: "True"
+      type: Deprecated
+
+---
+# Output
+output:
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - inlinePolicies:
+            - ai:
+                promptGuard:
+                  request:
+                  - bedrockGuardrails:
+                      action: REJECT_AUDIT_ACTION_REJECT
+                      identifier: guardrail
+                      inlinePolicies:
+                      - auth:
+                          aws:
+                            implicit: {}
+                      region: us-west-2
+                      version: DRAFT
+            name: backend
+            openai: {}
+      key: default/deprecated/backend.llm
+      name:
+        name: deprecated
+        namespace: default
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - inlinePolicies:
+            - ai:
+                promptGuard:
+                  request:
+                  - bedrockGuardrails:
+                      action: REJECT_AUDIT_ACTION_REJECT
+                      identifier: guardrail
+                      inlinePolicies:
+                      - auth:
+                          aws:
+                            implicit: {}
+                      region: us-west-2
+                      version: DRAFT
+            name: backend
+            openai: {}
+      key: default/migrated/backend.llm
+      name:
+        name: migrated
+        namespace: default
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    bind:
+      key: 8080/default/llm-gateway
+      port: 8080
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    listener:
+      bindKey: 8080/default/llm-gateway
+      key: default/llm-gateway.llm
+      name:
+        gatewayName: llm-gateway
+        gatewayNamespace: default
+        listenerName: llm
+      protocol: HTTP
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    modelRoute:
+      concreteModel:
+        backend:
+          backend: default/deprecated/backend.llm
+        discoveryProvider: openai
+        discoveryProviderConfig:
+          openai: {}
+      key: default/deprecated.llm
+      listenerKey: default/llm-gateway.llm
+      match:
+        model: deprecated
+- gateway:
+    Name: llm-gateway
+    Namespace: default
+  resource:
+    modelRoute:
+      concreteModel:
+        backend:
+          backend: default/migrated/backend.llm
+        discoveryProvider: openai
+        discoveryProviderConfig:
+          openai: {}
+      key: default/migrated.llm
+      listenerKey: default/llm-gateway.llm
+      match:
+        model: migrated
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: deprecated
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      - lastTransitionTime: fake
+        message: spec.policies.promptGuard.request[0].bedrockGuardrails.policies is
+          deprecated. Use spec.policies.promptGuard.request[0].policies instead.
+        reason: DeprecatedFields
+        status: "True"
+        type: Deprecated
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: llm-gateway
+        namespace: default
+        sectionName: llm
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayModel
+  metadata:
+    name: migrated
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: Successfully accepted AgentgatewayModel
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: ""
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: llm-gateway
+        namespace: default
+        sectionName: llm
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: Gateway
+  metadata:
+    name: llm-gateway
+    namespace: default
+  spec: null
+  status:
+    attachedListenerSets: 0
+    conditions:
+    - lastTransitionTime: fake
+      message: ""
+      reason: Accepted
+      status: "True"
+      type: Accepted
+    - lastTransitionTime: fake
+      message: Successfully programmed Gateway
+      reason: Programmed
+      status: "True"
+      type: Programmed
+    listeners:
+    - attachedRoutes: 2
+      conditions:
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: NoConflicts
+        status: "False"
+        type: Conflicted
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: Programmed
+        status: "True"
+        type: Programmed
+      - lastTransitionTime: fake
+        message: No errors found
+        reason: ResolvedRefs
+        status: "True"
+        type: ResolvedRefs
+      name: llm
+      supportedKinds:
+      - group: agentgateway.dev
+        kind: AgentgatewayModel
