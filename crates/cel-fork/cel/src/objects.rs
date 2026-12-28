@@ -296,39 +296,38 @@ fn append_step(
 	}
 }
 
-/// For `all()` / `exists()`, whose loop step is `@result && x` / `@result || x`, the step value
-/// that decides the result even if another element errored: `false` for `&&`, `true` for `||`.
-fn absorbing_value(comprehension: &crate::common::ast::ComprehensionExpr) -> Option<bool> {
-	let Expr::Call(call) = &comprehension.loop_step.expr else {
+/// For `all()` / `exists()`, which fold `@result && x` / `@result || x` until it is decided, the value
+/// of `x` that decides the result (`false` for `&&`, `true` for `||`) and `x` itself. Until then
+/// `@result` is always the opposite value.
+fn quantifier(
+	comprehension: &crate::common::ast::ComprehensionExpr,
+) -> Option<(bool, &Expression)> {
+	let is_accu = |e: &Expression| matches!(&e.expr, Expr::Ident(n) if *n == comprehension.accu_var);
+	let (Expr::Call(cond), Expr::Call(step)) =
+		(&comprehension.loop_cond.expr, &comprehension.loop_step.expr)
+	else {
 		return None;
 	};
-	let folds_accu = call.target.is_none()
-		&& matches!(call.args.first().map(|a| &a.expr), Some(Expr::Ident(n)) if *n == comprehension.accu_var);
-	match call.func_name.as_str() {
-		operators::LOGICAL_AND if folds_accu => Some(false),
-		operators::LOGICAL_OR if folds_accu => Some(true),
+	let deciding = match step.func_name.as_str() {
+		operators::LOGICAL_AND => false,
+		operators::LOGICAL_OR => true,
+		_ => return None,
+	};
+	let init = match &comprehension.accu_init.expr {
+		Expr::Literal(CelVal::Boolean(b)) | Expr::Inline(Value::Bool(b)) => *b,
+		_ => return None,
+	};
+	match step.args.as_slice() {
+		[accu, x]
+			if init != deciding
+				&& cond.func_name == operators::NOT_STRICTLY_FALSE
+				&& is_accu(accu)
+				&& is_accu(&comprehension.result) =>
+		{
+			Some((deciding, x))
+		},
 		_ => None,
 	}
-}
-
-/// Applies one comprehension loop step. As in cel-go, an error from an `all()` / `exists()` element
-/// is held as pending and only surfaces if no later element produces the absorbing value.
-fn fold_step<'a>(
-	step: ResolveResult<'a>,
-	absorbing: Option<bool>,
-	pending: &mut Option<ExecutionError>,
-	accu: &mut Value<'a>,
-) -> Result<(), ExecutionError> {
-	match (step, absorbing) {
-		(Err(err), Some(_)) => *pending = Some(err),
-		(Err(err), None) => return Err(err),
-		(Ok(v), Some(a)) if pending.is_some() && v != Value::Bool(a) => {},
-		(Ok(v), _) => {
-			*pending = None;
-			*accu = v;
-		},
-	}
-	Ok(())
 }
 
 /// Applies an ordering operator. NaN compared against any number is false.
@@ -1183,8 +1182,30 @@ impl<'a> Value<'a> {
 			);
 			return Value::resolve(&comprehension.result, ctx, &comp_resolver);
 		}
-		let absorbing = absorbing_value(comprehension);
-		let mut pending = None;
+		if let Some((deciding, predicate)) = quantifier(comprehension) {
+			let with_accu =
+				SingleVarResolver::new(resolver, &comprehension.accu_var, Value::Bool(!deciding));
+			// As in cel-go, an error only surfaces if no element decides the result.
+			let mut pending = None;
+			let mut decides = |item: Value<'vars>| {
+				let with_iter = SingleVarResolver::new(&with_accu, &comprehension.iter_var, item);
+				match Value::resolve_materialized(predicate, ctx, &with_iter) {
+					Ok(Value::Bool(b)) => return b == deciding,
+					Ok(_) => pending = Some(ExecutionError::NoSuchOverload),
+					Err(err) => pending = Some(err),
+				}
+				false
+			};
+			let decided = match iter {
+				Value::List(items) => items.as_ref().iter().any(|i| decides(i.clone())),
+				Value::Map(map) => map.iter_keys().any(|k| decides(Value::from(k))),
+				_ => return Err(crate::ExecutionError::NoSuchOverload),
+			};
+			return match pending {
+				Some(err) if !decided => Err(err),
+				_ => Ok(Value::Bool(decided == deciding)),
+			};
+		}
 		match iter {
 			Value::List(items) => {
 				for item in items.as_ref() {
@@ -1195,8 +1216,7 @@ impl<'a> Value<'a> {
 					}
 					let with_iter =
 						SingleVarResolver::new(&comp_resolver, &comprehension.iter_var, item.clone());
-					let step = Value::resolve(&comprehension.loop_step, ctx, &with_iter);
-					fold_step(step, absorbing, &mut pending, &mut accu)?;
+					accu = Value::resolve(&comprehension.loop_step, ctx, &with_iter)?;
 				}
 			},
 			Value::Map(map) => {
@@ -1208,14 +1228,10 @@ impl<'a> Value<'a> {
 					}
 					let kv = Value::from(key);
 					let with_iter = SingleVarResolver::new(&comp_resolver, &comprehension.iter_var, kv);
-					let step = Value::resolve(&comprehension.loop_step, ctx, &with_iter);
-					fold_step(step, absorbing, &mut pending, &mut accu)?;
+					accu = Value::resolve(&comprehension.loop_step, ctx, &with_iter)?;
 				}
 			},
 			_ => return Err(crate::ExecutionError::NoSuchOverload),
-		}
-		if let Some(err) = pending {
-			return Err(err);
 		}
 		let comp_resolver = SingleVarResolver::new(resolver, &comprehension.accu_var, accu);
 		Value::resolve(&comprehension.result, ctx, &comp_resolver)
