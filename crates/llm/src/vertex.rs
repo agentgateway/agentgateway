@@ -214,7 +214,7 @@ impl Provider {
 					"/v1/projects/{}/locations/{}/publishers/anthropic/models/{}:{}",
 					self.project_id,
 					location,
-					model,
+					crate::model_path::encode_segment(&model),
 					if streaming {
 						"streamRawPredict"
 					} else {
@@ -263,7 +263,7 @@ impl Provider {
 	}
 
 	pub fn embeddings_path(&self, request_model: &str, batch_embed_contents: bool) -> Strng {
-		let model = strip_google_model_prefix(request_model);
+		let model = crate::model_path::encode_segment(strip_google_model_prefix(request_model));
 		let location = self.region.as_deref().unwrap_or("global");
 		let method = if batch_embed_contents {
 			"batchEmbedContents"
@@ -333,9 +333,7 @@ impl Provider {
 	fn anthropic_model(request_model: &str) -> Option<Strng> {
 		let model = request_model;
 
-		let model: &str = model
-			.split_once("publishers/anthropic/models/")
-			.map(|(_, m)| m)
+		let model: &str = strip_publisher_prefix(model, "anthropic")
 			.or_else(|| model.strip_prefix("anthropic/"))
 			.or_else(|| {
 				if model.starts_with("claude-") {
@@ -359,12 +357,26 @@ impl Provider {
 	}
 }
 
+/// The model id in `publishers/{publisher}/models/{id}`, which may be qualified with
+/// `projects/{project}/locations/{location}/`.
+fn strip_publisher_prefix<'a>(model: &'a str, publisher: &str) -> Option<&'a str> {
+	let mut resource = model;
+	if let Some(rest) = model.strip_prefix("projects/")
+		&& let Some((_project, rest)) = rest.split_once("/locations/")
+		&& let Some((_location, rest)) = rest.split_once('/')
+	{
+		resource = rest;
+	}
+	resource
+		.strip_prefix("publishers/")?
+		.strip_prefix(publisher)?
+		.strip_prefix("/models/")
+}
+
 /// Reduce a Google publisher model to its bare id, so callers can match on the model
 /// family regardless of how fully qualified the configured value is.
 fn strip_google_model_prefix(model: &str) -> &str {
-	model
-		.split_once("publishers/google/models/")
-		.map(|(_, m)| m)
+	strip_publisher_prefix(model, "google")
 		.or_else(|| model.strip_prefix("models/"))
 		.or_else(|| model.strip_prefix("google/"))
 		.unwrap_or(model)
@@ -420,6 +432,11 @@ mod tests {
 		"publishers/anthropic/models/claude-sonnet-4-5-20251001",
 		Some("claude-sonnet-4-5@20251001")
 	)]
+	#[case::strip_qualified_publishers_prefix(
+		None,
+		"projects/p/locations/global/publishers/anthropic/models/claude-opus-4-6",
+		Some("claude-opus-4-6")
+	)]
 	#[case::strip_anthropic_prefix(
 		None,
 		"anthropic/claude-haiku-4-5-20251001",
@@ -457,6 +474,11 @@ mod tests {
 		"publishers/google/models/gemini-2.5-pro",
 		Some("gemini-2.5-pro")
 	)]
+	#[case::strip_qualified_publishers_prefix(
+		None,
+		"projects/p/locations/global/publishers/google/models/gemini-2.5-pro",
+		Some("gemini-2.5-pro")
+	)]
 	#[case::strip_models_prefix(None, "models/gemini-2.5-flash", Some("gemini-2.5-flash"))]
 	#[case::strip_google_prefix(None, "google/gemini-2.5-flash", Some("gemini-2.5-flash"))]
 	#[case::claude_rejected(None, "claude-sonnet-4-5", None)]
@@ -492,6 +514,7 @@ mod tests {
 		"gemini-2.5-flash/../../../../locations/global/endpoints/openapi/chat/completions"
 	)]
 	#[case::extra_segment("gemini-2.5-flash/foo")]
+	#[case::embedded_resource_name("gemini-2.5-flash/publishers/google/models/gemini-2.5-pro")]
 	#[case::traversal_under_resource_name("publishers/google/models/gemini-2.5-flash/../../other")]
 	#[case::encoded_traversal("gemini-2.5-flash%2F..%2F..")]
 	#[case::backslash("gemini-2.5-flash\\..\\..")]
@@ -673,6 +696,16 @@ mod tests {
 		true,
 		"/v1/projects/p/locations/global/publishers/anthropic/models/claude-sonnet-4-5:streamRawPredict"
 	)]
+	#[case::claude_stays_in_one_segment(
+		"claude-haiku-4-5/../../x?y#",
+		false,
+		"/v1/projects/p/locations/global/publishers/anthropic/models/claude-haiku-4-5%2F..%2F..%2Fx%3Fy%23:rawPredict"
+	)]
+	#[case::claude_embedded_resource_name(
+		"claude-haiku-4-5/publishers/anthropic/models/claude-opus-4",
+		false,
+		"/v1/projects/p/locations/global/publishers/anthropic/models/claude-haiku-4-5%2Fpublishers%2Fanthropic%2Fmodels%2Fclaude-opus-4:rawPredict"
+	)]
 	#[case::non_gemini_falls_to_compat(
 		"gpt-4o",
 		false,
@@ -730,6 +763,10 @@ mod tests {
 	#[case::models_prefix_normalized(
 		"models/text-embedding-005",
 		"/v1/projects/p/locations/global/publishers/google/models/text-embedding-005:predict"
+	)]
+	#[case::stays_in_one_segment(
+		"text-embedding-005/../x#",
+		"/v1/projects/p/locations/global/publishers/google/models/text-embedding-005%2F..%2Fx%23:predict"
 	)]
 	fn test_get_path_for_embeddings(#[case] req_model: &str, #[case] expected: &str) {
 		let p = Provider {

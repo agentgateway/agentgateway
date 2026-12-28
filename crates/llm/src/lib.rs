@@ -51,6 +51,28 @@ pub mod model_path {
 		!model.is_empty() && model.split('/').all(is_safe_segment)
 	}
 
+	/// Escapes a model id so it fills exactly one segment of the upstream path. `/` is legitimate in
+	/// an id (a Bedrock inference-profile ARN, a tuned model), so it is escaped along with everything
+	/// else that would end the segment.
+	pub fn encode_segment(model: &str) -> percent_encoding::PercentEncode<'_> {
+		const SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+			.add(b' ')
+			.add(b'"')
+			.add(b'#')
+			.add(b'%')
+			.add(b'/')
+			.add(b'<')
+			.add(b'>')
+			.add(b'?')
+			.add(b'\\')
+			.add(b'^')
+			.add(b'`')
+			.add(b'{')
+			.add(b'|')
+			.add(b'}');
+		percent_encoding::utf8_percent_encode(model, SEGMENT)
+	}
+
 	#[cfg(test)]
 	mod tests {
 		use super::*;
