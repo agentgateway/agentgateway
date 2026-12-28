@@ -35,6 +35,7 @@ use crate::proxy::dtrace;
 use crate::serdes::schema;
 use crate::telemetry::metrics::GuardrailAction;
 use crate::transport::tls::TlsInfo;
+use crate::types::agent::Target;
 use crate::{apply, llm};
 
 #[derive(Debug, Default, cel::DynamicType)]
@@ -459,7 +460,7 @@ pub struct BackendContext {
 	/// The resolved target for directly addressed backends, including the port for network endpoints.
 	/// Absent for Service backends, whose workload endpoints are selected separately.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub endpoint: Option<Strng>,
+	pub endpoint: Option<Target>,
 	/// The type of backend.
 	#[serde(rename = "type")]
 	#[serde(default)]
@@ -1467,6 +1468,15 @@ mod serde_rfc3339 {
 	{
 		let value = String::deserialize(deserializer)?;
 		DateTime::parse_from_rfc3339(&value).map_err(serde::de::Error::custom)
+	}
+}
+
+impl DynamicType for Target {
+	fn auto_materialize(&self) -> bool {
+		true
+	}
+	fn materialize(&self) -> Value<'_> {
+		Value::from(self.to_string())
 	}
 }
 
@@ -2720,7 +2730,7 @@ pub fn full_example_executor() -> ExecutorSerde {
 		}),
 		backend: Some(BackendContext {
 			name: "my-backend".into(),
-			endpoint: Some("example.com:443".into()),
+			endpoint: Some(Target::Hostname("example.com".into(), 443)),
 			backend_type: BackendType::Service,
 			protocol: BackendProtocol::http,
 		}),
