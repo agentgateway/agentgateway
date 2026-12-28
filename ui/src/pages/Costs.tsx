@@ -277,7 +277,11 @@ export function CostsPage() {
 		const next = row
 			? `#${new URLSearchParams({ provider: row.provider, model: row.model })}`
 			: '#add';
-		window.history.pushState(null, '', next);
+		window.history.pushState(
+			window.history.state,
+			'',
+			window.location.pathname + window.location.search + next
+		);
 		setHash(next);
 	}
 	function close() {

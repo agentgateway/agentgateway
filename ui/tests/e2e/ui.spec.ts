@@ -1,4 +1,4 @@
-import { expect, type Request, test } from '@playwright/test';
+import { expect, type Page, type Request, test } from '@playwright/test';
 
 import {
 	configWithClaudeSubscriptionKey,
@@ -2547,4 +2547,64 @@ test('multiselect popup fits long options inside the filter row', async ({ page 
 	await row.getByRole('combobox', { name: 'Models' }).click();
 	await expect(popup.getByRole('option', { name: tooLong })).toHaveAttribute('title', tooLong);
 	expect((await popup.boundingBox())?.width).toBeLessThanOrEqual(rowBox.width + 1);
+});
+
+async function injectBaseElement(page: Page, href = '/') {
+	await page.route('**/*', async route => {
+		if (route.request().resourceType() !== 'document') {
+			await route.fallback();
+			return;
+		}
+		const response = await route.fetch();
+		const contentType = response.headers()['content-type'] ?? '';
+		if (!contentType.includes('text/html')) {
+			await route.fulfill({ response });
+			return;
+		}
+		const body = (await response.text()).replace('<head>', `<head><base href="${href}">`);
+		await route.fulfill({ response, body });
+	});
+}
+
+test('costs and logs hash navigation stays on the current route when a base element is present', async ({
+	page
+}) => {
+	await mockGateway(page);
+	await page.route('**/api/costs/catalog', route =>
+		route.fulfill({
+			json: {
+				metadata: { generatedAt: '2026-12-18T00:00:00Z' },
+				providers: {
+					openai: {
+						models: {
+							'gpt-4o': {
+								rates: { input: '2.5', output: '10' }
+							}
+						}
+					}
+				}
+			}
+		})
+	);
+	await injectBaseElement(page);
+
+	await page.goto('/llm/costs');
+	await expect(page.getByRole('heading', { name: 'LLM Costs', exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Add custom cost' }).click();
+	await expect(page).toHaveURL(/\/llm\/costs#add$/);
+	await expect(page.getByRole('dialog')).toContainText('Add custom cost');
+	await page.getByRole('button', { name: 'Close' }).click();
+	await expect(page).toHaveURL(/\/llm\/costs$/);
+
+	await page.getByRole('button', { name: 'Pricing for openai/gpt-4o' }).click();
+	await expect(page).toHaveURL(/\/llm\/costs#provider=openai&model=gpt-4o$/);
+	await expect(page.getByRole('dialog')).toContainText('Model pricing');
+
+	await page.goto('/llm/logs?log=log-1');
+	await page.getByRole('button', { name: 'Step 4: Tool call: lookup' }).click();
+	const jumpLink = page.getByRole('link', { name: 'Jump to conversation' });
+	await expect(jumpLink).toHaveAttribute('href', '/llm/logs?log=log-1#conversation-step-4');
+	await jumpLink.click();
+	await expect(page).toHaveURL(/\/llm\/logs\?log=log-1#conversation-step-4$/);
+	await expect(page.locator('#conversation-step-4')).toBeInViewport();
 });
