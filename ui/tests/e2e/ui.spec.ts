@@ -2548,3 +2548,31 @@ test('multiselect popup fits long options inside the filter row', async ({ page 
 	await expect(popup.getByRole('option', { name: tooLong })).toHaveAttribute('title', tooLong);
 	expect((await popup.boundingBox())?.width).toBeLessThanOrEqual(rowBox.width + 1);
 });
+
+test('azure content safety severity threshold and api version inputs align', async ({ page }) => {
+	await mockGateway(page);
+	await page.goto('/llm/guardrails');
+
+	for (const buttonName of ['Add request guard', 'Add response guard']) {
+		await page.getByRole('button', { name: buttonName }).click();
+		await page.getByRole('button', { name: 'Azure Content Safety' }).click();
+
+		const severity = page
+			.locator('.drawer .field', { hasText: 'Severity threshold' })
+			.locator('.ant-input-number');
+		const apiVersion = page
+			.locator('.drawer .field', { hasText: 'Analyze API version' })
+			.locator('.ant-input');
+		await expect(severity).toBeVisible();
+		await expect(apiVersion).toBeVisible();
+
+		const severityBox = await severity.boundingBox();
+		const apiVersionBox = await apiVersion.boundingBox();
+		if (!severityBox || !apiVersionBox) throw new Error('expected inputs to be visible');
+		expect(apiVersionBox.y).toBeCloseTo(severityBox.y, 1);
+		expect(apiVersionBox.height).toBeCloseTo(severityBox.height, 1);
+
+		await page.getByRole('button', { name: 'Close' }).click();
+		await page.getByRole('button', { name: 'Discard changes' }).click();
+	}
+});

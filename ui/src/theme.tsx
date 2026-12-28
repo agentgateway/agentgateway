@@ -72,6 +72,8 @@ const palettes = {
 function themeConfig(mode: ThemeMode): ThemeConfig {
 	const c = palettes[mode];
 	const control = { colorBorder: c.lineStrong, colorTextPlaceholder: c.muted };
+	// The old inputs used the browser's normal line height, which sets textarea height.
+	const input = { ...control, lineHeight: 17 / 14, paddingBlock: 9, paddingInline: 10 };
 	return {
 		algorithm: mode === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
 		token: {
@@ -166,9 +168,8 @@ function themeConfig(mode: ThemeMode): ThemeConfig {
 				itemPaddingInline: 9,
 				iconMarginInlineEnd: 10
 			},
-			// The old inputs used the browser's normal line height, which sets textarea height.
-			Input: { ...control, lineHeight: 17 / 14, paddingBlock: 9, paddingInline: 10 },
-			InputNumber: control,
+			Input: input,
+			InputNumber: input,
 			Select: {
 				...control,
 				controlHeight: 40,
