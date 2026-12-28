@@ -13,6 +13,7 @@ import deepinfraIcon from '@/assets/providers/deepinfra.svg';
 import deepseekIcon from '@/assets/providers/deepseek.svg';
 import fireworksIcon from '@/assets/providers/fireworks.svg';
 import geminiIcon from '@/assets/providers/gemini.svg';
+import greenptIcon from '@/assets/providers/greenpt.svg';
 import groqIcon from '@/assets/providers/groq.svg';
 import huggingfaceIcon from '@/assets/providers/huggingface.svg';
 import metaIcon from '@/assets/providers/meta.svg';
@@ -58,6 +59,7 @@ const providerIcons: Record<string, string> = {
 	perplexity: perplexityIcon,
 	nebius: nebiusIcon,
 	coreweave: coreweaveIcon,
+	greenpt: greenptIcon,
 	custom: agwIcon
 };
 
@@ -72,6 +74,7 @@ const monochromeProviders = new Set<string>([
 	'anthropic',
 	'baseten',
 	'copilot',
+	'greenpt',
 	'nebius',
 	'ollama',
 	'openrouter',
