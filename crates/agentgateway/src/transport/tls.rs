@@ -97,7 +97,7 @@ pub static DEFAULT_KEY_EXCHANGE_GROUPS: &[&'static dyn SupportedKxGroup] = &[
 	kx_group::SECP384R1,
 ];
 
-// SymCrypt has no MLKEM/PQC group; offer the classical groups only.
+// Keep the SymCrypt backend on the classical groups.
 #[cfg(feature = "crypto-symcrypt")]
 pub static DEFAULT_KEY_EXCHANGE_GROUPS: &[&'static dyn SupportedKxGroup] = &[
 	rustls_symcrypt::X25519,
@@ -268,7 +268,7 @@ impl KeyExchangeGroup {
 			KeyExchangeGroup::P384 => rustls_symcrypt::SECP384R1,
 			KeyExchangeGroup::X25519_MLKEM768 | KeyExchangeGroup::MLKEM1024 => {
 				anyhow::bail!(
-					"TLS key exchange group {} is unsupported by SymCrypt",
+					"TLS key exchange group {} is unsupported by the SymCrypt backend",
 					self.as_str_name()
 				);
 			},
