@@ -449,6 +449,20 @@ fn cut_null_arguments_do_not_look_like_no_input(
 }
 
 #[test]
+fn sends_leading_whitespace_with_the_first_argument() {
+	let output = run(vec![
+		tool(0, "a", "f", " "),
+		more_arguments(0, "\t"),
+		more_arguments(0, "\n"),
+		more_arguments(0, "{}"),
+		finish("tool_calls"),
+		usage(1, 1, 2),
+	]);
+	assert!(output.after[1..3].iter().all(Vec::is_empty));
+	assert_eq!(output.after[3][0]["delta"]["partial_json"], " \t\n{}");
+}
+
+#[test]
 fn interleaved_calls_keep_separate_blocks() {
 	let output = run(vec![
 		tool(0, "call_a", "f", "{\"a\":"),
