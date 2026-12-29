@@ -2479,26 +2479,28 @@ async fn apply_inference_routing(
 	Ok((maybe_inference, service_override))
 }
 
-/// Builds a call for an already-resolved simple backend without re-entering
-/// full AI or MCP backend dispatch.
+enum DeferredInference {
+	/// Defer EPP `apply_inference_routing` until after LLM processing (target already known).
+	TargetOnly,
+	/// Defer EPP `apply_inference_routing` and `build_service_call` endpoint selection until
+	/// after LLM processing for a `Service`-backed AI provider.
+	Service {
+		svc: Arc<Service>,
+		port: u16,
+		request_host: Option<String>,
+	},
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn build_simple_backend_call(
+fn build_simple_backend_call_inner(
 	inputs: &ProxyInputs,
-	policy_client: PolicyClient,
 	backend: &SimpleBackend,
 	policies: Arc<BackendPolicies>,
+	service_override: ServiceCallOverride,
 	req: &mut Request,
 	log: &mut Option<&mut RequestLog>,
 	hbone_source: Option<HboneSourceRole>,
-) -> Result<
-	(
-		BackendCall,
-		Option<Box<http::ext_proc::InferencePoolRouter>>,
-	),
-	ProxyError,
-> {
-	let (maybe_inference, service_override) =
-		apply_inference_routing(&policies, policy_client, req, log).await?;
+) -> Result<BackendCall, ProxyError> {
 	let backend_call = match backend {
 		SimpleBackend::Service(svc, port) => {
 			// If user explicitly set auto hostname, we support it for Service.
@@ -2562,6 +2564,38 @@ async fn build_simple_backend_call(
 			return Err(ProxyError::BackendDoesNotExist);
 		},
 	};
+	Ok(backend_call)
+}
+
+/// Builds a call for an already-resolved simple backend without re-entering
+/// full AI or MCP backend dispatch.
+#[allow(clippy::too_many_arguments)]
+async fn build_simple_backend_call(
+	inputs: &ProxyInputs,
+	policy_client: PolicyClient,
+	backend: &SimpleBackend,
+	policies: Arc<BackendPolicies>,
+	req: &mut Request,
+	log: &mut Option<&mut RequestLog>,
+	hbone_source: Option<HboneSourceRole>,
+) -> Result<
+	(
+		BackendCall,
+		Option<Box<http::ext_proc::InferencePoolRouter>>,
+	),
+	ProxyError,
+> {
+	let (maybe_inference, service_override) =
+		apply_inference_routing(&policies, policy_client, req, log).await?;
+	let backend_call = build_simple_backend_call_inner(
+		inputs,
+		backend,
+		policies,
+		service_override,
+		req,
+		log,
+		hbone_source,
+	)?;
 	Ok((backend_call, maybe_inference))
 }
 
@@ -2814,7 +2848,7 @@ async fn make_backend_call(
 		}
 	});
 
-	let (backend_call, maybe_inference) = match backend {
+	let (backend_call, maybe_inference, deferred_inference) = match backend {
 		Backend::AI(n, ai) => {
 			let affinity_key = policies
 				.session_affinity
@@ -2874,16 +2908,58 @@ async fn make_backend_call(
 				);
 				let effective_policies = provider_policies.merge(provider_backend_policies);
 
-				build_simple_backend_call(
-					&inputs,
-					policy_client.clone(),
-					&provider_backend.backend,
-					effective_policies.into(),
-					&mut req,
-					&mut log,
-					hbone_source,
-				)
-				.await?
+				if effective_policies.inference_routing.is_some() {
+					// Defer EPP routing until send_backend_call runs LLM translation,
+					// prompt enrichment, PromptGuard, and token rate limits.
+					match &provider_backend.backend {
+						SimpleBackend::Service(svc, port) => {
+							if let Some(auto) = req.extensions_mut().get_mut::<AutoHostname>()
+								&& auto.explicit
+							{
+								auto.target = Some(svc.hostname.clone());
+							}
+							let request_host = req.uri().host().map(str::to_owned);
+							let mut backend_call = BackendCall::from_shared(
+								Target::Hostname(svc.hostname.clone(), *port),
+								effective_policies.into(),
+							);
+							backend_call.static_target = false;
+							(
+								backend_call,
+								None,
+								Some(DeferredInference::Service {
+									svc: svc.clone(),
+									port: *port,
+									request_host,
+								}),
+							)
+						},
+						other => {
+							let backend_call = build_simple_backend_call_inner(
+								&inputs,
+								other,
+								effective_policies.into(),
+								ServiceCallOverride::default(),
+								&mut req,
+								&mut log,
+								hbone_source,
+							)?;
+							(backend_call, None, Some(DeferredInference::TargetOnly))
+						},
+					}
+				} else {
+					let (backend_call, maybe_inference) = build_simple_backend_call(
+						&inputs,
+						policy_client.clone(),
+						&provider_backend.backend,
+						effective_policies.into(),
+						&mut req,
+						&mut log,
+						hbone_source,
+					)
+					.await?;
+					(backend_call, maybe_inference, None)
+				}
 			} else {
 				let provider_defaults = match &provider.host_override {
 					Some(_) => provider_defaults,
@@ -2929,22 +3005,20 @@ async fn make_backend_call(
 							)
 						})?,
 				};
-				let (maybe_inference, _) = apply_inference_routing(
-					&effective_policies,
-					policy_client.clone(),
-					&mut req,
-					&mut log,
-				)
-				.await?;
+				let deferred = effective_policies
+					.inference_routing
+					.is_some()
+					.then_some(DeferredInference::TargetOnly);
 				(
 					BackendCall::from_shared(target, effective_policies),
-					maybe_inference,
+					None,
+					deferred,
 				)
 			}
 		},
 		Backend::Service(svc, port) => {
 			let simple = SimpleBackend::Service(svc.clone(), *port);
-			build_simple_backend_call(
+			let (backend_call, maybe_inference) = build_simple_backend_call(
 				&inputs,
 				policy_client.clone(),
 				&simple,
@@ -2953,11 +3027,12 @@ async fn make_backend_call(
 				&mut log,
 				hbone_source,
 			)
-			.await?
+			.await?;
+			(backend_call, maybe_inference, None)
 		},
 		Backend::Opaque(name, target) => {
 			let simple = SimpleBackend::Opaque(name.clone(), target.clone());
-			build_simple_backend_call(
+			let (backend_call, maybe_inference) = build_simple_backend_call(
 				&inputs,
 				policy_client.clone(),
 				&simple,
@@ -2966,11 +3041,12 @@ async fn make_backend_call(
 				&mut log,
 				hbone_source,
 			)
-			.await?
+			.await?;
+			(backend_call, maybe_inference, None)
 		},
 		Backend::Aws(name, config) => {
 			let simple = SimpleBackend::Aws(name.clone(), config.clone());
-			build_simple_backend_call(
+			let (backend_call, maybe_inference) = build_simple_backend_call(
 				&inputs,
 				policy_client.clone(),
 				&simple,
@@ -2979,7 +3055,8 @@ async fn make_backend_call(
 				&mut log,
 				hbone_source,
 			)
-			.await?
+			.await?;
+			(backend_call, maybe_inference, None)
 		},
 		Backend::Dynamic(_, _) if policies.inference_routing.is_some() => {
 			return Err(ProxyError::ProcessingString(
@@ -3005,10 +3082,11 @@ async fn make_backend_call(
 				Arc::make_mut(&mut policies).backend_tls = Some(http::backendtls::SYSTEM_TRUST.clone());
 			}
 			let backend_call = BackendCall::from_shared(target, policies);
-			(backend_call, None)
+			(backend_call, None, None)
 		},
 		Backend::Internal(_, _) => (
 			BackendCall::from_shared(Target::Hostname("internal".into(), 80), policies),
+			None,
 			None,
 		),
 		Backend::MCP(name, backend) => {
@@ -3082,6 +3160,7 @@ async fn make_backend_call(
 		backend,
 		backend_call,
 		maybe_inference,
+		deferred_inference,
 		req,
 		log,
 		response_policies,
@@ -3101,6 +3180,7 @@ async fn send_backend_call(
 	backend: &Backend,
 	mut backend_call: BackendCall,
 	mut maybe_inference: Option<Box<http::ext_proc::InferencePoolRouter>>,
+	deferred_inference: Option<DeferredInference>,
 	mut req: MustSnapshot<'_>,
 	mut log: Option<&mut RequestLog>,
 	response_policies: &mut ResponsePolicies,
@@ -3123,7 +3203,9 @@ async fn send_backend_call(
 			|| target_from_request(&req),
 		)?;
 	}
-	configure_tunnel_backend_call(&inputs, &mut req, &mut backend_call)?;
+	if !matches!(deferred_inference, Some(DeferredInference::Service { .. })) {
+		configure_tunnel_backend_call(&inputs, &mut req, &mut backend_call)?;
+	}
 
 	log.add(|l| {
 		l.endpoint = Some(backend_call.target.clone());
@@ -3345,6 +3427,34 @@ async fn send_backend_call(
 				None,
 			)
 		};
+	if let Some(deferred) = deferred_inference {
+		let (inf, service_override) = Box::pin(apply_inference_routing(
+			&backend_call.backend_policies,
+			policy_client.clone(),
+			&mut req,
+			&mut log,
+		))
+		.await?;
+		maybe_inference = inf;
+		if let DeferredInference::Service {
+			svc,
+			port,
+			request_host,
+		} = deferred
+		{
+			backend_call = build_service_call(
+				&inputs,
+				backend_call.backend_policies.clone(),
+				&mut log,
+				service_override,
+				&svc,
+				&port,
+				request_host.as_deref(),
+				hbone_source,
+			)?;
+			configure_tunnel_backend_call(&inputs, &mut req, &mut backend_call)?;
+		}
+	}
 	if let Some(llm) = &backend_call.backend_policies.llm_provider {
 		// `setup_request` may have rewritten the connection target to a model-aware host
 		// (e.g. Bedrock Mantle vs Runtime), so the endpoint captured earlier can be stale.
