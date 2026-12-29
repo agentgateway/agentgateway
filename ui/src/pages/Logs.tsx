@@ -34,6 +34,7 @@ import {
 import { analyticsSummary, getLog, searchLogs, streamLogs } from '@/api/logsApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
+import { DataTable } from '@/components/DataTable';
 import {
 	bucketCountForRange,
 	bucketSecondsForRange,
@@ -413,7 +414,7 @@ export function LogsPage() {
 						}
 					/>
 				) : (
-					<Table<LogEntry>
+					<DataTable<LogEntry>
 						className="log-table"
 						rowKey="id"
 						size="small"
@@ -1456,6 +1457,7 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 		title: 'In',
 		key: 'in',
 		width: 56,
+		responsive: ['xl'],
 		align: 'right',
 		className: 'log-td-num',
 		onCell: entry => ({
@@ -1470,6 +1472,7 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 		title: 'Out',
 		key: 'out',
 		width: 56,
+		responsive: ['xl'],
 		align: 'right',
 		className: 'log-td-num',
 		onCell: entry => ({

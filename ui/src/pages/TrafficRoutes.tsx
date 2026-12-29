@@ -1,10 +1,11 @@
 import { Link, useLocation } from '@tanstack/react-router';
-import { Button, Checkbox, Input, InputNumber, Table, Tag } from 'antd';
+import { Button, Checkbox, Input, InputNumber, Tag } from 'antd';
 import { Pencil, Plus, Route as RouteIcon, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import type { ConfigResource } from '@/api/configResourcesApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
+import { DataTable } from '@/components/DataTable';
 import {
 	LostFieldsWarning,
 	UnsupportedInForm,
@@ -237,7 +238,6 @@ function TrafficRoutesEditorPage() {
 					{update.error.message}
 				</StatusBanner>
 			) : null}
-			{update.isSuccess ? <StatusBanner state="ok" title="Configuration saved" /> : null}
 			{stats.invalidListeners ? (
 				<StatusBanner state="warn" title="Some listeners mix HTTP and TCP routes">
 					Split mixed listeners before using the route form.
@@ -285,7 +285,7 @@ function TrafficRoutesEditorPage() {
 						}
 					/>
 				) : (
-					<Table<RouteContext>
+					<DataTable<RouteContext>
 						size="middle"
 						rowKey={context =>
 							`${context.bindIndex}-${context.listenerIndex}-${context.kind}-${context.routeIndex}`
@@ -297,7 +297,13 @@ function TrafficRoutesEditorPage() {
 								title: 'Name',
 								key: 'name',
 								render: (_, context) => (
-									<strong>{routeDisplayName(context.route, context.routeIndex)}</strong>
+									<button
+										type="button"
+										className="table-name"
+										onClick={() => openEditRoute(context)}
+									>
+										{routeDisplayName(context.route, context.routeIndex)}
+									</button>
 								)
 							},
 							{
@@ -330,6 +336,7 @@ function TrafficRoutesEditorPage() {
 							{
 								title: 'Backends',
 								key: 'backends',
+								className: 'wide',
 								render: (_, context) => backendListSummary(context.route.backends)
 							},
 							{
@@ -339,6 +346,7 @@ function TrafficRoutesEditorPage() {
 									<div className="row-actions">
 										<Tooltip content="Edit route">
 											<Button
+												type="text"
 												aria-label="Edit route"
 												icon={<Pencil size={16} />}
 												onClick={() => openEditRoute(context)}
@@ -346,6 +354,7 @@ function TrafficRoutesEditorPage() {
 										</Tooltip>
 										<Tooltip content="Delete route">
 											<Button
+												type="text"
 												danger
 												aria-label="Delete route"
 												icon={<Trash2 size={16} />}
@@ -471,13 +480,16 @@ function GatewayRoutesEditorPage() {
 	const tcpGatewayOptions = gatewayReferenceOptions(gateways, 'tcp');
 	const hasGatewayOptions = Boolean(httpGatewayOptions.length || tcpGatewayOptions.length);
 	const saveError = upsertResource.error?.message ?? deleteResource.error?.message ?? null;
-	const saved = upsertResource.isSuccess || deleteResource.isSuccess;
 
 	const editingRow = useLoadedRow(
 		editing?.kind === 'tcp' ? tcpRouteQuery.data?.resources : routeQuery.data?.resources,
 		editing?.kind === 'tcp' ? 'traffic.tcpRoute' : 'traffic.route',
 		editing?.resourceId
 	);
+
+	function openEditRoute({ kind, routeIndex, resourceId, route }: GatewayRouteRow) {
+		setEditing({ kind, routeIndex, resourceId, route: structuredClone(route) });
+	}
 
 	function openAddRoute(kind: RouteKind) {
 		const gatewayOptions = kind === 'http' ? httpGatewayOptions : tcpGatewayOptions;
@@ -525,7 +537,6 @@ function GatewayRoutesEditorPage() {
 					{saveError}
 				</StatusBanner>
 			) : null}
-			{saved ? <StatusBanner state="ok" title="Configuration saved" /> : null}
 
 			<Panel>
 				{isLoading ? (
@@ -569,7 +580,7 @@ function GatewayRoutesEditorPage() {
 						}
 					/>
 				) : (
-					<Table<GatewayRouteRow>
+					<DataTable<GatewayRouteRow>
 						size="middle"
 						rowKey={row => `${row.kind}-${row.resourceId ?? row.routeIndex}`}
 						dataSource={routes}
@@ -579,7 +590,14 @@ function GatewayRoutesEditorPage() {
 								title: 'Name',
 								key: 'name',
 								render: (_, row) => (
-									<strong>{routeDisplayName(row.route, row.routeIndex ?? 0)}</strong>
+									<button
+										type="button"
+										className="table-name"
+										disabled={!row.resourceId}
+										onClick={() => openEditRoute(row)}
+									>
+										{routeDisplayName(row.route, row.routeIndex ?? 0)}
+									</button>
 								)
 							},
 							{
@@ -602,55 +620,54 @@ function GatewayRoutesEditorPage() {
 							{
 								title: 'Backends',
 								key: 'backends',
+								className: 'wide',
 								render: (_, row) => backendListSummary(row.route.backends)
 							},
 							{
 								key: 'actions',
 								align: 'right',
-								render: (_, { kind, route, routeIndex, resourceId }) => (
-									<div className="row-actions">
-										<Tooltip
-											content={
-												resourceId
-													? 'Edit route'
-													: 'Unnamed routes must be edited in raw configuration'
-											}
-										>
-											<Button
-												aria-label="Edit route"
-												icon={<Pencil size={16} />}
-												disabled={!resourceId}
-												onClick={() =>
-													setEditing({
-														kind,
-														routeIndex,
-														resourceId,
-														route: structuredClone(route)
-													})
+								render: (_, row) => {
+									const { kind, resourceId } = row;
+									return (
+										<div className="row-actions">
+											<Tooltip
+												content={
+													resourceId
+														? 'Edit route'
+														: 'Unnamed routes must be edited in raw configuration'
 												}
-											/>
-										</Tooltip>
-										<Tooltip
-											content={
-												!resourceId
-													? 'Unnamed routes must be deleted in raw configuration'
-													: hybrid && !databaseRoute(kind, resourceId)
-														? 'File-owned routes cannot be deleted here'
-														: 'Delete route'
-											}
-										>
-											<Button
-												danger
-												aria-label="Delete route"
-												icon={<Trash2 size={16} />}
-												disabled={!resourceId || (hybrid && !databaseRoute(kind, resourceId))}
-												onClick={() => {
-													if (resourceId) setDeletingRoute({ kind, id: resourceId });
-												}}
-											/>
-										</Tooltip>
-									</div>
-								)
+											>
+												<Button
+													type="text"
+													aria-label="Edit route"
+													icon={<Pencil size={16} />}
+													disabled={!resourceId}
+													onClick={() => openEditRoute(row)}
+												/>
+											</Tooltip>
+											<Tooltip
+												content={
+													!resourceId
+														? 'Unnamed routes must be deleted in raw configuration'
+														: hybrid && !databaseRoute(kind, resourceId)
+															? 'File-owned routes cannot be deleted here'
+															: 'Delete route'
+												}
+											>
+												<Button
+													type="text"
+													danger
+													aria-label="Delete route"
+													icon={<Trash2 size={16} />}
+													disabled={!resourceId || (hybrid && !databaseRoute(kind, resourceId))}
+													onClick={() => {
+														if (resourceId) setDeletingRoute({ kind, id: resourceId });
+													}}
+												/>
+											</Tooltip>
+										</div>
+									);
+								}
 							}
 						]}
 					/>

@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { Button, Input, Table, Tag } from 'antd';
+import { Button, Input, Tag } from 'antd';
 import {
 	FileCode2,
 	Globe,
@@ -21,6 +21,7 @@ import type {
 	McpTargetResource
 } from '@/api/configResourcesApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
+import { DataTable } from '@/components/DataTable';
 import { LostFieldsWarning, useChangedFields, useMergedEdits } from '@/components/EditorContracts';
 import { EnumSelector, type EnumSelectorOption } from '@/components/EnumSelector';
 import { FreeformCombobox } from '@/components/FreeformCombobox';
@@ -256,9 +257,6 @@ export function McpServersPage() {
 					{saveError}
 				</StatusBanner>
 			) : null}
-			{upsertResource.isSuccess || deleteResource.isSuccess ? (
-				<StatusBanner state="ok" title="Configuration saved" />
-			) : null}
 
 			{isLoading || error || targetQuery.forbidden || scopedPaths.size === 0 ? (
 				<Panel>
@@ -462,7 +460,7 @@ function McpServerTable(props: {
 	onDelete: (id: string) => void;
 }) {
 	return (
-		<Table<McpServerRow>
+		<DataTable<McpServerRow>
 			className="mcp-server-table"
 			rowKey="id"
 			dataSource={props.rows}
@@ -474,11 +472,13 @@ function McpServerTable(props: {
 					key: 'name',
 					width: '24%',
 					className: 'strong',
-					render: (_, { target }) => {
+					render: (_, { id, target }) => {
 						const warnings = targetWarnings(target);
 						return (
 							<>
-								{target.name}
+								<button type="button" className="table-name" onClick={() => props.onEdit(id)}>
+									{target.name}
+								</button>
 								{warnings.length ? (
 									<Tooltip content={warnings.join(' ')}>
 										<Tag color="warning">
@@ -499,6 +499,7 @@ function McpServerTable(props: {
 				{
 					title: 'Target',
 					key: 'target',
+					className: 'wide',
 					ellipsis: true,
 					render: (_, { target }) => <code>{targetEndpoint(target)}</code>
 				},
@@ -513,6 +514,7 @@ function McpServerTable(props: {
 							<div className="row-actions">
 								<Tooltip content="Edit server">
 									<Button
+										type="text"
 										aria-label="Edit server"
 										icon={<Pencil size={16} />}
 										onClick={() => props.onEdit(id)}
@@ -524,6 +526,7 @@ function McpServerTable(props: {
 									}
 								>
 									<Button
+										type="text"
 										danger
 										aria-label="Delete server"
 										icon={<Trash2 size={16} />}

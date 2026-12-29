@@ -1,6 +1,7 @@
-import { Button, Table, Tag } from 'antd';
+import { Button, Tag } from 'antd';
 import { Eye } from 'lucide-react';
 
+import { DataTable } from '@/components/DataTable';
 import { Drawer, EmptyState, Panel, Tooltip, YamlBlock } from '@/components/Primitives';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type { DumpModel, VirtualModelRouting } from '@/gateway-admin';
@@ -22,7 +23,7 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 					/>
 				) : (
 					<div className="table-wrap">
-						<Table
+						<DataTable
 							size="middle"
 							className="dump-models-table"
 							rowKey="key"
