@@ -36,7 +36,7 @@ export function MultiCheckboxDropdown(props: {
 	// The popup renders at the end of the page, so Tab from the open select jumps to "All".
 	const allRef = useRef<HTMLButtonElement>(null);
 	return (
-		<div className="multi-check">
+		<div className={props.values.length > 1 ? 'multi-check several' : 'multi-check'}>
 			<span>{props.label}</span>
 			<Select
 				components={selectComponents}

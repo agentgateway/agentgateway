@@ -1,4 +1,3 @@
-import { useNavigate } from '@tanstack/react-router';
 import { Dropdown as AntDropdown, Button, Checkbox, Table, type TableColumnsType, Tag } from 'antd';
 import DOMPurify from 'dompurify';
 import {
@@ -12,6 +11,7 @@ import {
 	List,
 	Loader2,
 	MessageSquare,
+	Radio,
 	RefreshCw,
 	Settings,
 	Shield,
@@ -22,7 +22,9 @@ import {
 } from 'lucide-react';
 import { marked } from 'marked';
 import {
+	type Dispatch,
 	type ReactNode,
+	type SetStateAction,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -31,7 +33,7 @@ import {
 	useState
 } from 'react';
 
-import { analyticsSummary, getLog, searchLogs, streamLogs } from '@/api/logsApi';
+import { analyticsSummary, errorStatuses, getLog, searchLogs, streamLogs } from '@/api/logsApi';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
 import { DataTable } from '@/components/DataTable';
@@ -49,6 +51,7 @@ import { EnumSelector } from '@/components/EnumSelector';
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { MultiCheckboxDropdown } from '@/components/MultiCheckboxDropdown';
 import {
+	ButtonLink,
 	Drawer,
 	EmptyState,
 	FieldGroup,
@@ -102,7 +105,6 @@ import type {
 } from '@/types';
 
 export function LogsPage() {
-	const navigate = useNavigate({ from: '/llm/logs' });
 	const modelQuery = useConfigResourcesByKind('llm.model');
 	const virtualModelQuery = useConfigResourcesByKind('llm.virtualModel');
 	const providerQuery = useConfigResourcesByKind('llm.provider');
@@ -130,19 +132,20 @@ export function LogsPage() {
 	const configDataError =
 		configQueries.find(query => query.error)?.error ?? rawConfig.error ?? null;
 	const [linkedLogId, setLinkedLogId] = useState(() => queryParam('log'));
-	const [logFilters, setLogFilters] = useState<Record<AnalyticsDimension, string[]>>(
-		emptyAnalyticsFilterOptions
+	const [logFilters, setLogFilters] = useState<Record<AnalyticsDimension, string[]>>(() =>
+		readAnalyticsFilters(new URLSearchParams(window.location.search))
 	);
 	const [filterOptionMap, setFilterOptionMap] = useState<Record<AnalyticsDimension, string[]>>(
 		emptyAnalyticsFilterOptions
 	);
-	const [status, setStatus] = useState('');
+	const [status, setStatus] = useState(() => readLogStatus());
 	const [stream, setStream] = useState(false);
 	const [response, setResponse] = useState<SearchLogsResponse>({ logs: [] });
 	const [expanded, setExpanded] = useState<LogEntry | null>(null);
 	const [expandedId, setExpandedId] = useState<string | null>(null);
 	const [payloadState, setPayloadState] = useState<PayloadState>('ready');
 	const [loading, setLoading] = useState(false);
+	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const abortRef = useRef<AbortController | null>(null);
 	const loadSeqRef = useRef(0);
@@ -151,7 +154,7 @@ export function LogsPage() {
 	const filters = useMemo(
 		() => ({
 			...analyticsLogFilters(logFilters),
-			httpStatus: status ? [Number(status)] : []
+			httpStatus: status === 'error' ? errorStatuses : status ? [Number(status)] : []
 		}),
 		[logFilters, status]
 	);
@@ -185,6 +188,34 @@ export function LogsPage() {
 	useEffect(() => {
 		void load();
 	}, [load]);
+
+	async function loadOlder() {
+		const loadSeq = loadSeqRef.current;
+		setLoadingOlder(true);
+		try {
+			const older = await searchLogs({
+				limit: 100,
+				filters,
+				includeAttributes: true,
+				cursor: response.nextCursor ?? undefined
+			});
+			// A search started since then replaced the list this page continues.
+			if (loadSeq !== loadSeqRef.current) return;
+			setResponse(current => ({ ...older, logs: [...current.logs, ...older.logs] }));
+		} catch (err) {
+			setError(err instanceof Error ? err.message : 'Failed to load logs');
+		} finally {
+			setLoadingOlder(false);
+		}
+	}
+
+	useEffect(() => {
+		updateLogsSearch(params => {
+			writeAnalyticsFilters(params, logFilters);
+			if (status) params.set('status', status);
+			else params.delete('status');
+		});
+	}, [logFilters, status]);
 
 	useEffect(() => {
 		const loadSeq = filterOptionsSeqRef.current + 1;
@@ -229,7 +260,7 @@ export function LogsPage() {
 				for await (const event of streamLogs({ limit: 100, filters }, controller.signal)) {
 					setResponse(current => ({
 						...current,
-						logs: [event.entry, ...current.logs].slice(0, 200)
+						logs: [event.entry, ...current.logs].slice(0, Math.max(200, current.logs.length))
 					}));
 				}
 			} catch (err) {
@@ -241,25 +272,23 @@ export function LogsPage() {
 	}, [stream, filters]);
 
 	useEffect(() => {
-		function syncLinkedLogId() {
+		function syncFromUrl() {
+			const next = readAnalyticsFilters(new URLSearchParams(window.location.search));
 			setLinkedLogId(queryParam('log'));
+			setStatus(readLogStatus());
+			setLogFilters(current =>
+				analyticsFiltersKey(next) === analyticsFiltersKey(current) ? current : next
+			);
 		}
-		window.addEventListener('popstate', syncLinkedLogId);
-		return () => window.removeEventListener('popstate', syncLinkedLogId);
+		window.addEventListener('popstate', syncFromUrl);
+		return () => window.removeEventListener('popstate', syncFromUrl);
 	}, []);
 
 	function setLinkedLogQuery(next: string | null) {
 		setLinkedLogId(next);
-		void navigate({
-			to: '/llm/logs',
-			replace: true,
-			resetScroll: false,
-			search: previous => {
-				const search = { ...(previous as Record<string, unknown>) };
-				if (next) search.log = next;
-				else delete search.log;
-				return search;
-			}
+		updateLogsSearch(params => {
+			if (next) params.set('log', next);
+			else params.delete('log');
 		});
 	}
 
@@ -306,6 +335,12 @@ export function LogsPage() {
 		await loadExpandedLog(entry.id, entry);
 	}
 
+	const filtered = hasAnalyticsFilters(logFilters) || Boolean(status);
+	function clearFilters() {
+		setLogFilters(emptyAnalyticsFilterOptions());
+		setStatus('');
+	}
+
 	return (
 		<div className="page-stack">
 			<PageHeader
@@ -315,6 +350,14 @@ export function LogsPage() {
 					<div className="button-row">
 						<Button icon={<Settings size={16} />} onClick={() => setSettings('logs')}>
 							Settings
+						</Button>
+						<Button
+							className={stream ? 'live-toggle on' : 'live-toggle'}
+							aria-pressed={stream}
+							icon={<Radio size={16} />}
+							onClick={() => setStream(!stream)}
+						>
+							Live
 						</Button>
 						<Button
 							icon={<RefreshCw size={16} className={loading ? 'spin' : undefined} />}
@@ -343,33 +386,18 @@ export function LogsPage() {
 					{updateConfig.error.message}
 				</StatusBanner>
 			) : null}
-			<Panel>
+			<Panel className="logs-results-panel">
 				<div className="logs-filter-bar">
-					{ANALYTICS_DIMENSIONS.map(meta => {
-						const dimension = meta.value;
-						return (
-							<MultiCheckboxDropdown
-								kind="filter"
-								key={dimension}
-								label={meta.filterLabel}
-								options={filterOptionMap[dimension].map(value => ({
-									value,
-									label: value
-								}))}
-								values={logFilters[dimension]}
-								placeholder={`All ${meta.filterLabel.toLowerCase()}`}
-								allLabel={`All ${meta.filterLabel.toLowerCase()}`}
-								searchLabel={`Search ${meta.label.toLowerCase()}`}
-								onChange={values =>
-									setLogFilters(current => withAnalyticsFilter(current, dimension, values))
-								}
-							/>
-						);
-					})}
+					<AnalyticsFilters
+						filters={logFilters}
+						options={filterOptionMap}
+						onChange={setLogFilters}
+					/>
 					<MultiCheckboxDropdown
 						kind="filter"
 						label="HTTP status"
 						options={[
+							{ value: 'error', label: 'Errors' },
 							{ value: '200', label: '200 OK' },
 							{ value: '400', label: '400 Bad request' },
 							{ value: '401', label: '401 Unauthorized' },
@@ -383,34 +411,34 @@ export function LogsPage() {
 						allLabel="Any status"
 						onChange={values => setStatus(values.at(-1) ?? '')}
 					/>
-					<Checkbox
-						className="logs-stream-toggle"
-						checked={stream}
-						onChange={event => setStream(event.target.checked)}
-					>
-						Stream
-					</Checkbox>
-					{hasAnalyticsFilters(logFilters) || status ? (
-						<Button
-							onClick={() => {
-								setLogFilters(current =>
-									hasAnalyticsFilters(current) ? emptyAnalyticsFilterOptions() : current
-								);
-								setStatus('');
-							}}
-						>
+					{filtered ? (
+						<Button type="text" onClick={clearFilters}>
 							Clear filters
 						</Button>
 					) : null}
 				</div>
-			</Panel>
-
-			<Panel className="logs-results-panel">
 				{visibleLogs.length === 0 ? (
 					<EmptyState
-						title={loading ? 'Loading logs' : 'No log entries'}
+						title={
+							loading
+								? 'Loading logs'
+								: filtered
+									? 'No calls match these filters'
+									: 'No LLM calls yet'
+						}
 						description={
-							loading ? 'Fetching recent LLM calls.' : 'No LLM calls match the current filters.'
+							loading
+								? 'Fetching recent LLM calls.'
+								: filtered
+									? 'Remove a filter to widen the search.'
+									: 'Calls appear here once a client sends one through the gateway.'
+						}
+						action={
+							loading ? null : filtered ? (
+								<Button onClick={clearFilters}>Clear filters</Button>
+							) : (
+								<ButtonLink to="/llm/playground">Open playground</ButtonLink>
+							)
 						}
 					/>
 				) : (
@@ -456,9 +484,20 @@ export function LogsPage() {
 									</div>
 								)
 						}}
-						footer={() =>
-							loading ? 'Refreshing...' : `Showing ${formatNumber(visibleLogs.length)} recent calls`
-						}
+						footer={() => (
+							<div className="logs-footer">
+								<span>
+									{loading
+										? 'Refreshing...'
+										: `${formatNumber(visibleLogs.length)} ${visibleLogs.length === 1 ? 'call' : 'calls'}`}
+								</span>
+								{response.nextCursor ? (
+									<Button size="small" loading={loadingOlder} onClick={loadOlder}>
+										Load older
+									</Button>
+								) : null}
+							</div>
+						)}
 					/>
 				)}
 			</Panel>
@@ -609,6 +648,43 @@ function hasAnalyticsFilters(filters: Record<AnalyticsDimension, string[]>) {
 	return ANALYTICS_DIMENSIONS.some(item => filters[item.value].length > 0);
 }
 
+/** `error`, one HTTP status, or empty for any. */
+function readLogStatus() {
+	const status = queryParam('status') ?? '';
+	return /^(error|\d{3})$/.test(status) ? status : '';
+}
+
+/** Rewrites the query of the Logs URL, dropping the hash, which points into the open log. */
+function updateLogsSearch(update: (params: URLSearchParams) => void) {
+	const params = new URLSearchParams(window.location.search);
+	update(params);
+	const search = params.size ? `?${params}` : '';
+	if (search === window.location.search) return;
+	window.history.replaceState(window.history.state, '', `${window.location.pathname}${search}`);
+}
+
+function readAnalyticsFilters(params: URLSearchParams): Record<AnalyticsDimension, string[]> {
+	return {
+		model: readRepeatedParam(params, 'model'),
+		user: readRepeatedParam(params, 'user'),
+		group: readRepeatedParam(params, 'group'),
+		provider: readRepeatedParam(params, 'provider'),
+		userAgent: readRepeatedParam(params, 'userAgent')
+	};
+}
+
+/** Comma-separated, because the router rewrites a repeated parameter as a JSON array. */
+function writeAnalyticsFilters(
+	params: URLSearchParams,
+	filters: Record<AnalyticsDimension, string[]>
+) {
+	for (const { value: dimension } of ANALYTICS_DIMENSIONS) {
+		if (filters[dimension].length)
+			params.set(dimension, filters[dimension].map(escapeListValue).join(','));
+		else params.delete(dimension);
+	}
+}
+
 type AnalyticsUrlState = {
 	timeRange: LogTimeRange;
 	groupBy: AnalyticsDimension[];
@@ -628,13 +704,7 @@ function readAnalyticsUrlState(): AnalyticsUrlState {
 	return {
 		timeRange: readAnalyticsTimeRange(params),
 		groupBy,
-		filters: {
-			model: readRepeatedParam(params, 'model'),
-			user: readRepeatedParam(params, 'user'),
-			group: readRepeatedParam(params, 'group'),
-			provider: readRepeatedParam(params, 'provider'),
-			userAgent: readRepeatedParam(params, 'userAgent')
-		},
+		filters: readAnalyticsFilters(params),
 		metric: readAnalyticsMetric(params)
 	};
 }
@@ -653,10 +723,7 @@ function writeAnalyticsUrlState(state: AnalyticsUrlState) {
 	}
 	if (state.groupBy.length > 0) params.set('groupBy', state.groupBy.join(','));
 	if (state.metric !== 'tokens') params.set('metric', state.metric);
-	// Comma-separated, because the router rewrites a repeated parameter as a JSON array.
-	for (const { value: dimension } of ANALYTICS_DIMENSIONS) {
-		if (state.filters[dimension].length) params.set(dimension, state.filters[dimension].join(','));
-	}
+	writeAnalyticsFilters(params, state.filters);
 	const nextSearch = params.toString();
 	const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
 	if (nextUrl !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
@@ -698,13 +765,41 @@ function readRepeatedParam(params: URLSearchParams, key: AnalyticsDimension) {
 			.getAll(key)
 			.flatMap(value => value.split(','))
 			.filter(Boolean)
+			.map(value => value.replaceAll('%2C', ',').replaceAll('%25', '%'))
 	);
+}
+
+/** Lets a value with commas, such as a browser's user agent, sit in a comma-separated list. */
+function escapeListValue(value: string) {
+	return value.replaceAll('%', '%25').replaceAll(',', '%2C');
 }
 
 function uniqueAnalyticsDimensions(values: AnalyticsDimension[]) {
 	return ANALYTICS_DIMENSIONS.map(item => item.value).filter(dimension =>
 		values.includes(dimension)
 	);
+}
+
+function AnalyticsFilters(props: {
+	filters: Record<AnalyticsDimension, string[]>;
+	options: Record<AnalyticsDimension, string[]>;
+	onChange: Dispatch<SetStateAction<Record<AnalyticsDimension, string[]>>>;
+}) {
+	return ANALYTICS_DIMENSIONS.map(meta => (
+		<MultiCheckboxDropdown
+			kind="filter"
+			key={meta.value}
+			label={meta.filterLabel}
+			options={props.options[meta.value].map(value => ({ value, label: value }))}
+			values={props.filters[meta.value]}
+			placeholder={`All ${meta.filterLabel.toLowerCase()}`}
+			allLabel={`All ${meta.filterLabel.toLowerCase()}`}
+			searchLabel={`Search ${meta.label.toLowerCase()}`}
+			onChange={values =>
+				props.onChange(current => withAnalyticsFilter(current, meta.value, values))
+			}
+		/>
+	));
 }
 
 export function AnalyticsPage() {
@@ -803,10 +898,6 @@ export function AnalyticsPage() {
 		setGroupBy(current => (current.join(',') === normalized.join(',') ? current : normalized));
 	}
 
-	function updateFilter(dimension: AnalyticsDimension, values: string[]) {
-		setFilters(current => withAnalyticsFilter(current, dimension, values));
-	}
-
 	const requestedRange = useMemo(() => logTimeRangeToApi(timeRange), [timeRange]);
 	const effectiveBucketSeconds = bucketSeconds ?? bucketSecondsForRange(timeRange);
 	const timeline = useMemo(
@@ -864,25 +955,7 @@ export function AnalyticsPage() {
 							allLabel="Total"
 							onChange={updateGroupBy}
 						/>
-						{ANALYTICS_DIMENSIONS.map(meta => {
-							const dimension = meta.value;
-							return (
-								<MultiCheckboxDropdown
-									kind="filter"
-									key={dimension}
-									label={meta.filterLabel}
-									options={filterOptionMap[dimension].map(value => ({
-										value,
-										label: value
-									}))}
-									values={filters[dimension]}
-									placeholder={`All ${meta.filterLabel.toLowerCase()}`}
-									allLabel={`All ${meta.filterLabel.toLowerCase()}`}
-									searchLabel={`Search ${meta.label.toLowerCase()}`}
-									onChange={values => updateFilter(dimension, values)}
-								/>
-							);
-						})}
+						<AnalyticsFilters filters={filters} options={filterOptionMap} onChange={setFilters} />
 					</div>
 					<div className="analytics-controls-right">
 						<FieldGroup label="Measure">
@@ -1434,7 +1507,12 @@ const LOG_COLUMNS: TableColumnsType<LogEntry> = [
 		key: 'prompt',
 		render: (_, entry) => {
 			const preview = logMessagePreview(entry);
-			return <span className="log-call-preview">{preview}</span>;
+			return (
+				<>
+					<span className="log-call-preview">{preview}</span>
+					{entry.error ? <span className="log-call-error">{entry.error}</span> : null}
+				</>
+			);
 		}
 	},
 	{
