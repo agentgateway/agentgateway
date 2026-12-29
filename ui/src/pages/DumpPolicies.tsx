@@ -1,9 +1,12 @@
-import { Button, Table, Tag } from 'antd';
-import { Eye, ShieldCheck } from 'lucide-react';
+import { Button, Input, Table, Tag } from 'antd';
+import { Eye, Search, ShieldCheck } from 'lucide-react';
+import { useMemo, useState } from 'react';
 
+import { MultiCheckboxDropdown } from '@/components/MultiCheckboxDropdown';
 import {
 	Drawer,
 	EmptyState,
+	Field,
 	PageHeader,
 	Panel,
 	StatusBanner,
@@ -12,23 +15,35 @@ import {
 } from '@/components/Primitives';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import { useConfigDumpMode } from '@/hooks';
+import {
+	emptyPolicyFilters,
+	filterPolicies,
+	hasPolicyFilters,
+	isTargetedPolicy,
+	type PolicyFilters,
+	type PolicyTargetKind,
+	policyFilterOptions,
+	policyInheritanceLabel,
+	policyName,
+	policyTargetLabel,
+	policyTypeLabel,
+	type TargetedPolicy
+} from '@/pages/dumpPolicyUtils';
 import { ReadonlyModeBanner } from '@/pages/traffic/TrafficConfigDumpPanel';
-
-type TargetedPolicy = {
-	key: string;
-	name?: { kind?: string; namespace?: string; name?: string } | null;
-	target?: unknown;
-	policy?: unknown;
-	inheritance?: unknown;
-	[key: string]: unknown;
-};
 
 export function DumpPoliciesPage() {
 	const mode = useConfigDumpMode();
 	const [selectedKey, setSelectedKey] = useStickyQueryParam('policy');
 	const dumpMode = mode.data?.mode === 'dump';
-	const policies = (mode.data?.dump?.policies ?? []).filter(isTargetedPolicy);
+	const policies = useMemo(
+		() => (mode.data?.dump?.policies ?? []).filter(isTargetedPolicy),
+		[mode.data]
+	);
 	const selectedPolicy = policies.find(policy => policy.key === selectedKey);
+	const [filters, setFilters] = useState<PolicyFilters>(emptyPolicyFilters);
+	const filterOptions = useMemo(() => policyFilterOptions(policies), [policies]);
+	const visiblePolicies = useMemo(() => filterPolicies(policies, filters), [policies, filters]);
+	const filtered = hasPolicyFilters(filters);
 
 	return (
 		<div className="page-stack">
@@ -56,54 +71,113 @@ export function DumpPoliciesPage() {
 						description="No top-level policies are present in the active gateway dump."
 					/>
 				) : (
-					<Table<TargetedPolicy>
-						rowKey="key"
-						scroll={{ x: 860 }}
-						locale={{ emptyText: 'No top-level policies' }}
-						dataSource={policies}
-						pagination={false}
-						columns={[
-							{
-								title: 'Name',
-								key: 'name',
-								render: (_, policy) => (
-									<div className="resource-name-cell">
-										<strong>{policyName(policy)}</strong>
-										<small>{policy.name?.kind ?? 'Policy'}</small>
-									</div>
-								)
-							},
-							{
-								title: 'Target',
-								key: 'target',
-								render: (_, policy) => policyTargetLabel(policy.target)
-							},
-							{
-								title: 'Type',
-								key: 'type',
-								render: (_, policy) => <Tag>{policyTypeLabel(policy.policy)}</Tag>
-							},
-							{
-								title: 'Inheritance',
-								key: 'inheritance',
-								render: (_, policy) => policyInheritanceLabel(policy.inheritance)
-							},
-							{
-								key: 'actions',
-								onHeaderCell: () => ({ 'aria-label': 'Actions' }),
-								align: 'right',
-								render: (_, policy) => (
-									<Tooltip content="View policy">
-										<Button
-											aria-label={`View ${policyName(policy)}`}
-											icon={<Eye size={16} />}
-											onClick={() => setSelectedKey(policy.key)}
-										/>
-									</Tooltip>
-								)
-							}
-						]}
-					/>
+					<>
+						<div className="dump-policies-filter-bar">
+							<Field label="Search">
+								<Input
+									allowClear
+									size="large"
+									prefix={<Search size={14} />}
+									placeholder="Name, type or target"
+									value={filters.search}
+									onChange={event =>
+										setFilters(current => ({ ...current, search: event.target.value }))
+									}
+								/>
+							</Field>
+							<MultiCheckboxDropdown
+								kind="filter"
+								label="Namespace"
+								options={filterOptions.namespaces.map(value => ({ value, label: value }))}
+								values={filters.namespaces}
+								allLabel="All namespaces"
+								searchLabel="Search namespaces"
+								onChange={namespaces => setFilters(current => ({ ...current, namespaces }))}
+							/>
+							<MultiCheckboxDropdown
+								kind="filter"
+								label="Type"
+								options={filterOptions.types.map(value => ({ value, label: value }))}
+								values={filters.types}
+								allLabel="All types"
+								searchLabel="Search types"
+								onChange={types => setFilters(current => ({ ...current, types }))}
+							/>
+							<MultiCheckboxDropdown
+								kind="filter"
+								label="Target"
+								options={filterOptions.targetKinds.map(value => ({ value, label: value }))}
+								values={filters.targetKinds}
+								allLabel="All targets"
+								onChange={targetKinds =>
+									setFilters(current => ({
+										...current,
+										targetKinds: targetKinds as PolicyTargetKind[]
+									}))
+								}
+							/>
+							{filtered ? (
+								<div className="dump-policies-filter-summary">
+									<span>
+										Showing {visiblePolicies.length} of {policies.length} policies
+									</span>
+									<Button type="link" onClick={() => setFilters(emptyPolicyFilters)}>
+										Clear filters
+									</Button>
+								</div>
+							) : null}
+						</div>
+						<Table<TargetedPolicy>
+							rowKey="key"
+							scroll={{ x: 860 }}
+							locale={{
+								emptyText: filtered ? 'No policies match the filters' : 'No top-level policies'
+							}}
+							dataSource={visiblePolicies}
+							pagination={false}
+							columns={[
+								{
+									title: 'Name',
+									key: 'name',
+									render: (_, policy) => (
+										<div className="resource-name-cell">
+											<strong>{policyName(policy)}</strong>
+											<small>{policy.name?.kind ?? 'Policy'}</small>
+										</div>
+									)
+								},
+								{
+									title: 'Target',
+									key: 'target',
+									render: (_, policy) => policyTargetLabel(policy.target)
+								},
+								{
+									title: 'Type',
+									key: 'type',
+									render: (_, policy) => <Tag>{policyTypeLabel(policy.policy)}</Tag>
+								},
+								{
+									title: 'Inheritance',
+									key: 'inheritance',
+									render: (_, policy) => policyInheritanceLabel(policy.inheritance)
+								},
+								{
+									key: 'actions',
+									onHeaderCell: () => ({ 'aria-label': 'Actions' }),
+									align: 'right',
+									render: (_, policy) => (
+										<Tooltip content="View policy">
+											<Button
+												aria-label={`View ${policyName(policy)}`}
+												icon={<Eye size={16} />}
+												onClick={() => setSelectedKey(policy.key)}
+											/>
+										</Tooltip>
+									)
+								}
+							]}
+						/>
+					</>
 				)}
 			</Panel>
 
@@ -135,105 +209,4 @@ export function DumpPoliciesPage() {
 
 function FieldLabel(props: { children: string }) {
 	return <h4 className="field-label">{props.children}</h4>;
-}
-
-function policyName(policy: TargetedPolicy) {
-	return policy.name ? `${policy.name.namespace}/${policy.name.name}` : policy.key;
-}
-
-function policyInheritanceLabel(value: unknown) {
-	return typeof value === 'string' && value ? value : 'default';
-}
-
-function policyTypeLabel(policy: unknown) {
-	if (!policy || typeof policy !== 'object') return 'policy';
-	const record = policy as Record<string, unknown>;
-	const outer = firstPolicyKey(record);
-	const inner = outer ? record[outer] : null;
-	if (inner && typeof inner === 'object') {
-		const child = firstPolicyKey(inner as Record<string, unknown>);
-		return child ?? outer;
-	}
-	return outer ?? 'policy';
-}
-
-function firstPolicyKey(record: Record<string, unknown>) {
-	return Object.keys(record).find(key => !policyMetadataKeys.has(key));
-}
-
-const policyMetadataKeys = new Set(['phase', 'inheritance']);
-
-function isTargetedPolicy(value: unknown): value is TargetedPolicy {
-	return Boolean(
-		value && typeof value === 'object' && typeof (value as { key?: unknown }).key === 'string'
-	);
-}
-
-function policyTargetLabel(target: unknown) {
-	if (!target || typeof target !== 'object') return 'unknown target';
-	const record = target as Record<string, unknown>;
-	if ('gateway' in record) return gatewayTargetLabel(record.gateway);
-	if ('route' in record) return routeTargetLabel(record.route);
-	if ('backend' in record) return backendTargetLabel(record.backend);
-	if ('listenerSet' in record) return listenerSetTargetLabel(record.listenerSet);
-	return 'target';
-}
-
-function gatewayTargetLabel(value: unknown) {
-	const gateway = value as {
-		gatewayName?: string;
-		gatewayNamespace?: string;
-		listenerName?: string | null;
-	} | null;
-	if (!gateway) return 'Gateway';
-	const listener = gateway.listenerName ? ` · ${gateway.listenerName}` : '';
-	return `Gateway ${gateway.gatewayNamespace ?? 'default'}/${gateway.gatewayName ?? 'gateway'}${listener}`;
-}
-
-function routeTargetLabel(value: unknown) {
-	const route = value as {
-		namespace?: string;
-		name?: string;
-		ruleName?: string | null;
-		kind?: string | null;
-	} | null;
-	if (!route) return 'Route';
-	const kind = route.kind ? `${route.kind} ` : 'Route ';
-	const rule = route.ruleName ? ` · ${route.ruleName}` : '';
-	return `${kind}${route.namespace ?? 'default'}/${route.name ?? 'route'}${rule}`;
-}
-
-function backendTargetLabel(value: unknown) {
-	if (typeof value === 'string') return `Backend ${value}`;
-	if (!value || typeof value !== 'object') return 'Backend';
-	const backend = value as Record<string, unknown>;
-	if ('backend' in backend) {
-		const named = backend.backend as {
-			namespace?: string;
-			name?: string;
-			section?: string | null;
-		} | null;
-		const section = named?.section ? ` · ${named.section}` : '';
-		return `Backend ${named?.namespace ?? 'default'}/${named?.name ?? 'backend'}${section}`;
-	}
-	if ('service' in backend) {
-		const service = backend.service as {
-			namespace?: string;
-			hostname?: string;
-			port?: number | null;
-		} | null;
-		return `Service ${service?.namespace ?? 'default'}/${service?.hostname ?? 'service'}${service?.port ? `:${service.port}` : ''}`;
-	}
-	return 'Backend';
-}
-
-function listenerSetTargetLabel(value: unknown) {
-	const listenerSet = value as {
-		namespace?: string;
-		name?: string;
-		section?: string | null;
-	} | null;
-	if (!listenerSet) return 'ListenerSet';
-	const section = listenerSet.section ? ` · ${listenerSet.section}` : '';
-	return `ListenerSet ${listenerSet.namespace ?? 'default'}/${listenerSet.name ?? 'listener-set'}${section}`;
 }
