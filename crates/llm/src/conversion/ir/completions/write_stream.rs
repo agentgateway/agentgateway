@@ -52,6 +52,7 @@ impl WriteEvents for StreamWriter {
 				self.service_tier = write_service_tier(speed, service_tier);
 				return false;
 			},
+			Event::Text(text) if text.is_empty() => return false,
 			Event::Text(text) => delta.content = Some(text),
 			Event::Refusal(text) => delta.refusal = Some(text),
 			// Chat Completions has no per-part terminators.
