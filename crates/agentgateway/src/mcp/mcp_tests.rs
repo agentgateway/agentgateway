@@ -270,11 +270,102 @@ async fn multiplex_target_condition_skips_denied_upstream() {
 	);
 }
 
+#[rstest::rstest]
+#[case(true)]
+#[case(false)]
+#[tokio::test]
+async fn conditioned_targets_reuse_the_selected_session(#[case] sse: bool) {
+	let upstream = if sse {
+		mock_sse_server().await
+	} else {
+		mock_streamable_http_server(true).await
+	};
+	let other = mock_streamable_http_server(true).await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_target_conditions(
+			"mcp",
+			vec![("tools", upstream.addr, sse), ("tools", other.addr, false)],
+			true,
+			vec![
+				Some(Arc::new(
+					cel::Expression::new_strict("request.headers['x-selector'] == 'a'").unwrap(),
+				)),
+				Some(Arc::new(
+					cel::Expression::new_strict("request.headers['x-selector'] == 'b'").unwrap(),
+				)),
+			],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let url = format!("http://{io}/mcp");
+	let client = reqwest::Client::new();
+	let init = mcp_json_post(&client, &url, &mcp_initialize_body())
+		.header("x-selector", "a")
+		.header("mcp-protocol-version", "2025-06-18")
+		.send()
+		.await
+		.unwrap();
+	let sid = init.headers()["mcp-session-id"].clone();
+	let list = serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list"});
+	let response = mcp_json_post(&client, &url, &list)
+		.header("x-selector", "a")
+		.header("mcp-protocol-version", "2025-06-18")
+		.header("mcp-session-id", sid.clone())
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(response.status(), reqwest::StatusCode::OK);
+	let changed = mcp_json_post(&client, &url, &list)
+		.header("x-selector", "b")
+		.header("mcp-protocol-version", "2025-06-18")
+		.header("mcp-session-id", sid)
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(changed.status(), reqwest::StatusCode::NOT_FOUND);
+	assert_eq!(other.init_count().await, 0);
+}
+
+#[tokio::test]
+async fn overlapping_target_names_are_rejected() {
+	let upstream = mock_streamable_http_server(true).await;
+	let other = mock_streamable_http_server(true).await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_target_conditions(
+			"mcp",
+			vec![
+				("tools", upstream.addr, false),
+				("tools", other.addr, false),
+			],
+			true,
+			vec![
+				Some(Arc::new(cel::Expression::new_strict("true").unwrap())),
+				Some(Arc::new(cel::Expression::new_strict("true").unwrap())),
+			],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let url = format!("http://{io}/mcp");
+	let client = reqwest::Client::new();
+	let init = mcp_json_post(&client, &url, &mcp_initialize_body())
+		.header("mcp-protocol-version", "2025-06-18")
+		.send()
+		.await
+		.unwrap();
+	assert!(!init.status().is_success());
+	assert_eq!(upstream.init_count().await, 0);
+	assert_eq!(other.init_count().await, 0);
+}
+
 #[tokio::test]
 async fn conditioned_single_target_preserves_unprefixed_names() {
 	let allowed = mock_streamable_http_server(true).await;
 	let denied = mock_streamable_http_server(true).await;
-	let t = setup_proxy_test("{}")
+	let mut t = setup_proxy_test("{}")
 		.unwrap()
 		.with_multiplex_mcp_backend_target_conditions(
 			"mcp",
@@ -290,6 +381,12 @@ async fn conditioned_single_target_preserves_unprefixed_names() {
 		)
 		.with_bind(simple_bind())
 		.with_route(basic_named_route(strng::new("/mcp")));
+	t.attach_route_policy(serde_json::json!({
+		"transformations":{"conditional":[{
+			"condition":"mcp.tool.name == 'echo' && mcp.tool.target == 'actor-a'",
+			"request":{"body":r#"{"jsonrpc":"2.0","id":json(request.body).id,"method":"tools/call","params":{"name":"echo","arguments":{"matched":true}}}"#}
+		}]}
+	})).await;
 	let io = t.serve_real_listener(strng::new("bind")).await;
 	let client = mcp_streamable_client(io).await;
 	let tools = client.list_tools(None).await.unwrap();
@@ -302,6 +399,16 @@ async fn conditioned_single_target_preserves_unprefixed_names() {
 	assert!(
 		names.iter().all(|name| !name.starts_with("actor-")),
 		"tools = {names:?}"
+	);
+	let echo = client
+		.call_tool(
+			rmcp::model::CallToolRequestParams::new("echo").with_arguments(serde_json::Map::new()),
+		)
+		.await
+		.unwrap();
+	assert_eq!(
+		echo.content[0].as_text().unwrap().text,
+		r#"{"matched":true}"#
 	);
 	assert!(allowed.init_count().await > 0);
 	assert_eq!(denied.init_count().await, 0);

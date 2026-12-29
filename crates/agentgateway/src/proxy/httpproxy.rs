@@ -152,7 +152,7 @@ async fn set_mcp_cel_context(req: &mut Request, backend: &McpBackend) {
 			message
 		},
 	};
-	let info = mcp::MCPInfo::from_request(req.headers(), &message, backend);
+	let info = mcp::MCPInfo::from_request(req, &message, backend);
 	req.extensions_mut().insert(info);
 }
 

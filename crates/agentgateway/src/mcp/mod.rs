@@ -685,7 +685,7 @@ impl MCPInfo {
 	/// Builds the MCP information available to HTTP request policies. Response-derived
 	/// fields are populated later by MCP processing.
 	pub(crate) fn from_request(
-		headers: &crate::http::HeaderMap,
+		req: &crate::http::Request,
 		message: &rmcp::model::ClientJsonRpcMessage,
 		backend: &crate::types::agent::McpBackend,
 	) -> Self {
@@ -694,7 +694,8 @@ impl MCPInfo {
 
 		let mut info = Self {
 			method_name: streamablehttp::message_method(message).map(Into::into),
-			session_id: headers
+			session_id: req
+				.headers()
 				.get(HEADER_SESSION_ID)
 				.and_then(|value| value.to_str().ok())
 				.map(str::to_owned),
@@ -704,6 +705,21 @@ impl MCPInfo {
 			return info;
 		};
 
+		let mut backend = Cow::Borrowed(backend);
+		if backend.targets.iter().any(|t| t.condition.is_some()) {
+			backend.to_mut().targets.retain(|target| {
+				target.condition.as_ref().is_none_or(|condition| {
+					info.target = Some(MCPTarget {
+						name: target.name.to_string(),
+					});
+					let mut executor = crate::cel::Executor::new_request(req);
+					executor.mcp = Some(MCPView::new(&info));
+					executor.eval_bool(condition)
+				})
+			});
+			info.target = None;
+		}
+		let backend = backend.as_ref();
 		match &request.request {
 			ClientRequest::CallToolRequest(request) => {
 				if let Some((target, name)) = mcp_request_name(backend, &request.params.name) {

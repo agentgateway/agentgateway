@@ -565,6 +565,18 @@ impl UpstreamGroup {
 				.retain(|target| target_condition_passes(target, ctx));
 			backend.targets.is_empty()
 		};
+		if let Some(name) = backend
+			.targets
+			.iter()
+			.map(|target| &target.name)
+			.duplicates()
+			.next()
+		{
+			return Err(mcp::Error::Unavailable(
+				None,
+				format!("multiple MCP targets selected for {name}"),
+			));
+		}
 		let is_multiplexing = backend.targets.len() != 1;
 		let default_target_name = (!is_multiplexing && backend.prefix_mode != McpPrefixMode::Always)
 			.then(|| backend.targets[0].name.to_string());
@@ -604,18 +616,48 @@ impl UpstreamGroup {
 		backend: &McpBackendGroup,
 		ctx: &IncomingRequestContext,
 	) -> bool {
-		backend
+		let mut selected = self
+			.backend
 			.targets
 			.iter()
-			.filter(|target| target.condition.is_some())
-			.all(|target| {
-				let in_session = self
-					.backend
-					.targets
-					.iter()
-					.any(|current| Arc::ptr_eq(current, target));
-				in_session == target_condition_passes(target, ctx)
+			.filter_map(|target| {
+				target
+					.condition
+					.as_ref()
+					.map(|condition| (&target.name, &condition.original_expression))
 			})
+			.collect::<std::collections::HashSet<_>>();
+		for target in &backend.targets {
+			if let Some(condition) = &target.condition
+				&& target_condition_passes(target, ctx)
+				&& !selected.remove(&(&target.name, &condition.original_expression))
+			{
+				return false;
+			}
+		}
+		selected.is_empty()
+	}
+
+	pub(super) fn has_conditioned_targets(&self) -> bool {
+		self.backend.targets.iter().any(|t| t.condition.is_some())
+	}
+
+	pub(super) fn session_key(&self, name: &str) -> String {
+		use base64::Engine;
+		let Some(condition) = self
+			.backend
+			.targets
+			.iter()
+			.find(|target| target.name.as_str() == name)
+			.and_then(|target| target.condition.as_ref())
+		else {
+			return name.to_owned();
+		};
+		let digest = crate::crypto::digest::sha256(condition.original_expression.as_bytes());
+		format!(
+			"{name}:{}",
+			base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
+		)
 	}
 
 	fn setup_connections(&mut self, prev: Option<&UpstreamGroup>) -> Result<(), mcp::Error> {

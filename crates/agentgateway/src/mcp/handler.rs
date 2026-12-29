@@ -715,14 +715,19 @@ impl Relay {
 
 	pub fn get_sessions(&self) -> Option<Vec<MCPSession>> {
 		let mut sessions = Vec::with_capacity(self.upstreams.size());
-		for (_, us) in self.upstreams.iter_named() {
-			sessions.push(us.get_session_state()?);
+		for (name, us) in self.upstreams.iter_named() {
+			let mut session = us.get_session_state()?;
+			session.target_name = Some(self.upstreams.session_key(&name));
+			sessions.push(session);
 		}
 		Some(sessions)
 	}
 
 	pub fn set_sessions(&self, sessions: Vec<MCPSession>) -> anyhow::Result<()> {
 		if sessions.iter().all(|session| session.target_name.is_none()) {
+			if self.upstreams.has_conditioned_targets() {
+				anyhow::bail!("conditioned MCP targets require keyed session state");
+			}
 			if sessions.len() != self.upstreams.size() {
 				anyhow::bail!(
 					"session count {} did not match initialized upstreams {}",
@@ -763,7 +768,7 @@ impl Relay {
 
 		for (target_name, us) in self.upstreams.iter_named() {
 			let session = by_target
-				.remove(target_name.as_str())
+				.remove(&self.upstreams.session_key(&target_name))
 				.ok_or_else(|| anyhow::anyhow!("missing persisted session for target {target_name}"))?;
 			us.set_session_id(session.session.as_deref(), session.backend);
 		}

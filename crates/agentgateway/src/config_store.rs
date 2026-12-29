@@ -646,7 +646,6 @@ fn from_endpoint_scoped(id: &str, mut value: Value) -> (Option<&str>, &str, Valu
 	let (endpoint, name) = split_mcp_endpoint_id(id);
 	if let Some(object) = value.as_object_mut() {
 		object.remove("endpoint");
-		object.remove("id");
 	}
 	(endpoint, name, value)
 }
@@ -798,6 +797,14 @@ fn upsert_file_mcp_resource(
 ) -> anyhow::Result<()> {
 	let kind = prepared.kind;
 	let (endpoint, name, value) = from_endpoint_scoped(&prepared.id, prepared.value.clone());
+	if kind == ConfigResourceKind::McpTarget && value.get("id").is_some() {
+		return Err(
+			ConfigResourceError::InvalidRequest(
+				"explicit MCP target IDs require database storage".to_string(),
+			)
+			.into(),
+		);
+	}
 	let (previous_endpoint, previous_name) =
 		split_mcp_endpoint_id(previous_id.unwrap_or(&prepared.id));
 	let local = PreparedResource {
@@ -2214,14 +2221,16 @@ fn resource_id(kind: ConfigResourceKind, value: &Value) -> anyhow::Result<String
 			None => Ok("default".to_string()),
 		},
 		ConfigResourceKind::McpTarget => {
-			let name = value.get("id").and_then(Value::as_str).map_or_else(
-				|| {
-					string_field(value, "name", || {
-						format!("{kind} resources require value.name")
-					})
-				},
-				|id| Ok(id.to_string()),
-			)?;
+			let name = string_field(value, "name", || {
+				format!("{kind} resources require value.name")
+			})?;
+			let name = if value.get("id").is_some() {
+				string_field(value, "id", || {
+					format!("{kind} requires a nonempty string ID")
+				})?
+			} else {
+				name
+			};
 			if name.contains(':') {
 				return Err(
 					ConfigResourceError::InvalidRequest(format!("{kind} name {name:?} must not contain ':'"))
@@ -3443,11 +3452,8 @@ mod tests {
 		)
 		.expect("prepare MCP target");
 		let mut config = json!({});
-		upsert_file_config_resource(&mut config, &target, None).expect("upsert MCP target");
-		assert_eq!(
-			config.pointer("/mcp/targets/0"),
-			Some(&json!({"name": "everything", "stdio": {"cmd": "echo"}}))
-		);
+		assert!(upsert_file_config_resource(&mut config, &target, None).is_err());
+		assert_eq!(config, json!({}));
 		assert_eq!(
 			resource_id(ConfigResourceKind::McpSettings, &json!({})).expect("MCP settings id"),
 			"default"
@@ -4092,8 +4098,8 @@ routes:
 				&[
 					test_resource(
 						ConfigResourceKind::McpTarget,
-						"/eng/mcp:db",
-						json!({"name": "db", "endpoint": "/eng/mcp", "stdio": {"cmd": "c"}}),
+						"/eng/mcp:actor-db",
+						json!({"id": "actor-db", "name": "db", "endpoint": "/eng/mcp", "stdio": {"cmd": "c"}}),
 					),
 					test_resource(
 						ConfigResourceKind::McpTarget,
