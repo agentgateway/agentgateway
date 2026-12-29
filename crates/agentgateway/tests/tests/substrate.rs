@@ -1934,11 +1934,8 @@ async fn open_actor_egress_tunnel_to(
 		.await
 		.unwrap();
 	let mut response = Vec::new();
-	while !response.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
-		let mut buf = [0; 128];
-		let n = io.read(&mut buf).await.unwrap();
-		assert_ne!(n, 0, "CONNECT closed before responding");
-		response.extend_from_slice(&buf[..n]);
+	while !response.ends_with(b"\r\n\r\n") {
+		response.push(io.read_u8().await.unwrap());
 	}
 	assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200 OK\r\n"));
 	tokio_util::either::Either::Left(io)
