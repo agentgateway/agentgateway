@@ -102,18 +102,18 @@ impl WriteEvents for StreamWriter {
 			// A signature on its own can represent withheld reasoning.
 			Event::Signature(signature) => {
 				if self.thinking.is_some() || self.next_block == 0 || self.after_signature {
-					let index = self.open_thinking();
-					self.delta(
-						index,
-						Delta::SignatureDelta {
-							signature: &signature,
-						},
-					);
-					self.close_thinking();
-					self.after_signature = true;
+					self.sign_thinking(&signature);
 				} else {
 					drops.unsupported("reasoning signature");
 				}
+				false
+			},
+			Event::SignatureOnly(signature) => {
+				self.sign_thinking(&signature);
+				false
+			},
+			Event::ReasoningDone => {
+				self.close_thinking();
 				false
 			},
 			Event::RedactedReasoning(data) => {
@@ -238,6 +238,13 @@ impl StreamWriter {
 			},
 		});
 		index
+	}
+
+	fn sign_thinking(&mut self, signature: &str) {
+		let index = self.open_thinking();
+		self.delta(index, Delta::SignatureDelta { signature });
+		self.close_thinking();
+		self.after_signature = true;
 	}
 
 	fn open_text(&mut self) -> usize {

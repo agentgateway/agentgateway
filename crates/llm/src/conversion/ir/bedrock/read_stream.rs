@@ -31,6 +31,8 @@ pub struct StreamReader {
 	tools: HashMap<u32, Tool>,
 	/// Open text blocks, by Bedrock's block index.
 	texts: HashSet<u32>,
+	/// Open reasoning blocks that have sent text or a signature, by Bedrock's block index.
+	reasoning: HashSet<u32>,
 	/// Redacted reasoning by Bedrock's block index, or `None` once a fragment could not be read. Its
 	/// fragments only join once decoded.
 	redacted: HashMap<u32, Option<Vec<u8>>>,
@@ -55,6 +57,7 @@ impl StreamReader {
 			plan,
 			tools: HashMap::new(),
 			texts: HashSet::new(),
+			reasoning: HashSet::new(),
 			redacted: HashMap::new(),
 			redacted_bytes: 0,
 			next_tool: 0,
@@ -320,8 +323,23 @@ impl StreamReader {
 				}
 				Event::Text(text)
 			},
-			Some(Delta::ReasoningContent(Reasoning::Text(text))) => Event::Reasoning(text),
-			Some(Delta::ReasoningContent(Reasoning::Signature(signature))) => Event::Signature(signature),
+			Some(Delta::ReasoningContent(Reasoning::Text(text))) => {
+				if self.reasoning.insert(index) {
+					self.check_open_blocks()?;
+				}
+				Event::Reasoning(text)
+			},
+			Some(Delta::ReasoningContent(Reasoning::Signature(signature))) => {
+				if signature.is_empty() {
+					return Ok(());
+				}
+				if self.reasoning.insert(index) {
+					self.check_open_blocks()?;
+					Event::SignatureOnly(signature)
+				} else {
+					Event::Signature(signature)
+				}
+			},
 			Some(Delta::ToolUse { input }) => {
 				let Some(tool) = self.tools.get_mut(&index) else {
 					state
@@ -376,6 +394,7 @@ impl StreamReader {
 	) {
 		let tool = self.tools.remove(&index);
 		let text = self.texts.remove(&index);
+		let reasoning = self.reasoning.remove(&index);
 		if let Some(Some(data)) = self.redacted.remove(&index) {
 			self.redacted_bytes -= data.len();
 			emit(
@@ -404,11 +423,14 @@ impl StreamReader {
 			emit(Event::ToolDone { index }, state);
 		} else if text {
 			emit(Event::TextDone, state);
+		} else if reasoning {
+			emit(Event::ReasoningDone, state);
 		}
 	}
 
 	fn check_open_blocks(&self) -> Result<(), ProviderError> {
-		if self.tools.len() + self.texts.len() + self.redacted.len() > MAX_OPEN_BLOCKS {
+		let open = self.tools.len() + self.texts.len() + self.reasoning.len() + self.redacted.len();
+		if open > MAX_OPEN_BLOCKS {
 			return Err(ProviderError {
 				kind: ProviderErrorKind::Server,
 				message: format!("More than {MAX_OPEN_BLOCKS} content blocks are open"),

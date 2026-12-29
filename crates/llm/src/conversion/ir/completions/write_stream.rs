@@ -62,9 +62,11 @@ impl WriteEvents for StreamWriter {
 			Event::Text(text) => delta.content = Some(text),
 			Event::Refusal(text) => delta.refusal = Some(text),
 			// Chat Completions has no per-part terminators.
-			Event::TextDone | Event::ToolDone { .. } => return false,
+			Event::TextDone | Event::ReasoningDone | Event::ToolDone { .. } => return false,
 			Event::Reasoning(text) => delta.reasoning_content = Some(text),
-			Event::Signature(signature) => delta.reasoning_signature = Some(signature),
+			Event::Signature(signature) | Event::SignatureOnly(signature) => {
+				delta.reasoning_signature = Some(signature);
+			},
 			Event::RedactedReasoning(_) => {
 				drops.unsupported("redacted reasoning");
 				return false;

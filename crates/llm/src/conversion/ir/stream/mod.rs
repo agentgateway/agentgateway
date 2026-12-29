@@ -39,6 +39,10 @@ pub enum Event<'a> {
 	Reasoning(Cow<'a, str>),
 	/// The signature of the reasoning sent so far.
 	Signature(Cow<'a, str>),
+	/// The signature of a reasoning block that has no text, apart from any reasoning sent so far.
+	SignatureOnly(Cow<'a, str>),
+	/// The provider finished the reasoning it was sending. Reasoning after this starts a new block.
+	ReasoningDone,
 	/// Reasoning the provider withheld, as data the client sends back unchanged.
 	RedactedReasoning(String),
 	ToolDelta {
@@ -389,6 +393,8 @@ impl Telemetry {
 			| Event::TextDone
 			| Event::Reasoning(_)
 			| Event::Signature(_)
+			| Event::SignatureOnly(_)
+			| Event::ReasoningDone
 			| Event::RedactedReasoning(_)
 			| Event::ToolDelta { .. }
 			| Event::ToolDone { .. } => {},

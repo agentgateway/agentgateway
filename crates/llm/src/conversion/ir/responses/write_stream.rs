@@ -62,6 +62,8 @@ struct Reasoning {
 	item_id: String,
 	index: u32,
 	text: String,
+	/// Whether the provider finished this reasoning, so more of it starts a new item.
+	done: bool,
 }
 
 struct Call {
@@ -244,14 +246,21 @@ impl WriteEvents for StreamWriter {
 				false
 			},
 			// A signature delta ends the reasoning block even when the provider sends an empty signature.
-			Event::Signature(signature) if signature.is_empty() => {
+			Event::Signature(signature) | Event::SignatureOnly(signature) if signature.is_empty() => {
 				self.end_reasoning(None);
 				false
 			},
-			Event::Signature(signature) => {
+			Event::Signature(signature) | Event::SignatureOnly(signature) => {
 				self.ensure_response_open();
 				self.open_reasoning();
 				self.end_reasoning(Some(&signature));
+				false
+			},
+			// The item stays open in case the reply was cut off here and has to end as incomplete.
+			Event::ReasoningDone => {
+				if let Some(reasoning) = &mut self.reasoning {
+					reasoning.done = true;
+				}
 				false
 			},
 			// Later text can still join the message, as a new part.
@@ -448,7 +457,9 @@ impl StreamWriter {
 	}
 
 	fn open_reasoning(&mut self) -> (String, u32) {
-		if let Some(reasoning) = &self.reasoning {
+		if let Some(reasoning) = &self.reasoning
+			&& !reasoning.done
+		{
 			return (reasoning.item_id.clone(), reasoning.index);
 		}
 		self.finish_open(OutputStatus::Completed);
@@ -469,6 +480,7 @@ impl StreamWriter {
 			item_id: id.clone(),
 			index,
 			text: String::new(),
+			done: false,
 		});
 		(id, index)
 	}
@@ -586,6 +598,7 @@ impl StreamWriter {
 			item_id,
 			index,
 			text,
+			..
 		}) = self.reasoning.take()
 		else {
 			return;
