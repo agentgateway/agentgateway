@@ -5880,3 +5880,97 @@ async fn provider_health_tracks_epp_failure_and_fail_open() {
 		}
 	}
 }
+
+async fn bedrock_embeddings_request_body(
+	policy: &crate::llm::policy::Policy,
+) -> (Value, LLMRequest) {
+	use crate::http::auth::BackendInfo;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+	use crate::types::agent::BackendTarget;
+
+	let provider = AIProvider::bedrock(bedrock::Provider {
+		model_override: None,
+		region: strng::new("eu-west-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	});
+	let inputs = setup_proxy_test("{}").unwrap().pi;
+	let backend_info = BackendInfo {
+		target: BackendTarget::Invalid,
+		call_target: Target::from(("bedrock-runtime.eu-west-1.amazonaws.com", 443)),
+		inputs,
+	};
+	let req = ::http::Request::builder()
+		.uri("/v1/embeddings")
+		.header(::http::header::CONTENT_TYPE, "application/json")
+		.body(Body::from(
+			br#"{"model": "cohere-embed-v4", "input": ["hello", "world"], "dimensions": 256}"#.to_vec(),
+		))
+		.unwrap();
+
+	let RequestResult::Success {
+		request: forwarded,
+		llm_request,
+		..
+	} = provider
+		.process_embeddings_request(&backend_info, Some(policy), req, false, &mut None)
+		.await
+		.expect("Bedrock embeddings request should process")
+	else {
+		panic!("expected forwarded request");
+	};
+	let body = forwarded.collect().await.unwrap().to_bytes();
+	(
+		serde_json::from_slice(&body).expect("forwarded request should be JSON"),
+		llm_request,
+	)
+}
+
+const BEDROCK_EMBED_PROFILE_ARN: &str =
+	"arn:aws:bedrock:eu-west-1:123456789012:application-inference-profile/abc123";
+
+#[tokio::test]
+async fn bedrock_cohere_embeddings_with_profile_transformation() {
+	let policy = crate::llm::policy::Policy {
+		transformations: Some(
+			[(
+				"model".to_string(),
+				std::sync::Arc::new(
+					crate::cel::Expression::new_strict(format!("{BEDROCK_EMBED_PROFILE_ARN:?}")).unwrap(),
+				),
+			)]
+			.into_iter()
+			.collect(),
+		),
+		..Default::default()
+	};
+
+	let (body, llm_request) = bedrock_embeddings_request_body(&policy).await;
+
+	assert_eq!(llm_request.request_model, BEDROCK_EMBED_PROFILE_ARN);
+	assert_eq!(
+		llm_request.original_model.as_deref(),
+		Some("cohere-embed-v4")
+	);
+	assert_eq!(body["texts"], json!(["hello", "world"]));
+	assert_eq!(body["output_dimension"], json!(256));
+	assert!(body.get("inputText").is_none());
+}
+
+#[tokio::test]
+async fn bedrock_cohere_embeddings_with_profile_model_alias() {
+	let policy = crate::llm::policy::Policy {
+		model_aliases: std::collections::HashMap::from([(
+			strng::new("cohere-embed-v4"),
+			strng::new(BEDROCK_EMBED_PROFILE_ARN),
+		)]),
+		..Default::default()
+	};
+
+	let (body, llm_request) = bedrock_embeddings_request_body(&policy).await;
+
+	assert_eq!(llm_request.request_model, BEDROCK_EMBED_PROFILE_ARN);
+	assert_eq!(body["texts"], json!(["hello", "world"]));
+	assert_eq!(body["output_dimension"], json!(256));
+}

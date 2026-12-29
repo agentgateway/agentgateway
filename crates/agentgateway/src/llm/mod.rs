@@ -2619,7 +2619,12 @@ impl AIProvider {
 				llm.provider_state = state;
 				Ok(body)
 			},
-			AIProvider::Bedrock(_) => conversion::bedrock::from_embeddings::translate(req),
+			AIProvider::Bedrock(_) => {
+				conversion::bedrock::from_embeddings::translate_with_original_model(
+					req,
+					llm.original_model.as_deref(),
+				)
+			},
 		}
 	}
 
@@ -3373,7 +3378,10 @@ impl AIProvider {
 				let translated = conversion::bedrock::from_embeddings::translate_response(
 					&bytes,
 					headers,
-					&req.request_model,
+					conversion::bedrock::from_embeddings::family_model(
+						&req.request_model,
+						req.original_model.as_deref(),
+					),
 				)?;
 				let llm_resp = translated.to_llm_response(LogContentFields::default());
 				let body = translated.serialize().map_err(AIError::ResponseParsing)?;

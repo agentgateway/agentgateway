@@ -272,11 +272,29 @@ pub mod from_embeddings {
 	use crate::types::ResponseType;
 	use crate::{AIError, json, logged_response_parsing, types};
 
+	/// Returns the model name to use for embedding family detection.
+	/// An application inference profile ARN does not contain the model name,
+	/// so use the model from the client request in that case.
+	pub fn family_model<'a>(model: &'a str, original_model: Option<&'a str>) -> &'a str {
+		if model.contains(":application-inference-profile/") {
+			original_model.unwrap_or(model)
+		} else {
+			model
+		}
+	}
+
 	pub fn translate(req: &types::embeddings::Request) -> Result<Vec<u8>, AIError> {
+		translate_with_original_model(req, None)
+	}
+
+	pub fn translate_with_original_model(
+		req: &types::embeddings::Request,
+		original_model: Option<&str>,
+	) -> Result<Vec<u8>, AIError> {
 		let typed = json::convert::<_, types::embeddings::typed::Request>(req)
 			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Embeddings, err))?;
 
-		let model = typed.model.as_str();
+		let model = family_model(typed.model.as_str(), original_model);
 
 		// Bedrock has three embedding model families with incompatible APIs:
 		// Cohere accepts batched text arrays; Titan and Nova accept a single string.
