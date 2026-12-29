@@ -6,7 +6,7 @@ import (
 	"net"
 	"strconv"
 
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
 	"istio.io/istio/pkg/ptr"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"

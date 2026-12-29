@@ -3,9 +3,9 @@ package status
 import (
 	"sync"
 
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
 	"istio.io/istio/pkg/config"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/log"
 	"istio.io/istio/pkg/slices"
 	"k8s.io/apimachinery/pkg/runtime/schema"

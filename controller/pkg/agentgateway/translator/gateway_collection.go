@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/agentgateway/krt"
 	"google.golang.org/protobuf/proto"
 	"istio.io/istio/pilot/pkg/util/protoconv"
 	"istio.io/istio/pkg/config"
 	"istio.io/istio/pkg/config/constants"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/slices"
 	"istio.io/istio/pkg/util/sets"

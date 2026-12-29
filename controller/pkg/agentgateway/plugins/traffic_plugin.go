@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentgateway/krt"
 	"github.com/cespare/xxhash/v2"
 	"github.com/google/cel-go/cel"
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -22,7 +23,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	"istio.io/istio/pkg/config"
 	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/maps"
 	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/slices"

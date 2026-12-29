@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
 	"istio.io/istio/pkg/ptr"
 	corev1 "k8s.io/api/core/v1"
 

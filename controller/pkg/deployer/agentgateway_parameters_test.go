@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/agentgateway/krt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"istio.io/istio/pkg/kube"
 	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/test"
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"

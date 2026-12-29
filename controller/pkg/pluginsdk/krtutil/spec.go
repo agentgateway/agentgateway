@@ -1,7 +1,7 @@
 package krtutil
 
 import (
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )

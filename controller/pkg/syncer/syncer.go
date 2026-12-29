@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"sync/atomic"
 
+	"github.com/agentgateway/krt"
 	securityclient "istio.io/client-go/pkg/apis/security/v1"
 	"istio.io/istio/pilot/pkg/model"
 	"istio.io/istio/pilot/pkg/serviceregistry/ambient"
 	"istio.io/istio/pkg/cluster"
 	"istio.io/istio/pkg/config/mesh"
-	"istio.io/istio/pkg/kube/krt"
+	istiokrt "istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/maps"
 	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/slices"
@@ -889,8 +890,12 @@ func (s *Syncer) buildListenerFromGateway(obj *translator.GatewayListener) *agwi
 // using the istio ambient builder. It can be passed via WithBuildAddressCollections to the syncer.
 func defaultBuildAddressCollections(cols *plugins.AgwCollections, krtopts krtutil.KrtOptions) (krt.Collection[Address], func() bool) {
 	opts := krtopts.WithPrefix("addresses").ToIstio()
+	namespaces := toIstio(cols.Namespaces, opts)
+	gateways := toIstio(cols.Gateways, opts)
+	pods := toIstio(cols.Pods, opts)
+	serviceEntries := toIstio(cols.ServiceEntries, opts)
 	clusterId := cluster.ID(cols.IstioClusterId)
-	Networks := ambient.BuildNetworkCollections(cols.Namespaces, cols.Gateways, ambient.Options{
+	Networks := ambient.BuildNetworkCollections(namespaces, gateways, ambient.Options{
 		SystemNamespace: cols.IstioNamespace,
 		ClusterID:       clusterId,
 	}, opts)
@@ -904,19 +909,24 @@ func defaultBuildAddressCollections(cols *plugins.AgwCollections, krtopts krtuti
 		},
 	}
 
-	meshConfig := cols.MeshConfig
-	if meshConfig == nil {
+	var meshConfig istiokrt.Singleton[ambient.MeshConfig]
+	if cols.MeshConfig == nil {
 		defaultConfig := ambient.MeshConfig{MeshConfig: mesh.DefaultMeshConfig()}
-		meshConfig = krt.NewStatic(&defaultConfig, true, krtopts.ToOptions("addresses/DefaultMeshConfig")...)
+		meshConfig = istiokrt.NewStatic(&defaultConfig, true, opts.WithName("DefaultMeshConfig")...)
+	} else {
+		config := toIstio(cols.MeshConfig.AsCollection(), opts)
+		meshConfig = istiokrt.NewSingleton(func(ctx istiokrt.HandlerContext) *ambient.MeshConfig {
+			return istiokrt.FetchOne(ctx, config)
+		}, opts.WithName("MeshConfig")...)
 	}
 	serviceEntryVisibility := model.ServiceEntryVisibilityCollection(meshConfig.AsCollection(), opts)
 
-	waypoints := builder.WaypointsCollection(cols.Gateways, cols.GatewayClasses, cols.Pods, opts)
+	waypoints := builder.WaypointsCollection(gateways, toIstio(cols.GatewayClasses, opts), pods, opts)
 	services := builder.ServicesCollection(
-		cols.Services,
-		cols.ServiceEntries,
+		toIstio(cols.Services, opts),
+		serviceEntries,
 		waypoints,
-		cols.Namespaces,
+		namespaces,
 		meshConfig,
 		serviceEntryVisibility,
 		opts,
@@ -925,35 +935,35 @@ func defaultBuildAddressCollections(cols *plugins.AgwCollections, krtopts krtuti
 	// Istio doesn't include InferencePools, but we need them; add our own after the Istio build
 	inferencePoolsInfo := krt.NewPointerCollection(cols.InferencePools, InferencePoolBuilder(),
 		krtopts.ToOptions("addresses/InferencePoolServices")...)
-	services = krt.JoinCollection([]krt.Collection[*model.ServiceInfo]{services, inferencePoolsInfo}, append(krtopts.ToOptions("addresses/ServicesWithInferencePools"), krt.WithJoinUnchecked())...)
+	services = istiokrt.JoinCollection([]istiokrt.Collection[*model.ServiceInfo]{services, toIstio(inferencePoolsInfo, opts)}, append(opts.WithName("ServicesWithInferencePools"), istiokrt.WithJoinUnchecked())...)
 
-	nodeLocality := ambient.NodesCollection(cols.Nodes, opts.WithName("NodeLocality")...)
+	nodeLocality := ambient.NodesCollection(toIstio(cols.Nodes, opts), opts.WithName("NodeLocality")...)
 	workloads := builder.WorkloadsCollection(
-		cols.Pods,
+		pods,
 		nodeLocality,
 		meshConfig,
 		// Authz/Authn are not use for agentgateway, ignore
-		krt.NewIndex(
-			krt.NewDisabledCollection[model.WorkloadAuthorization](krtopts.ToOptions("addresses/DisabledWorkloadAuthorization")...),
+		istiokrt.NewIndex(
+			istiokrt.NewDisabledCollection[model.WorkloadAuthorization](opts.WithName("DisabledWorkloadAuthorization")...),
 			"byNS",
 			func(model.WorkloadAuthorization) []string { return nil },
 		),
-		krt.NewNamespaceIndex(
-			krt.NewDisabledCollection[*securityclient.PeerAuthentication](krtopts.ToOptions("addresses/DisabledPeerAuthentication")...),
+		istiokrt.NewNamespaceIndex(
+			istiokrt.NewDisabledCollection[*securityclient.PeerAuthentication](opts.WithName("DisabledPeerAuthentication")...),
 		),
 		waypoints,
 		services,
-		cols.WorkloadEntries,
-		cols.ServiceEntries,
-		cols.EndpointSlices,
-		cols.Namespaces,
+		toIstio(cols.WorkloadEntries, opts),
+		serviceEntries,
+		toIstio(cols.EndpointSlices, opts),
+		namespaces,
 		opts,
 	)
 
-	workloadAddresses := krt.MapCollection(workloads, func(t *model.WorkloadInfo) Address {
+	workloadAddresses := krt.MapCollection(fromIstio(workloads, krtopts.Stop), func(t *model.WorkloadInfo) Address {
 		return Address{Workload: t}
 	}, krtopts.ToOptions("addresses/WorkloadAddresses")...)
-	svcAddresses := krt.MapCollection(services, func(t *model.ServiceInfo) Address {
+	svcAddresses := krt.MapCollection(fromIstio(services, krtopts.Stop), func(t *model.ServiceInfo) Address {
 		return Address{Service: t}
 	}, krtopts.ToOptions("addresses/ServiceAddresses")...)
 

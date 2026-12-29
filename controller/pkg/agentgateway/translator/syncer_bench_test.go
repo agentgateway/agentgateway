@@ -17,9 +17,9 @@ import (
 	"time"
 
 	"github.com/Masterminds/sprig/v3"
+	"github.com/agentgateway/krt"
 	"istio.io/istio/pkg/kube"
 	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/krt"
 	istiolog "istio.io/istio/pkg/log"
 	"istio.io/istio/pkg/slices"
 	"istio.io/istio/pkg/test"

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentgateway/krt"
 	"github.com/stretchr/testify/require"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/test"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"

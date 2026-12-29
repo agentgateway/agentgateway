@@ -3,7 +3,7 @@ package admin
 import (
 	"net/http"
 
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
 )
 
 func addKrtSnapshotHandler(path string, mux *http.ServeMux, profiles map[string]dynamicProfileDescription, dbg *krt.DebugHandler) {

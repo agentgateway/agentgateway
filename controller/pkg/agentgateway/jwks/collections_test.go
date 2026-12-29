@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentgateway/krt"
 	"github.com/stretchr/testify/assert"
-	"istio.io/istio/pkg/kube/krt"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/remotehttp"
 )

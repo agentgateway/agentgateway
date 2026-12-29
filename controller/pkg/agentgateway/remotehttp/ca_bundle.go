@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
 	"istio.io/istio/pkg/ptr"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"

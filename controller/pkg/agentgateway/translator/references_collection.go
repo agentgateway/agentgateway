@@ -3,8 +3,8 @@ package translator
 import (
 	"fmt"
 
+	"github.com/agentgateway/krt"
 	"istio.io/istio/pkg/config"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"

@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
 	"istio.io/istio/pkg/util/sets"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/remotehttp"

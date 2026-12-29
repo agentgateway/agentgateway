@@ -3,8 +3,8 @@ package plugins
 import (
 	"fmt"
 
+	"github.com/agentgateway/krt"
 	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"

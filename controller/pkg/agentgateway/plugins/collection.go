@@ -1,12 +1,12 @@
 package plugins
 
 import (
+	"github.com/agentgateway/krt"
 	networkingclient "istio.io/client-go/pkg/apis/networking/v1"
 	"istio.io/istio/pilot/pkg/serviceregistry/ambient"
 	"istio.io/istio/pkg/config/schema/gvr"
 	istiokube "istio.io/istio/pkg/kube"
 	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/kube/kubetypes"
 	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/slices"
@@ -117,15 +117,15 @@ func NewAgwCollections(
 	systemNamespace string,
 ) (*AgwCollections, error) {
 	filter := kclient.Filter{ObjectFilter: client.ObjectFilter()}
-	gateways := krt.WrapClient(kclient.NewFilteredDelayed[*gwv1.Gateway](
+	gateways := krtutil.WrapClient(kclient.NewFilteredDelayed[*gwv1.Gateway](
 		client, wellknown.GatewayGVR, filter), krtOptions.ToOptions("informer/Gateways")...)
-	gatewayClasses := krt.WrapClient(kclient.NewFilteredDelayed[*gwv1.GatewayClass](
+	gatewayClasses := krtutil.WrapClient(kclient.NewFilteredDelayed[*gwv1.GatewayClass](
 		client, wellknown.GatewayClassGVR, filter), krtOptions.ToOptions("informer/GatewayClasses")...)
-	listenerSets := krt.WrapClient(kclient.NewDelayedInformer[*gwv1.ListenerSet](
+	listenerSets := krtutil.WrapClient(kclient.NewDelayedInformer[*gwv1.ListenerSet](
 		client, wellknown.ListenerSetGVR, kubetypes.StandardInformer, filter), krtOptions.ToOptions("informer/ListenerSets")...)
 	var xBackends krt.Collection[*gwxv1a1.XBackend]
 	if settings.EnableXBackend {
-		xBackends = krt.WrapClient(kclient.NewDelayedInformer[*gwxv1a1.XBackend](
+		xBackends = krtutil.WrapClient(kclient.NewDelayedInformer[*gwxv1a1.XBackend](
 			client, wellknown.XBackendGVR, kubetypes.StandardInformer, filter), krtOptions.ToOptions("informer/XBackends")...)
 	}
 
@@ -142,7 +142,7 @@ func NewAgwCollections(
 		}}
 	})
 
-	configMaps := krt.WrapClient(
+	configMaps := krtutil.WrapClient(
 		kclient.NewFiltered[*corev1.ConfigMap](client, kubetypes.Filter{
 			ObjectFilter: client.ObjectFilter(),
 		}),
@@ -154,7 +154,7 @@ func NewAgwCollections(
 		logger.Warn("failed to discover ClusterTrustBundle API, disabling ClusterTrustBundle support", "err", err)
 	}
 	if servesCTB {
-		clusterTrustBundles = krt.NewInformer[*certificatesv1.ClusterTrustBundle](client, krtOptions.ToOptions("informer/ClusterTrustBundles")...)
+		clusterTrustBundles = krtutil.WrapClient(kclient.New[*certificatesv1.ClusterTrustBundle](client), krtOptions.ToOptions("informer/ClusterTrustBundles")...)
 	}
 	meshConfig := meshconfig.NewSingleton(
 		configMaps,
@@ -184,16 +184,16 @@ func NewAgwCollections(
 		IstioCaAddress:   settings.IstioCaAddress,
 
 		// Core Kubernetes resources
-		Namespaces: krt.NewInformer[*corev1.Namespace](client, krtOptions.ToOptions("informer/Namespaces")...),
-		Nodes: krt.NewFilteredInformer[*corev1.Node](client, kclient.Filter{
+		Namespaces: krtutil.WrapClient(kclient.New[*corev1.Namespace](client), krtOptions.ToOptions("informer/Namespaces")...),
+		Nodes: krtutil.WrapClient(kclient.NewFiltered[*corev1.Node](client, kclient.Filter{
 			ObjectFilter: client.ObjectFilter(),
-		}, krtOptions.ToOptions("informer/Nodes")...),
-		Pods: krt.NewFilteredInformer[*corev1.Pod](client, kclient.Filter{
+		}), krtOptions.ToOptions("informer/Nodes")...),
+		Pods: krtutil.WrapClient(kclient.NewFiltered[*corev1.Pod](client, kclient.Filter{
 			ObjectTransform: istiokube.StripPodUnusedFields,
 			ObjectFilter:    client.ObjectFilter(),
-		}, krtOptions.ToOptions("informer/Pods")...),
+		}), krtOptions.ToOptions("informer/Pods")...),
 
-		Secrets: krt.WrapClient(
+		Secrets: krtutil.WrapClient(
 			kclient.NewFiltered[*corev1.Secret](client, kubetypes.Filter{
 				FieldSelector: apiclient.SecretsFieldSelector,
 				ObjectFilter:  client.ObjectFilter(),
@@ -202,18 +202,18 @@ func NewAgwCollections(
 		),
 		ConfigMaps:          configMaps,
 		ClusterTrustBundles: clusterTrustBundles,
-		Services: krt.WrapClient(
+		Services: krtutil.WrapClient(
 			kclient.NewFiltered[*corev1.Service](client, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}),
 			krtOptions.ToOptions("informer/Services")...),
-		EndpointSlices: krt.WrapClient(
+		EndpointSlices: krtutil.WrapClient(
 			kclient.NewFiltered[*discovery.EndpointSlice](client, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}),
 			krtOptions.ToOptions("informer/EndpointSlices")...),
 
 		// Istio resources
-		WorkloadEntries: krt.WrapClient(
+		WorkloadEntries: krtutil.WrapClient(
 			kclient.NewDelayedInformer[*networkingclient.WorkloadEntry](client, gvr.WorkloadEntry, kubetypes.StandardInformer, kclient.Filter{ObjectFilter: client.ObjectFilter()}),
 			krtOptions.ToOptions("informer/WorkloadEntries")...),
-		ServiceEntries: krt.WrapClient(
+		ServiceEntries: krtutil.WrapClient(
 			kclient.NewDelayedInformer[*networkingclient.ServiceEntry](client, gvr.ServiceEntry, kubetypes.StandardInformer, kclient.Filter{ObjectFilter: client.ObjectFilter()}),
 			krtOptions.ToOptions("informer/ServiceEntries")...),
 		MeshConfig: meshConfig,
@@ -221,31 +221,31 @@ func NewAgwCollections(
 		// Gateway API resources
 		GatewayClasses:     gatewayClasses,
 		Gateways:           gateways,
-		HTTPRoutes:         krt.WrapClient(kclient.NewFilteredDelayed[*gwv1.HTTPRoute](client, wellknown.HTTPRouteGVR, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/HTTPRoutes")...),
-		GRPCRoutes:         krt.WrapClient(kclient.NewFilteredDelayed[*gwv1.GRPCRoute](client, wellknown.GRPCRouteGVR, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/GRPCRoutes")...),
-		TLSRoutes:          krt.WrapClient(kclient.NewDelayedInformer[*gwv1.TLSRoute](client, gvr.TLSRoute, kubetypes.StandardInformer, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/TLSRoutes")...),
-		BackendTLSPolicies: krt.WrapClient(kclient.NewDelayedInformer[*gwv1.BackendTLSPolicy](client, gvr.BackendTLSPolicy, kubetypes.StandardInformer, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/BackendTLSPolicies")...),
+		HTTPRoutes:         krtutil.WrapClient(kclient.NewFilteredDelayed[*gwv1.HTTPRoute](client, wellknown.HTTPRouteGVR, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/HTTPRoutes")...),
+		GRPCRoutes:         krtutil.WrapClient(kclient.NewFilteredDelayed[*gwv1.GRPCRoute](client, wellknown.GRPCRouteGVR, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/GRPCRoutes")...),
+		TLSRoutes:          krtutil.WrapClient(kclient.NewDelayedInformer[*gwv1.TLSRoute](client, gvr.TLSRoute, kubetypes.StandardInformer, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/TLSRoutes")...),
+		BackendTLSPolicies: krtutil.WrapClient(kclient.NewDelayedInformer[*gwv1.BackendTLSPolicy](client, gvr.BackendTLSPolicy, kubetypes.StandardInformer, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/BackendTLSPolicies")...),
 		ListenerSets:       listenerSets,
 		XBackends:          xBackends,
 
-		TCPRoutes:       krt.WrapClient(kclient.NewDelayedInformer[*gwv1.TCPRoute](client, wellknown.TCPRouteGVR, kubetypes.StandardInformer, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/TCPRoutes")...),
-		UDPRoutes:       krt.WrapClient(kclient.NewDelayedInformer[*gwv1.UDPRoute](client, wellknown.UDPRouteGVR, kubetypes.StandardInformer, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/UDPRoutes")...),
-		ReferenceGrants: krt.WrapClient(kclient.NewFilteredDelayed[*gwv1b1.ReferenceGrant](client, wellknown.ReferenceGrantGVR, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/ReferenceGrants")...),
+		TCPRoutes:       krtutil.WrapClient(kclient.NewDelayedInformer[*gwv1.TCPRoute](client, wellknown.TCPRouteGVR, kubetypes.StandardInformer, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/TCPRoutes")...),
+		UDPRoutes:       krtutil.WrapClient(kclient.NewDelayedInformer[*gwv1.UDPRoute](client, wellknown.UDPRouteGVR, kubetypes.StandardInformer, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/UDPRoutes")...),
+		ReferenceGrants: krtutil.WrapClient(kclient.NewFilteredDelayed[*gwv1b1.ReferenceGrant](client, wellknown.ReferenceGrantGVR, kubetypes.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/ReferenceGrants")...),
 		// BackendTrafficPolicy?
 
 		// inference extensions need to be enabled so control plane has permissions to watch resource. Disable by default
 		InferencePools: krt.NewDisabledCollection[*inf.InferencePool](krtOptions.ToOptions("disable/inferencepools")...),
 
 		// agentgateway-specific CRDs
-		AgentgatewayPolicies: krt.NewFilteredInformer[*agentgateway.AgentgatewayPolicy](client, filter, krtOptions.ToOptions("informer/AgentgatewayPolicies")...),
-		Backends:             krt.NewFilteredInformer[*agentgateway.AgentgatewayBackend](client, filter, krtOptions.ToOptions("informer/AgentgatewayBackends")...),
-		Models:               krt.NewFilteredInformer[*agentgateway.AgentgatewayModel](client, filter, krtOptions.ToOptions("informer/AgentgatewayModels")...),
+		AgentgatewayPolicies: krtutil.WrapClient(kclient.NewFiltered[*agentgateway.AgentgatewayPolicy](client, filter), krtOptions.ToOptions("informer/AgentgatewayPolicies")...),
+		Backends:             krtutil.WrapClient(kclient.NewFiltered[*agentgateway.AgentgatewayBackend](client, filter), krtOptions.ToOptions("informer/AgentgatewayBackends")...),
+		Models:               krtutil.WrapClient(kclient.NewFiltered[*agentgateway.AgentgatewayModel](client, filter), krtOptions.ToOptions("informer/AgentgatewayModels")...),
 	}
 
 	if settings.EnableInferExt {
 		// inference extensions cluster watch permissions are controlled by enabling EnableInferExt
 		inferencePoolGVR := wellknown.InferencePoolGVK.GroupVersion().WithResource("inferencepools")
-		agwCollections.InferencePools = krt.WrapClient(kclient.NewDelayedInformer[*inf.InferencePool](client, inferencePoolGVR, kubetypes.StandardInformer, kclient.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/InferencePools")...)
+		agwCollections.InferencePools = krtutil.WrapClient(kclient.NewDelayedInformer[*inf.InferencePool](client, inferencePoolGVR, kubetypes.StandardInformer, kclient.Filter{ObjectFilter: client.ObjectFilter()}), krtOptions.ToOptions("informer/InferencePools")...)
 	}
 	agwCollections.SetupIndexes()
 

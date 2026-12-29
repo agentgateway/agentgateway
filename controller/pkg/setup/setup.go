@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/agentgateway/krt"
 	"github.com/soheilhy/cmux"
 	"istio.io/istio/pkg/kube"
 	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/krt"
 	istiolog "istio.io/istio/pkg/log"
 	"istio.io/istio/pkg/security"
 	"istio.io/istio/pkg/util/sets"

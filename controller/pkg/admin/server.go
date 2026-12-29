@@ -12,7 +12,7 @@ import (
 	"slices"
 	"time"
 
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/controller"
 	"github.com/agentgateway/agentgateway/controller/pkg/version"

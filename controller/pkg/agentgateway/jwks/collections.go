@@ -3,7 +3,7 @@ package jwks
 import (
 	"cmp"
 
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
 	"istio.io/istio/pkg/slices"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"

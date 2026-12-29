@@ -8,6 +8,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/agentgateway/krt"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"istio.io/api/annotation"
 	"istio.io/istio/pilot/pkg/model/kstatus"
@@ -15,7 +16,6 @@ import (
 	"istio.io/istio/pkg/config/protocol"
 	"istio.io/istio/pkg/config/schema/gvk"
 	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/log"
 	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/slices"

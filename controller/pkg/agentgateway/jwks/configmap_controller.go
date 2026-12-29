@@ -5,10 +5,10 @@ import (
 	"math"
 	"time"
 
+	"github.com/agentgateway/krt"
 	"golang.org/x/time/rate"
 	"istio.io/istio/pkg/kube/controllers"
 	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/util/sets"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"

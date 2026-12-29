@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentgateway/krt"
 	"istio.io/istio/pkg/config"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/util/sets"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"

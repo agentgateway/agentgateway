@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/agentgateway/krt"
 	"istio.io/istio/pkg/kube"
 	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -76,11 +76,11 @@ type persistedKeysetReader struct {
 }
 
 func NewPersistedEntries(client apiclient.Client, krtOptions krtutil.KrtOptions, storePrefix, deploymentNamespace string) *PersistedEntries {
-	configMaps := krt.NewFilteredInformer[*corev1.ConfigMap](client, kclient.Filter{
+	configMaps := krtutil.WrapClient(kclient.NewFiltered[*corev1.ConfigMap](client, kclient.Filter{
 		ObjectFilter:  client.ObjectFilter(),
 		Namespace:     deploymentNamespace,
 		LabelSelector: JwksStoreLabelSelector(storePrefix),
-	}, krtOptions.ToOptions("informer/jwks/ConfigMaps")...)
+	}), krtOptions.ToOptions("informer/jwks/ConfigMaps")...)
 
 	return NewPersistedEntriesFromCollection(configMaps, storePrefix, deploymentNamespace, krtOptions.ToOptions("jwks/PersistedEntries")...)
 }
