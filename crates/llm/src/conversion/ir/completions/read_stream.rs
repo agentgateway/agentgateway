@@ -29,6 +29,13 @@ pub struct StreamReader {
 	/// Set once the tier was emitted or reported as dropped.
 	tier_accounted_for: bool,
 	unlogged_tier: bool,
+	last_text: Option<TextKind>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum TextKind {
+	Content,
+	Refusal,
 }
 
 #[derive(Default)]
@@ -50,6 +57,7 @@ impl StreamReader {
 			service_tier: None,
 			tier_accounted_for: false,
 			unlogged_tier: false,
+			last_text: None,
 		}
 	}
 }
@@ -241,13 +249,6 @@ impl StreamReader {
 		state: &mut StreamState,
 		emit: &mut impl FnMut(Event<'_>, &mut StreamState),
 	) {
-		if delta
-			.refusal
-			.as_deref()
-			.is_some_and(|refusal| !refusal.is_empty())
-		{
-			state.drops.unread("choices[0].delta.refusal");
-		}
 		#[expect(deprecated, reason = "report drops of the predecessor to tool_calls")]
 		if delta.function_call.is_some() {
 			state.drops.unread("choices[0].delta.function_call");
@@ -263,7 +264,16 @@ impl StreamReader {
 			emit(Event::Signature(signature.into()), state);
 		}
 		if let Some(text) = delta.content.as_deref().filter(|text| !text.is_empty()) {
+			self.end_other_text(TextKind::Content, state, emit);
 			emit(Event::Text(text.into()), state);
+		}
+		if let Some(refusal) = delta
+			.refusal
+			.as_deref()
+			.filter(|refusal| !refusal.is_empty())
+		{
+			self.end_other_text(TextKind::Refusal, state, emit);
+			emit(Event::Refusal(refusal.into()), state);
 		}
 		for call in delta.tool_calls.iter().flatten() {
 			// A buffer failure mid-chunk must also stop logging later calls.
@@ -296,6 +306,22 @@ impl StreamReader {
 				},
 				state,
 			);
+		}
+	}
+
+	/// Content and refusal are separate parts, but Chat Completions does not mark where one ends.
+	fn end_other_text(
+		&mut self,
+		kind: TextKind,
+		state: &mut StreamState,
+		emit: &mut impl FnMut(Event<'_>, &mut StreamState),
+	) {
+		if self
+			.last_text
+			.replace(kind)
+			.is_some_and(|last| last != kind)
+		{
+			emit(Event::TextDone, state);
 		}
 	}
 }

@@ -1620,6 +1620,10 @@ mod responses {
 		("stream-truncated_tool_call", ALL_COMPLETIONS),
 		// Captured from the API: the token limit cuts the text.
 		("stream-length", ALL_COMPLETIONS),
+		(
+			"stream-refusal",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
 	];
 	const VERTEX_GEMINI_STREAM_RESPONSES: &[&str] = &[
 		"stream_tool",

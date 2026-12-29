@@ -200,6 +200,62 @@ fn maps_finish_reason(#[case] content: Piece, #[case] reason: &str, #[case] stop
 	assert_eq!(delta["delta"]["stop_reason"], stop_reason);
 }
 
+#[rstest]
+#[case::one_chunk(vec![json!({"content": "Well, ", "refusal": "no."})], &["Well, ", "no."])]
+#[case::split_with_empty_deltas(
+	vec![
+		json!({"content": "Well", "refusal": ""}),
+		json!({"content": ", ", "refusal": null}),
+		json!({"content": "", "refusal": "n"}),
+		json!({"content": "", "refusal": "o."}),
+	],
+	&["Well, ", "no."],
+)]
+#[case::refusal_only(vec![json!({"refusal": "n"}), json!({"refusal": "o."})], &["no."])]
+#[case::text_after_refusal(
+	vec![json!({"refusal": "No"}), json!({"content": " way", "refusal": "."})],
+	&["No", " way", "."],
+)]
+fn sends_refusal_in_its_own_block(#[case] deltas: Vec<Value>, #[case] blocks: &[&str]) {
+	let pieces = || {
+		let mut pieces: Vec<Piece> = deltas
+			.iter()
+			.map(|delta| chunk(&json!({"index": 0, "delta": delta})))
+			.collect();
+		pieces.extend([finish("stop"), usage(3, 2, 5), done()]);
+		pieces
+	};
+	let logged = assert_chunk_boundaries_preserve_reply(run, pieces);
+	assert_eq!(logged["completion"], json!([blocks.concat()]));
+
+	let output = run(pieces());
+	let mut sent = vec![String::new(); output.of_type("content_block_start").len()];
+	for event in output.of_type("content_block_delta") {
+		let index = event["index"].as_u64().unwrap() as usize;
+		sent[index].push_str(event["delta"]["text"].as_str().unwrap());
+	}
+	assert_eq!(sent, blocks);
+	let endings = output.of_type("message_delta");
+	assert_eq!(endings.len(), 1);
+	assert_eq!(endings[0]["delta"]["stop_reason"], "refusal");
+	assert_eq!(json!(output.dropped), json!({}));
+
+	let unlogged = run_with(pieces(), LIMIT, LogContentFields::default(), true);
+	assert_eq!(unlogged.text, output.text);
+	assert_eq!(unlogged.telemetry.completion, None);
+}
+
+#[test]
+fn refusal_deltas_count_toward_token_timing() {
+	let output = run(vec![
+		refusal("n"),
+		refusal("o."),
+		finish("stop"),
+		usage(3, 2, 5),
+	]);
+	assert_eq!(gaps(&output.telemetry), 1);
+}
+
 #[test]
 fn logs_reported_token_counts() {
 	let output = run(vec![
@@ -703,14 +759,13 @@ fn reports_dropped_fields() {
 		]
 	};
 	let logged = assert_chunk_boundaries_preserve_reply(run, pieces);
-	assert_eq!(logged["completion"], json!(["a"]));
+	assert_eq!(logged["completion"], json!(["ano"]));
 	let output = run(pieces());
 	assert_eq!(
 		json!(output.dropped),
 		json!({
 			"unread": [
 				"choices[1]",
-				"choices[0].delta.refusal",
 				"choices[0].delta.function_call",
 			],
 			"unsupported": [
@@ -772,6 +827,10 @@ fn usage(prompt: u64, completion: u64, total: u64) -> Piece {
 
 fn text(content: &str) -> Piece {
 	chunk(&json!({"index": 0, "delta": {"content": content}}))
+}
+
+fn refusal(refusal: &str) -> Piece {
+	chunk(&json!({"index": 0, "delta": {"refusal": refusal}}))
 }
 
 fn finish(reason: &str) -> Piece {

@@ -18,7 +18,7 @@
 //! This is not 100% accurate: a guard that needs full-response context, or a
 //! pattern spanning more than the overlap window, can be missed.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -283,6 +283,36 @@ impl ResponseDelta {
 	}
 }
 
+/// The most refusal parts remembered at once. Past it, a repeated refusal is evaluated again.
+const MAX_EVALUATED_REFUSALS: usize = 256;
+
+/// A final refusal event can repeat earlier deltas or contain the entire refusal.
+#[derive(Default)]
+struct EvaluatedRefusals(HashSet<(u64, u64)>);
+
+impl EvaluatedRefusals {
+	/// Returns whether the event's part is new. An event without indexes always counts as new.
+	fn insert(&mut self, event: &serde_json::Value) -> bool {
+		let index = |key| event.get(key).and_then(serde_json::Value::as_u64);
+		let (Some(output), Some(content)) = (index("output_index"), index("content_index")) else {
+			return true;
+		};
+		let new = self.0.insert((output, content));
+		if self.0.len() > MAX_EVALUATED_REFUSALS {
+			self.0.clear();
+			self.0.insert((output, content));
+		}
+		new
+	}
+
+	fn finish_item(&mut self, event: &serde_json::Value) {
+		let finished = event
+			.get("output_index")
+			.and_then(serde_json::Value::as_u64);
+		self.0.retain(|(output, _)| Some(*output) != finished);
+	}
+}
+
 pin_project! {
 	// An `http_body::Body` wrapper that implements windowed guardrail evaluation.
 	pub struct GuardedSseBody {
@@ -295,6 +325,7 @@ pin_project! {
 		held_bytes: usize,
 		pending_text: ResponseDelta,
 		overlap_tail: ResponseDelta,
+		evaluated_refusals: EvaluatedRefusals,
 		sse_decoder: SseDecoder,
 		decode_buffer: bytes::BytesMut,
 		state: GuardedBodyState,
@@ -345,6 +376,7 @@ impl GuardedSseBody {
 			held_bytes: 0,
 			pending_text: ResponseDelta::default(),
 			overlap_tail: ResponseDelta::default(),
+			evaluated_refusals: EvaluatedRefusals::default(),
 			sse_decoder: SseDecoder::new(buffer_limit),
 			decode_buffer: bytes::BytesMut::new(),
 			state: GuardedBodyState::Buffering,
@@ -353,7 +385,10 @@ impl GuardedSseBody {
 	}
 
 	/// Extract text and reasoning deltas from an SSE event's data if present.
-	fn extract_text_delta(data: Bytes) -> Option<ResponseDelta> {
+	fn extract_text_delta(
+		data: Bytes,
+		evaluated_refusals: &mut EvaluatedRefusals,
+	) -> Option<ResponseDelta> {
 		if data.as_ref() == b"[DONE]" {
 			return None;
 		}
@@ -366,6 +401,26 @@ impl GuardedSseBody {
 				out.text = str_at(&v, "delta")?;
 				return Some(out);
 			},
+			Some("response.refusal.delta") => {
+				out.text = str_at(&v, "delta")?;
+				if !out.text.is_empty() {
+					evaluated_refusals.insert(&v);
+				}
+				return Some(out);
+			},
+			Some(kind @ ("response.refusal.done" | "response.content_part.done")) => {
+				let part = if kind == "response.refusal.done" {
+					&v
+				} else {
+					v.get("part")?
+				};
+				out.text = str_at(part, "refusal").filter(|refusal| !refusal.is_empty())?;
+				return evaluated_refusals.insert(&v).then_some(out);
+			},
+			Some("response.output_item.done") => {
+				evaluated_refusals.finish_item(&v);
+				return None;
+			},
 			Some("response.reasoning_text.delta" | "response.reasoning_summary_text.delta") => {
 				out.reasoning = str_at(&v, "delta")?;
 				return Some(out);
@@ -376,6 +431,7 @@ impl GuardedSseBody {
 		if let Some(choices) = v.get("choices").and_then(|c| c.as_array()) {
 			for delta in choices.iter().filter_map(|c| c.get("delta")) {
 				out.text.extend(str_at(delta, "content"));
+				out.text.extend(str_at(delta, "refusal"));
 				out.reasoning.extend(str_at(delta, "reasoning"));
 				out.reasoning.extend(str_at(delta, "reasoning_content"));
 				for detail in delta
@@ -511,7 +567,7 @@ impl http_body::Body for GuardedSseBody {
 								.decode(this.decode_buffer)
 								.expect("decoding SSE fails only at end of stream")
 							{
-								take_text_delta(sse_frame, this.pending_text);
+								take_text_delta(sse_frame, this.pending_text, this.evaluated_refusals);
 							}
 
 							let over_limit = *this.held_bytes >= *this.buffer_limit;
@@ -532,7 +588,9 @@ impl http_body::Body for GuardedSseBody {
 						Poll::Ready(None) => {
 							loop {
 								match this.sse_decoder.decode_eof(this.decode_buffer) {
-									Ok(Some(sse_frame)) => take_text_delta(sse_frame, this.pending_text),
+									Ok(Some(sse_frame)) => {
+										take_text_delta(sse_frame, this.pending_text, this.evaluated_refusals)
+									},
 									Ok(None) => break,
 									Err(e) => {
 										warn!("SSE decode error at EOF in streaming guardrail body: {e}");
@@ -594,10 +652,14 @@ fn take_decoded(
 }
 
 /// An oversized event isn't evaluated, but its bytes are still forwarded.
-fn take_text_delta(frame: SseFrame, pending_text: &mut ResponseDelta) {
+fn take_text_delta(
+	frame: SseFrame,
+	pending_text: &mut ResponseDelta,
+	evaluated_refusals: &mut EvaluatedRefusals,
+) {
 	match frame {
 		SseFrame::Event(data) => {
-			if let Some(delta) = GuardedSseBody::extract_text_delta(data) {
+			if let Some(delta) = GuardedSseBody::extract_text_delta(data, evaluated_refusals) {
 				pending_text.append(delta);
 			}
 		},
@@ -612,6 +674,18 @@ mod tests {
 	use http_body_util::BodyExt as _;
 
 	use super::*;
+
+	struct RecordingEvaluator(Arc<std::sync::Mutex<Vec<String>>>);
+
+	impl StreamingEvaluator for RecordingEvaluator {
+		fn evaluate<'a>(
+			&'a mut self,
+			window: &'a str,
+		) -> BoxFuture<'a, anyhow::Result<Option<StreamingGuardrailOutcome>>> {
+			self.0.lock().unwrap().push(window.to_string());
+			Box::pin(async move { Ok(None) })
+		}
+	}
 
 	struct PassEvaluator;
 
@@ -886,8 +960,89 @@ mod tests {
 	}
 
 	fn text_delta(chunk: serde_json::Value) -> Option<Vec<String>> {
-		GuardedSseBody::extract_text_delta(Bytes::from(chunk.to_string()))
-			.map(|mut delta| delta.take_windows(&mut ResponseDelta::default()))
+		GuardedSseBody::extract_text_delta(
+			Bytes::from(chunk.to_string()),
+			&mut EvaluatedRefusals::default(),
+		)
+		.map(|mut delta| delta.take_windows(&mut ResponseDelta::default()))
+	}
+
+	fn refusal_delta(output: u64, content: u64, text: &str) -> serde_json::Value {
+		serde_json::json!({"type": "response.refusal.delta", "output_index": output,
+			"content_index": content, "delta": text})
+	}
+
+	fn refusal_done(output: u64, content: u64, text: &str) -> serde_json::Value {
+		serde_json::json!({"type": "response.refusal.done", "output_index": output,
+			"content_index": content, "refusal": text})
+	}
+
+	fn refusal_part_done(output: u64, content: u64, text: &str) -> serde_json::Value {
+		serde_json::json!({"type": "response.content_part.done", "output_index": output,
+			"content_index": content, "part": {"type": "refusal", "refusal": text}})
+	}
+
+	#[rstest::rstest]
+	#[case::streamed(
+		vec![refusal_delta(0, 0, "N"), refusal_delta(0, 0, "o."), refusal_done(0, 0, "No."), refusal_part_done(0, 0, "No.")],
+		"No.",
+	)]
+	#[case::final_events(vec![refusal_done(0, 0, "No."), refusal_part_done(0, 0, "No.")], "No.")]
+	#[case::final_part(vec![refusal_part_done(0, 0, "No.")], "No.")]
+	#[case::empty_events_before_final_part(
+		vec![refusal_delta(0, 0, ""), refusal_done(0, 0, ""), refusal_part_done(0, 0, "No.")],
+		"No.",
+	)]
+	#[case::parts_finish_after_all_deltas(
+		vec![refusal_delta(0, 0, "No."), refusal_delta(0, 1, "Never."), refusal_done(0, 0, "No."), refusal_done(0, 1, "Never.")],
+		"No.Never.",
+	)]
+	#[case::same_content_index_in_the_next_item(
+		vec![refusal_delta(0, 0, "No."), refusal_done(0, 0, "No."), refusal_part_done(1, 0, "Never.")],
+		"No.Never.",
+	)]
+	#[case::missing_indexes(
+		vec![
+			serde_json::json!({"type": "response.refusal.done", "refusal": "No."}),
+			serde_json::json!({"type": "response.refusal.done", "refusal": "Never."}),
+		],
+		"No.Never.",
+	)]
+	#[case::text_part(
+		vec![serde_json::json!({"type": "response.content_part.done", "output_index": 0, "content_index": 0,
+			"part": {"type": "output_text", "text": "Hi"}})],
+		"",
+	)]
+	#[tokio::test]
+	async fn evaluates_each_refusal_once(
+		#[case] events: Vec<serde_json::Value>,
+		#[case] expected: &str,
+	) {
+		let sent: Vec<Bytes> = events
+			.iter()
+			.map(|event| sse_bytes(&event.to_string()))
+			.collect();
+		let windows = Arc::new(std::sync::Mutex::new(Vec::new()));
+		let guarded = GuardedSseBody::new(
+			make_body(sent.clone()),
+			vec![Box::new(RecordingEvaluator(windows.clone()))],
+			1024 * 1024,
+			None,
+		);
+		assert_eq!(guarded.collect().await.unwrap().to_bytes(), sent.concat());
+		assert_eq!(windows.lock().unwrap().concat(), expected);
+	}
+
+	#[test]
+	fn evaluated_refusals_stay_bounded() {
+		let mut evaluated = EvaluatedRefusals::default();
+		for content in 0..3 * MAX_EVALUATED_REFUSALS as u64 {
+			assert!(evaluated.insert(&refusal_delta(0, content, "No.")));
+			assert!(!evaluated.insert(&refusal_done(0, content, "No.")));
+			assert!(evaluated.0.len() <= MAX_EVALUATED_REFUSALS);
+		}
+		evaluated.finish_item(&serde_json::json!({"output_index": 0}));
+		assert!(evaluated.0.is_empty());
 	}
 
 	#[test]
@@ -943,8 +1098,14 @@ mod tests {
 	#[case::second_choice(serde_json::json!({"choices": [{"delta": {"content": "fine"}}, {"delta": {"reasoning_content": "forbidden"}}]}))]
 	#[case::anthropic(serde_json::json!({"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "forbidden"}}))]
 	#[case::anthropic_start(serde_json::json!({"type": "content_block_start", "content_block": {"type": "thinking", "thinking": "forbidden", "signature": "opaque"}}))]
+	#[case::responses_refusal(serde_json::json!({"type": "response.refusal.delta", "delta": "forbidden"}))]
+	#[case::responses_final_refusal(serde_json::json!({"type": "response.refusal.done", "refusal": "forbidden"}))]
+	#[case::responses_final_refusal_part(serde_json::json!({"type": "response.content_part.done", "output_index": 0, "content_index": 0, "part": {"type": "refusal", "refusal": "forbidden"}}))]
+	#[case::completions_refusal(serde_json::json!({"choices": [{"delta": {"content": null, "refusal": "forbidden"}}]}))]
 	#[tokio::test]
-	async fn reasoning_delta_is_blocked_before_forwarding(#[case] chunk: serde_json::Value) {
+	async fn reasoning_or_refusal_delta_is_blocked_before_forwarding(
+		#[case] chunk: serde_json::Value,
+	) {
 		let chunk = sse_bytes(&chunk.to_string());
 		// Exercise partial SSE frames as well as reasoning-only responses at EOF.
 		let split = chunk.len() / 2;
