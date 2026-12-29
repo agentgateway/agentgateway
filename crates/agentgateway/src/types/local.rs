@@ -2862,6 +2862,9 @@ struct LocalLLMPolicy {
 	/// Retry matching failed upstream requests.
 	#[serde(default)]
 	retry: Option<retry::Policy>,
+	/// Choose the model for each request with CEL, instead of or in addition to the requested model.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	model_routing: Option<llm::model_router::ModelRouting>,
 	/// Credentials the LLM routes accept; at least one must be present. An empty list allows
 	/// unauthenticated requests.
 	#[serde(default)]
@@ -5239,6 +5242,7 @@ async fn convert_llm_config(
 	let mut routes = Vec::new();
 	let mut llm_request_policies = Vec::new();
 	let mut shared_prompt_guard = None;
+	let mut model_routing = None;
 	let (listener_gateway_policies, listener_route_policies) = if let Some(pol) = policies {
 		let LocalLLMPolicy {
 			gateway,
@@ -5248,8 +5252,10 @@ async fn convert_llm_config(
 			remote_rate_limit,
 			timeout,
 			retry,
+			model_routing: routing,
 			require_authentication,
 		} = pol;
+		model_routing = routing;
 		// Guardrail is per-model config, but we let users configure it top level. Pull it out here.
 		if let Some(guard) = &guardrails {
 			guard.validate().map_err(anyhow::Error::msg)?;
@@ -5661,7 +5667,8 @@ async fn convert_llm_config(
 
 	let router = llm::model_router::ModelRouter::new(router_models, router_virtual_models)
 		.with_path_prefix(path_prefix.to_string())
-		.with_discovery(discovery);
+		.with_discovery(discovery)
+		.with_routing(model_routing);
 	let router_backend_key = strng::new("llm:router");
 	all_backends.push(BackendWithPolicies {
 		backend: Backend::LLMRouter(local_name(router_backend_key.clone()), Arc::new(router)),
