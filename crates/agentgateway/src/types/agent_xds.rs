@@ -1901,6 +1901,7 @@ impl ModelRoute {
 						.collect::<Result<Vec<_>, _>>()?,
 				};
 				ModelRouteKind::Concrete(llm::model_router::ModelRoute {
+					condition: None,
 					metadata: None,
 					route_key: Some(strng::new(&s.key)),
 					discovery: concrete.discovery_provider.as_ref().and_then(|provider| {

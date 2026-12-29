@@ -4101,10 +4101,30 @@ llm:
   gateways: llm-internal
   models:
   - name: gpt-5
+    condition: 'source.substrate.actor.uid == "uid-2" && source.substrate.actor.name == "other-actor" && source.substrate.actor.atespace == "demo"'
+    id: other-exact
     provider: openAI
-    authorization:
-      rules:
-      - 'source.substrate.actor.uid == "uid-1" && source.substrate.actor.name == "my-actor" && source.substrate.actor.atespace == "demo"'
+    params:
+      baseUrl: http://{provider}/v1
+      apiKey: other-key
+  - name: gpt-5
+    condition: 'source.substrate.actor.uid == "uid-1" && source.substrate.actor.name == "my-actor" && source.substrate.actor.atespace == "demo"'
+    id: actor-exact
+    provider: openAI
+    params:
+      baseUrl: http://{provider}/v1
+      apiKey: gateway-provider-key
+  - name: gpt-6
+    condition: 'source.substrate.actor.uid == "uid-2" && source.substrate.actor.name == "other-actor" && source.substrate.actor.atespace == "demo"'
+    id: other-second
+    provider: openAI
+    params:
+      baseUrl: http://{provider}/v1
+      apiKey: other-key
+  - name: "*"
+    condition: 'source.substrate.actor.uid == "uid-1" && source.substrate.actor.name == "my-actor" && source.substrate.actor.atespace == "demo"'
+    id: actor-default
+    provider: openAI
     params:
       baseUrl: http://{provider}/v1
       apiKey: gateway-provider-key
@@ -4183,6 +4203,30 @@ policies:
 		"Bearer sandbox-placeholder"
 	);
 
+	let (status, body) = actor_tunnel_request(
+		&gateway,
+		EGRESS_BIND,
+		80,
+		actor_get_request("llm.internal", "/v1/models"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	let data = body["data"].as_array().unwrap();
+	assert!(data.iter().any(|v| v["id"] == "gpt-5"));
+	assert!(data.iter().all(|v| v["id"] != "gpt-6"));
+	let (status, body) = actor_tunnel_request(
+		&gateway,
+		EGRESS_BIND,
+		80,
+		actor_completions_request("gpt-6"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK, "{body}");
+	assert_eq!(
+		upstream_requests().await[2].headers[header::AUTHORIZATION],
+		"Bearer gateway-provider-key"
+	);
+
 	// An actor whose policy has no rule for `llm.internal` is denied by the egress policy itself.
 	policy.lock().unwrap().rules = rules[1..].to_vec();
 	let (status, body) = actor_tunnel_request(
@@ -4194,7 +4238,7 @@ policies:
 	.await;
 	assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 	assert_eq!(body, "actor egress policy denied");
-	assert_eq!(upstream_requests().await.len(), 2);
+	assert_eq!(upstream_requests().await.len(), 3);
 }
 
 /// An MCP server over Streamable HTTP that answers `initialize` in plain JSON.
