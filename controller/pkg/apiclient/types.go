@@ -5,7 +5,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/Masterminds/semver/v3"
 	"istio.io/istio/pkg/config/schema/gatewayapi"
 	"istio.io/istio/pkg/config/schema/kubeclient"
 	"istio.io/istio/pkg/kube"
@@ -105,7 +104,7 @@ var RegisterTypes = sync.OnceFunc(func() {
 	)
 	// UDPRoute v1 is served from Gateway API v1.6. Older CRDs only serve v1alpha2, so the CRD
 	// watcher must treat them as absent rather than let the v1 informer fail to sync.
-	gatewayapi.MinimumCRDVersions[wellknown.UDPRouteCRDName] = semver.New(1, 6, 0, "", "")
+	gatewayapi.MinimumCRDVersions[wellknown.UDPRouteCRDName] = minimumCRDVersions[wellknown.UDPRouteCRDName]
 	kubeclient.Register(
 		wellknown.UDPRouteGVR,
 		wellknown.UDPRouteGVK,

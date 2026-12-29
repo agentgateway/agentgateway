@@ -5,7 +5,6 @@ import (
 	networkingclient "istio.io/client-go/pkg/apis/networking/v1"
 	"istio.io/istio/pilot/pkg/serviceregistry/ambient"
 	"istio.io/istio/pkg/config/schema/gvr"
-	istiokube "istio.io/istio/pkg/kube"
 	"istio.io/istio/pkg/kube/kclient"
 	"istio.io/istio/pkg/kube/kubetypes"
 	"istio.io/istio/pkg/ptr"
@@ -189,7 +188,7 @@ func NewAgwCollections(
 			ObjectFilter: client.ObjectFilter(),
 		}), krtOptions.ToOptions("informer/Nodes")...),
 		Pods: krtutil.WrapClient(kclient.NewFiltered[*corev1.Pod](client, kclient.Filter{
-			ObjectTransform: istiokube.StripPodUnusedFields,
+			ObjectTransform: apiclient.StripPodUnusedFields,
 			ObjectFilter:    client.ObjectFilter(),
 		}), krtOptions.ToOptions("informer/Pods")...),
 

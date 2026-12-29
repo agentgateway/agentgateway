@@ -18,7 +18,7 @@ import (
 
 	"github.com/Masterminds/sprig/v3"
 	"github.com/agentgateway/krt"
-	"istio.io/istio/pkg/kube"
+	"github.com/agentgateway/krt/kube"
 	"istio.io/istio/pkg/kube/controllers"
 	istiolog "istio.io/istio/pkg/log"
 	"istio.io/istio/pkg/slices"
@@ -29,6 +29,7 @@ import (
 	agwv1alpha1 "github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/testutils"
+	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
 	"github.com/agentgateway/agentgateway/controller/pkg/syncer/krtxds"
 )
@@ -55,7 +56,7 @@ import (
 //	go test ./pkg/agentgateway/translator/ -run '^$' -bench 'BenchmarkSyncer/httproutes/refresh=httproute' -benchmem
 func BenchmarkSyncer(b *testing.B) {
 	// This does some lazy-loading, so load it upfront out of the benchmark
-	_ = kube.NewFakeClient()
+	_ = kube.NewFakeClient(apiclient.Registry)
 	gateways, gatewayConfigs := gatewayConfigs()
 
 	// Each app has a Service, a Pod, and an HTTPRoute attached directly to every gateway.
@@ -314,7 +315,7 @@ func renderInstance(t testing.TB, tmpl *template.Template, cfg benchConfig, inst
 		if isEmptyYAML(doc) {
 			continue
 		}
-		o, _, err := kube.IstioCodec.UniversalDeserializer().Decode([]byte(doc), nil, nil)
+		o, _, err := apiclient.Registry.Codecs.UniversalDeserializer().Decode([]byte(doc), nil, nil)
 		if err != nil {
 			t.Fatalf("decode %s: %v\n%s", cfg.Template, err, doc)
 		}

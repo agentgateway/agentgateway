@@ -10,10 +10,9 @@ import (
 
 	"github.com/agentgateway/krt"
 	"github.com/agentgateway/krt/krttest"
-	krtkube "github.com/agentgateway/krt/kube"
+	"github.com/agentgateway/krt/kube"
 	networkingclient "istio.io/client-go/pkg/apis/networking/v1"
 	"istio.io/istio/pilot/test/util"
-	"istio.io/istio/pkg/kube"
 	"istio.io/istio/pkg/test"
 	"istio.io/istio/pkg/test/util/assert"
 	"istio.io/istio/pkg/test/util/file"
@@ -33,6 +32,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/policyselection"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/remotehttp"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/translator"
+	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient/fake"
 	"github.com/agentgateway/agentgateway/controller/pkg/controller"
 	"github.com/agentgateway/agentgateway/controller/pkg/deployer"
@@ -245,7 +245,7 @@ func BuildMockPolicyContext(t test.Failer, inputs []any) plugins.PolicyCtx {
 }
 
 func BuildMockCollection(t test.Failer, inputs []any) *plugins.AgwCollections {
-	mock := krttest.NewMock(t, &krtkube.Registry{Codecs: kube.IstioCodec}, inputs)
+	mock := krttest.NewMock(t, apiclient.Registry, inputs)
 	// Create a stop channel for collections that need it
 	krtOpts := krtutil.NewKrtOptions(test.NewStop(t), nil)
 	col := &plugins.AgwCollections{
