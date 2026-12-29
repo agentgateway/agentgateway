@@ -2,11 +2,11 @@ package meshconfig
 
 import (
 	"github.com/agentgateway/krt"
-	"istio.io/istio/pilot/pkg/serviceregistry/ambient"
 	"istio.io/istio/pkg/config/mesh"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/agentgateway/agentgateway/controller/pkg/ambient"
 	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
 )
 

@@ -62,7 +62,7 @@ type AgentgatewayAddressBuilderFunc func(agw *plugins.AgwCollections, krtopts kr
 
 // WithBuildAddressCollections provides a function to build the address collections for the syncer.
 // This gives full control over how ServiceInfo and WorkloadInfo are constructed from the
-// AgwCollections. The default implementation uses the istio ambient builder (see
+// AgwCollections. The default implementation uses the local ambient builder (see
 // defaultBuildAddressCollections in syncer.go).
 func WithBuildAddressCollections(f AgentgatewayAddressBuilderFunc) AgentgatewaySyncerOption {
 	return func(o *agentgatewaySyncerConfig) {

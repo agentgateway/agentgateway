@@ -5,13 +5,13 @@ import (
 	"fmt"
 
 	"github.com/agentgateway/krt"
-	"istio.io/istio/pilot/pkg/serviceregistry/ambient"
 	"istio.io/istio/pkg/util/smallset"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/annotations"
+	"github.com/agentgateway/agentgateway/controller/pkg/ambient"
 	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
 	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 	"github.com/agentgateway/agentgateway/controller/pkg/util/sets"

@@ -1,9 +1,6 @@
 package krtutil
 
-import (
-	"github.com/agentgateway/krt"
-	istiokrt "istio.io/istio/pkg/kube/krt"
-)
+import "github.com/agentgateway/krt"
 
 type KrtOptions struct {
 	Stop     <-chan struct{}
@@ -18,10 +15,6 @@ func NewKrtOptions(stop <-chan struct{}, debugger *krt.DebugHandler) KrtOptions 
 		Stop:     stop,
 		Debugger: debugger,
 	}
-}
-
-func (k KrtOptions) ToIstio() istiokrt.OptionsBuilder {
-	return istiokrt.NewOptionsBuilder(k.Stop, k.namePrefix, nil)
 }
 
 func (k KrtOptions) WithPrefix(name string) KrtOptions {
