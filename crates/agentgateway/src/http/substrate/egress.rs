@@ -1084,6 +1084,13 @@ fn matching_rule<'a>(
 	})
 }
 
+/// The lowest `(hostname, port)` rank wins. Exact names beat single-label wildcards,
+/// which beat `*`. TCP rules require an exact name. For equal hostname ranks, a
+/// listed port or protocol default beats all ports.
+///
+/// CONNECT compares all protocols. A tie for best rank leaves protocol detection
+/// in control so rule order cannot select raw TCP. Other phases keep the first match
+/// at the best rank.
 fn matching_destination_rule<'a>(
 	policy: &'a protos::ateapi::EgressPolicy,
 	hostname: &str,

@@ -1887,13 +1887,8 @@ async fn open_named_actor_egress_tunnel(
 	open_actor_egress_tunnel_to(gateway, &format!("127.0.0.2:{port}"), http2, actor).await
 }
 
-async fn open_actor_egress_tunnel_to(
-	gateway: &TestBind,
-	authority: &str,
-	http2: bool,
-	actor: &str,
-) -> tokio_util::either::Either<tokio::io::DuplexStream, TokioIo<hyper::upgrade::Upgraded>> {
-	let mut io = gateway.serve_tunnel_with_tls_info(
+fn actor_egress_connection(gateway: &TestBind, actor: &str) -> tokio::io::DuplexStream {
+	gateway.serve_tunnel_with_tls_info(
 		strng::literal!("outer"),
 		Some(TLSConnectionInfo {
 			src_identity: Some(TlsInfo {
@@ -1907,7 +1902,16 @@ async fn open_actor_egress_tunnel_to(
 			}),
 			..Default::default()
 		}),
-	);
+	)
+}
+
+async fn open_actor_egress_tunnel_to(
+	gateway: &TestBind,
+	authority: &str,
+	http2: bool,
+	actor: &str,
+) -> tokio_util::either::Either<tokio::io::DuplexStream, TokioIo<hyper::upgrade::Upgraded>> {
+	let mut io = actor_egress_connection(gateway, actor);
 	if http2 {
 		let (mut sender, connection) =
 			hyper::client::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new())
@@ -1939,6 +1943,40 @@ async fn open_actor_egress_tunnel_to(
 	}
 	assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200 OK\r\n"));
 	tokio_util::either::Either::Left(io)
+}
+
+#[rstest::rstest]
+#[case(tonic::Code::Unavailable, StatusCode::SERVICE_UNAVAILABLE)]
+#[case(tonic::Code::NotFound, StatusCode::FORBIDDEN)]
+#[tokio::test]
+async fn substrate_egress_rejects_hostname_connect_on_policy_error(
+	#[case] code: tonic::Code,
+	#[case] expected: StatusCode,
+) {
+	let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = upstream.local_addr().unwrap();
+	let (gateway, _api) = substrate_tls_gateway(
+		Err(tonic::Status::new(code, "egress policy lookup failed")),
+		ActorState::Running,
+		address,
+		None,
+	)
+	.await;
+	let authority = format!("localhost:{}", address.port());
+	let request = ::http::Request::builder()
+		.method(Method::CONNECT)
+		.uri(&authority)
+		.header(header::HOST, &authority)
+		.body(Body::empty())
+		.unwrap();
+	let (status, _, _) = actor_exchange(actor_egress_connection(&gateway, "my-actor"), request).await;
+	assert_eq!(status, expected);
+	assert!(
+		tokio::time::timeout(Duration::from_millis(50), upstream.accept())
+			.await
+			.is_err(),
+		"denied CONNECT dialed the TCP backend"
+	);
 }
 
 #[tokio::test]
@@ -1976,7 +2014,16 @@ async fn substrate_egress_relays_dns_correlated_tcp_without_client_bytes() {
 		],
 		..Default::default()
 	};
-	let (gateway, _api) = substrate_tls_gateway(Ok(policy), ActorState::Running, address, None).await;
+	let (mut gateway, _api) =
+		substrate_tls_gateway(Ok(policy), ActorState::Running, address, None).await;
+	gateway
+		.attach_frontend_policy_with_port(
+			json!({
+				"networkAuthorization": { "rules": ["destination.hostname == 'localhost'"] }
+			}),
+			Some(port),
+		)
+		.await;
 	let authority = format!("localhost:{port}");
 	let mut io = match open_actor_egress_tunnel_to(&gateway, &authority, false, "my-actor").await {
 		tokio_util::either::Either::Left(io) => io,
