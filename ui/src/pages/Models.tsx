@@ -86,6 +86,8 @@ import {
 } from '@/modelResolution';
 import { outgoingModel } from '@/outgoingModel';
 import { DumpModelsView } from '@/pages/models/DumpModelsView';
+import { EmailTokenizationEditor } from '@/pages/models/EmailTokenizationEditor';
+import { setEmailTokenization } from '@/pages/models/emailTokenization';
 import { useModelActivity } from '@/pages/models/ModelActivity';
 import { ModelInventory } from '@/pages/models/ModelInventory';
 import { ModelMatchesEditor, normalizeMatches } from '@/pages/models/ModelMatchesEditor';
@@ -1324,6 +1326,19 @@ function ModelEditor(props: {
 			{providerSelected && reached > 2 ? (
 				<AdvancedStep>
 					<div className="model-advanced-sections">
+						<EmailTokenizationEditor
+							value={model.guardrails?.tokenization?.email}
+							scope="model"
+							providerName={reference ?? undefined}
+							provider={sharedProvider}
+							disabled={props.saving || fixedAndTransformed}
+							onChange={email =>
+								update({
+									model: { ...model, guardrails: setEmailTokenization(model.guardrails, email) }
+								})
+							}
+						/>
+
 						<ModelMatchesEditor
 							matches={model.matches ?? []}
 							onChange={matches => update({ model: { ...model, matches } })}

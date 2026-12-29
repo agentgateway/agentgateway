@@ -16,6 +16,14 @@ llm:
 
 The selected concrete model's `guardrails.tokenization.email` takes precedence over its referenced named provider's `defaults.guardrails.tokenization.email`, then the global value. The default is disabled. `false` explicitly disables tokenization. Removing `email` restores inheritance, including when `tokenization: {}` is present. Virtual models use the value of the concrete target selected for each attempt.
 
+The named-provider and concrete-model editors also expose an **Email tokenization** selector. In the model editor, open **Advanced** to find it:
+
+- **Inherit** removes the local `email` override and uses the provider/global setting.
+- **Enabled** writes `email: true` at that scope.
+- **Disabled** writes `email: false` at that scope.
+
+The selector shows the effective value and its source. If an inherited setting cannot be read, the UI reports it as unavailable. Saving a tokenization change preserves unrelated guardrails and provider defaults.
+
 ```yaml
 llm:
   policies:

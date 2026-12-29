@@ -7,6 +7,8 @@ import { Drawer, Field } from '@/components/Primitives';
 import { ProviderIcon } from '@/components/ProviderIcon';
 import { SetupStep } from '@/components/SetupStep';
 import { makeEmptyLlmProvider, providerDisplayName, providerLabel } from '@/config';
+import { EmailTokenizationEditor } from '@/pages/models/EmailTokenizationEditor';
+import { setEmailTokenization } from '@/pages/models/emailTokenization';
 import { connectionErrors, ProviderConfigEditor } from '@/pages/models/ProviderConfigEditor';
 import { cleanEmpty } from '@/policies/policyUtils';
 import type { SchemaHelp } from '@/schemaHelp';
@@ -166,6 +168,22 @@ export function ProviderEditor(props: {
 
 				{providerEditor('credentials')}
 			</SetupStep>
+			{provider.provider ? (
+				<EmailTokenizationEditor
+					value={provider.defaults?.guardrails?.tokenization?.email}
+					scope="provider"
+					disabled={props.saving}
+					onChange={email =>
+						setProvider(current => {
+							const defaults = { ...current.defaults };
+							const guardrails = setEmailTokenization(defaults.guardrails, email);
+							if (guardrails) defaults.guardrails = guardrails;
+							else delete defaults.guardrails;
+							return { ...current, defaults: Object.keys(defaults).length ? defaults : undefined };
+						})
+					}
+				/>
+			) : null}
 		</Drawer>
 	);
 }
