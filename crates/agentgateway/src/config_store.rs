@@ -790,12 +790,37 @@ fn file_mcp_resource<'a>(
 		.find(|value| resource_id(kind, value).is_ok_and(|current| current == name))
 }
 
+fn check_file_mcp_target(config: &Value, kind: ConfigResourceKind, id: &str) -> anyhow::Result<()> {
+	if kind != ConfigResourceKind::McpTarget {
+		return Ok(());
+	}
+	let (endpoint, name) = split_mcp_endpoint_id(id);
+	let Some(targets) = file_mcp_container(config, endpoint)
+		.and_then(|container| container.get("targets"))
+		.and_then(Value::as_array)
+	else {
+		return Ok(());
+	};
+	if targets
+		.iter()
+		.filter(|t| t.get("name").and_then(Value::as_str) == Some(name))
+		.nth(1)
+		.is_some()
+	{
+		return Err(
+			ConfigResourceError::Conflict(format!("multiple file targets match {kind}/{id}")).into(),
+		);
+	}
+	Ok(())
+}
+
 fn upsert_file_mcp_resource(
 	config: &mut Value,
 	prepared: &PreparedResource,
 	previous_id: Option<&str>,
 ) -> anyhow::Result<()> {
 	let kind = prepared.kind;
+	check_file_mcp_target(config, kind, previous_id.unwrap_or(&prepared.id))?;
 	let (endpoint, name, value) = from_endpoint_scoped(&prepared.id, prepared.value.clone());
 	if kind == ConfigResourceKind::McpTarget && value.get("id").is_some() {
 		return Err(
@@ -847,6 +872,7 @@ fn delete_file_mcp_resource(
 	kind: ConfigResourceKind,
 	id: &str,
 ) -> anyhow::Result<bool> {
+	check_file_mcp_target(config, kind, id)?;
 	let (endpoint, name) = split_mcp_endpoint_id(id);
 	if file_mcp_container(config, endpoint).is_none() {
 		return Ok(false);
@@ -4033,6 +4059,20 @@ routes:
 				.contains("config resource traffic.route/api conflicts with file-owned resource"),
 			"unexpected error: {err}"
 		);
+	}
+
+	#[test]
+	fn file_mcp_writes_reject_ambiguous_target_names() {
+		let kind = ConfigResourceKind::McpTarget;
+		let mut config = json!({"mcp": {"targets": [
+			{"name":"tools", "condition":"true", "stdio":{"cmd":"a"}},
+			{"name":"tools", "condition":"false", "stdio":{"cmd":"b"}}
+		]}});
+		let original = config.clone();
+		let target = prepare_resource(kind, original["mcp"]["targets"][1].clone()).unwrap();
+		assert!(delete_file_config_resource(&mut config, kind, "tools").is_err());
+		assert!(upsert_file_config_resource(&mut config, &target, Some("tools")).is_err());
+		assert_eq!(config, original);
 	}
 
 	#[test]
