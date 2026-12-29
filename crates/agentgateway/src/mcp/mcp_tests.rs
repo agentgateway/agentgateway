@@ -365,6 +365,10 @@ async fn overlapping_target_names_are_rejected() {
 #[case(McpPrefixMode::Always, "mcp.tool.name == 'echo'")]
 #[case(McpPrefixMode::Conditional, "mcp.tool.name == 'echo'")]
 #[case(McpPrefixMode::Conditional, "request.headers['x-tool'] == 'echo'")]
+#[case(
+	McpPrefixMode::Conditional,
+	"'echo' in {request.headers['x-tool']: true}"
+)]
 #[tokio::test]
 async fn prefix_exposes_tool_to_target_conditions(
 	#[case] prefix_mode: McpPrefixMode,

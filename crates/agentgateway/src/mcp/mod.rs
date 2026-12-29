@@ -920,7 +920,16 @@ impl MCPInfo {
 }
 
 fn condition_needs_more_than_source(condition: &crate::cel::Expression) -> bool {
-	!(condition.attributes() - crate::cel::Attributes::Source).is_empty()
+	if !(condition.attributes() - crate::cel::Attributes::Source).is_empty() {
+		return true;
+	}
+	let mut other_input = false;
+	condition.ast().walk(&mut |node| {
+		if let ::cel::common::ast::Expr::Ident(name) = &node.expr {
+			other_input |= name != "source";
+		}
+	});
+	other_input
 }
 
 fn mcp_request_name(
