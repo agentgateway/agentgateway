@@ -619,19 +619,57 @@ fn disconnect_while_closing_logs_no_ending() {
 	assert_eq!(telemetry["output_messages"][0].get("finish_reason"), None);
 }
 
-#[test]
-fn done_alone_completes_empty_reply() {
-	let output = run(vec![done()]);
+#[rstest]
+#[case::done_alone(vec![done()], None)]
+#[case::role_only(vec![delta(&json!({"role": "assistant"})), done()], None)]
+#[case::empty_content(vec![delta(&json!({"content": ""})), done()], None)]
+#[case::empty_tool_calls(vec![delta(&json!({"tool_calls": []})), done()], None)]
+#[case::role_only_with_usage(vec![delta(&json!({"role": "assistant"})), usage(1, 1, 2), done()], Some(2))]
+fn done_without_output_or_finish_reason_fails_reply(
+	#[case] pieces: Vec<Piece>,
+	#[case] total_tokens: Option<u64>,
+) {
+	let output = run(pieces);
 	assert_eq!(
 		output.types(),
 		[
 			"response.created",
 			"response.in_progress",
-			"response.completed"
+			"response.failed"
 		]
 	);
-	assert_eq!(output.terminal()["response"]["model"], "");
-	assert_eq!(output.terminal()["response"]["output"], json!([]));
+	let response = &output.terminal()["response"];
+	assert_eq!(response["error"], unreadable_reply_error());
+	if let Some(total) = total_tokens {
+		assert_eq!(response["usage"]["total_tokens"], total);
+		assert_eq!(output.telemetry()["total_tokens"], total);
+	}
+}
+
+#[test]
+fn done_after_skipped_chunk_fails_reply() {
+	let output = run(vec![
+		event(&json!({"id": "c", "model": null,
+			"choices": [{"index": 0, "delta": {"content": "Hi"}, "finish_reason": "stop"}]})),
+		done(),
+	]);
+	assert_eq!(output.terminal()["type"], "response.failed");
+	assert_eq!(
+		output.terminal()["response"]["error"],
+		unreadable_reply_error()
+	);
+	assert_eq!(json!(output.dropped), json!({"unread": ["chunk"]}));
+}
+
+#[rstest]
+#[case::reasoning_only(vec![reasoning("Think"), done()])]
+#[case::signature_only(vec![delta(&json!({"reasoning_signature": "sig-1"})), done()])]
+#[case::tool_call_only(vec![call(0, Some("p"), Some("f"), Some("{}")), done()])]
+#[case::refusal_only(vec![delta(&json!({"refusal": "No."})), done()])]
+#[case::function_call_only(vec![delta(&json!({"function_call": {"name": "f", "arguments": "{}"}})), done()])]
+fn done_without_finish_reason_completes_reply_with_output(#[case] pieces: Vec<Piece>) {
+	let output = run(pieces);
+	assert_eq!(output.terminal()["type"], "response.completed");
 }
 
 #[rstest]
@@ -1204,6 +1242,11 @@ fn assert_failure_after_text(output: &Output, message: &str) {
 fn copilot_error() -> Value {
 	json!({"code": "server_error",
 		"message": "Upstream chat completion ended with finish_reason: error"})
+}
+
+fn unreadable_reply_error() -> Value {
+	json!({"code": "server_error",
+		"message": "could not read content or a finish reason from the upstream response"})
 }
 
 fn chunk(choice: &Value) -> Piece {
