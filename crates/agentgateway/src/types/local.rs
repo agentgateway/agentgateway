@@ -2731,6 +2731,12 @@ impl LocalBackendAuth {
 			Some(LocalBackendAuthKind::WorkloadAuthorizationGrant(auth)) => {
 				Some(BackendAuthKind::WorkloadAuthorizationGrant(auth))
 			},
+			Some(LocalBackendAuthKind::AnthropicWorkloadIdentity(auth)) => {
+				auth
+					.validate()
+					.map_err(|e| e.context("backendAuth.anthropicWorkloadIdentity"))?;
+				Some(BackendAuthKind::AnthropicWorkloadIdentity(auth))
+			},
 			None => None,
 		};
 		let mut credentials = Vec::with_capacity(self.credentials.len());
@@ -2837,6 +2843,10 @@ enum LocalBackendAuthKind {
 	/// calling workload.
 	#[serde(rename = "workloadAuthorizationGrant")]
 	WorkloadAuthorizationGrant(Box<crate::http::auth::WorkloadAuthorizationGrantAuth>),
+	/// Exchange the gateway's workload identity token for an Anthropic access token
+	/// (Anthropic Workload Identity Federation).
+	#[serde(rename = "anthropicWorkloadIdentity")]
+	AnthropicWorkloadIdentity(Box<crate::http::auth::AnthropicWorkloadIdentityAuth>),
 }
 
 #[apply(schema_de!)]

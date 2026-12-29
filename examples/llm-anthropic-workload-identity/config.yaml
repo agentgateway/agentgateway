@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+llm:
+  port: 4000
+  providers:
+  - name: anthropic
+    provider: anthropic
+    defaults:
+      auth:
+        anthropicWorkloadIdentity:
+          # An OIDC identity token issued to this workload. Read on every exchange.
+          identityTokenFile: /var/run/secrets/anthropic.com/token
+          federationRuleId: fdrl_...
+          organizationId: 00000000-0000-0000-0000-000000000000
+          serviceAccountId: svac_...
+          # Required when the federation rule applies to more than one workspace.
+          # workspaceId: wrkspc_...
+  models:
+  - name: "*"
+    provider:
+      reference: anthropic

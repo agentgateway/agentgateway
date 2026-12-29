@@ -1,0 +1,57 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  namespace: default
+  name: anthropic
+spec:
+  ai:
+    provider:
+      anthropic: {}
+  policies:
+    auth:
+      anthropicWorkloadIdentity:
+        identityTokenFile: /var/run/secrets/anthropic.com/token
+        federationRuleId: fdrl_test
+        organizationId: 00000000-0000-0000-0000-000000000000
+        serviceAccountId: svac_test
+        workspaceId: wrkspc_test
+
+---
+# Output
+output:
+- gateway:
+    Name: basic
+    Namespace: default
+  resource:
+    backend:
+      ai:
+        providerGroups:
+        - providers:
+          - anthropic: {}
+            name: backend
+      inlinePolicies:
+      - auth:
+          anthropicWorkloadIdentity:
+            federationRuleId: fdrl_test
+            identityTokenFile: /var/run/secrets/anthropic.com/token
+            organizationId: 00000000-0000-0000-0000-000000000000
+            serviceAccountId: svac_test
+            workspaceId: wrkspc_test
+      key: default/anthropic
+      name:
+        name: anthropic
+        namespace: default
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayBackend
+  metadata:
+    name: anthropic
+    namespace: default
+  spec: null
+  status:
+    conditions:
+    - lastTransitionTime: fake
+      message: Backend successfully accepted
+      reason: Accepted
+      status: "True"
+      type: Accepted

@@ -1,0 +1,69 @@
+# Mounts a projected service-account token for Anthropic into the proxy pod.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: anthropic-workload-identity
+  namespace: agentgateway-system
+spec:
+  deployment:
+    spec:
+      template:
+        spec:
+          volumes:
+          - name: anthropic-token
+            projected:
+              sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: https://api.anthropic.com
+                  # The kubelet rotates the token at 80% of this lifetime, so it is
+                  # rotated before the Anthropic access token needs a refresh.
+                  expirationSeconds: 600
+          containers:
+          - name: agentgateway
+            volumeMounts:
+            - name: anthropic-token
+              mountPath: /var/run/secrets/anthropic.com
+              readOnly: true
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: anthropic
+  namespace: agentgateway-system
+spec:
+  gatewayClassName: agentgateway
+  infrastructure:
+    parametersRef:
+      group: agentgateway.dev
+      kind: AgentgatewayParameters
+      name: anthropic-workload-identity
+  listeners:
+  - name: llm
+    protocol: HTTP
+    port: 80
+    allowedRoutes:
+      kinds:
+      - group: agentgateway.dev
+        kind: AgentgatewayModel
+      namespaces:
+        from: Same
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: claude
+  namespace: agentgateway-system
+spec:
+  parentRefs:
+  - name: anthropic
+  provider: Anthropic
+  match:
+    model: "*"
+  policies:
+    auth:
+      anthropicWorkloadIdentity:
+        identityTokenFile: /var/run/secrets/anthropic.com/token
+        federationRuleId: fdrl_...
+        organizationId: 00000000-0000-0000-0000-000000000000
+        serviceAccountId: svac_...
