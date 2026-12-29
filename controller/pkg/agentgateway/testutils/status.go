@@ -8,8 +8,8 @@ import (
 
 	"istio.io/istio/pilot/pkg/config/kube/crd"
 	"istio.io/istio/pkg/config/schema/gvk"
-	"istio.io/istio/pkg/slices"
 
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 	"github.com/agentgateway/agentgateway/controller/pkg/syncer/status"
 )
 

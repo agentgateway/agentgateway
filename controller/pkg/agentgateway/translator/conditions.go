@@ -4,13 +4,13 @@ import (
 	"github.com/agentgateway/krt/controllers"
 	"istio.io/istio/pilot/pkg/model/kstatus"
 	"istio.io/istio/pkg/config/protocol"
-	"istio.io/istio/pkg/maps"
-	"istio.io/istio/pkg/slices"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/agentgateway/agentgateway/controller/pkg/maps"
 	"github.com/agentgateway/agentgateway/controller/pkg/reports"
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 

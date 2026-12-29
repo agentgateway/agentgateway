@@ -5,13 +5,13 @@ import (
 	"strings"
 
 	"istio.io/istio/pilot/pkg/model/kstatus"
-	"istio.io/istio/pkg/maps"
-	"istio.io/istio/pkg/slices"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/maps"
 	"github.com/agentgateway/agentgateway/controller/pkg/reports"
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 )
 
 type Condition struct {

@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/test/util/assert"
 	"istio.io/istio/pkg/test/util/tmpl"
 	"sigs.k8s.io/yaml"
 
 	apitests "github.com/agentgateway/agentgateway/controller/api/tests"
+	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
 )
 
 // frontendConnectionFields are the Frontend policy fields resolved at the bind

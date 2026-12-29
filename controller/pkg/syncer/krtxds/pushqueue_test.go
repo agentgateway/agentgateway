@@ -11,7 +11,8 @@ import (
 	"time"
 
 	"istio.io/istio/pkg/test/util/assert"
-	"istio.io/istio/pkg/util/sets"
+
+	"github.com/agentgateway/agentgateway/controller/pkg/util/sets"
 )
 
 // Helper function to remove an item or timeout and return nil if there are no pending pushes

@@ -10,8 +10,6 @@ import (
 	networkingclient "istio.io/client-go/pkg/apis/networking/v1"
 	"istio.io/istio/pilot/pkg/serviceregistry/ambient"
 	"istio.io/istio/pkg/config/schema/gvr"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	discovery "k8s.io/api/discovery/v1"
@@ -27,6 +25,8 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/meshconfig"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/collections"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
+	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 	krtpkg "github.com/agentgateway/agentgateway/controller/pkg/utils/krtutil"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )

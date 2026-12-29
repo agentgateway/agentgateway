@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"istio.io/istio/pkg/slices"
 	"istio.io/istio/pkg/test/util/assert"
-	"istio.io/istio/pkg/util/sets"
 
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
+	"github.com/agentgateway/agentgateway/controller/pkg/util/sets"
 	"github.com/agentgateway/agentgateway/controller/test/testutils"
 )
 

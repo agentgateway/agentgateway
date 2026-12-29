@@ -4,10 +4,10 @@ import (
 	"errors"
 
 	"github.com/agentgateway/krt"
-	"istio.io/istio/pkg/ptr"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/remotehttp"
+	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
 )
 
 var (

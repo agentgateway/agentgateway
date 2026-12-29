@@ -31,22 +31,21 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 	"istio.io/istio/pilot/pkg/features"
 	istiogrpc "istio.io/istio/pilot/pkg/grpc"
-	"istio.io/istio/pilot/pkg/model"
 	"istio.io/istio/pilot/pkg/util/protoconv"
 	"istio.io/istio/pkg/env"
-	"istio.io/istio/pkg/maps"
-	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/security"
-	"istio.io/istio/pkg/util/sets"
 	"istio.io/istio/pkg/xds"
 	"k8s.io/apimachinery/pkg/types"
 
 	_ "istio.io/istio/pkg/util/protomarshal" // Ensure we get the more efficient vtproto gRPC encoder
 
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
+	"github.com/agentgateway/agentgateway/controller/pkg/maps"
 	"github.com/agentgateway/agentgateway/controller/pkg/metrics"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
+	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
 	"github.com/agentgateway/agentgateway/controller/pkg/syncer/nack"
+	"github.com/agentgateway/agentgateway/controller/pkg/util/sets"
 )
 
 var (
@@ -343,6 +342,23 @@ type DiscoveryServer struct {
 	nackPublisher *nack.Publisher
 }
 
+// WatchedResource records a connection's subscriptions and ACK state for one type.
+type WatchedResource struct {
+	TypeUrl       string
+	ResourceNames sets.String
+	Wildcard      bool
+	NonceSent     string
+	NonceAcked    string
+	LastSendTime  time.Time
+	LastError     string
+	AlwaysRespond bool
+}
+
+type ResourceDelta struct {
+	Subscribed   sets.String
+	Unsubscribed sets.String
+}
+
 // Proxy contains information about an specific instance of a proxy.
 // The Proxy is initialized when a client connects to XDS, and populated from
 // 'node' info in the protocol as well as data extracted from registries.
@@ -356,7 +372,7 @@ type Proxy struct {
 	ID string
 
 	// WatchedResources contains the list of watched resources for the proxy, keyed by the DiscoveryRequest TypeUrl.
-	WatchedResources map[string]*model.WatchedResource
+	WatchedResources map[string]*WatchedResource
 }
 
 type Connection struct {
@@ -557,9 +573,9 @@ func (conn *Connection) sendDelta(res *discovery.DeltaDiscoveryResponse) error {
 	}
 	err := sendResonse()
 	if err == nil {
-		conn.proxy.UpdateWatchedResource(res.TypeUrl, func(wr *model.WatchedResource) *model.WatchedResource {
+		conn.proxy.UpdateWatchedResource(res.TypeUrl, func(wr *WatchedResource) *WatchedResource {
 			if wr == nil {
-				wr = &model.WatchedResource{TypeUrl: res.TypeUrl}
+				wr = &WatchedResource{TypeUrl: res.TypeUrl}
 			}
 			wr.NonceSent = res.Nonce
 			wr.LastSendTime = time.Now()
@@ -592,7 +608,7 @@ func (s *DiscoveryServer) processDeltaRequest(req *discovery.DeltaDiscoveryReque
 	request := &PushRequest{
 		IsFromRequest:           true,
 		InitialResourceVersions: req.InitialResourceVersions,
-		Delta: model.ResourceDelta{
+		Delta: ResourceDelta{
 			// Record sub/unsub, but drop synthetic wildcard info
 			Subscribed:   subs,
 			Unsubscribed: sets.New(req.ResourceNamesUnsubscribe...).Delete("*"),
@@ -638,7 +654,7 @@ func shouldRespondDelta(con *Connection, request *discovery.DeltaDiscoveryReques
 			}
 			log.Warn("ADS: ACK ERROR", "type", stype, "connection", con.ID(), "code", errCode.String(), "message", mlog)
 			xdsRejectsTotal.Inc()
-			con.proxy.UpdateWatchedResource(request.TypeUrl, func(wr *model.WatchedResource) *model.WatchedResource {
+			con.proxy.UpdateWatchedResource(request.TypeUrl, func(wr *WatchedResource) *WatchedResource {
 				wr.LastError = message
 				return wr
 			})
@@ -681,7 +697,7 @@ func shouldRespondDelta(con *Connection, request *discovery.DeltaDiscoveryReques
 			// See the workload generator for more information on why we don't use this.
 			res = nil
 		}
-		con.proxy.WatchedResources[request.TypeUrl] = &model.WatchedResource{
+		con.proxy.WatchedResources[request.TypeUrl] = &WatchedResource{
 			TypeUrl:       request.TypeUrl,
 			ResourceNames: res,
 			Wildcard:      wildcard,
@@ -706,7 +722,7 @@ func shouldRespondDelta(con *Connection, request *discovery.DeltaDiscoveryReques
 	var subChanged bool
 
 	// Update resource names, and record ACK if required.
-	con.proxy.UpdateWatchedResource(request.TypeUrl, func(wr *model.WatchedResource) *model.WatchedResource {
+	con.proxy.UpdateWatchedResource(request.TypeUrl, func(wr *WatchedResource) *WatchedResource {
 		wr.ResourceNames, _, subChanged = deltaWatchedResources(wr.ResourceNames, request)
 		if !spontaneousReq {
 			// Clear last error, we got an ACK.
@@ -748,7 +764,7 @@ func shouldRespondDelta(con *Connection, request *discovery.DeltaDiscoveryReques
 }
 
 // Push a Delta XDS resource for the given connection.
-func (s *DiscoveryServer) pushDeltaXds(con *Connection, w *model.WatchedResource, req *PushRequest) error {
+func (s *DiscoveryServer) pushDeltaXds(con *Connection, w *WatchedResource, req *PushRequest) error {
 	if w == nil {
 		log.Warn("no watched resource found")
 		return nil
@@ -915,9 +931,9 @@ func (s *DiscoveryServer) ProxyNeedsPush(proxy *Proxy, request *PushRequest) boo
 
 // watchedResourcesByOrder returns the ordered list of
 // watched resources for the proxy, ordered in accordance with known push order.
-func (conn *Connection) watchedResourcesByOrder(pushOrder []string) []*model.WatchedResource {
+func (conn *Connection) watchedResourcesByOrder(pushOrder []string) []*WatchedResource {
 	allWatched := conn.proxy.ShallowCloneWatchedResources()
-	ordered := make([]*model.WatchedResource, 0, len(allWatched))
+	ordered := make([]*WatchedResource, 0, len(allWatched))
 	// first add all known types, in order
 	pushOrderSet := sets.New(pushOrder...)
 	for _, tp := range pushOrder {
@@ -960,7 +976,7 @@ func (s *DiscoveryServer) initConnection(node *envoycorev3.Node, con *Connection
 	// Register that initialization is complete. This triggers to calls that it is safe to access the
 	// proxy
 	defer con.MarkInitialized()
-	proxy.WatchedResources = map[string]*model.WatchedResource{}
+	proxy.WatchedResources = map[string]*WatchedResource{}
 	return nil
 }
 
@@ -1228,7 +1244,7 @@ func connectionID(node string) string {
 
 // Generator computes the resources to send to a connection for one type.
 type Generator interface {
-	GenerateDeltas(req *PushRequest, w *model.WatchedResource, gw types.NamespacedName) (model.Resources, model.DeletedResources, error)
+	GenerateDeltas(req *PushRequest, w *WatchedResource, gw types.NamespacedName) ([]*discovery.Resource, []string, error)
 }
 
 type CollectionGenerator struct {
@@ -1243,9 +1259,9 @@ type CollectionGenerator struct {
 // Incoming requests may be for VIP or Pod IP addresses. However, all responses are Workload resources, which are pod based.
 // This means subscribing to a VIP may end up pushing many resources of different name than the request.
 // On-demand clients are expected to handle this (for wildcard, this is not applicable, as they don't specify any resources at all).
-func (e CollectionGenerator) GenerateDeltas(req *PushRequest, w *model.WatchedResource, gw types.NamespacedName) (model.Resources, model.DeletedResources, error) {
+func (e CollectionGenerator) GenerateDeltas(req *PushRequest, w *WatchedResource, gw types.NamespacedName) ([]*discovery.Resource, []string, error) {
 	if req.IsRequest() {
-		res := make(model.Resources, 0)
+		res := make([]*discovery.Resource, 0)
 		toDeleted := req.Delta.Subscribed
 		for _, r := range e.Col.List() {
 			if !r.IsForGateway(gw) {
@@ -1330,7 +1346,7 @@ type PushRequest struct {
 
 	// Delta defines the resources that were added or removed as part of this push request.
 	// This is set only on requests from the client which change the set of resources they (un)subscribe from.
-	Delta xds.ResourceDelta
+	Delta ResourceDelta
 }
 
 func (r PushRequest) IsRequest() bool {
@@ -1409,7 +1425,7 @@ type Event struct {
 	Done func()
 }
 
-func (node *Proxy) UpdateWatchedResource(typeURL string, updateFn func(*model.WatchedResource) *model.WatchedResource) {
+func (node *Proxy) UpdateWatchedResource(typeURL string, updateFn func(*WatchedResource) *WatchedResource) {
 	node.Lock()
 	defer node.Unlock()
 	r := node.WatchedResources[typeURL]
@@ -1427,7 +1443,7 @@ func (node *Proxy) DeleteWatchedResource(typeURL string) {
 	delete(node.WatchedResources, typeURL)
 }
 
-func (node *Proxy) AddOrUpdateWatchedResource(r *model.WatchedResource) {
+func (node *Proxy) AddOrUpdateWatchedResource(r *WatchedResource) {
 	if r == nil {
 		return
 	}
@@ -1447,7 +1463,7 @@ func (node *Proxy) GetWatchedResourceTypes() sets.String {
 	return ret
 }
 
-func (node *Proxy) GetWatchedResource(typeURL string) *model.WatchedResource {
+func (node *Proxy) GetWatchedResource(typeURL string) *WatchedResource {
 	node.RLock()
 	defer node.RUnlock()
 
@@ -1455,17 +1471,17 @@ func (node *Proxy) GetWatchedResource(typeURL string) *model.WatchedResource {
 }
 
 // ShallowCloneWatchedResources clones the watched resources, both the keys and values are shallow copy.
-func (node *Proxy) ShallowCloneWatchedResources() map[string]*model.WatchedResource {
+func (node *Proxy) ShallowCloneWatchedResources() map[string]*WatchedResource {
 	node.RLock()
 	defer node.RUnlock()
 	return maps.Clone(node.WatchedResources)
 }
 
 // DeepCloneWatchedResources clones the watched resources
-func (node *Proxy) DeepCloneWatchedResources() map[string]model.WatchedResource {
+func (node *Proxy) DeepCloneWatchedResources() map[string]WatchedResource {
 	node.RLock()
 	defer node.RUnlock()
-	m := make(map[string]model.WatchedResource, len(node.WatchedResources))
+	m := make(map[string]WatchedResource, len(node.WatchedResources))
 	for k, v := range node.WatchedResources {
 		m[k] = *v
 	}

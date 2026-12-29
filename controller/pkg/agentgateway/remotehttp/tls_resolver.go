@@ -6,12 +6,12 @@ import (
 	"fmt"
 
 	"github.com/agentgateway/krt"
-	"istio.io/istio/pkg/ptr"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
 )
 
 type resolvedTLS struct {

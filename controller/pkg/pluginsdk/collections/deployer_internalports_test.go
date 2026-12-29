@@ -4,11 +4,11 @@ import (
 	"testing"
 	"time"
 
-	"istio.io/istio/pkg/slices"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/annotations"
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 )
 
 func gw(annotation string, ports ...gwv1.PortNumber) *gwv1.Gateway {

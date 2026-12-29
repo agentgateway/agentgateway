@@ -3,9 +3,10 @@ package reports
 import (
 	"cmp"
 
-	"istio.io/istio/pkg/slices"
 	inf "sigs.k8s.io/gateway-api-inference-extension/api/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 )
 
 // MergeOwnedStatuses merges this controller's desired status entries into the existing list.

@@ -21,7 +21,6 @@ import (
 	"github.com/agentgateway/krt/controllers"
 	"github.com/agentgateway/krt/kube"
 	istiolog "istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/slices"
 	"istio.io/istio/pkg/test"
 	corev1 "k8s.io/api/core/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -31,6 +30,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/testutils"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 	"github.com/agentgateway/agentgateway/controller/pkg/syncer/krtxds"
 )
 

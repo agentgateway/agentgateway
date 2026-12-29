@@ -6,12 +6,12 @@ import (
 	"strings"
 
 	"github.com/agentgateway/krt"
-	"istio.io/istio/pkg/ptr"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/cert"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
 )
 
 // DefaultKey is the data key a CA bundle is read from when a reference does not name one.

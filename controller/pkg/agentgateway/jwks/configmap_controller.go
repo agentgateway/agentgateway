@@ -9,7 +9,6 @@ import (
 	"github.com/agentgateway/krt/controllers"
 	"github.com/agentgateway/krt/kclient"
 	"golang.org/x/time/rate"
-	"istio.io/istio/pkg/util/sets"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
@@ -19,6 +18,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/remotehttp"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
+	"github.com/agentgateway/agentgateway/controller/pkg/util/sets"
 )
 
 // ConfigMapController synchronizes persisted JWKS keysets to ConfigMaps.

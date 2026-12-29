@@ -25,11 +25,12 @@ import (
 	"github.com/agentgateway/krt/kclient"
 	"github.com/agentgateway/krt/kube"
 	"github.com/agentgateway/krt/kube/kubetypes"
-	"istio.io/istio/pkg/slices"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/sets"
+
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 )
 
 type discoveryNamespacesFilter struct {
