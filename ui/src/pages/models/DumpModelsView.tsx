@@ -80,13 +80,16 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 									onHeaderCell: () => ({ 'aria-label': 'Actions' }),
 									align: 'right',
 									render: (_, model) => (
-										<Tooltip content="View model">
-											<Button
-												aria-label={`View ${model.name}`}
-												icon={<Eye size={16} />}
-												onClick={() => setSelectedKey(model.key)}
-											/>
-										</Tooltip>
+										<div className="row-actions">
+											<Tooltip content="View model">
+												<Button
+													type="text"
+													aria-label={`View ${model.name}`}
+													icon={<Eye size={16} />}
+													onClick={() => setSelectedKey(model.key)}
+												/>
+											</Tooltip>
+										</div>
 									)
 								}
 							]}

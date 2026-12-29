@@ -6657,17 +6657,20 @@ textarea {
 }
 
 /* Traffic: row actions, card-like buttons and option checkboxes */
-.ant-table-cell > .row-actions {
+.ant-table-cell > .row-actions,
+.traffic-bind-header .row-actions {
 	justify-content: flex-end;
 	gap: 2px;
 }
 
-.ant-table-cell > .row-actions .ant-btn-icon-only {
+:is(.ant-table-cell, .traffic-bind-header) .row-actions .ant-btn-icon-only {
 	width: 30px;
 	height: 30px;
 }
 
-.ant-table-cell > .row-actions .ant-btn-icon-only:not(:hover, :focus-visible) {
+:is(.ant-table-cell, .traffic-bind-header)
+	.row-actions
+	.ant-btn-icon-only:not(:hover, :focus-visible) {
 	color: var(--muted);
 }
 
@@ -7788,6 +7791,7 @@ textarea {
 	}
 
 	#root .data-table .ant-table-cell > .row-actions .ant-btn-icon-only,
+	#root .traffic-bind-header .row-actions .ant-btn-icon-only,
 	#root .model-inventory .inventory-actions .ant-btn {
 		width: 36px;
 		height: 36px;

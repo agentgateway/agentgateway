@@ -1309,6 +1309,7 @@ function HeaderConditionRow(props: {
 				</Checkbox>
 				<Tooltip content="Remove header condition">
 					<Button
+						type="text"
 						danger
 						aria-label="Remove header condition"
 						icon={<Trash2 size={15} />}
@@ -1404,6 +1405,7 @@ function QueryConditionRow(props: {
 				</Checkbox>
 				<Tooltip content="Remove query condition">
 					<Button
+						type="text"
 						danger
 						aria-label="Remove query condition"
 						icon={<Trash2 size={15} />}
@@ -1554,6 +1556,7 @@ function RouteBackendRow(props: {
 			</div>
 			<Tooltip content="Remove backend">
 				<Button
+					type="text"
 					danger
 					aria-label="Remove backend"
 					icon={<Trash2 size={15} />}

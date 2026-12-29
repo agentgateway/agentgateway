@@ -202,36 +202,41 @@ function TrafficListenersEditorPage() {
 										</div>
 										<div className="button-row">
 											<Tag>{bind.tunnelProtocol ?? 'direct'}</Tag>
-											<Tooltip content="Add listener">
-												<Button
-													aria-label="Add listener"
-													icon={<Plus size={16} />}
-													onClick={() => openListenerEditor(bindIndex, null)}
-												/>
-											</Tooltip>
-											<Tooltip content="Edit bind">
-												<Button
-													aria-label="Edit bind"
-													icon={<Pencil size={16} />}
-													onClick={() => openBindEditor(bind, bindIndex)}
-												/>
-											</Tooltip>
-											<Tooltip content="Delete bind">
-												<Button
-													danger
-													aria-label="Delete bind"
-													icon={<Trash2 size={16} />}
-													disabled={update.isPending}
-													onClick={() =>
-														setDeleting({
-															kind: 'bind',
-															bindIndex,
-															label: `Port ${bind.port}`,
-															listenerCount: bind.listeners.length
-														})
-													}
-												/>
-											</Tooltip>
+											<div className="row-actions">
+												<Tooltip content="Add listener">
+													<Button
+														type="text"
+														aria-label="Add listener"
+														icon={<Plus size={16} />}
+														onClick={() => openListenerEditor(bindIndex, null)}
+													/>
+												</Tooltip>
+												<Tooltip content="Edit bind">
+													<Button
+														type="text"
+														aria-label="Edit bind"
+														icon={<Pencil size={16} />}
+														onClick={() => openBindEditor(bind, bindIndex)}
+													/>
+												</Tooltip>
+												<Tooltip content="Delete bind">
+													<Button
+														type="text"
+														danger
+														aria-label="Delete bind"
+														icon={<Trash2 size={16} />}
+														disabled={update.isPending}
+														onClick={() =>
+															setDeleting({
+																kind: 'bind',
+																bindIndex,
+																label: `Port ${bind.port}`,
+																listenerCount: bind.listeners.length
+															})
+														}
+													/>
+												</Tooltip>
+											</div>
 										</div>
 									</div>
 									{bind.listeners.length ? (
