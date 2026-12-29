@@ -1527,6 +1527,49 @@ llm:
 	assert!(is_json_subset(&want, &log), "want={want:#?} got={log:#?}");
 }
 
+#[rstest::rstest]
+#[case::json_with_charset(Some("application/json; charset=utf-8"))]
+#[case::form(Some("application/x-www-form-urlencoded"))]
+#[case::missing(None)]
+#[tokio::test]
+async fn llm_model_router_overrides_detect_body_for_any_content_type(
+	#[case] content_type: Option<&str>,
+) {
+	let mock = body_mock(b"{}").await;
+	let config = format!(
+		r#"
+llm:
+  port: 0
+  models:
+  - name: image-model
+    provider: openAI
+    params:
+      baseUrl: http://{}/v1
+    overrides:
+      n: 1
+"#,
+		mock.address()
+	);
+	let t = setup_local_llm_config(&config).await;
+	let io = t.serve_http(strng::literal!("bind/0"));
+
+	let mut req = RequestBuilder::new(Method::POST, "http://lo/v1/images/generations");
+	if let Some(content_type) = content_type {
+		req = req.header(header::CONTENT_TYPE, content_type);
+	}
+	let res = req
+		.body(Body::from(r#"{"model":"image-model","n":10}"#))
+		.send(io)
+		.await
+		.unwrap();
+	assert_eq!(res.status(), StatusCode::OK);
+	let upstream = single_upstream_request(&mock).await;
+	assert_eq!(
+		serde_json::from_slice::<Value>(&upstream.body).unwrap(),
+		json!({"model": "image-model", "n": 1})
+	);
+}
+
 #[tokio::test]
 async fn llm_model_router_prices_mistral_ocr_pages() {
 	// Mistral Document AI returns no token usage at all, /v1/ocr must resolve

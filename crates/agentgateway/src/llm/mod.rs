@@ -2443,15 +2443,16 @@ impl AIProvider {
 		// Unfortunately we buffer just due to how our interface works. Ideally we could not when
 		// it is not even JSON
 		let buffer = http::buffer_limit(&hreq);
-		let is_json = hreq
-			.headers()
-			.typed_get::<headers::ContentType>()
-			.map(|v| v == headers::ContentType::json())
-			.unwrap_or_default();
 		let multipart_boundary = model_router::multipart_boundary(&hreq);
 		let operation = model_router::classify_operation(hreq.uri().path());
 		let (mut parts, mut managed_body) = hreq.into_parts();
 		let cached = managed_body.remove_extension::<json::ParsedJson>();
+		// The model router parses the body whatever its content type.
+		let is_json = cached.is_some()
+			|| matches!(
+				http::classify_content_type(&parts.headers),
+				http::WellKnownContentTypes::Json
+			);
 		let Ok(bytes) = http::read_body_with_limit(managed_body.take_content(), buffer).await else {
 			return Err(AIError::RequestTooLarge);
 		};
