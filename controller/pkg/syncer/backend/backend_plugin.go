@@ -6,10 +6,10 @@ import (
 	"strings"
 
 	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"istio.io/istio/pilot/pkg/model/kstatus"
 	"istio.io/istio/pkg/config"
-	"istio.io/istio/pkg/kube/controllers"
 	"istio.io/istio/pkg/ptr"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"

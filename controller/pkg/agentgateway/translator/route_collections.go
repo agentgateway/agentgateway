@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
 	networkingclient "istio.io/client-go/pkg/apis/networking/v1"
 	"istio.io/istio/pkg/config"
-	"istio.io/istio/pkg/kube/controllers"
 	"istio.io/istio/pkg/log"
 	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/slices"

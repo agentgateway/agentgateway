@@ -18,8 +18,8 @@ import (
 
 	"github.com/Masterminds/sprig/v3"
 	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
 	"github.com/agentgateway/krt/kube"
-	"istio.io/istio/pkg/kube/controllers"
 	istiolog "istio.io/istio/pkg/log"
 	"istio.io/istio/pkg/slices"
 	"istio.io/istio/pkg/test"
