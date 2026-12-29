@@ -1358,6 +1358,45 @@ async fn openai_inline_moderation_injected_for_responses() {
 	);
 }
 
+#[rstest::rstest]
+#[case::client_value_kept(None, json!({"model": "client-model"}))]
+#[case::provider_value_wins(
+	Some(openai_inline_moderation_param()),
+	openai_inline_moderation_value()
+)]
+fn moderation_reaches_responses_from_completions(
+	#[case] configured: Option<openai::ModerationParam>,
+	#[case] expected: Value,
+) {
+	let provider = AIProvider::OpenAI(openai::Provider {
+		model_override: None,
+		moderation: configured,
+	});
+	let request = serde_json::from_value(json!({
+		"model": "gpt-5",
+		"messages": [{"role": "user", "content": "hello"}],
+		"moderation": {"model": "client-model"},
+	}))
+	.unwrap();
+	let rendered = ChatTranslation {
+		input: InputFormat::Completions,
+		output: ChatFormat::OpenAIResponses,
+		streams: true,
+	}
+	.render_request(
+		types::ChatRequest::Completions(request),
+		&ChatRequestContext {
+			provider: &provider,
+			headers: &HeaderMap::new(),
+			prompt_caching: None,
+			catalog: None,
+		},
+	)
+	.unwrap();
+	let forwarded: Value = serde_json::from_slice(&rendered.body).unwrap();
+	assert_eq!(forwarded["moderation"], expected);
+}
+
 #[test]
 fn openai_inline_moderation_injected_after_messages_translation() {
 	let mut cases = Vec::new();
