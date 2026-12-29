@@ -456,6 +456,12 @@ function GatewayRoutesEditorPage() {
 		resourceId?: string;
 		route: LocalAttachedGatewayRoute;
 	} | null>(null);
+	const [deletingRoute, setDeletingRoute] = useState<{ kind: RouteKind; id: string } | null>(null);
+	const deletingRow = useLoadedRow(
+		deletingRoute?.kind === 'tcp' ? tcpRouteQuery.data?.resources : routeQuery.data?.resources,
+		deletingRoute?.kind === 'tcp' ? 'traffic.tcpRoute' : 'traffic.route',
+		deletingRoute?.id
+	);
 	const editingFileDiff =
 		Boolean(editing) &&
 		!(hybrid && (!editing?.resourceId || databaseRoute(editing.kind, editing.resourceId)));
@@ -639,11 +645,7 @@ function GatewayRoutesEditorPage() {
 												icon={<Trash2 size={16} />}
 												disabled={!resourceId || (hybrid && !databaseRoute(kind, resourceId))}
 												onClick={() => {
-													if (!resourceId) return;
-													deleteResource.mutate({
-														kind: kind === 'http' ? 'traffic.route' : 'traffic.tcpRoute',
-														id: resourceId
-													});
+													if (resourceId) setDeletingRoute({ kind, id: resourceId });
 												}}
 											/>
 										</Tooltip>
@@ -655,6 +657,30 @@ function GatewayRoutesEditorPage() {
 				)}
 			</Panel>
 
+			{deletingRoute ? (
+				<ConfirmDialog
+					title="Delete route?"
+					destructive
+					confirmLabel="Delete route"
+					confirmDisabled={deleteResource.isPending}
+					onCancel={() => setDeletingRoute(null)}
+					onConfirm={() =>
+						deleteResource.mutate(
+							{
+								kind: deletingRoute.kind === 'http' ? 'traffic.route' : 'traffic.tcpRoute',
+								id: deletingRoute.id,
+								row: deletingRow
+							},
+							{ onSettled: () => setDeletingRoute(null) }
+						)
+					}
+				>
+					<p>
+						Delete <strong>{deletingRoute.id}</strong>? Traffic matching this route will no longer
+						reach its backends.
+					</p>
+				</ConfirmDialog>
+			) : null}
 			{editing ? (
 				<GatewayRouteEditor
 					config={rawConfig.data}

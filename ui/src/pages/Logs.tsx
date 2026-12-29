@@ -652,10 +652,9 @@ function writeAnalyticsUrlState(state: AnalyticsUrlState) {
 	}
 	if (state.groupBy.length > 0) params.set('groupBy', state.groupBy.join(','));
 	if (state.metric !== 'tokens') params.set('metric', state.metric);
-	for (const dimension of ANALYTICS_DIMENSIONS.map(item => item.value)) {
-		for (const value of state.filters[dimension]) {
-			params.append(dimension, value);
-		}
+	// Comma-separated, because the router rewrites a repeated parameter as a JSON array.
+	for (const { value: dimension } of ANALYTICS_DIMENSIONS) {
+		if (state.filters[dimension].length) params.set(dimension, state.filters[dimension].join(','));
 	}
 	const nextSearch = params.toString();
 	const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
