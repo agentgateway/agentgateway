@@ -195,11 +195,3 @@ require (
 replace sigs.k8s.io/gateway-api-inference-extension => sigs.k8s.io/gateway-api-inference-extension v0.0.0-20261215173315-89409d7b9dbe
 
 replace github.com/agentgateway/krt => ../../../krt
-
-// Keep the generated Gateway API clients on structured-merge-diff v6.
-exclude (
-	k8s.io/api v0.38.0
-	k8s.io/apimachinery v0.38.0
-	k8s.io/client-go v0.38.0
-	k8s.io/kube-openapi v0.0.0-20261124193638-7c5f465a2be7
-)
