@@ -10,7 +10,7 @@ require (
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/Masterminds/sprig/v3 v3.3.0
 	github.com/agentgateway/agentgateway/api v0.0.0
-	github.com/agentgateway/krt v0.0.0
+	github.com/agentgateway/krt v0.1.0
 	github.com/avast/retry-go/v4 v4.7.0
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2
@@ -193,5 +193,3 @@ require (
 )
 
 replace sigs.k8s.io/gateway-api-inference-extension => sigs.k8s.io/gateway-api-inference-extension v0.0.0-20261215173315-89409d7b9dbe
-
-replace github.com/agentgateway/krt => ../../../krt
