@@ -47,6 +47,7 @@ pub(super) fn properties<'e>(
 						properties(&field.value.expr, all, path);
 					},
 					cel::common::ast::EntryExpr::MapEntry(map_entry) => {
+						properties(&map_entry.key.expr, all, path);
 						properties(&map_entry.value.expr, all, path);
 					},
 				}
@@ -59,6 +60,7 @@ pub(super) fn properties<'e>(
 						properties(&field.value.expr, all, path);
 					},
 					cel::common::ast::EntryExpr::MapEntry(map_entry) => {
+						properties(&map_entry.key.expr, all, path);
 						properties(&map_entry.value.expr, all, path);
 					},
 				}

@@ -431,7 +431,10 @@ async fn conditioned_single_target_preserves_unprefixed_names(#[case] prefix_mod
 			prefix_mode,
 			FailureMode::FailClosed,
 			vec![
-				Some(Arc::new(cel::Expression::new_strict("true").unwrap())),
+				Some(Arc::new(
+					cel::Expression::new_strict("['127.0.0.1', '::1'].exists(ip, ip == source.address)")
+						.unwrap(),
+				)),
 				Some(Arc::new(cel::Expression::new_strict("false").unwrap())),
 			],
 			vec![],
