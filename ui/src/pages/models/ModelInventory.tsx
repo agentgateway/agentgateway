@@ -133,8 +133,8 @@ export function ModelInventory({
 									<td>{provider.add}</td>
 									{hybrid && <td className="inventory-source">{provider.source}</td>}
 									<td className="inventory-destination">{provider.destination || '—'}</td>
-									{showPolicy && <td />}
-									{traffic && <td />}
+									{showPolicy && <td className="inventory-policies" />}
+									{traffic && <td className="inventory-traffic" />}
 									<td>
 										<div className="inventory-actions">{provider.remove}</div>
 									</td>

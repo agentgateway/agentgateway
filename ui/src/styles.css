@@ -552,6 +552,10 @@ a.brand-version:focus-visible {
 	color: var(--muted);
 }
 
+.section-heading + .json-block {
+	margin-top: 12px;
+}
+
 .section-heading.compact {
 	margin-top: 14px;
 }
@@ -1394,6 +1398,10 @@ details summary {
 	margin-bottom: 0;
 }
 
+.mcp-tool-form .schema-details[open] summary {
+	margin-bottom: 8px;
+}
+
 .mcp-tool-form .schema-details summary {
 	margin-top: 0;
 }
@@ -1596,6 +1604,10 @@ details summary {
 
 .drawer-content > .policy-form-section {
 	margin-top: 18px;
+}
+
+.drawer-content > .policy-form-section + .status-banner {
+	margin-top: 14px;
 }
 
 .drawer-content > .policy-form-section + .traffic-policy-section {
@@ -2821,6 +2833,9 @@ details summary {
 .cost-tier-header h3,
 .cost-tier-header .muted-copy {
 	margin: 0;
+}
+.cost-tier-header + .muted-copy {
+	margin: 0 0 8px;
 }
 .cost-tiers {
 	border-block-start: 1px solid var(--line);
@@ -4357,9 +4372,14 @@ details summary {
 
 fieldset.field {
 	min-width: 0;
-	margin: 0;
+	margin: 0 0 14px;
 	padding: 0;
 	border: 0;
+}
+
+fieldset.field:last-child,
+.log-attribute-settings .field {
+	margin-bottom: 0;
 }
 
 .field {
@@ -4441,7 +4461,6 @@ fieldset.field {
 	color: var(--muted);
 	font-size: 12px;
 	font-variant-numeric: tabular-nums;
-	text-align: right;
 }
 
 .weighted-target-bar {
@@ -7806,6 +7825,7 @@ textarea {
 
 	#root .cost-catalog .data-table .ant-table-row > .wide {
 		order: -1;
+		padding-right: 40px;
 	}
 
 	#root .cost-catalog .data-table .ant-table-row > .ant-table-cell.wide[data-label]::before {
@@ -7848,6 +7868,14 @@ textarea {
 		order: 1;
 	}
 
+	#root .log-table .log-status-indicators {
+		gap: 6px;
+	}
+
+	#root .log-table .log-status-indicators > :nth-child(2) {
+		position: static;
+	}
+
 	#root .log-table.data-table .ant-table .ant-table-row > [data-label='Model'] {
 		order: 2;
 	}
@@ -7883,6 +7911,10 @@ textarea {
 
 	#root .model-inventory tbody tr:has(> th) > th {
 		padding-bottom: 6px;
+	}
+
+	#root .model-inventory td:empty {
+		display: none;
 	}
 
 	#root .model-inventory .inventory-destination {

@@ -129,8 +129,10 @@ export function DumpPoliciesPage() {
 							<strong>{policyTypeLabel(selectedPolicy.policy)}</strong>
 						</div>
 					</div>
-					<FieldLabel>Policy YAML</FieldLabel>
-					<YamlBlock value={selectedPolicy} />
+					<div className="drawer-yaml-section">
+						<FieldLabel>Policy YAML</FieldLabel>
+						<YamlBlock value={selectedPolicy} />
+					</div>
 				</Drawer>
 			) : null}
 		</div>
