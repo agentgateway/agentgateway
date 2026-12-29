@@ -9,7 +9,8 @@ impl WriteFromIr<ir::Reply> for responses::Response {
 	type Context<'a> = &'a mut Drops;
 	type Error = std::convert::Infallible;
 
-	/// An early stop marks only the final output item incomplete.
+	/// An early stop marks only the final output item incomplete. Signed or redacted reasoning is
+	/// whole, because the client can send it back as it is.
 	fn from_ir(reply: ir::Reply, dropped: Self::Context<'_>) -> Result<Self, Self::Error> {
 		let mut writer = Writer {
 			dropped,
@@ -37,7 +38,13 @@ impl WriteFromIr<ir::Reply> for responses::Response {
 		response.output = writer.output;
 		if !matches!(response.status, responses::Status::Completed)
 			&& let Some(item) = response.output.last_mut()
-		{
+			&& !matches!(
+				item,
+				responses::OutputItem::Reasoning(responses::ReasoningItem {
+					encrypted_content: Some(_),
+					..
+				})
+			) {
 			mark_incomplete(item);
 		}
 		Ok(response)

@@ -519,7 +519,7 @@ impl StreamWriter {
 		);
 	}
 
-	/// A signature ends the provider's current block, so a cut that follows leaves no item open.
+	/// Signed reasoning is whole, so a cut that follows leaves no item open.
 	fn finish_reasoning_block(&mut self, signature: Option<&str>) {
 		self.open_item = None;
 		self.finish_reasoning(signature);

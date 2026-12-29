@@ -224,7 +224,7 @@ fn ends_with_failure(
 }
 
 /// Anthropic stops every block, the cut one included, so the item the provider wrote last is the
-/// one `max_tokens` cut, as in buffered replies. A signature shows its reasoning finished.
+/// one `max_tokens` cut. Signed or redacted reasoning is whole, as in buffered replies.
 #[rstest]
 #[case::call_after_reasoning(vec![
 	thinking_block(0), thinking(0, "plan"), signature(0, "sig-1"), stop(0),
