@@ -1891,12 +1891,20 @@ async fn open_actor_egress_tunnel(gateway: &TestBind, port: u16) -> tokio::io::D
 	}
 }
 
+fn test_actor_uid(actor: &str) -> &'static str {
+	match actor {
+		"my-actor" => "uid-1",
+		"other-actor" => "uid-2",
+		_ => panic!("unknown actor {actor}"),
+	}
+}
+
 async fn open_actor_egress_tunnel_protocol(
 	gateway: &TestBind,
 	port: u16,
 	http2: bool,
 ) -> tokio_util::either::Either<tokio::io::DuplexStream, TokioIo<hyper::upgrade::Upgraded>> {
-	open_named_actor_egress_tunnel(gateway, port, http2, "my-actor", "uid-1").await
+	open_named_actor_egress_tunnel(gateway, port, http2, "my-actor").await
 }
 
 async fn open_named_actor_egress_tunnel(
@@ -1904,7 +1912,6 @@ async fn open_named_actor_egress_tunnel(
 	port: u16,
 	http2: bool,
 	actor: &str,
-	actor_uid: &str,
 ) -> tokio_util::either::Either<tokio::io::DuplexStream, TokioIo<hyper::upgrade::Upgraded>> {
 	let mut io = gateway.serve_tunnel_with_tls_info(
 		strng::literal!("outer"),
@@ -1913,7 +1920,7 @@ async fn open_named_actor_egress_tunnel(
 				certificate: Some(
 					actor_certificate(
 						&format!("spiffe://substrate-actor.local/worker-for-actor/demo/{actor}"),
-						actor_uid,
+						test_actor_uid(actor),
 					)
 					.into(),
 				),
@@ -2406,7 +2413,7 @@ async fn substrate_egress_presents_selected_client_certificate(
 		async fn get_actor(&mut self, req: &api::GetActorRequest) -> Result<Actor, tonic::Status> {
 			Ok(Actor {
 				metadata: Some(ResourceMetadata {
-					uid: req.actor.as_ref().unwrap().name.clone(),
+					uid: test_actor_uid(&req.actor.as_ref().unwrap().name).to_owned(),
 					..Default::default()
 				}),
 				status: Some(ActorStatus {
@@ -2645,7 +2652,7 @@ async fn substrate_egress_presents_selected_client_certificate(
 	let connector = tokio_rustls::TlsConnector::from(downstream_tls.base_config().config);
 
 	let exchange = async |actor: &str| {
-		let io = open_named_actor_egress_tunnel(&gateway, original_port, false, actor, actor).await;
+		let io = open_named_actor_egress_tunnel(&gateway, original_port, false, actor).await;
 		let io = connector
 			.connect("localhost".try_into().unwrap(), io)
 			.await
