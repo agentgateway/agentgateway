@@ -3778,13 +3778,13 @@ mod request_text {
 			});
 
 			for (index, (message, text)) in sent.iter().zip(&joined).enumerate() {
-				// text a guard may not edit (signed or thought parts) is in the message but not visited
+				// a thought is in the message but not visited as part of it
 				if !text
 					.split_whitespace()
 					.eq(message.content.split_whitespace())
 				{
 					assert!(
-						has_uneditable_text(&input),
+						input.contains("\"thought\""),
 						"{path:?}: message {index} is {:?} but visited {text:?}",
 						message.content
 					);
@@ -3793,12 +3793,6 @@ mod request_text {
 			let after = serde_json::to_string(&request.to_value().unwrap()).unwrap();
 			assert_eq!(before, after, "{path:?}: visiting changed the request");
 		}
-	}
-
-	fn has_uneditable_text(input: &str) -> bool {
-		["\"thought\"", "\"thoughtSignature\"", "\"signature\""]
-			.iter()
-			.any(|key| input.contains(key))
 	}
 
 	#[test]

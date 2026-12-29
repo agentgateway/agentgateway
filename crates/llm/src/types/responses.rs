@@ -137,9 +137,6 @@ impl RawInputItem {
 // Keep this in sync with the typed output visitor below.
 fn visit_tool_item_text(value: &mut Value, f: &mut dyn FnMut(ContentScope, &mut String)) {
 	use ContentScope::{ToolInput, ToolOutput};
-	if has_signature(value) {
-		return;
-	}
 	match value.get("type").and_then(Value::as_str) {
 		Some("function_call_output" | "custom_tool_call_output") => {
 			if let Some(output) = value.get_mut("output") {

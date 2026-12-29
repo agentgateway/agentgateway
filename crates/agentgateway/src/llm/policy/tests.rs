@@ -4774,6 +4774,47 @@ fn signed_response_text_is_scanned_but_never_masked(#[case] fmt: ChatFmt, #[case
 	}
 }
 
+#[rstest::rstest]
+#[case::messages(ChatFmt::Anthropic, |text: &str, thinking: &str| serde_json::json!({
+	"model": "m",
+	"max_tokens": 1,
+	"system": [{"type": "text", "text": text, "signature": "x"}],
+	"messages": [{"role": "user", "content": [
+		{"type": "thinking", "thinking": thinking, "signature": "x"},
+		{"type": "tool_result", "tool_use_id": "t", "signature": "x",
+			"content": [{"type": "text", "text": text, "signature": "x"}]},
+		{"type": "text", "text": text, "signature": "x"},
+	]}],
+}))]
+#[case::responses(ChatFmt::Responses, |text: &str, _: &str| serde_json::json!({
+	"model": "m",
+	"input": [{"type": "function_call_output", "call_id": "c", "output": text, "signature": "x"}],
+}))]
+#[case::gemini(ChatFmt::Gemini, |text: &str, thinking: &str| serde_json::json!({
+	"contents": [{"role": "user", "parts": [
+		{"text": thinking, "thought": true, "thoughtSignature": "x"},
+		{"text": text, "thoughtSignature": "x"},
+		{"functionResponse": {"name": "f", "response": {"out": text}}, "thoughtSignature": "x"},
+	]}],
+}))]
+fn request_signatures_are_respected_only_on_thinking(
+	#[case] fmt: ChatFmt,
+	#[case] body: fn(&str, &str) -> serde_json::Value,
+) {
+	let rules = vec![RegexRule::Regex {
+		pattern: regex::Regex::new("secret").unwrap(),
+	}];
+	let (action, request) = run_apply_regex_scoped(
+		fmt,
+		Action::Mask,
+		rules,
+		all_scopes(),
+		body("secret", "secret"),
+	);
+	assert_eq!(action, GuardrailAction::Mask);
+	assert_eq!(request, body("<masked>", "secret"));
+}
+
 #[test]
 fn bedrock_signed_response_mask_rejects_without_changing_signed_text() {
 	use crate::llm::types::messages::typed::MessagesResponse;
@@ -5112,12 +5153,12 @@ mod webhook_mask {
 		);
 	}
 
-	// the signed part isn't visited, so patching only the other part would forward the ssn
+	// thoughts can't be edited in place, so the message is rebuilt from the webhook's reply
 	#[test]
-	fn signed_text_is_not_forwarded() {
+	fn masked_thought_is_not_forwarded() {
 		let mut req: generate_content::RequestWithContext = request(json!({
 			"contents": [{"role": "model", "parts": [
-				{"text": "my ssn is 123", "thoughtSignature": "sig"},
+				{"text": "my ssn is 123", "thought": true, "thoughtSignature": "sig"},
 				{"text": "thanks"},
 			]}],
 		}));

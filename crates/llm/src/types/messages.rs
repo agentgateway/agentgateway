@@ -182,8 +182,8 @@ impl TextPart {
 
 	fn text_mut(&mut self) -> Option<&mut String> {
 		match self {
-			TextPart::Text { text, rest, .. } if !crate::types::has_signature(rest) => Some(text),
-			_ => None,
+			TextPart::Text { text, .. } => Some(text),
+			TextPart::Unknown(_) => None,
 		}
 	}
 
@@ -220,8 +220,8 @@ impl ContentPart {
 
 	fn text_mut(&mut self) -> Option<&mut String> {
 		match self {
-			ContentPart::Text { text, rest, .. } if !crate::types::has_signature(rest) => Some(text),
-			_ => None,
+			ContentPart::Text { text, .. } => Some(text),
+			ContentPart::Unknown(_) => None,
 		}
 	}
 
@@ -684,7 +684,10 @@ fn visit_tool_part_text(
 	value: &mut serde_json::Value,
 	f: &mut dyn FnMut(ContentScope, &mut String),
 ) {
-	if !crate::types::has_signature(value) {
+	// Anthropic signs only thinking blocks, and rejects a replayed one that was edited.
+	let signed_thinking = value.get("type").and_then(serde_json::Value::as_str) == Some("thinking")
+		&& crate::types::has_signature(value);
+	if !signed_thinking {
 		visit_part_text(value, f);
 	}
 }
@@ -758,9 +761,6 @@ fn visit_content_text(
 	f: &mut dyn FnMut(ContentScope, &mut String),
 ) {
 	use serde_json::Value;
-	if crate::types::has_signature(value) {
-		return;
-	}
 	match value {
 		Value::String(text) => f(scope, text),
 		Value::Array(parts) => {
