@@ -324,7 +324,7 @@ func (i *TestInstallation) preFailHandler(ctx context.Context, t *testing.T, dir
 	}
 
 	// The kubernetes/e2e tests may use multiple namespaces, so we need to dump all of them
-	namespaceList, err := i.ClusterContext.Client.Kube().CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+	namespaceList, err := i.ClusterContext.Namespaces().List(ctx, metav1.ListOptions{})
 	istioassert.NoError(t, err)
 	namespaces := slices.Map(namespaceList.Items, func(ns corev1.Namespace) string {
 		return ns.Name
@@ -338,7 +338,7 @@ func (i *TestInstallation) preFailHandler(ctx context.Context, t *testing.T, dir
 	})
 
 	// Dump the logs and state of the cluster
-	helpers.StandardAgentgatewayDumpOnFail(os.Stdout, i.ClusterContext.ControllerClient, i.ClusterContext.Client.Kube(), dir, namespaces)
+	helpers.StandardAgentgatewayDumpOnFail(os.Stdout, i.ClusterContext.ControllerClient, i.ClusterContext.Client, dir, namespaces)
 }
 
 func (i *TestInstallation) releaseExists(ctx context.Context, releaseName, namespace string) bool {

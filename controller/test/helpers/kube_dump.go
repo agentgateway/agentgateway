@@ -13,12 +13,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentgateway/krt/kube"
 	"golang.org/x/sync/errgroup"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/agentgateway/agentgateway/controller/test/testutils"
@@ -34,7 +34,7 @@ type resourceDumpSpec struct {
 // the admin interface when a test fails.
 // Look at `KubeDumpOnFail` && `EnvoyDumpOnFail` for more details
 // nolint: forbidigo // lint is meant for controllers not e2e helpers
-func StandardAgentgatewayDumpOnFail(outLog io.Writer, kubeClient client.Client, clientset kubernetes.Interface, outDir string, namespaces []string) {
+func StandardAgentgatewayDumpOnFail(outLog io.Writer, kubeClient client.Client, cli kube.Client, outDir string, namespaces []string) {
 	if testutils.ShouldSkipDump() {
 		return
 	}
@@ -46,7 +46,7 @@ func StandardAgentgatewayDumpOnFail(outLog io.Writer, kubeClient client.Client, 
 	// only wipe at the start of the dump
 	wipeOutDir(outDir)
 
-	KubeDumpOnFail(ctx, kubeClient, clientset, outLog, outDir, namespaces)
+	KubeDumpOnFail(ctx, kubeClient, cli, outLog, outDir, namespaces)
 
 	fmt.Printf("Test failed. Logs and cluster state are available in %s\n", outDir)
 }
@@ -60,7 +60,7 @@ func StandardAgentgatewayDumpOnFail(outLog io.Writer, kubeClient client.Client, 
 // - logs from all pods in the given namespaces
 // - yaml representations of all agentgateway CRs in the given namespaces
 // nolint: forbidigo // lint is meant for controllers not e2e helpers
-func KubeDumpOnFail(ctx context.Context, kubeClient client.Client, clientset kubernetes.Interface, outLog io.Writer, outDir string,
+func KubeDumpOnFail(ctx context.Context, kubeClient client.Client, cli kube.Client, outLog io.Writer, outDir string,
 	namespaces []string,
 ) {
 	t0 := time.Now()
@@ -68,7 +68,7 @@ func KubeDumpOnFail(ctx context.Context, kubeClient client.Client, clientset kub
 
 	recordKubeState(ctx, kubeClient, fileAtPath(filepath.Join(outDir, "kube-state.log")), namespaces)
 
-	recordKubeDump(ctx, clientset, outDir, namespaces...)
+	recordKubeDump(ctx, cli, outDir, namespaces...)
 
 	fmt.Printf("Finished dumping kubernetes state (%v)\n", time.Since(t0))
 }
@@ -159,13 +159,13 @@ func namespaceOrCluster(namespace string) string {
 	return namespace
 }
 
-func recordKubeDump(ctx context.Context, clientset kubernetes.Interface, outDir string, namespaces ...string) {
+func recordKubeDump(ctx context.Context, cli kube.Client, outDir string, namespaces ...string) {
 	g := errgroup.Group{}
 	// for each namespace, create a namespace directory that contains...
 	for _, ns := range namespaces {
 		// ...a pod logs subdirectoy
 		g.Go(func() error {
-			return recordPods(ctx, clientset, filepath.Join(outDir, ns, "_pods"), ns)
+			return recordPods(ctx, cli, filepath.Join(outDir, ns, "_pods"), ns)
 		})
 	}
 	if err := g.Wait(); err != nil {
@@ -174,8 +174,8 @@ func recordKubeDump(ctx context.Context, clientset kubernetes.Interface, outDir 
 }
 
 // recordPods records logs from each pod to <output-dir>/$namespace/pods/$pod.log
-func recordPods(ctx context.Context, clientset kubernetes.Interface, podDir, namespace string) error {
-	pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{})
+func recordPods(ctx context.Context, cli kube.Client, podDir, namespace string) error {
+	pods, err := kube.GetClient[*corev1.Pod, *corev1.PodList](cli, namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func recordPods(ctx context.Context, clientset kubernetes.Interface, podDir, nam
 	g := errgroup.Group{}
 	for _, pod := range pods.Items {
 		g.Go(func() error {
-			logs, err := podLogs(ctx, clientset, namespace, pod)
+			logs, err := allContainerLogs(ctx, cli, namespace, pod)
 			if err != nil {
 				errsMu.Lock()
 				errs = append(errs, err)
@@ -215,25 +215,27 @@ func recordPods(ctx context.Context, clientset kubernetes.Interface, podDir, nam
 	return errors.Join(errs...)
 }
 
-func podLogs(ctx context.Context, clientset kubernetes.Interface, namespace string, pod corev1.Pod) (string, error) {
+// PodLogs reads logs for one container, or the default container if omitted.
+func PodLogs(ctx context.Context, cli kube.Client, namespace, name, container string) (string, error) {
+	req := cli.RESTClientFor(corev1.SchemeGroupVersion).Get().Namespace(namespace).Resource("pods").Name(name).SubResource("log")
+	if container != "" {
+		req.Param("container", container)
+	}
+	data, err := req.DoRaw(ctx)
+	return string(data), err
+}
+
+func allContainerLogs(ctx context.Context, cli kube.Client, namespace string, pod corev1.Pod) (string, error) {
 	var logs strings.Builder
 	var errs []error
 	for _, container := range podLogContainers(pod) {
 		logs.WriteString(fmt.Sprintf("==== %s/%s %s ====\n", namespace, pod.Name, container))
-		stream, err := clientset.CoreV1().
-			Pods(namespace).
-			GetLogs(pod.Name, &corev1.PodLogOptions{Container: container}).
-			Stream(ctx)
+		data, err := PodLogs(ctx, cli, namespace, pod.Name, container)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("failed to stream logs for %s/%s container %s: %w", namespace, pod.Name, container, err))
+			errs = append(errs, fmt.Errorf("failed to read logs for %s/%s container %s: %w", namespace, pod.Name, container, err))
 			continue
 		}
-		if _, err := io.Copy(&logs, stream); err != nil {
-			errs = append(errs, fmt.Errorf("failed to read logs for %s/%s container %s: %w", namespace, pod.Name, container, err))
-		}
-		if err := stream.Close(); err != nil {
-			errs = append(errs, fmt.Errorf("failed to close log stream for %s/%s container %s: %w", namespace, pod.Name, container, err))
-		}
+		logs.WriteString(data)
 		logs.WriteString("\n")
 	}
 	return logs.String(), errors.Join(errs...)

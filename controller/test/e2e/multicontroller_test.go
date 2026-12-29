@@ -85,19 +85,16 @@ func TestMultipleControllers(tt *testing.T) {
 
 func applyWithoutResourceWait(t base.Test, manifest string) {
 	t.Helper()
-	err := t.TestInstallation.ClusterContext.Client.ApplyYAMLFiles("", manifest)
+	err := t.E2EClusterContext().ApplyYAMLFiles(t.Ctx, manifest)
 	assert.NoError(t, err)
 	testutils.Cleanup(t, func() {
-		err := t.TestInstallation.ClusterContext.Client.DeleteYAMLFiles("", manifest)
-		assert.NoError(t, err)
+		t.Delete(manifest)
 	})
 }
 
 func primaryImageHelmArgs(t base.Test) []string {
 	t.Helper()
-	deployment, err := t.TestInstallation.ClusterContext.Client.Kube().AppsV1().Deployments(
-		t.TestInstallation.InstallNamespace,
-	).Get(t.Ctx, base.AgentgatewayControllerDeploymentName, metav1.GetOptions{})
+	deployment, err := getDeployment(t, t.TestInstallation.InstallNamespace, base.AgentgatewayControllerDeploymentName)
 	if err != nil {
 		t.Fatalf("get primary controller deployment: %v", err)
 	}
@@ -264,11 +261,7 @@ func assertRouteController(t base.Test, name, namespace, controllerName string) 
 func assertGatewayUsesControlPlane(t base.Test, name, namespace, controllerNamespace string) {
 	t.Helper()
 	retry.UntilSuccessOrFail(t, func() error {
-		deployment, err := t.TestInstallation.ClusterContext.Client.Kube().AppsV1().Deployments(namespace).Get(
-			t.Ctx,
-			name,
-			metav1.GetOptions{},
-		)
+		deployment, err := getDeployment(t, namespace, name)
 		if err != nil {
 			return err
 		}
@@ -291,11 +284,7 @@ func assertGatewayUsesControlPlane(t base.Test, name, namespace, controllerNames
 func assertGatewayNotProvisioned(t base.Test, name, namespace string) {
 	t.Helper()
 	assert.Never(t, func() bool {
-		_, err := t.TestInstallation.ClusterContext.Client.Kube().AppsV1().Deployments(namespace).Get(
-			t.Ctx,
-			name,
-			metav1.GetOptions{},
-		)
+		_, err := getDeployment(t, namespace, name)
 		return !apierrors.IsNotFound(err)
 	}, 5*time.Second, 100*time.Millisecond, "unselected Gateway %s/%s was provisioned", namespace, name)
 }

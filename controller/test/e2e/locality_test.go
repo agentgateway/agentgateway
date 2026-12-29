@@ -119,7 +119,7 @@ func setInternalTrafficPolicy(t base.Test, policy corev1.ServiceInternalTrafficP
 }
 
 func updateService(t base.Test, mutate func(*corev1.Service)) {
-	svcs := t.TestInstallation.ClusterContext.Client.Kube().CoreV1().Services(localityNamespace)
+	svcs := t.E2EClusterContext().Services(localityNamespace)
 	svc, err := svcs.Get(t.Ctx, localityServiceName, metav1.GetOptions{})
 	assert.NoError(t, err)
 	mutate(svc)
@@ -128,7 +128,7 @@ func updateService(t base.Test, mutate func(*corev1.Service)) {
 }
 
 func applyWorkloadEntries(t base.Test, entries []weSpec) {
-	err := t.TestInstallation.ClusterContext.Client.ApplyYAMLContents("", workloadEntriesYAML(entries))
+	err := t.E2EClusterContext().ApplyYAML(t.Ctx, workloadEntriesYAML(entries))
 	assert.NoError(t, err)
 }
 
@@ -177,9 +177,7 @@ spec:
 func waitPodIP(t base.Test, labelSelector string) string {
 	var ip string
 	retry.UntilSuccessOrFail(t, func() error {
-		pods, err := t.TestInstallation.ClusterContext.Client.Kube().
-			CoreV1().Pods(localityNamespace).
-			List(t.Ctx, metav1.ListOptions{LabelSelector: labelSelector})
+		pods, err := t.E2EClusterContext().Pods(localityNamespace).List(t.Ctx, metav1.ListOptions{LabelSelector: labelSelector})
 		if err != nil {
 			return err
 		}

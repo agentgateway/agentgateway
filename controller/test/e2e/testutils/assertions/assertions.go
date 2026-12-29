@@ -32,7 +32,7 @@ func EventuallyPodsRunning(t Test, podNamespace string, listOpt metav1.ListOptio
 func EventuallyPodsMatches(t Test, podNamespace string, listOpt metav1.ListOptions, matcher types.GomegaMatcher) {
 	t.Helper()
 	retry.UntilSuccessOrFail(t, func() error {
-		pods, err := t.E2EClusterContext().Client.Kube().CoreV1().Pods(podNamespace).List(t.E2EContext(), listOpt)
+		pods, err := t.E2EClusterContext().Pods(podNamespace).List(t.E2EContext(), listOpt)
 		if err != nil {
 			return fmt.Errorf("failed to list pods: %w", err)
 		}
@@ -226,7 +226,7 @@ func EventuallyGatewayInstallSucceeded(t test.Failer, ctx context.Context, clust
 func EventuallyGatewayUninstallSucceeded(t test.Failer, ctx context.Context, clusterContext *cluster.Context, installNamespace string) {
 	t.Helper()
 	retry.UntilSuccessOrFail(t, func() error {
-		pods, err := clusterContext.Client.Kube().CoreV1().Pods(installNamespace).List(ctx, metav1.ListOptions{LabelSelector: agentgatewayLabelSelector})
+		pods, err := clusterContext.Pods(installNamespace).List(ctx, metav1.ListOptions{LabelSelector: agentgatewayLabelSelector})
 		if err != nil {
 			return fmt.Errorf("failed to list pods: %w", err)
 		}
@@ -240,7 +240,7 @@ func EventuallyGatewayUninstallSucceeded(t test.Failer, ctx context.Context, clu
 func eventuallyPodsRunning(t test.Failer, ctx context.Context, clusterContext *cluster.Context, podNamespace string, listOpt metav1.ListOptions) {
 	t.Helper()
 	retry.UntilSuccessOrFail(t, func() error {
-		pods, err := clusterContext.Client.Kube().CoreV1().Pods(podNamespace).List(ctx, listOpt)
+		pods, err := clusterContext.Pods(podNamespace).List(ctx, listOpt)
 		if err != nil {
 			return fmt.Errorf("failed to list pods: %w", err)
 		}
