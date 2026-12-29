@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/version"
 	"k8s.io/client-go/tools/pager"
@@ -149,26 +151,32 @@ func run(cmd *cobra.Command, f *flags) error {
 }
 
 func (c *collector) collect(ctx context.Context) {
-	sv, err := c.client.Kube().Discovery().ServerVersion()
-	c.addErr(err, "get server version")
+	var sv *version.Info
+	data, err := c.client.RawRESTClient().Get().AbsPath("/version").SetHeader("Accept", "application/json").DoRaw(ctx)
+	if c.addErr(err, "get server version") {
+		c.addErr(json.Unmarshal(data, &sv), "decode server version")
+	}
 	versions, _ := yaml.Marshal(struct {
 		Agctl      *pkgversion.VersionInfo `json:"agctl"`
 		Kubernetes *version.Info           `json:"kubernetes,omitempty"`
 	}{pkgversion.Info(), sv})
 	c.writeFile("version.yaml", versions)
 
-	// Partial results are returned when some API groups are unavailable.
-	resources, err := c.client.Kube().Discovery().ServerPreferredResources()
-	c.addErr(err, "discover resources")
-
+	// A resource may only exist in a non-preferred version.
+	seen := sets.New[schema.GroupResource]()
 	g := c.group()
-	for _, list := range resources {
+	for _, list := range c.discover(ctx) {
 		gv, err := schema.ParseGroupVersion(list.GroupVersion)
 		if err != nil {
 			continue
 		}
 		for _, r := range list.APIResources {
-			if strings.Contains(r.Name, "/") || !slices.Contains(r.Verbs, "list") {
+			gvr := gv.WithResource(r.Name)
+			if strings.Contains(r.Name, "/") || seen.Has(gvr.GroupResource()) {
+				continue
+			}
+			seen.Insert(gvr.GroupResource())
+			if !slices.Contains(r.Verbs, "list") {
 				continue
 			}
 			ours := slices.ContainsFunc(r.Categories, func(c string) bool { return strings.Contains(c, "agentgateway") })
@@ -177,7 +185,7 @@ func (c *collector) collect(ctx context.Context) {
 			}
 			for _, ns := range c.listNamespaces(r.Namespaced) {
 				g.Go(func() error {
-					c.addObjects(c.list(ctx, gv.WithResource(r.Name), ns, ""))
+					c.addObjects(c.list(ctx, gvr, ns, ""))
 					return nil
 				})
 			}
@@ -255,7 +263,8 @@ func (c *collector) collect(ctx context.Context) {
 
 func (c *collector) collectPod(ctx context.Context, pod *corev1.Pod) {
 	dir := path.Join(pod.Namespace, pod.Name)
-	pods := c.client.Kube().CoreV1().Pods(pod.Namespace)
+	pods := c.client.RESTClientFor(corev1.SchemeGroupVersion)
+	codec := runtime.NewParameterCodec(c.client.Registry().Scheme)
 	for _, st := range pod.Status.ContainerStatuses {
 		for _, previous := range []bool{false, true} {
 			if previous && st.RestartCount == 0 {
@@ -276,7 +285,8 @@ func (c *collector) collectPod(ctx context.Context, pod *corev1.Pod) {
 			if previous {
 				name = st.Name + ".previous.log"
 			}
-			logs, err := pods.GetLogs(pod.Name, opts).DoRaw(ctx)
+			logs, err := pods.Get().Namespace(pod.Namespace).Resource("pods").Name(pod.Name).
+				SubResource("log").VersionedParams(opts, codec).DoRaw(ctx)
 			if c.addErr(err, "get logs %s/%s", dir, name) {
 				c.writeFile(path.Join("logs", dir, name), logs)
 			}
@@ -295,7 +305,8 @@ func (c *collector) collectPod(ctx context.Context, pod *corev1.Pod) {
 		metricsPort = controllerMetricsPort
 	}
 	if metricsPort != "" {
-		metrics, err := pods.ProxyGet("http", pod.Name, metricsPort, "metrics", nil).DoRaw(ctx)
+		metrics, err := pods.Get().Namespace(pod.Namespace).Resource("pods").
+			Name(net.JoinSchemeNamePort("http", pod.Name, metricsPort)).SubResource("proxy").Suffix("metrics").DoRaw(ctx)
 		if c.addErr(err, "get metrics %s", dir) {
 			c.writeFile(path.Join("metrics", dir+".txt"), metrics)
 		}

@@ -31,6 +31,10 @@ func TestDependencies(t *testing.T) {
 		wantToDeny []string
 	}{
 		{
+			entrypoint: "cmd/agctl",
+			denied:     []string{`^k8s\.io/client-go/(kubernetes|discovery)(/|$)`},
+		},
+		{
 			entrypoint: "cmd/agentgateway",
 			tag:        "agent",
 			denied: []string{

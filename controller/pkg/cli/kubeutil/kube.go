@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentgateway/krt/kube"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/client-go/tools/clientcmd"
@@ -122,7 +125,7 @@ func ResolvePodsForResource(ctx context.Context, kubeClient CLIClient, resourceN
 // ResolveControllerPods returns all controller pods in namespace, identified
 // by the app.kubernetes.io/name=agentgateway label, sorted by name.
 func ResolveControllerPods(ctx context.Context, kubeClient CLIClient, namespace string) ([]Pod, error) {
-	list, err := kubeClient.Kube().CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
+	list, err := kube.GetClient[*corev1.Pod, *corev1.PodList](kubeClient, namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: agentgatewayLabelSelector,
 	})
 	if err != nil {
@@ -188,7 +191,7 @@ func inferPodsFromResource(ctx context.Context, kubeClient CLIClient, resourceNa
 		return nil, "", err
 	}
 
-	podList, err := kubeClient.Kube().CoreV1().Pods(podNamespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	podList, err := kube.GetClient[*corev1.Pod, *corev1.PodList](kubeClient, podNamespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
 	if err != nil {
 		return nil, "", err
 	}
@@ -219,40 +222,40 @@ func inferNamespace(name, namespace string) (string, string) {
 func selectorForResource(ctx context.Context, kubeClient CLIClient, resourceType, name, namespace string) (string, string, error) {
 	switch resourceType {
 	case "gateway", "gateways", "gtw":
-		if _, err := kubeClient.GatewayAPI().GatewayV1().Gateways(namespace).Get(ctx, name, metav1.GetOptions{}); err != nil {
+		if _, err := kube.GetClient[*gwv1.Gateway, *gwv1.GatewayList](kubeClient, namespace).Get(ctx, name, metav1.GetOptions{}); err != nil {
 			return "", "", fmt.Errorf("failed retrieving gateway/%s in namespace %q: %w", name, namespace, err)
 		}
 		return "gateway.networking.k8s.io/gateway-name=" + name, namespace, nil
 	case "service", "services", "svc":
-		svc, err := kubeClient.Kube().CoreV1().Services(namespace).Get(ctx, name, metav1.GetOptions{})
+		svc, err := kube.GetClient[*corev1.Service, *corev1.ServiceList](kubeClient, namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return "", "", fmt.Errorf("failed retrieving service/%s in namespace %q: %w", name, namespace, err)
 		}
 		selector, err := selectorFromMap(svc.Spec.Selector)
 		return selector, svc.Namespace, err
 	case "deployment", "deployments", "deploy":
-		deploy, err := kubeClient.Kube().AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+		deploy, err := kube.GetClient[*appsv1.Deployment, *appsv1.DeploymentList](kubeClient, namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return "", "", fmt.Errorf("failed retrieving deployment/%s in namespace %q: %w", name, namespace, err)
 		}
 		selector, err := selectorFromLabelSelector(deploy.Spec.Selector)
 		return selector, deploy.Namespace, err
 	case "replicaset", "replicasets", "rs":
-		rs, err := kubeClient.Kube().AppsV1().ReplicaSets(namespace).Get(ctx, name, metav1.GetOptions{})
+		rs, err := kube.GetClient[*appsv1.ReplicaSet, *appsv1.ReplicaSetList](kubeClient, namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return "", "", fmt.Errorf("failed retrieving replicaset/%s in namespace %q: %w", name, namespace, err)
 		}
 		selector, err := selectorFromLabelSelector(rs.Spec.Selector)
 		return selector, rs.Namespace, err
 	case "statefulset", "statefulsets", "sts":
-		sts, err := kubeClient.Kube().AppsV1().StatefulSets(namespace).Get(ctx, name, metav1.GetOptions{})
+		sts, err := kube.GetClient[*appsv1.StatefulSet, *appsv1.StatefulSetList](kubeClient, namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return "", "", fmt.Errorf("failed retrieving statefulset/%s in namespace %q: %w", name, namespace, err)
 		}
 		selector, err := selectorFromLabelSelector(sts.Spec.Selector)
 		return selector, sts.Namespace, err
 	case "daemonset", "daemonsets", "ds":
-		ds, err := kubeClient.Kube().AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{})
+		ds, err := kube.GetClient[*appsv1.DaemonSet, *appsv1.DaemonSetList](kubeClient, namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return "", "", fmt.Errorf("failed retrieving daemonset/%s in namespace %q: %w", name, namespace, err)
 		}
@@ -290,7 +293,7 @@ func selectorFromMap(labels map[string]string) (string, error) {
 }
 
 func inferSingleGatewayResourceName(ctx context.Context, kubeClient CLIClient, namespace string) (string, error) {
-	gateways, err := kubeClient.GatewayAPI().GatewayV1().Gateways(namespace).List(ctx, metav1.ListOptions{})
+	gateways, err := kube.GetClient[*gwv1.Gateway, *gwv1.GatewayList](kubeClient, namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return "", fmt.Errorf("failed to list Gateways in namespace %q: %w", namespace, err)
 	}
