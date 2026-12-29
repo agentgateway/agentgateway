@@ -146,6 +146,7 @@ impl ReadEvents for StreamReader {
 		if let Some(reason) = reason {
 			state.ending = Some(Ok(Ending {
 				reason: Some(reason),
+				stop_details: None,
 			}));
 		}
 		Ok(Progress::More)

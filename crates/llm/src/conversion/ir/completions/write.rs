@@ -19,7 +19,11 @@ impl WriteFromIr<ir::Reply> for completions::Response {
 			usage,
 			speed,
 			service_tier,
+			stop_details,
 		} = reply;
+		if stop_details.is_some() {
+			writer.dropped.unsupported("stop_details");
+		}
 		let calls_tool = parts
 			.iter()
 			.any(|part| matches!(part, ReplyPart::ToolCall { .. }));

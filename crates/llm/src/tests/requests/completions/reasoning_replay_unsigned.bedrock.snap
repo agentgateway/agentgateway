@@ -42,7 +42,10 @@ info:
     ],
     "inferenceConfig": {
       "maxTokens": 4096
-    }
+    },
+    "additionalModelResponseFieldPaths": [
+      "/stop_details"
+    ]
   },
   "parsed": {
     "input_format": "Completions",

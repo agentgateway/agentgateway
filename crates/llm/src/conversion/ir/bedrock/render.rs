@@ -170,6 +170,8 @@ impl WriteFromIr<ir::Request> for bedrock::ConverseRequest {
 			}
 		}
 
+		let response_field_paths =
+			is_anthropic(&model).then(|| vec![bedrock::STOP_DETAILS_PATH.to_string()]);
 		let mut request = Self {
 			model_id: model,
 			messages,
@@ -185,7 +187,7 @@ impl WriteFromIr<ir::Request> for bedrock::ConverseRequest {
 			guardrail_config: guardrail_config(provider),
 			additional_model_request_fields: (!fields.is_empty()).then_some(Value::Object(fields)),
 			prompt_variables: None,
-			additional_model_response_field_paths: None,
+			additional_model_response_field_paths: response_field_paths,
 			// An operator sets `x-bedrock-metadata`; Bedrock, not the gateway, rejects bad values.
 			request_metadata: extract_metadata_from_headers(headers)
 				.filter(|metadata| !metadata.is_empty()),

@@ -14,6 +14,7 @@ pub struct Reply {
 	pub speed: Option<Speed>,
 	/// The capacity tier the reply was served from.
 	pub service_tier: Option<String>,
+	pub stop_details: Option<serde_json::Value>,
 }
 
 /// One piece of a reply.

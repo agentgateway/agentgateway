@@ -90,6 +90,7 @@ impl ReadEvents for StreamReader {
 				// `[DONE]` alone still means the provider completed the reply.
 				let ending = self.pending_ending.take().unwrap_or(Ending {
 					reason: Some(StopReason::Completed),
+					stop_details: None,
 				});
 				state.ending = Some(Ok(ending));
 			}
@@ -166,6 +167,7 @@ impl ReadEvents for StreamReader {
 				);
 				self.pending_ending = Some(Ending {
 					reason: Some(reason),
+					stop_details: None,
 				});
 				state.ending = None;
 			},
@@ -173,6 +175,7 @@ impl ReadEvents for StreamReader {
 				self.finish_reason = Some((choice.index, strng::new(&reason)));
 				self.pending_ending = Some(Ending {
 					reason: Some(StopReason::Completed),
+					stop_details: None,
 				});
 				state.ending = None;
 			},

@@ -169,6 +169,7 @@ pub mod to_responses {
 				usage: resp.usage.as_ref().map(ir::Usage::from),
 				speed: None,
 				service_tier: None,
+				stop_details: None,
 			}
 		} else {
 			resp.into_ir(&mut dropped)?

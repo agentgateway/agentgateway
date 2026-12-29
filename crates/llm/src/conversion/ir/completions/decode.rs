@@ -42,6 +42,7 @@ impl ReadIntoIr<ir::Reply> for completions::Response {
 			speed,
 			service_tier,
 			usage: usage.as_ref().map(Usage::from),
+			stop_details: None,
 		})
 	}
 }

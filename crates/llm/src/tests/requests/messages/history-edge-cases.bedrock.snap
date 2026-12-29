@@ -187,7 +187,10 @@ info:
       "thinking": {
         "type": "disabled"
       }
-    }
+    },
+    "additionalModelResponseFieldPaths": [
+      "/stop_details"
+    ]
   },
   "parsed": {
     "input_format": "Messages",

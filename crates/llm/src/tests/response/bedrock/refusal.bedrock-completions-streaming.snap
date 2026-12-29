@@ -1,0 +1,21 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/bedrock/refusal.bin
+---
+data: {"id":"request_id","choices":[{"index":0,"delta":{"content":null,"role":"assistant"},"finish_reason":"content_filter"}],"created":123,"model":"input-model","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":{"prompt_tokens":12,"completion_tokens":0,"total_tokens":12}}
+
+data: [DONE]
+
+
+
+{
+  "input_tokens": 12,
+  "output_tokens": 0,
+  "total_tokens": 12,
+  "finish_reasons": [
+    "content_filtered"
+  ],
+  "completion": [
+    ""
+  ]
+}

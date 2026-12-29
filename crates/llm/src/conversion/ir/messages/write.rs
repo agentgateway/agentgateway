@@ -29,6 +29,7 @@ impl WriteFromIr<ir::Reply> for messages::MessagesResponse {
 			usage,
 			speed,
 			service_tier,
+			stop_details,
 		} = reply;
 		let refused = parts
 			.iter()
@@ -42,6 +43,7 @@ impl WriteFromIr<ir::Reply> for messages::MessagesResponse {
 			content,
 			stop_reason: Some(stop_reason),
 			stop_sequence,
+			stop_details,
 			usage: messages::Usage {
 				service_tier: service_tier.and_then(|tier| writer.service_tier(&tier)),
 				speed: speed.map(messages::Speed::from),

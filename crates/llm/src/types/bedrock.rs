@@ -323,6 +323,15 @@ pub struct PerformanceConfiguration {
 	// TODO: Implement performance configuration
 }
 
+pub const STOP_DETAILS_PATH: &str = "/stop_details";
+
+pub fn take_stop_details(additional: &mut serde_json::Value) -> Option<serde_json::Value> {
+	additional
+		.as_object_mut()?
+		.remove("stop_details")
+		.filter(|details| !details.is_null())
+}
+
 /// The actual response from the Bedrock Converse API (matches AWS SDK ConverseOutput)
 #[derive(Debug, Deserialize, Clone)]
 pub struct ConverseResponse {
@@ -337,7 +346,6 @@ pub struct ConverseResponse {
 	#[allow(dead_code)]
 	pub metrics: Option<ConverseMetrics>,
 	/// Additional fields in the response that are unique to the model
-	#[allow(dead_code)]
 	#[serde(rename = "additionalModelResponseFields")]
 	pub additional_model_response_fields: Option<serde_json::Value>,
 	/// A trace object that contains information about the Guardrail behavior

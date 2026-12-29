@@ -46,6 +46,7 @@ impl ReadIntoIr<ir::Reply> for generate_content::GenerateContentResponse {
 			speed: None,
 			service_tier: usage_metadata.as_ref().and_then(service_tier),
 			usage: usage_metadata.as_ref().map(Usage::from),
+			stop_details: None,
 		})
 	}
 }
