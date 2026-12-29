@@ -5880,6 +5880,7 @@ mod route_chain_tests {
 				rule_name: None,
 				kind: Some(strng::literal!("HTTPRoute")),
 			},
+			description: None,
 			hostnames: Vec::new(),
 			matches: vec![RouteMatch {
 				headers: Vec::new(),
@@ -5908,6 +5909,7 @@ mod route_chain_tests {
 				rule_name: None,
 				kind: Some(strng::literal!("HTTPRoute")),
 			},
+			description: None,
 			hostnames: Vec::new(),
 			matches: vec![RouteMatch {
 				headers: Vec::new(),
