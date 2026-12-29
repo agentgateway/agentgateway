@@ -168,20 +168,13 @@ pub fn vertex_publisher_model_path(path: &str) -> Option<(&str, &str, &str)> {
 	Some((prefix, model, method))
 }
 
+pub fn google_model_path(path: &str) -> Option<(&str, &str, &str)> {
+	vertex_publisher_model_path(path).or_else(|| crate::gemini::model_path(path))
+}
+
 pub fn extract_model_from_path(path: &str) -> Option<Strng> {
-	let model = if let Some((_, model, _)) = vertex_publisher_model_path(path) {
+	let model = if let Some((_, model, _)) = google_model_path(path) {
 		Some(model)
-	} else if path.ends_with(":streamGenerateContent")
-		|| path.ends_with(":generateContent")
-		|| path.ends_with(":countTokens")
-	{
-		// Gemini API: /v1beta/models/{model}:suffix.
-		if path.contains("/publishers/") {
-			return None;
-		}
-		path
-			.split_once("/models/")
-			.and_then(|(_, rest)| rest.split_once(':').map(|(model, _)| model))
 	} else if path.ends_with("/invoke-with-response-stream")
 		|| path.ends_with("/invoke")
 		|| path.ends_with("/converse-stream")

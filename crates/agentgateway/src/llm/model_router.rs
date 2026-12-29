@@ -153,7 +153,7 @@ static SERVING_ENDPOINTS: LazyLock<Vec<ServingEndpoint>> = LazyLock::new(|| {
 			"embedContent|batchEmbedContents",
 			Detect,
 			Op::Embeddings,
-			false,
+			true,
 		),
 	] {
 		endpoints.push(ServingEndpoint {
@@ -1270,24 +1270,9 @@ pub(crate) fn rewrite_uri_model(req: &mut Request, target: &str) -> RouterResult
 }
 
 pub(crate) fn rewrite_path_model(path: &str, target: &str) -> Option<String> {
-	if let Some((prefix, _, method)) = llm::types::detect::vertex_publisher_model_path(path) {
+	if let Some((prefix, _, method)) = llm::types::detect::google_model_path(path) {
 		return Some(format!(
 			"{prefix}/models/{}:{method}",
-			agent_llm::model_path::encode_segment(target)
-		));
-	}
-	if path.ends_with(":generateContent")
-		|| path.ends_with(":streamGenerateContent")
-		|| path.ends_with(":countTokens")
-	{
-		if path.contains("/publishers/") {
-			return None;
-		}
-		// Gemini API: /v1beta/models/{model}:{suffix}
-		let (prefix, rest) = path.split_once("/models/")?;
-		let (_, suffix) = rest.split_once(':')?;
-		return Some(format!(
-			"{prefix}/models/{}:{suffix}",
 			agent_llm::model_path::encode_segment(target)
 		));
 	}
@@ -2309,10 +2294,6 @@ mod tests {
 				"/v1/projects/p/locations/global/publishers//models/virtual:countTokens",
 				"gemini-2.5-flash",
 			),
-			None
-		);
-		assert_eq!(
-			rewrite_path_model("/v1beta/models/virtual:embedContent", "gemini-2.5-flash"),
 			None
 		);
 	}

@@ -1008,6 +1008,65 @@ llm:
 }
 
 #[tokio::test]
+async fn llm_gemini_embedding_batch_rewrites_every_model() {
+	let mock = body_mock(br#"{"embeddings":[{"values":[0.5]},{"values":[0.25]}]}"#).await;
+	let t = setup_local_llm_config(&format!(
+		r#"
+llm:
+  port: 0
+  models:
+  - name: alias
+    provider: gemini
+    params:
+      baseUrl: http://{}
+      model: gemini-embedding-2
+  virtualModels:
+  - name: virtual
+    routing:
+      weighted:
+        targets:
+        - model: alias
+"#,
+		mock.address(),
+	))
+	.await;
+	let io = t.serve_http(strng::literal!("bind/0"));
+	let batch = |first: &str, second: &str| {
+		json!({"requests": [
+			{"model": format!("models/{first}"), "content": {"parts": [{"text": "a"}]}},
+			{"model": format!("models/{second}"), "content": {"parts": [{"text": "b"}]}, "outputDimensionality": 32},
+		]})
+	};
+	let send = async |body: Value| {
+		RequestBuilder::new(
+			Method::POST,
+			"http://lo/v1beta/models/virtual:batchEmbedContents?alt=json",
+		)
+		.header(header::CONTENT_TYPE, "application/json")
+		.body(Body::from(serde_json::to_vec(&body).unwrap()))
+		.send(io.clone())
+		.await
+		.unwrap()
+	};
+
+	let mixed = send(batch("virtual", "other")).await;
+	assert_eq!(mixed.status(), StatusCode::BAD_REQUEST);
+
+	let res = send(batch("virtual", "virtual")).await;
+	assert_eq!(res.status(), StatusCode::OK);
+	let request = single_upstream_request(&mock).await;
+	assert_eq!(
+		request.url.path(),
+		"/v1beta/models/gemini-embedding-2:batchEmbedContents"
+	);
+	assert_eq!(request.url.query(), Some("alt=json"));
+	assert_eq!(
+		serde_json::from_slice::<Value>(&request.body).unwrap(),
+		batch("gemini-embedding-2", "gemini-embedding-2")
+	);
+}
+
+#[tokio::test]
 async fn llm_local_router_handles_models_virtual_model_and_missing_model() {
 	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
 	let config = format!(
