@@ -1,6 +1,7 @@
 package status
 
 import (
+	"context"
 	"sync"
 
 	"github.com/agentgateway/krt"
@@ -79,7 +80,7 @@ func (s *StatusCollections) SetQueue(queue WorkerQueue) []krt.Syncer {
 // It will then compare the live status to the desired status to determine whether to write or not.
 func RegisterStatus[I controllers.Object, IS any](s *StatusCollections, statusCol krt.StatusCollection[I, IS], getStatus func(I) IS) {
 	reg := func(statusWriter WorkerQueue) krt.HandlerRegistration {
-		h := statusCol.Register(func(o krt.Event[krt.ObjectWithStatus[I, IS]]) {
+		h := statusCol.Register(func(_ context.Context, o krt.Event[krt.ObjectWithStatus[I, IS]]) {
 			l := o.Latest()
 			liveStatus := getStatus(l.Obj)
 			if krt.Equal(liveStatus, l.Status) {

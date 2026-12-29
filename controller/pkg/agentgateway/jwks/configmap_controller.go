@@ -88,7 +88,7 @@ func (jcm *ConfigMapController) Start(ctx context.Context) error {
 	)
 
 	cmLogger.Info("starting jwks store ConfigMap controller")
-	persistedRegistration := jcm.persistedEntries.entries.Register(func(event krt.Event[PersistedEntry]) {
+	persistedRegistration := jcm.persistedEntries.entries.Register(func(_ context.Context, event krt.Event[PersistedEntry]) {
 		jcm.enqueuePersistedEntry(event.Old)
 		jcm.enqueuePersistedEntry(event.New)
 	})

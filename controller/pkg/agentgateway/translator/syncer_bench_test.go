@@ -2,6 +2,7 @@ package translator_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -231,7 +232,7 @@ func benchRefresh(b *testing.B, templates map[string]*template.Template, configs
 
 	var xdsChanges atomic.Int64
 	for _, c := range ds.Collections {
-		c.(krtxds.CollectionGenerator).Col.RegisterBatch(func(events []krt.Event[krtxds.DiscoveryResource]) {
+		c.(krtxds.CollectionGenerator).Col.RegisterBatch(func(_ context.Context, events []krt.Event[krtxds.DiscoveryResource]) {
 			xdsChanges.Add(int64(len(events)))
 		}, false)
 	}

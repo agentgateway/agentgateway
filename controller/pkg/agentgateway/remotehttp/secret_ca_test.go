@@ -1,6 +1,7 @@
 package remotehttp_test
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -65,7 +66,7 @@ func TestResolveSecretCAReactsToRotation(t *testing.T) {
 	}, krt.WithStop(stop))
 
 	hashes := make(chan resolvedCABundleHash, 2)
-	registration := resolved.Register(func(event krt.Event[resolvedCABundleHash]) {
+	registration := resolved.Register(func(_ context.Context, event krt.Event[resolvedCABundleHash]) {
 		hashes <- event.Latest()
 	})
 	t.Cleanup(registration.UnregisterHandler)

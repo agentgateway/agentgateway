@@ -61,7 +61,7 @@ func (s *Store) Start(ctx context.Context) error {
 		logger.Error("error loading jwks store state", "error", err)
 	}
 
-	registration := s.requests.Register(func(event krt.Event[SharedJwksRequest]) {
+	registration := s.requests.Register(func(_ context.Context, event krt.Event[SharedJwksRequest]) {
 		switch event.Event {
 		case controllers.EventAdd, controllers.EventUpdate:
 			if event.New == nil {

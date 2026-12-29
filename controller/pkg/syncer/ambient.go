@@ -1,6 +1,8 @@
 package syncer
 
 import (
+	"context"
+
 	"github.com/agentgateway/krt"
 	istiokrt "istio.io/istio/pkg/kube/krt"
 )
@@ -10,7 +12,7 @@ import (
 func toIstio[T any](source krt.Collection[T], opts istiokrt.OptionsBuilder) istiokrt.Collection[T] {
 	synced := make(mirrorSync)
 	dst := istiokrt.NewMutableCollection[T](synced, nil, opts.With()...)
-	reg := source.Register(func(e krt.Event[T]) {
+	reg := source.Register(func(_ context.Context, e krt.Event[T]) {
 		if e.New == nil {
 			dst.DeleteObject(krt.GetKey(*e.Old))
 		} else {

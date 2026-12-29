@@ -179,7 +179,7 @@ func PerGatewayCollection[T IntoProto[TT], TT proto.Message](collection krt.Coll
 		}
 		synced := atomic.NewBool(false)
 		start := func(stop <-chan struct{}) {
-			handler := nc.RegisterBatch(func(o []krt.Event[DiscoveryResource]) {
+			handler := nc.RegisterBatch(func(_ context.Context, o []krt.Event[DiscoveryResource]) {
 				un := make(sets.String, len(o))
 				for _, oo := range o {
 					un.Insert(oo.Latest().ResourceName())
