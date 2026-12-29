@@ -8,6 +8,9 @@ import type {
 	TailEvent
 } from '@/types';
 
+/** Every HTTP status that counts as a failed request. */
+export const errorStatuses = Array.from({ length: 200 }, (_, index) => 400 + index);
+
 export function searchLogs(request: SearchLogsRequest) {
 	return requestJson<SearchLogsResponse>('/api/logs/search', {
 		method: 'POST',

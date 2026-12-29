@@ -3839,13 +3839,73 @@ details summary {
 .logs-filter-bar {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 12px;
-	align-items: end;
+	gap: 8px;
+	align-items: center;
+	border-bottom: 1px solid var(--line);
+	padding: 10px 14px;
 }
 
 .logs-filter-bar .multi-check {
-	flex: 0 1 220px;
-	min-width: 170px;
+	flex: 0 1 188px;
+	min-width: 140px;
+	gap: 0;
+}
+
+.logs-filter-bar .multi-check .ant-select.ant-select-multiple {
+	--ant-select-height: 34px;
+	--ant-select-multi-item-height: 24px;
+	height: 34px;
+}
+
+.logs-filter-bar .ant-select-content > .ant-select-content-item-prefix {
+	max-width: none;
+}
+
+.logs-filter-bar .several .ant-select-content > .ant-select-content-item:first-child {
+	max-width: calc(100% - 48px);
+}
+
+/* One value needs no room for the "+n" tag. */
+.logs-filter-bar
+	.multi-check:not(.several)
+	.ant-select-content
+	> .ant-select-content-item:first-child {
+	max-width: calc(100% - 6px);
+}
+
+/* The placeholder already names the filter. */
+.logs-filter-bar .multi-check > span {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+
+.logs-footer {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+}
+
+.log-call-error {
+	display: block;
+	overflow: hidden;
+	color: var(--bad);
+	font-size: 12px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.log-call-preview:not(:empty) + .log-call-error {
+	margin-top: 3px;
+}
+
+.live-toggle.ant-btn.on,
+.live-toggle.ant-btn.on:not(:disabled):is(:hover, :active) {
+	border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
+	background: var(--ok-bg);
+	color: var(--ok);
 }
 
 .analytics-controls-left .multi-check {
@@ -3885,14 +3945,6 @@ details summary {
 
 .analytics-controls-right {
 	flex: 0 0 180px;
-}
-
-.logs-stream-toggle.ant-checkbox-wrapper {
-	align-items: center;
-	line-height: normal;
-	min-height: 40px;
-	color: var(--muted);
-	font-weight: 700;
 }
 
 /* Logs / analytics / costs (antd) */
@@ -4099,8 +4151,14 @@ details summary {
 	font-size: 12px;
 }
 
-.log-model-resolved {
+.log-meta-item.log-model-resolved {
+	display: block;
 	font-family: var(--mono);
+}
+
+.log-model-resolved svg {
+	margin-right: 4px;
+	vertical-align: -1px;
 }
 
 .log-meta-item {
@@ -4416,10 +4474,6 @@ fieldset.field:last-child,
 
 .advanced-setting-panel .field {
 	margin-bottom: 0;
-}
-
-.logs-filter-bar .field {
-	min-width: 170px;
 }
 
 .analytics-controls-right .field {
@@ -6367,7 +6421,6 @@ textarea {
 	.playground-shell,
 	.form-grid,
 	.form-grid.three,
-	.logs-filter-bar,
 	.policy-controls,
 	.playground-control-row,
 	.policy-form-section.compact,
@@ -6451,10 +6504,6 @@ textarea {
 		min-width: 720px;
 	}
 
-	.logs-filter-bar {
-		gap: 10px;
-	}
-
 	.analytics-controls {
 		align-items: stretch;
 		flex-direction: column;
@@ -6462,15 +6511,6 @@ textarea {
 
 	.analytics-controls-right {
 		flex-basis: auto;
-	}
-
-	.logs-filter-bar .field,
-	.logs-stream-toggle {
-		margin-bottom: 0;
-	}
-
-	.logs-stream-toggle {
-		justify-content: flex-start;
 	}
 
 	.expanded-log {
@@ -7037,19 +7077,6 @@ textarea {
 .freeform-combobox .ant-input-suffix .ant-btn {
 	width: 26px;
 	padding: 0;
-}
-
-.logs-stream-toggle.ant-checkbox-wrapper {
-	align-items: center;
-	min-height: 58px;
-}
-
-.logs-stream-toggle .ant-checkbox {
-	margin-inline-start: 6px;
-}
-
-.logs-stream-toggle .ant-checkbox-label {
-	padding-inline: 13px 0;
 }
 
 .option-checkbox.ant-checkbox-wrapper {
@@ -7832,8 +7859,17 @@ textarea {
 		content: none;
 	}
 
-	#root .data-table .ant-table-cell > :is(.breakdown-share, .log-call-preview, .log-call-error) {
+	#root
+		.data-table
+		.ant-table-cell
+		> :is(.breakdown-share, .log-model-cell, .log-call-preview, .log-call-error) {
 		align-self: stretch;
+	}
+
+	/* A resolved model that does not fit beside the provider gets its own line. */
+	.log-model-cell .log-cell-secondary {
+		flex-wrap: wrap;
+		row-gap: 2px;
 	}
 
 	/* A call: status, model and time, then the prompt and how long it took. */
@@ -7964,16 +8000,26 @@ textarea {
 		padding-inline: 10px;
 	}
 
-	.logs-filter-bar > :is(.multi-check, .logs-stream-toggle) {
-		flex: 1 1 100%;
+	.logs-filter-bar {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 
-	.logs-stream-toggle.ant-checkbox-wrapper {
-		min-height: 36px;
+	.logs-filter-bar .multi-check {
+		min-width: 0;
 	}
 
-	.logs-stream-toggle .ant-checkbox {
-		margin-inline-start: 0;
+	.logs-filter-bar .multi-check .ant-select {
+		padding-inline: 10px;
+	}
+
+	/* Leaves room for the longest label, "All user agents". */
+	.logs-filter-bar .multi-check .ant-select-prefix {
+		display: none;
+	}
+
+	.logs-filter-bar > .ant-btn {
+		grid-column: 1 / -1;
 	}
 
 	/* iOS zooms the page when a smaller input takes focus. */
