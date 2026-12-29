@@ -19,13 +19,12 @@ import (
 	"net/netip"
 	"strings"
 
-	v1 "k8s.io/api/core/v1"
-
 	"github.com/agentgateway/krt"
 	"istio.io/istio/pkg/cluster"
 	"istio.io/istio/pkg/network"
 	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/workloadapi"
+	v1 "k8s.io/api/core/v1"
 )
 
 func generatePodUID(clusterID cluster.ID, p *v1.Pod) string {

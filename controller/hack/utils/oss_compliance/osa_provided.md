@@ -2,6 +2,7 @@ Name|Version|License
 ---|---|---
 [semver/v3](https://github.com/Masterminds/semver)|v3.5.0|MIT License
 [sprig/v3](https://github.com/Masterminds/sprig)|v3.3.0|MIT License
+[agentgateway/krt](https://github.com/agentgateway/krt)|v0.1.1|Apache License 2.0
 [retry-go/v4](https://github.com/avast/retry-go)|v4.7.0|MIT License
 [xxhash/v2](https://github.com/cespare/xxhash)|v2.3.0|MIT License
 [xds/go](https://github.com/cncf/xds)|v0.0.0-20260202195803-dba9d589def2|Apache License 2.0
@@ -31,10 +32,10 @@ Name|Version|License
 [go.uber.org/goleak](https://go.uber.org/goleak)|v1.3.0|MIT License
 [go.uber.org/zap](https://go.uber.org/zap)|v1.28.0|MIT License
 [x/clipboard](https://golang.design/x/clipboard)|v0.11.0|MIT License
-[x/net](https://golang.org/x/net)|v0.64.0|BSD 3-clause "New" or "Revised" License
+[x/net](https://golang.org/x/net)|v0.65.0|BSD 3-clause "New" or "Revised" License
 [x/sync](https://golang.org/x/sync)|v0.25.0|BSD 3-clause "New" or "Revised" License
 [x/time](https://golang.org/x/time)|v0.16.0|BSD 3-clause "New" or "Revised" License
-[x/tools](https://golang.org/x/tools)|v0.52.1-0.20261106145633-d407941a339a|BSD 3-clause "New" or "Revised" License
+[x/tools](https://golang.org/x/tools)|v0.53.0|BSD 3-clause "New" or "Revised" License
 [googleapis/rpc](https://google.golang.org/genproto/googleapis/rpc)|v0.0.0-20261208174415-ec42e8b014cb|Apache License 2.0
 [google.golang.org/grpc](https://google.golang.org/grpc)|v1.85.1|Apache License 2.0
 [google.golang.org/protobuf](https://google.golang.org/protobuf)|v1.36.12|BSD 3-clause "New" or "Revised" License
@@ -47,7 +48,7 @@ Name|Version|License
 [k8s.io/client-go](https://k8s.io/client-go)|v0.37.4|Apache License 2.0
 [klog/v2](https://k8s.io/klog/v2)|v2.140.0|Apache License 2.0
 [k8s.io/streaming](https://k8s.io/streaming)|v0.37.4|Apache License 2.0
-[k8s.io/utils](https://k8s.io/utils)|v0.0.0-20260707023825-cf1189d6abe3|Apache License 2.0
+[k8s.io/utils](https://k8s.io/utils)|v0.0.0-20261228143213-df350c747765|Apache License 2.0
 [sigs.k8s.io/controller-runtime](https://sigs.k8s.io/controller-runtime)|v0.25.3|Apache License 2.0
 [sigs.k8s.io/controller-tools](https://sigs.k8s.io/controller-tools)|v0.23.0|Apache License 2.0
 [sigs.k8s.io/gateway-api](https://sigs.k8s.io/gateway-api)|v1.7.0|Apache License 2.0

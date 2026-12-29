@@ -18,10 +18,6 @@ package ambient
 import (
 	"fmt"
 
-	v1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/types"
-	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
-
 	"github.com/agentgateway/krt"
 	"istio.io/api/label"
 	"istio.io/istio/pilot/pkg/model"
@@ -31,6 +27,9 @@ import (
 	"istio.io/istio/pkg/config/constants"
 	"istio.io/istio/pkg/network"
 	"istio.io/istio/pkg/ptr"
+	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
 type NetworkGateway struct {

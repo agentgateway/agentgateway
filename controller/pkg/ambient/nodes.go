@@ -15,12 +15,11 @@
 package ambient
 
 import (
-	v1 "k8s.io/api/core/v1"
-
 	"github.com/agentgateway/krt"
 	"istio.io/api/label"
 	"istio.io/istio/pilot/pkg/util/protoconv"
 	"istio.io/istio/pkg/workloadapi"
+	v1 "k8s.io/api/core/v1"
 )
 
 type Node struct {
