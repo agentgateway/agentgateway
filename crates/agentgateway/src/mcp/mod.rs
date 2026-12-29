@@ -705,21 +705,13 @@ impl MCPInfo {
 			return info;
 		};
 
-		let mut backend = Cow::Borrowed(backend);
-		if backend.targets.iter().any(|t| t.condition.is_some()) {
-			backend.to_mut().targets.retain(|target| {
-				target.condition.as_ref().is_none_or(|condition| {
-					info.target = Some(MCPTarget {
-						name: target.name.to_string(),
-					});
-					let mut executor = crate::cel::Executor::new_request(req);
-					executor.mcp = Some(MCPView::new(&info));
-					executor.eval_bool(condition)
-				})
-			});
-			info.target = None;
-		}
-		let backend = backend.as_ref();
+		let selected;
+		let backend = if backend.targets.len() > 1 {
+			selected = info.selected_backend(req, backend);
+			selected.as_ref()
+		} else {
+			backend
+		};
 		match &request.request {
 			ClientRequest::CallToolRequest(request) => {
 				if let Some((target, name)) = mcp_request_name(backend, &request.params.name) {
@@ -793,6 +785,29 @@ impl MCPInfo {
 		} else {
 			None
 		}
+	}
+
+	fn selected_backend<'a>(
+		&self,
+		req: &crate::http::Request,
+		backend: &'a crate::types::agent::McpBackend,
+	) -> Cow<'a, crate::types::agent::McpBackend> {
+		if !backend.targets.iter().any(|t| t.condition.is_some()) {
+			return Cow::Borrowed(backend);
+		}
+		let mut info = self.clone();
+		let mut selected = backend.clone();
+		selected.targets.retain(|target| {
+			target.condition.as_ref().is_none_or(|condition| {
+				info.target = Some(MCPTarget {
+					name: target.name.to_string(),
+				});
+				let mut executor = crate::cel::Executor::new_request(req);
+				executor.mcp = Some(MCPView::new(&info));
+				executor.eval_bool(condition)
+			})
+		});
+		Cow::Owned(selected)
 	}
 
 	pub fn target_name(&self) -> Option<&str> {

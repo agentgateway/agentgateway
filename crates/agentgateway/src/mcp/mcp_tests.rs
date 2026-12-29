@@ -2463,6 +2463,40 @@ fn mcp_initialize_body() -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn oauth_discovery_only_forwards_to_a_selected_target() {
+	let upstream = wiremock::MockServer::start().await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_target_conditions(
+			"mcp",
+			vec![("tools", *upstream.address(), false)],
+			true,
+			vec![Some(Arc::new(
+				cel::Expression::new_strict("request.headers['x-selector'] == 'a'").unwrap(),
+			))],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let client = reqwest::Client::new();
+	let url = format!("http://{io}/.well-known/oauth-protected-resource/mcp");
+	client
+		.get(&url)
+		.header("x-selector", "b")
+		.send()
+		.await
+		.unwrap();
+	assert!(upstream.received_requests().await.unwrap().is_empty());
+	client
+		.get(&url)
+		.header("x-selector", "a")
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(upstream.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn oauth_paths_do_not_fall_through_to_mcp() {
 	let mock = mock_streamable_http_server(true).await;
 	let (mut bind, io) = setup_proxy(&mock, true, false).await;

@@ -50,10 +50,6 @@ impl App {
 		if backend.dns_rebinding_protection && !mcp::dns_rebinding::is_localhost_request(req) {
 			return None;
 		}
-		if backend.targets.len() != 1 {
-			return None;
-		}
-
 		if backend_policies.mcp_authentication.is_some() {
 			return None;
 		}
@@ -64,9 +60,13 @@ impl App {
 		{
 			return None;
 		}
-		match backend.targets.first().map(|t| &t.spec) {
-			Some(McpTargetSpec::Mcp(s)) => Some(s.backend.clone()),
-			Some(McpTargetSpec::Sse(s)) => Some(s.backend.clone()),
+		let selected = MCPInfo::default().selected_backend(req, backend);
+		let [target] = selected.targets.as_slice() else {
+			return None;
+		};
+		match &target.spec {
+			McpTargetSpec::Mcp(s) => Some(s.backend.clone()),
+			McpTargetSpec::Sse(s) => Some(s.backend.clone()),
 			_ => None,
 		}
 	}
