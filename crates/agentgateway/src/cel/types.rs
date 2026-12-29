@@ -587,11 +587,7 @@ impl<'a> VariableResolver<'a> for ExecutorResolver<'a> {
 				if values.next().is_some() {
 					return None;
 				}
-				Some(
-					first
-						.and_then(|h| std::str::from_utf8(h.as_bytes()).ok())
-						.map(Value::from),
-				)
+				Some(first.map(|h| Headers::cow_to_value(r.headers.text(h))))
 			},
 			_ => None,
 		}
@@ -2057,23 +2053,11 @@ impl<'a> Headers<'a> {
 		self
 	}
 
-	fn cookie_headers(&self) -> impl Iterator<Item = Result<&str, ExecutionError>> + '_ {
-		self
-			.as_ref()
-			.get_all(http::header::COOKIE)
-			.iter()
-			.map(|value| {
-				value
-					.to_str()
-					.map_err(|err| ExecutionError::function_error("cookie", err))
-			})
-	}
-
 	fn cookie_value(&self, name: &str) -> Result<Value<'static>, ExecutionError> {
-		for header in self.cookie_headers() {
-			let header = header?;
-			for cookie in cookie::Cookie::split_parse(header) {
-				let cookie = cookie.map_err(|err| ExecutionError::function_error("cookie", err))?;
+		for header in self.as_ref().get_all(http::header::COOKIE) {
+			let header = String::from_utf8_lossy(header.as_bytes());
+			// Pairs without a name or `=` cannot match any requested cookie.
+			for cookie in cookie::Cookie::split_parse(header).flatten() {
 				if cookie.name() == name {
 					return Ok(Value::from(cookie.value().to_string()));
 				}
@@ -2082,11 +2066,12 @@ impl<'a> Headers<'a> {
 		Err(ExecutionError::no_such_key(name))
 	}
 
-	fn text(&self, value: &'a http::HeaderValue) -> Option<&'a str> {
+	/// Decodes a header value, replacing invalid UTF-8 sequences with U+FFFD.
+	fn text(&self, value: &'a http::HeaderValue) -> Cow<'a, str> {
 		if self.redact_sensitive && value.is_sensitive() {
-			Some(Self::REDACTED)
+			Cow::Borrowed(Self::REDACTED)
 		} else {
-			std::str::from_utf8(value.as_bytes()).ok()
+			String::from_utf8_lossy(value.as_bytes())
 		}
 	}
 
@@ -2146,15 +2131,14 @@ impl<'a> Headers<'a> {
 
 	fn lookup_value(&self, name: impl http::header::AsHeaderName) -> Option<Value<'_>> {
 		let mut values = self.headers.get_all(name).iter();
-		let first = self.text(values.next()?)?;
+		let first = self.text(values.next()?);
 		let mut rest = values.peekable();
 		if rest.peek().is_none() && matches!(self.mode, HeadersMode::First | HeadersMode::Join) {
-			return Some(Value::from(first));
+			return Some(Self::cow_to_value(first));
 		}
-		let values = std::iter::once(Some(first))
+		let values = std::iter::once(first)
 			.chain(rest.map(|value| self.text(value)))
-			.map(|text| text.map(Cow::Borrowed))
-			.collect::<Option<Vec<_>>>()?;
+			.collect::<Vec<_>>();
 		match self.mode {
 			HeadersMode::First => Some(Self::default_value(values)),
 			HeadersMode::Join => Some(Self::joined_value(values)),

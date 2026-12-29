@@ -580,6 +580,52 @@ mod headers {
 	}
 
 	#[test]
+	fn non_utf8_values() {
+		let req = || {
+			let mut req = ::http::Request::new(crate::http::Body::empty());
+			for (name, value) in [
+				("bad", b"\xff".as_slice()),
+				("bad-last", b"1"),
+				("bad-last", b"\xff"),
+				("bad-first", b"\xff"),
+				("bad-first", b"1"),
+				("cookie", b"=x; junk; a=\xff; session=abc"),
+				("cookie", b"theme=light"),
+			] {
+				req.headers_mut().append(
+					http::HeaderName::from_static(name),
+					http::HeaderValue::from_bytes(value).unwrap(),
+				);
+			}
+			req
+		};
+		for expr in [
+			r#""bad" in request.headers"#,
+			r#""bad-last" in request.headers"#,
+			r#""bad-first" in request.headers"#,
+			"request.headers.bad == '\u{fffd}'",
+			"request.headers['bad-last'] == ['1', '\u{fffd}']",
+			"request.headers['bad-first'] == ['\u{fffd}', '1']",
+			"request.headers.join()['bad-last'] == '1,\u{fffd}'",
+			"request.headers.raw().bad == ['\u{fffd}']",
+			"request.headers.split()['bad-first'] == ['\u{fffd}', '1']",
+			r#"!request.headers.all(k, k != "bad")"#,
+			"request.headers.filterKeys(k, k != 'cookie') == {'bad': '\u{fffd}', 'bad-last': ['1', '\u{fffd}'], 'bad-first': ['\u{fffd}', '1']}",
+			"request.headers.cookie('a') == '\u{fffd}'",
+			r#"request.headers.cookie("session") == "abc""#,
+			r#"request.headers.cookie("theme") == "light""#,
+		] {
+			assert_eq!(
+				Value::Bool(true),
+				eval_request(expr, req()).unwrap(),
+				"{expr}"
+			);
+		}
+		let err = eval_request(r#"request.headers.cookie("junk")"#, req()).unwrap_err();
+		assert!(err.to_string().contains("No such key: junk"));
+	}
+
+	#[test]
 	fn cookie_missing() {
 		let req = ::http::Request::builder()
 			.method(http::Method::GET)
