@@ -947,27 +947,16 @@ pub mod from_responses {
 	}
 
 	/// The reply shape Responses clients of Bedrock expect: a cut-off reply is incomplete with
-	/// `max_tokens`, a filtered one fails, every item is incomplete when the reply stopped early,
-	/// and call ids double as item ids.
+	/// `max_tokens`, every item is incomplete when the reply stopped early, and call ids double as
+	/// item ids.
 	fn keep_bedrock_reply_shape(response: &mut responses::Response, stop_reason: &ir::StopReason) {
-		match stop_reason {
-			ir::StopReason::Length | ir::StopReason::ContextWindow => {
-				response.incomplete_details = Some(responses::IncompleteDetails {
-					reason: "max_tokens".to_string(),
-				});
-			},
-			ir::StopReason::ContentFilter => {
-				response.status = responses::Status::Failed;
-				response.incomplete_details = None;
-				response.error = Some(responses::ResponseError {
-					code: responses::ResponseErrorCode::Other("content_filter".to_string()),
-					message: "Content filtered by guardrails".to_string(),
-					misalignment: None,
-					param: None,
-					r#type: None,
-				});
-			},
-			_ => {},
+		if matches!(
+			stop_reason,
+			ir::StopReason::Length | ir::StopReason::ContextWindow
+		) {
+			response.incomplete_details = Some(responses::IncompleteDetails {
+				reason: "max_tokens".to_string(),
+			});
 		}
 		let stopped_early = !matches!(response.status, responses::Status::Completed);
 		for item in &mut response.output {
@@ -1473,9 +1462,9 @@ pub mod from_responses {
 						| Some(bedrock::StopReason::ToolUse)
 						| None => responses::Status::Completed,
 						Some(bedrock::StopReason::MaxTokens)
-						| Some(bedrock::StopReason::ModelContextWindowExceeded) => responses::Status::Incomplete,
-						Some(bedrock::StopReason::ContentFiltered)
-						| Some(bedrock::StopReason::GuardrailIntervened) => responses::Status::Failed,
+						| Some(bedrock::StopReason::ModelContextWindowExceeded)
+						| Some(bedrock::StopReason::ContentFiltered)
+						| Some(bedrock::StopReason::GuardrailIntervened) => responses::Status::Incomplete,
 					};
 					ended = true;
 					finish_reason = crate::types::serialize_str(&response_status);
@@ -1512,15 +1501,11 @@ pub mod from_responses {
 							},
 						),
 						Some(bedrock::StopReason::ContentFiltered)
-						| Some(bedrock::StopReason::GuardrailIntervened) => response_builder.failed_event(
+						| Some(bedrock::StopReason::GuardrailIntervened) => response_builder.incomplete_event(
 							sequence_number,
 							usage_obj,
-							ResponseError {
-								code: ResponseErrorCode::Other("content_filter".to_string()),
-								message: "Content filtered by guardrails".to_string(),
-								misalignment: None,
-								param: None,
-								r#type: None,
+							IncompleteDetails {
+								reason: "content_filter".to_string(),
 							},
 						),
 						Some(bedrock::StopReason::ToolUse) => {
