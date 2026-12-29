@@ -191,8 +191,7 @@ async fn rewrite_agent_card(
 	let Ok(mut agent_card) = json::from_body_with_limit::<Value>(body, buffer_limit).await else {
 		anyhow::bail!("agent card invalid JSON");
 	};
-	let gateway_agent_path = strip_agent_card_suffix(uri.path()).to_string();
-	let gateway_base = build_agent_path(uri);
+	let gateway_agent_path = strip_agent_card_suffix(uri.path());
 
 	// Compute the backend agent base by stripping the agent-card suffix from the
 	// (possibly rewritten) backend request path. This lets us compute the *relative*
@@ -205,33 +204,32 @@ async fn rewrite_agent_card(
 		let arr = interfaces
 			.as_array_mut()
 			.ok_or_else(|| anyhow::anyhow!("agent card supportedInterfaces is not an array"))?;
+		let mut url = crate::http::as_url(&uri)?;
 		for iface in arr.iter_mut() {
 			if let Some(url_val) = iface.get_mut("url")
 				&& let Some(s) = url_val.as_str()
 				&& let Ok(iface_uri) = s.parse::<Uri>()
 			{
-				let iface_path = iface_uri
-					.path_and_query()
-					.map(|pq| pq.as_str())
-					.unwrap_or_else(|| iface_uri.path());
 				// Strip the backend agent base from the interface path so the
 				// result is relative to the agent card location. Then anchor
 				// that relative path at the gateway base.
 				// Only match complete path segments to avoid partial matches
 				// (e.g., /internal/weather should not match /internal/weather-v2).
-				let url = public_interface_url(
-					&gateway_base,
-					iface_path,
+				url.set_path(&public_interface_path(
+					iface_uri.path(),
 					backend_agent_path,
-					&gateway_agent_path,
+					gateway_agent_path,
 					rewrite.as_ref(),
-				);
-				*url_val = Value::String(url);
+				));
+				// The query belongs to the interface; the card request's own query is not part of
+				// the agent's address.
+				url.set_query(iface_uri.query());
+				*url_val = Value::String(url.to_string());
 			}
 		}
 	} else if let Some(url_field) = json::traverse_mut(&mut agent_card, &["url"]) {
 		// A2A v0.3: rewrite the single top-level url.
-		*url_field = Value::String(gateway_base);
+		*url_field = Value::String(build_agent_path(uri));
 	} else {
 		anyhow::bail!("agent card missing URL (no 'url' or 'supportedInterfaces' field)");
 	}
@@ -274,10 +272,9 @@ async fn inspect_method(req: &mut Request) -> anyhow::Result<Strng> {
 }
 
 fn build_agent_path(uri: Uri) -> String {
-	// Keep the original URL the found the agent at, but strip the agent card suffix.
+	// Keep the original URL the found the agent at, but strip the query and agent card suffix.
 	// Note: this won't work in the case they are hosting their agent in other locations.
-	let path = strip_agent_card_suffix(uri.path());
-	uri.to_string().replace(uri.path(), path)
+	crate::http::uri_with_path(&uri, strip_agent_card_suffix(uri.path()))
 }
 
 /// Strip the agent-card well-known suffix from a path, returning the base path
@@ -289,8 +286,7 @@ fn strip_agent_card_suffix(path: &str) -> &str {
 		.unwrap_or(path)
 }
 
-fn public_interface_url(
-	gateway_base: &str,
+fn public_interface_path(
 	iface_path: &str,
 	backend_agent_path: &str,
 	gateway_agent_path: &str,
@@ -304,35 +300,16 @@ fn public_interface_url(
 			return None;
 		};
 		let rest = strip_complete_path_prefix(iface_path, replacement)?;
-		Some(join_path_prefix(matched, rest))
+		Some(format!("{}{rest}", matched.trim_end_matches('/')))
 	}) {
-		return replace_path(gateway_base, &path);
+		return path;
 	}
 
 	let relative = strip_complete_path_prefix(iface_path, backend_agent_path)
 		// The backend may already advertise the public path; don't append it twice.
 		.or_else(|| strip_complete_path_prefix(iface_path, gateway_agent_path))
 		.unwrap_or(iface_path);
-	format!("{gateway_base}{relative}")
-}
-
-fn replace_path(uri: &str, path: &str) -> String {
-	let Ok(uri) = uri.parse::<Uri>() else {
-		return format!("{uri}{path}");
-	};
-	let original = uri.to_string();
-	let query = uri.query().map(str::to_string);
-	let mut path_and_query = path.to_string();
-	if let Some(query) = query {
-		path_and_query.push('?');
-		path_and_query.push_str(&query);
-	}
-	let Ok(path_and_query) = path_and_query.parse() else {
-		return original;
-	};
-	let mut parts = uri.into_parts();
-	parts.path_and_query = Some(path_and_query);
-	Uri::from_parts(parts).map_or(original, |uri| uri.to_string())
+	format!("{gateway_agent_path}{relative}")
 }
 
 /// Strip `prefix` only when it ends on a path-segment boundary.
@@ -342,17 +319,6 @@ fn strip_complete_path_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str
 		return None;
 	}
 	crate::http::route::strip_path_prefix(path, prefix)
-}
-
-fn join_path_prefix(prefix: &str, rest: &str) -> String {
-	let prefix = prefix.trim_end_matches('/');
-	let rest = rest.trim_start_matches('/');
-	match (prefix, rest) {
-		("", "") => "/".to_string(),
-		("", rest) => format!("/{rest}"),
-		(prefix, "") => prefix.to_string(),
-		(prefix, rest) => format!("{prefix}/{rest}"),
-	}
 }
 
 #[cfg(test)]

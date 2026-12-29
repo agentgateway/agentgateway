@@ -46,6 +46,10 @@ fn test_build_agent_path() {
 			"http://example.com:80/.well-known/agent-card.json",
 			"http://example.com:80",
 		),
+		(
+			"https://example.com/api/.well-known/agent-card.json?next=/api/.well-known/agent-card.json",
+			"https://example.com/api",
+		),
 	];
 
 	for (input_url, expected_output) in test_cases {
@@ -814,20 +818,49 @@ async fn test_apply_to_response_keeps_already_public_interface_path() {
 	);
 }
 
+#[tokio::test]
+async fn test_rewrite_agent_card_prefix_queries() {
+	let card = json!({"supportedInterfaces": [
+		{"url": "http://backend/svc/bot/rpc"},
+		{"url": "http://backend/svc/bot/r%2Fpc?debug&x=a%20b%26c&x=%FF"},
+		{"url": "http://backend/svc?lang=zh"},
+		{"url": "http://backend/svc/?lang=zh"},
+		{"url": "http://backend/gw/bot?x=1"},
+		{"url": "http://backend/svc-v2/rpc?x=2"},
+	]});
+	let body = rewrite_agent_card(
+		Body::from(card.to_string()),
+		1024,
+		"https://gateway/gw/bot/.well-known/agent-card.json?rev=2"
+			.parse()
+			.unwrap(),
+		"/svc/bot/.well-known/agent-card.json".into(),
+		Some(filters::AppliedUrlRewrite {
+			path: Some(crate::types::agent::PathRedirect::Prefix("/svc".into())),
+			path_match: crate::types::agent::PathMatch::PathPrefix("/gw".into()),
+		}),
+	)
+	.await
+	.unwrap();
+	let card: Value = serde_json::from_slice(&body).unwrap();
+	assert_eq!(
+		card["supportedInterfaces"],
+		json!([
+			{"url": "https://gateway/gw/bot/rpc"},
+			{"url": "https://gateway/gw/bot/r%2Fpc?debug&x=a%20b%26c&x=%FF"},
+			{"url": "https://gateway/gw?lang=zh"},
+			{"url": "https://gateway/gw/?lang=zh"},
+			{"url": "https://gateway/gw/bot?x=1"},
+			{"url": "https://gateway/gw/bot/svc-v2/rpc?x=2"},
+		])
+	);
+}
+
 #[test]
 fn test_strip_complete_path_prefix_normalizes_trailing_slashes() {
 	assert_eq!(
 		strip_complete_path_prefix("/svc/agent", "/svc/"),
 		Some("/agent")
-	);
-	assert_eq!(join_path_prefix("/gw/", "/svc/agent"), "/gw/svc/agent");
-}
-
-#[test]
-fn test_replace_path_changes_only_the_path() {
-	assert_eq!(
-		replace_path("https://gateway.example/?redirect=/", "/gw/svc/agent"),
-		"https://gateway.example/gw/svc/agent?redirect=/"
 	);
 }
 
