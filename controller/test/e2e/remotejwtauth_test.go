@@ -6,7 +6,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
+	"k8s.io/apimachinery/pkg/api/meta"
+
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/requestutils/curl"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 	"github.com/agentgateway/agentgateway/controller/test/e2e/base"
@@ -27,12 +28,13 @@ func TestRemoteJwtAuth(tt *testing.T) {
 		testRemoteJwtAuthRoutePolicySvc(t, "secured-route-with-svc-ca-cert.yaml")
 	})
 	t.Run("RoutePolicySvcClusterTrustBundle", func(t base.Test) {
-		served, err := apiclient.ServesResource(t.E2EClusterContext().Client, wellknown.ClusterTrustBundleGVR)
+		gvk := wellknown.ClusterTrustBundleGVK
+		_, err := t.E2EClusterContext().ControllerClient.RESTMapper().RESTMapping(gvk.GroupKind(), gvk.Version)
+		if meta.IsNoMatchError(err) {
+			t.Skip("cluster does not serve the ClusterTrustBundle API")
+		}
 		if err != nil {
 			t.Fatalf("failed to discover the ClusterTrustBundle API: %v", err)
-		}
-		if !served {
-			t.Skip("cluster does not serve the ClusterTrustBundle API")
 		}
 		testRemoteJwtAuthRoutePolicySvc(t, "secured-route-with-svc-cluster-trust-bundle.yaml")
 	})

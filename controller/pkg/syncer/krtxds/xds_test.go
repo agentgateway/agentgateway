@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/kube"
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	discovery "github.com/envoyproxy/go-control-plane/envoy/service/discovery/v3"
 	"google.golang.org/grpc"
@@ -14,7 +15,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	"istio.io/istio/pilot/pkg/model"
 	istioxds "istio.io/istio/pilot/pkg/xds"
-	"istio.io/istio/pkg/kube"
 	"istio.io/istio/pkg/test"
 	"istio.io/istio/pkg/test/util/assert"
 	"istio.io/istio/pkg/workloadapi"

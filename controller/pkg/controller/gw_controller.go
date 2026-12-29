@@ -10,11 +10,11 @@ import (
 	"slices"
 
 	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kube"
 	"istio.io/istio/pkg/config/schema/gvk"
 	"istio.io/istio/pkg/config/schema/gvr"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
 	"istio.io/istio/pkg/ptr"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -200,7 +200,7 @@ func NewGatewayReconciler(
 	}
 
 	// Add a handler to reconcile the parent Gateway when child objects (Deployment, DaemonSet, Service, etc.)
-	parentHandler := controllers.ObjectHandler(controllers.EnqueueForParentHandler(r.queue, gvk.KubernetesGateway))
+	parentHandler := controllers.ObjectHandler(controllers.EnqueueForParentHandler(r.queue, gvk.KubernetesGateway.Kubernetes()))
 	r.deploymentClient.AddEventHandler(parentHandler)
 	r.daemonSetClient.AddEventHandler(parentHandler)
 	r.svcAccountClient.AddEventHandler(parentHandler)

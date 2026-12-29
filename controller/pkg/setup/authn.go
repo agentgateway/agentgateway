@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/agentgateway/krt/kube"
+	"github.com/agentgateway/krt/kube/kubetypes"
 	"istio.io/istio/pkg/security"
-	"istio.io/istio/security/pkg/k8s/tokenreview"
-	"k8s.io/client-go/kubernetes"
+	authenticationv1 "k8s.io/api/authentication/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 const (
@@ -24,20 +27,14 @@ var xdsTokenAudiences = []string{"agentgateway"}
 
 // KubeJWTAuthenticator authenticates K8s JWTs.
 type KubeJWTAuthenticator struct {
-	kubeClient kubernetes.Interface
+	reviews kubetypes.WriteAPI[*authenticationv1.TokenReview]
 }
 
 var _ security.Authenticator = &KubeJWTAuthenticator{}
 
 // NewKubeJWTAuthenticator creates a new kubeJWTAuthenticator.
-func NewKubeJWTAuthenticator(
-	client kubernetes.Interface,
-) *KubeJWTAuthenticator {
-	out := &KubeJWTAuthenticator{
-		kubeClient: client,
-	}
-
-	return out
+func NewKubeJWTAuthenticator(client kube.ClientGetter) *KubeJWTAuthenticator {
+	return &KubeJWTAuthenticator{reviews: kube.GetWriteClient[*authenticationv1.TokenReview](client, "")}
 }
 
 func (a *KubeJWTAuthenticator) AuthenticatorType() string {
@@ -60,7 +57,7 @@ func (a *KubeJWTAuthenticator) authenticateHTTP(req *http.Request) (*security.Ca
 	if err != nil {
 		return nil, fmt.Errorf("target JWT extraction error: %v", err)
 	}
-	return a.authenticate(targetJWT)
+	return a.authenticate(req.Context(), targetJWT)
 }
 
 func (a *KubeJWTAuthenticator) authenticateGrpc(ctx context.Context) (*security.Caller, error) {
@@ -69,13 +66,19 @@ func (a *KubeJWTAuthenticator) authenticateGrpc(ctx context.Context) (*security.
 		return nil, fmt.Errorf("target JWT extraction error: %v", err)
 	}
 
-	return a.authenticate(targetJWT)
+	return a.authenticate(ctx, targetJWT)
 }
 
-func (a *KubeJWTAuthenticator) authenticate(targetJWT string) (*security.Caller, error) {
-	id, err := tokenreview.ValidateK8sJwt(a.kubeClient, targetJWT, xdsTokenAudiences)
+func (a *KubeJWTAuthenticator) authenticate(ctx context.Context, targetJWT string) (*security.Caller, error) {
+	review, err := a.reviews.Create(ctx, &authenticationv1.TokenReview{
+		Spec: authenticationv1.TokenReviewSpec{Token: targetJWT, Audiences: xdsTokenAudiences},
+	}, metav1.CreateOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("failed to validate the JWT token: %v", err)
+		return nil, fmt.Errorf("failed to validate the JWT token: %w", err)
+	}
+	id, err := serviceAccountIdentity(review.Status)
+	if err != nil {
+		return nil, fmt.Errorf("failed to validate the JWT token: %w", err)
 	}
 	if id.PodServiceAccount == "" {
 		return nil, fmt.Errorf("failed to parse the JWT; service account required")
@@ -89,6 +92,31 @@ func (a *KubeJWTAuthenticator) authenticate(targetJWT string) (*security.Caller,
 		// We do not set any SPIFFE identities
 		Identities: nil,
 	}, nil
+}
+
+func serviceAccountIdentity(status authenticationv1.TokenReviewStatus) (security.KubernetesInfo, error) {
+	if status.Error != "" {
+		return security.KubernetesInfo{}, fmt.Errorf("the service account authentication returns an error: %s", status.Error)
+	}
+	if !status.Authenticated {
+		return security.KubernetesInfo{}, fmt.Errorf("the token is not authenticated")
+	}
+	if !slices.Contains(status.User.Groups, "system:serviceaccounts") {
+		return security.KubernetesInfo{}, fmt.Errorf("the token is not a service account")
+	}
+	// The service account username is system:serviceaccount:<namespace>:<name>.
+	parts := strings.Split(status.User.Username, ":")
+	if len(parts) != 4 || parts[0] != "system" || parts[1] != "serviceaccount" {
+		return security.KubernetesInfo{}, fmt.Errorf("invalid username field in the token review result")
+	}
+	id := security.KubernetesInfo{PodNamespace: parts[2], PodServiceAccount: parts[3]}
+	if names := status.User.Extra["authentication.kubernetes.io/pod-name"]; len(names) > 0 {
+		id.PodName = names[0]
+	}
+	if uids := status.User.Extra["authentication.kubernetes.io/pod-uid"]; len(uids) > 0 {
+		id.PodUID = uids[0]
+	}
+	return id, nil
 }
 
 func extractRequestToken(req *http.Request) (string, error) {

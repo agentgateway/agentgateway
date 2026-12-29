@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kube"
 	"istio.io/istio/pkg/config/schema/gvr"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
 	"k8s.io/apimachinery/pkg/api/meta"
 	apivalidation "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
