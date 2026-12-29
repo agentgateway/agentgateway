@@ -1206,7 +1206,7 @@ async fn stale_session_key_returns_not_found() {
 	let client = reqwest::Client::new();
 	let old_encoder = http::sessionpersistence::Encoder::aes(OLD_KEY).unwrap();
 	let session_id = http::sessionpersistence::SessionState::MCP(
-		http::sessionpersistence::MCPSessionState::new(vec![], None),
+		http::sessionpersistence::MCPSessionState::new(vec![], None, None),
 	)
 	.encode(&old_encoder)
 	.unwrap();
@@ -1245,6 +1245,7 @@ async fn delete_reports_success_when_upstream_delete_fails() {
 				session: Some("upstream-session".to_string()),
 				backend: None,
 			}],
+			None,
 			None,
 		))
 		.encode(&http::sessionpersistence::Encoder::base64())
@@ -4206,6 +4207,59 @@ async fn persisted_stateful_session_cannot_cross_mcp_backends() {
 		.await
 		.unwrap();
 	assert_eq!(own.status(), reqwest::StatusCode::OK);
+}
+
+#[tokio::test]
+async fn stateful_session_is_bound_to_user() {
+	let mock = mock_streamable_http_server(true).await;
+	let mut config = crate::config::parse_config(
+		r#"{"config": {"standardAttributes": {"user": "request.headers['x-user']"}}}"#.to_string(),
+		None,
+	)
+	.unwrap();
+	config.session_encoder = http::sessionpersistence::Encoder::aes(
+		"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+	)
+	.unwrap();
+	let t = setup_proxy_test_with_config(config)
+		.with_mcp_backend(mock.addr, true, false)
+		.with_bind(simple_bind())
+		.with_route(basic_route(mock.addr));
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let client = reqwest::Client::new();
+	let url = format!("http://{io}/mcp");
+
+	let initialize = serde_json::json!({
+		"jsonrpc": "2.0",
+		"id": 1,
+		"method": "initialize",
+		"params": {
+			"protocolVersion": "2025-06-18",
+			"capabilities": {},
+			"clientInfo": {"name": "test", "version": "0"}
+		}
+	});
+	let response = mcp_json_post(&client, &url, &initialize)
+		.header("x-user", "alice")
+		.send()
+		.await
+		.unwrap();
+	let sid = response.headers()["mcp-session-id"].clone();
+
+	let list = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
+	for (user, status) in [
+		("bob", reqwest::StatusCode::NOT_FOUND),
+		("", reqwest::StatusCode::NOT_FOUND),
+		("alice", reqwest::StatusCode::OK),
+	] {
+		let response = mcp_json_post(&client, &url, &list)
+			.header("mcp-session-id", &sid)
+			.header("x-user", user)
+			.send()
+			.await
+			.unwrap();
+		assert_eq!(response.status(), status, "user {user:?}");
+	}
 }
 
 /// Test that getting a prompt denied by MCP authorization policy returns proper JSON-RPC error

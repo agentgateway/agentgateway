@@ -203,7 +203,7 @@ impl StreamableHttpService {
 		let idle_ttl = inputs.backend.session_idle_ttl;
 		let backend_id = inputs.backend_id.clone();
 		let relay = inputs.build(&ctx, None)?;
-		let mut session = self.session_manager.create_session(relay);
+		let mut session = self.session_manager.create_session(relay, &ctx);
 		let mut resp = Box::pin(session.send(ctx, message)).await?;
 
 		let Ok(sid) = session.id.parse() else {

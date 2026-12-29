@@ -287,10 +287,7 @@ async fn authorize_route(
 	let attributes = app.state.logging.standard_attributes.load();
 	let executor = cel::Executor::new_request(&request);
 	let user = attributes
-		.add
-		.iter()
-		.find(|(name, _)| name.as_ref() == "agentgateway.user")
-		.and_then(|(_, expression)| executor.eval(expression).ok())
+		.eval_user(&executor)
 		.and_then(|value| match value {
 			cel::Value::String(value) if !value.is_empty() => Some(value.to_string()),
 			_ => None,
@@ -467,10 +464,7 @@ async fn get_runtime(State(app): State<App>, req: axum::extract::Request) -> imp
 		.get::<crate::http::oidc::AuthenticatedSession>();
 	let claims = req.extensions().get::<crate::http::jwt::Claims>();
 	let subject = attributes
-		.add
-		.iter()
-		.find(|(name, _)| name.as_ref() == "agentgateway.user")
-		.and_then(|(_, expression)| executor.eval(expression).ok())
+		.eval_user(&executor)
 		.and_then(|value| match value {
 			cel::Value::String(value) => Some(value.trim().to_owned()),
 			_ => None,

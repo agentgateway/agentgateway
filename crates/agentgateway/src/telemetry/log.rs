@@ -531,6 +531,11 @@ impl LoggingFields {
 		}
 		self.has(k) || semconv::latest_attribute(k).is_some_and(|latest| self.has(latest))
 	}
+
+	/// Evaluates `standardAttributes.user`. Failed evaluations return `None`.
+	pub fn eval_user<'a>(&'a self, executor: &'a cel::Executor<'a>) -> Option<cel::Value<'a>> {
+		executor.eval(self.add.map.get("agentgateway.user")?).ok()
+	}
 }
 
 fn rename_otel_log_attributes<'a>(
