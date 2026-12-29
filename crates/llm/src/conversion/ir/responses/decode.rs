@@ -47,7 +47,7 @@ impl ReadIntoIr<ir::Reply> for responses::Response {
 }
 
 /// A faster tier is the speed the reply was served with; any other is its capacity tier.
-fn read_service_tier(
+pub(super) fn read_service_tier(
 	tier: Option<&responses::ServiceTierResponses>,
 ) -> (Option<Speed>, Option<String>) {
 	let Some(tier) = tier else {

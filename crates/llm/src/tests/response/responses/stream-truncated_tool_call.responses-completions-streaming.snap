@@ -36,7 +36,7 @@ data: {"id":"","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"ind
 
 data: {"id":"","choices":[{"index":0,"delta":{"content":null,"tool_calls":[{"index":0,"function":{"arguments":"ch"}}]}}],"created":123,"model":"gpt-4.1-mini-2025-04-14","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
 
-data: {"id":"","choices":[{"index":0,"delta":{"content":null},"finish_reason":"length"}],"created":123,"model":"gpt-4.1-mini-2025-04-14","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":{"prompt_tokens":97,"completion_tokens":16,"total_tokens":113}}
+data: {"id":"","choices":[{"index":0,"delta":{"content":null},"finish_reason":"length"}],"created":123,"model":"gpt-4.1-mini-2025-04-14","service_tier":"default","system_fingerprint":null,"object":"chat.completion.chunk","usage":{"prompt_tokens":97,"completion_tokens":16,"total_tokens":113}}
 
 data: [DONE]
 

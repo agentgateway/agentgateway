@@ -326,7 +326,7 @@ impl WriteEvents for Collector {
 					});
 				}
 			},
-			Event::RedactedReasoning(_) | Event::ToolDone { .. } => {
+			Event::ServiceTier { .. } | Event::RedactedReasoning(_) | Event::ToolDone { .. } => {
 				panic!("Chat Completions has no such event")
 			},
 		}

@@ -24,6 +24,11 @@ pub use serve::serve;
 
 pub enum Event<'a> {
 	Start(Start),
+	/// The tier that served the reply, when it was not known at the start or has changed.
+	ServiceTier {
+		speed: Option<Speed>,
+		service_tier: Option<String>,
+	},
 	Text(Cow<'a, str>),
 	/// `TextDone` also ends a refusal.
 	Refusal(Cow<'a, str>),
@@ -355,7 +360,8 @@ impl Telemetry {
 					logged.append(completion, text);
 				}
 			},
-			Event::TextDone
+			Event::ServiceTier { .. }
+			| Event::TextDone
 			| Event::Reasoning(_)
 			| Event::Signature(_)
 			| Event::RedactedReasoning(_)

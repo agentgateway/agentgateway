@@ -127,6 +127,10 @@ impl WriteEvents for StreamWriter {
 				self.open_response(model);
 				false
 			},
+			Event::ServiceTier { .. } => {
+				drops.unsupported("service_tier");
+				false
+			},
 			Event::Reasoning(delta) => {
 				self.ensure_response_open();
 				let (id, index) = self.open_reasoning();

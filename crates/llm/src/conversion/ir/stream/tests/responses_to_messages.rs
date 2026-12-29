@@ -291,7 +291,10 @@ fn drops_service_tier_once() {
 		output_text(0, 0, "a"),
 		wire(json!({"type": "response.completed", "response": with_tier("completed")})),
 	]);
-	assert_eq!(json!(output.dropped), json!({"unread": ["service_tier"]}));
+	assert_eq!(
+		json!(output.dropped),
+		json!({"unsupported": ["service_tier"]})
+	);
 }
 
 #[test]

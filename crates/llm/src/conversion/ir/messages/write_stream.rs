@@ -85,6 +85,10 @@ impl WriteEvents for StreamWriter {
 				self.event(&MessagesStreamEvent::MessageStart { message });
 				false
 			},
+			Event::ServiceTier { .. } => {
+				drops.unsupported("service_tier");
+				false
+			},
 			Event::Reasoning(thinking) => {
 				let index = self.open_thinking();
 				self.delta(
