@@ -362,10 +362,14 @@ async fn overlapping_target_names_are_rejected() {
 }
 
 #[rstest::rstest]
-#[case(McpPrefixMode::Always)]
-#[case(McpPrefixMode::Conditional)]
+#[case(McpPrefixMode::Always, "mcp.tool.name == 'echo'")]
+#[case(McpPrefixMode::Conditional, "mcp.tool.name == 'echo'")]
+#[case(McpPrefixMode::Conditional, "request.headers['x-tool'] == 'echo'")]
 #[tokio::test]
-async fn prefix_exposes_tool_to_target_conditions(#[case] prefix_mode: McpPrefixMode) {
+async fn prefix_exposes_tool_to_target_conditions(
+	#[case] prefix_mode: McpPrefixMode,
+	#[case] condition: &str,
+) {
 	let allowed = mock_streamable_http_server(true).await;
 	let other = mock_streamable_http_server(true).await;
 	let mut t = setup_proxy_test("{}")
@@ -378,9 +382,7 @@ async fn prefix_exposes_tool_to_target_conditions(#[case] prefix_mode: McpPrefix
 			prefix_mode,
 			FailureMode::FailClosed,
 			vec![
-				Some(Arc::new(
-					cel::Expression::new_strict("mcp.tool.name == 'echo'").unwrap(),
-				)),
+				Some(Arc::new(cel::Expression::new_strict(condition).unwrap())),
 				None,
 			],
 			vec![],

@@ -564,7 +564,7 @@ impl UpstreamGroup {
 				.targets
 				.iter()
 				.filter_map(|t| t.condition.as_deref())
-				.any(mcp::condition_uses_mcp);
+				.any(mcp::condition_needs_more_than_source);
 		let all_targets_conditioned_out = configured_targets > 0 && {
 			backend
 				.targets

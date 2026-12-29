@@ -712,7 +712,7 @@ impl MCPInfo {
 				.targets
 				.iter()
 				.filter_map(|t| t.condition.as_deref())
-				.any(condition_uses_mcp)
+				.any(condition_needs_more_than_source)
 		{
 			selected = info.selected_backend(req, backend);
 			if selected.targets.len() == 1 {
@@ -919,8 +919,8 @@ impl MCPInfo {
 	}
 }
 
-fn condition_uses_mcp(condition: &crate::cel::Expression) -> bool {
-	condition.attributes().contains(crate::cel::Attributes::Mcp)
+fn condition_needs_more_than_source(condition: &crate::cel::Expression) -> bool {
+	!(condition.attributes() - crate::cel::Attributes::Source).is_empty()
 }
 
 fn mcp_request_name(
