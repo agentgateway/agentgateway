@@ -118,8 +118,10 @@ export function DumpModelsView(props: { models: DumpModel[] }) {
 							<strong>{selectedModel.listenerKey}</strong>
 						</div>
 					</div>
-					<span className="field-label">Model YAML</span>
-					<YamlBlock value={selectedModel} />
+					<div className="drawer-yaml-section">
+						<span className="field-label">Model YAML</span>
+						<YamlBlock value={selectedModel} />
+					</div>
 				</Drawer>
 			) : null}
 		</>
