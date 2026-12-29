@@ -14032,6 +14032,11 @@
           "type": "string",
           "default": ""
         },
+        "unknownPaths": {
+          "description": "unknownPaths controls requests to paths that are not recognized LLM endpoints. Defaults to `passthrough`.\nWith `reject`, native provider paths are only served by models that set `passthrough`.",
+          "$ref": "#/$defs/UnknownPaths",
+          "default": "passthrough"
+        },
         "gateways": {
           "description": "gateways attaches the LLM routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.\nWhen omitted and a gateway named `default` exists, the LLM API routes attach to it unless `port` is set.",
           "$ref": "#/$defs/LocalGatewayRefs",
@@ -14104,6 +14109,21 @@
           "description": "List configured model names without expanding wildcards.",
           "type": "string",
           "const": "disabled"
+        }
+      ]
+    },
+    "UnknownPaths": {
+      "description": "Handling for requests to paths that are not recognized LLM endpoints.",
+      "oneOf": [
+        {
+          "description": "Reject the request with a 404, unless the selected model sets `passthrough`.",
+          "type": "string",
+          "const": "reject"
+        },
+        {
+          "description": "Forward the request to the provider with its path unmodified.",
+          "type": "string",
+          "const": "passthrough"
         }
       ]
     },
