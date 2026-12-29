@@ -31,6 +31,7 @@ use crate::mcp::subscriptions::ResourceSubscription;
 use crate::mcp::upstream::{IncomingRequestContext, UpstreamError};
 use crate::mcp::{ClientError, rbac};
 use crate::proxy::ProxyError;
+use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::log::AsyncLog;
 use crate::types::agent::ResourceName;
 use crate::{mcp, *};
@@ -48,6 +49,8 @@ pub struct Session {
 	// Stateless requests still use Session internally, but this ID is not an MCP protocol session
 	// ID: it is neither registered nor sent to the client and must not appear in access logs.
 	synthetic: bool,
+	// The user that opened the session, see caller_identity.
+	owner: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -155,21 +158,8 @@ impl Session {
 					let res = self
 						.send_init_single(ctx.clone(), init_request, service_name)
 						.await;
-					if let Some(sessions) = self.relay.get_sessions() {
-						let s = http::sessionpersistence::SessionState::MCP(
-							http::sessionpersistence::MCPSessionState::new(
-								sessions,
-								self
-									.relay
-									.backend_id
-									.as_ref()
-									.filter(|_| matches!(self.encoder, http::sessionpersistence::Encoder::Aes(_)))
-									.map(ToString::to_string),
-							),
-						);
-						if let Ok(id) = s.encode(&self.encoder) {
-							self.id = id.into();
-						}
+					if let Some(id) = self.encode_id() {
+						self.id = id;
 					}
 					Self::handle_error(Some(RequestId::Number(0)), res, false).await?;
 					// Now send the initialized notification
@@ -218,6 +208,22 @@ impl Session {
 			},
 			other => Self::handle_error(req_id, other, true).await,
 		}
+	}
+
+	/// Encodes the current upstream sessions into a session ID.
+	fn encode_id(&self) -> Option<Arc<str>> {
+		let sessions = self.relay.get_sessions()?;
+		let (backend, owner) = match self.encoder {
+			http::sessionpersistence::Encoder::Aes(_) => (
+				self.relay.backend_id.as_ref().map(ToString::to_string),
+				self.owner.clone(),
+			),
+			http::sessionpersistence::Encoder::Base64(_) => (None, None),
+		};
+		let state = http::sessionpersistence::SessionState::MCP(
+			http::sessionpersistence::MCPSessionState::new(sessions, backend, owner),
+		);
+		state.encode(&self.encoder).ok().map(Into::into)
 	}
 
 	pub fn with_inputs(
@@ -571,21 +577,8 @@ impl Session {
 							),
 						)
 						.await;
-						if let Some(sessions) = self.relay.get_sessions() {
-							let s = http::sessionpersistence::SessionState::MCP(
-								http::sessionpersistence::MCPSessionState::new(
-									sessions,
-									self
-										.relay
-										.backend_id
-										.as_ref()
-										.filter(|_| matches!(self.encoder, http::sessionpersistence::Encoder::Aes(_)))
-										.map(ToString::to_string),
-								),
-							);
-							if let Ok(id) = s.encode(&self.encoder) {
-								self.id = id.into();
-							}
+						if let Some(id) = self.encode_id() {
+							self.id = id;
 						}
 						res
 					},
@@ -1014,6 +1007,29 @@ fn session_id() -> Arc<str> {
 	uuid::Uuid::new_v4().to_string().into()
 }
 
+/// The caller's `standardAttributes.user`, or `None` if it does not resolve to a value.
+fn caller_identity(
+	client: &PolicyClient,
+	ctx: &IncomingRequestContext,
+) -> Option<serde_json::Value> {
+	let attributes = client.inputs.cfg.logging.standard_attributes.load();
+	let executor = ctx.executor();
+	let user = attributes.eval_user(&executor)?.json().ok()?;
+	(!user.is_null() && user != "").then_some(user)
+}
+
+/// A session with an owner is unknown to every other caller.
+fn check_owner(
+	owner: &Option<serde_json::Value>,
+	client: &PolicyClient,
+	ctx: &IncomingRequestContext,
+) -> Result<(), mcp::Error> {
+	if owner.is_some() && *owner != caller_identity(client, ctx) {
+		return Err(mcp::Error::UnknownSession);
+	}
+	Ok(())
+}
+
 impl SessionManager {
 	pub fn new(encoder: http::sessionpersistence::Encoder) -> Arc<Self> {
 		Arc::new(Self {
@@ -1039,6 +1055,7 @@ impl SessionManager {
 		let Some(entry) = sessions.get_mut(id) else {
 			return Ok(None);
 		};
+		check_owner(&entry.session.owner, &builder.client, ctx)?;
 		if entry.backend_id != builder.backend_id
 			|| !entry
 				.session
@@ -1060,6 +1077,7 @@ impl SessionManager {
 		ctx: &IncomingRequestContext,
 	) -> Result<Option<Session>, mcp::Error> {
 		if let Some(s) = self.sessions.write().expect("poisoned").get_mut(id) {
+			check_owner(&s.session.owner, &builder.client, ctx)?;
 			if s.backend_id != builder.backend_id
 				|| !s
 					.session
@@ -1080,6 +1098,7 @@ impl SessionManager {
 		let http::sessionpersistence::SessionState::MCP(state) = d else {
 			return Ok(None);
 		};
+		check_owner(&state.owner, &builder.client, ctx)?;
 		if state
 			.backend
 			.as_ref()
@@ -1098,6 +1117,7 @@ impl SessionManager {
 			relay: Arc::new(relay),
 			tx: None,
 			synthetic: false,
+			owner: state.owner,
 			encoder: self.encoder.clone(),
 		};
 		if session.has_connection_teardown() {
@@ -1107,12 +1127,13 @@ impl SessionManager {
 	}
 
 	/// create_session establishes an MCP session.
-	pub fn create_session(&self, relay: Relay) -> Session {
+	pub fn create_session(&self, relay: Relay, ctx: &IncomingRequestContext) -> Session {
 		let id = session_id();
 
 		// Do NOT insert yet
 		Session {
 			id: id.clone(),
+			owner: caller_identity(&relay.policy_client, ctx),
 			relay: Arc::new(relay),
 			tx: None,
 			synthetic: false,
@@ -1144,6 +1165,7 @@ impl SessionManager {
 			relay: Arc::new(relay),
 			tx: None,
 			synthetic: true,
+			owner: None,
 			encoder: self.encoder.clone(),
 		}
 	}
@@ -1155,11 +1177,13 @@ impl SessionManager {
 		backend_id: ResourceName,
 		relay: Relay,
 		idle_ttl: Duration,
+		ctx: &IncomingRequestContext,
 	) -> (Session, Receiver<ServerJsonRpcMessage>) {
 		let (tx, rx) = tokio::sync::mpsc::channel(64);
 		let id = session_id();
 		let sess = Session {
 			id: id.clone(),
+			owner: caller_identity(&relay.policy_client, ctx),
 			relay: Arc::new(relay),
 			tx: Some(tx),
 			synthetic: false,

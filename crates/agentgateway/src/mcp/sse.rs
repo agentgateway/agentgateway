@@ -113,7 +113,7 @@ impl LegacySSEService {
 		// We will return the sessionId, and all future responses will get sent on the rx channel to send to this channel.
 		let (session, rx) = self
 			.session_manager
-			.create_legacy_session(backend_id, relay, idle_ttl);
+			.create_legacy_session(backend_id, relay, idle_ttl, &ctx);
 		let mut base_url = parts
 			.extensions
 			.get::<filters::OriginalUrl>()
