@@ -2903,6 +2903,11 @@ func (in *DynamicForwardProxyBackend) DeepCopy() *DynamicForwardProxyBackend {
 func (in *ExtAuth) DeepCopyInto(out *ExtAuth) {
 	*out = *in
 	in.PolicyBackendEndpoint.DeepCopyInto(&out.PolicyBackendEndpoint)
+	if in.StatusOnError != nil {
+		in, out := &in.StatusOnError, &out.StatusOnError
+		*out = new(int32)
+		**out = **in
+	}
 	if in.GRPC != nil {
 		in, out := &in.GRPC, &out.GRPC
 		*out = new(AgentExtAuthGRPC)

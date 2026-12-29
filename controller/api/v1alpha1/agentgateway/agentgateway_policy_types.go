@@ -3352,6 +3352,7 @@ func mapseq[E any, O any](s []E, f func(E) O) iter.Seq[O] {
 // +kubebuilder:validation:XValidation:rule="!(has(self.forwardBody) && has(self.http) && has(self.http.body))",message="forwardBody cannot be used with http.body"
 // +kubebuilder:validation:XValidation:rule="!has(self.url) || !self.url.matches('^https?://[^/?#]+/') || has(self.http)",message="url path is only valid with http"
 // +kubebuilder:validation:XValidation:rule="!has(self.url) || !self.url.matches('^https?://[^/?#]+/') || !has(self.http) || !has(self.http.path)",message="http.path may not be set when url includes a path"
+// +kubebuilder:validation:XValidation:rule="!has(self.statusOnError) || !has(self.failureMode) || self.failureMode != 'FailOpen'",message="statusOnError cannot be set when failureMode is FailOpen"
 type ExtAuth struct {
 	// External Authorization server to reach.
 	//
@@ -3366,6 +3367,14 @@ type ExtAuth struct {
 	// "FailClosed" (default) denies the request.
 	// +optional
 	FailureMode FailureMode `json:"failureMode,omitempty"`
+
+	// HTTP status code returned to the client when `failureMode` is `FailClosed`
+	// (or unset) and the external authorization service is unavailable or returns
+	// an error. Defaults to 403 when unset.
+	// +kubebuilder:validation:Minimum=400
+	// +kubebuilder:validation:Maximum=599
+	// +optional
+	StatusOnError *int32 `json:"statusOnError,omitempty"`
 
 	// Uses the gRPC External Authorization
 	// [protocol](https://www.envoyproxy.io/docs/envoy/latest/api-v3/service/auth/v3/external_auth.proto) should be used.

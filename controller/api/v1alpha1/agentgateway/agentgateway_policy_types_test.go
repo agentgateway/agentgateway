@@ -247,3 +247,76 @@ func TestByteSizeYAMLDecodeClampedValue(t *testing.T) {
 		})
 	}
 }
+
+func TestExtAuthStatusOnErrorValidation(t *testing.T) {
+	v := apitests.NewAgentgatewayValidator(t)
+	cases := []struct {
+		name      string
+		extAuth   string
+		wantError string
+	}{
+		{
+			name: "valid fail closed with 503",
+			extAuth: `failureMode: FailClosed
+statusOnError: 503`,
+		},
+		{
+			name:    "valid default failure mode with 503",
+			extAuth: `statusOnError: 503`,
+		},
+		{
+			name:    "valid lower bound 400",
+			extAuth: `statusOnError: 400`,
+		},
+		{
+			name:    "valid upper bound 599",
+			extAuth: `statusOnError: 599`,
+		},
+		{
+			name: "reject fail open with statusOnError",
+			extAuth: `failureMode: FailOpen
+statusOnError: 503`,
+			wantError: "statusOnError cannot be set when failureMode is FailOpen",
+		},
+		{
+			name:      "reject status below 400",
+			extAuth:   `statusOnError: 200`,
+			wantError: "should be greater than or equal to 400",
+		},
+		{
+			name:      "reject status above 599",
+			extAuth:   `statusOnError: 600`,
+			wantError: "should be less than or equal to 599",
+		},
+	}
+
+	tm := `apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: extauth-test
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: gw
+  traffic:
+    extAuth:
+      backendRef:
+        name: auth
+        port: 8080
+      http: {}
+      {{.extAuth|nindent 6}}
+`
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			y := tmpl.MustEvaluate(tm, map[string]any{"extAuth": tc.extAuth})
+			err := v.ValidateCustomResourceYAML(y, nil)
+			if tc.wantError == "" {
+				assert.NoError(t, err)
+			} else {
+				assert.Error(t, err)
+				assert.Equal(t, strings.Contains(err.Error(), tc.wantError), true)
+			}
+		})
+	}
+}
