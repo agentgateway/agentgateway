@@ -3,8 +3,7 @@ package wellknown
 import (
 	"fmt"
 
-	"istio.io/istio/pkg/config"
-	istiogvk "istio.io/istio/pkg/config/schema/gvk"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	agwv1alpha1 "github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
@@ -29,34 +28,43 @@ func buildAgwGvk(kind string) schema.GroupVersionKind {
 	}
 }
 
-// GVKToGVR maps a known agentgateway GVK to its corresponding GVR
-func GVKToGVR(gvk schema.GroupVersionKind) (schema.GroupVersionResource, error) {
-	// Try Istio lib to resolve common GVKs
-	istioGVK := config.GroupVersionKind{
-		Group:   gvk.Group,
-		Version: gvk.Version,
-		Kind:    gvk.Kind,
-	}
-	gvr, found := istiogvk.ToGVR(istioGVK)
-	if found {
-		return gvr, nil
-	}
+var knownResources = map[schema.GroupVersionKind]schema.GroupVersionResource{
+	AgentgatewayParametersGVK: AgentgatewayParametersGVR,
+	AgentgatewayPolicyGVK:     AgentgatewayPolicyGVR,
+	AgentgatewayBackendGVK:    AgentgatewayBackendGVR,
+	AgentgatewayModelGVK:      AgentgatewayModelGVR,
+	GatewayGVK:                GatewayGVR,
+	GatewayClassGVK:           GatewayClassGVR,
+	GRPCRouteGVK:              GRPCRouteGVR,
+	HTTPRouteGVK:              HTTPRouteGVR,
+	TCPRouteGVK:               TCPRouteGVR,
+	TLSRouteGVK:               TLSRouteGVR,
+	UDPRouteGVK:               UDPRouteGVR,
+	ListenerSetGVK:            ListenerSetGVR,
+	BackendTLSPolicyGVK:       BackendTLSPolicyGVR,
+	ReferenceGrantGVK:         ReferenceGrantGVR,
+	InferencePoolGVK:          InferencePoolGVR,
+	XBackendGVK:               XBackendGVR,
+	ClusterTrustBundleGVK:     ClusterTrustBundleGVR,
+	DeploymentGVK:             DeploymentGVK.GroupVersion().WithResource("deployments"),
+	DaemonSetGVK:              DaemonSetGVK.GroupVersion().WithResource("daemonsets"),
+	corev1.SchemeGroupVersion.WithKind("Pod"): corev1.SchemeGroupVersion.WithResource("pods"),
+	ServiceGVK:                 ServiceGVK.GroupVersion().WithResource("services"),
+	ServiceAccountGVK:          ServiceAccountGVK.GroupVersion().WithResource("serviceaccounts"),
+	ConfigMapGVK:               ConfigMapGVK.GroupVersion().WithResource("configmaps"),
+	SecretGVK:                  SecretGVK.GroupVersion().WithResource("secrets"),
+	PodDisruptionBudgetGVK:     PodDisruptionBudgetGVK.GroupVersion().WithResource("poddisruptionbudgets"),
+	HorizontalPodAutoscalerGVK: HorizontalPodAutoscalerGVK.GroupVersion().WithResource("horizontalpodautoscalers"),
+	ClusterRoleGVK:             ClusterRoleGVK.GroupVersion().WithResource("clusterroles"),
+	ClusterRoleBindingGVK:      ClusterRoleBindingGVK.GroupVersion().WithResource("clusterrolebindings"),
+	ServiceEntryGVK:            ServiceEntryGVK.GroupVersion().WithResource("serviceentries"),
+}
 
-	// Try agentgateway types
-	switch gvk {
-	case DeploymentGVK:
-		return DeploymentGVK.GroupVersion().WithResource("deployments"), nil
-	case DaemonSetGVK:
-		return DaemonSetGVK.GroupVersion().WithResource("daemonsets"), nil
-	case AgentgatewayParametersGVK:
-		return AgentgatewayParametersGVR, nil
-	case AgentgatewayPolicyGVK:
-		return AgentgatewayPolicyGVR, nil
-	case AgentgatewayBackendGVK:
-		return AgentgatewayBackendGVR, nil
-	case AgentgatewayModelGVK:
-		return AgentgatewayModelGVR, nil
-	default:
+// GVKToGVR resolves the resource name for known controller and deployment types.
+func GVKToGVR(gvk schema.GroupVersionKind) (schema.GroupVersionResource, error) {
+	r, found := knownResources[gvk]
+	if !found {
 		return schema.GroupVersionResource{}, fmt.Errorf("unknown GVK: %v", gvk)
 	}
+	return r, nil
 }
