@@ -236,13 +236,16 @@ export function TrafficDumpRoutesView(props: {
 							key: 'actions',
 							align: 'right',
 							render: (_, row) => (
-								<Tooltip content="View route">
-									<Button
-										aria-label={`View ${routeDisplayName(row.route)}`}
-										icon={<Eye size={16} />}
-										onClick={() => setSelectedRouteKey(row.route.key)}
-									/>
-								</Tooltip>
+								<div className="row-actions">
+									<Tooltip content="View route">
+										<Button
+											type="text"
+											aria-label={`View ${routeDisplayName(row.route)}`}
+											icon={<Eye size={16} />}
+											onClick={() => setSelectedRouteKey(row.route.key)}
+										/>
+									</Tooltip>
+								</div>
 							)
 						}
 					]}
@@ -307,13 +310,16 @@ function RuntimeListenerTable(props: {
 					key: 'actions',
 					align: 'right',
 					render: (_, { listener }) => (
-						<Tooltip content="View listener">
-							<Button
-								aria-label={`View ${qualifiedListenerDisplayName(listener)}`}
-								icon={<Eye size={16} />}
-								onClick={() => props.onSelect(listener)}
-							/>
-						</Tooltip>
+						<div className="row-actions">
+							<Tooltip content="View listener">
+								<Button
+									type="text"
+									aria-label={`View ${qualifiedListenerDisplayName(listener)}`}
+									icon={<Eye size={16} />}
+									onClick={() => props.onSelect(listener)}
+								/>
+							</Tooltip>
+						</div>
 					)
 				}
 			]}

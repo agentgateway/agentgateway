@@ -94,13 +94,16 @@ export function DumpPoliciesPage() {
 								onHeaderCell: () => ({ 'aria-label': 'Actions' }),
 								align: 'right',
 								render: (_, policy) => (
-									<Tooltip content="View policy">
-										<Button
-											aria-label={`View ${policyName(policy)}`}
-											icon={<Eye size={16} />}
-											onClick={() => setSelectedKey(policy.key)}
-										/>
-									</Tooltip>
+									<div className="row-actions">
+										<Tooltip content="View policy">
+											<Button
+												type="text"
+												aria-label={`View ${policyName(policy)}`}
+												icon={<Eye size={16} />}
+												onClick={() => setSelectedKey(policy.key)}
+											/>
+										</Tooltip>
+									</div>
 								)
 							}
 						]}

@@ -293,15 +293,18 @@ function DatabaseResourcesPanel(props: {
 												{open ? 'Hide JSON' : 'View JSON'}
 											</Button>
 											{dangerousActionsVisible ? (
-												<Tooltip content="Delete database resource">
-													<Button
-														danger
-														size="small"
-														aria-label="Delete database resource"
-														icon={<Trash2 size={15} />}
-														onClick={() => setDeleting(resource)}
-													/>
-												</Tooltip>
+												<div className="row-actions">
+													<Tooltip content="Delete database resource">
+														<Button
+															type="text"
+															danger
+															size="small"
+															aria-label="Delete database resource"
+															icon={<Trash2 size={15} />}
+															onClick={() => setDeleting(resource)}
+														/>
+													</Tooltip>
+												</div>
 											) : null}
 										</div>
 									);

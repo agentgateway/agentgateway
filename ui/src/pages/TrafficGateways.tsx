@@ -273,33 +273,38 @@ export function TrafficGatewaysPage() {
 										<Tag color={gatewayHasTls(gateway) ? 'success' : undefined}>
 											{gatewayHasTls(gateway) ? 'TLS' : 'Plain'}
 										</Tag>
-										{gateway.listeners?.length ? (
-											<Tooltip content="Add listener">
-												<Button
-													aria-label="Add listener"
-													icon={<Plus size={16} />}
-													disabled={hybrid && !databaseGateway(name)}
-													onClick={() => setDrawer(`listener:new:${name}`)}
-												/>
-											</Tooltip>
-										) : null}
-										<ReasonButton
-											aria-label="Edit gateway"
-											icon={<Pencil size={16} />}
-											disabled={hybrid && !databaseGateway(name)}
-											reason="File-owned gateways must be edited in raw configuration"
-											tooltip="Edit gateway"
-											onClick={() => setDrawer(name)}
-										/>
-										<ReasonButton
-											danger
-											aria-label="Delete gateway"
-											icon={<Trash2 size={16} />}
-											disabled={hybrid && !databaseGateway(name)}
-											reason="File-owned gateways cannot be deleted here"
-											tooltip="Delete gateway"
-											onClick={() => setDeleting({ gateway: name })}
-										/>
+										<div className="row-actions">
+											{gateway.listeners?.length ? (
+												<Tooltip content="Add listener">
+													<Button
+														type="text"
+														aria-label="Add listener"
+														icon={<Plus size={16} />}
+														disabled={hybrid && !databaseGateway(name)}
+														onClick={() => setDrawer(`listener:new:${name}`)}
+													/>
+												</Tooltip>
+											) : null}
+											<ReasonButton
+												type="text"
+												aria-label="Edit gateway"
+												icon={<Pencil size={16} />}
+												disabled={hybrid && !databaseGateway(name)}
+												reason="File-owned gateways must be edited in raw configuration"
+												tooltip="Edit gateway"
+												onClick={() => setDrawer(name)}
+											/>
+											<ReasonButton
+												type="text"
+												danger
+												aria-label="Delete gateway"
+												icon={<Trash2 size={16} />}
+												disabled={hybrid && !databaseGateway(name)}
+												reason="File-owned gateways cannot be deleted here"
+												tooltip="Delete gateway"
+												onClick={() => setDeleting({ gateway: name })}
+											/>
+										</div>
 									</div>
 								</div>
 								{gateway.listeners?.length ? (

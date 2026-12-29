@@ -1893,6 +1893,7 @@ function VirtualModelEditor(props: {
 										</div>
 									</div>
 									<Button
+										type="text"
 										danger
 										aria-label="Remove target"
 										onClick={() => {
