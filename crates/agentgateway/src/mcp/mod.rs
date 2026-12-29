@@ -708,6 +708,11 @@ impl MCPInfo {
 		let selected;
 		let backend = if backend.targets.len() > 1
 			&& backend.prefix_mode != crate::types::agent::McpPrefixMode::Always
+			&& !backend
+				.targets
+				.iter()
+				.filter_map(|t| t.condition.as_deref())
+				.any(condition_uses_mcp)
 		{
 			selected = info.selected_backend(req, backend);
 			if selected.targets.len() == 1 {
@@ -912,6 +917,10 @@ impl MCPInfo {
 			tool.error = serde_json::to_value(error).ok();
 		}
 	}
+}
+
+fn condition_uses_mcp(condition: &crate::cel::Expression) -> bool {
+	condition.attributes().contains(crate::cel::Attributes::Mcp)
 }
 
 fn mcp_request_name(

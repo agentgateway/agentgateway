@@ -559,6 +559,12 @@ impl UpstreamGroup {
 	) -> Result<Self, mcp::Error> {
 		let client = PolicyClient::new(client.inputs.clone());
 		let configured_targets = backend.targets.len();
+		let preserve_prefix = configured_targets > 1
+			&& backend
+				.targets
+				.iter()
+				.filter_map(|t| t.condition.as_deref())
+				.any(mcp::condition_uses_mcp);
 		let all_targets_conditioned_out = configured_targets > 0 && {
 			backend
 				.targets
@@ -577,7 +583,7 @@ impl UpstreamGroup {
 				format!("multiple MCP targets selected for {name}"),
 			));
 		}
-		let is_multiplexing = backend.targets.len() != 1;
+		let is_multiplexing = preserve_prefix || backend.targets.len() != 1;
 		let default_target_name = (!is_multiplexing && backend.prefix_mode != McpPrefixMode::Always)
 			.then(|| backend.targets[0].name.to_string());
 		let mut s = Self {

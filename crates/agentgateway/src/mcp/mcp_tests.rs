@@ -361,8 +361,11 @@ async fn overlapping_target_names_are_rejected() {
 	assert_eq!(other.init_count().await, 0);
 }
 
+#[rstest::rstest]
+#[case(McpPrefixMode::Always)]
+#[case(McpPrefixMode::Conditional)]
 #[tokio::test]
-async fn explicit_prefix_exposes_tool_to_target_conditions() {
+async fn prefix_exposes_tool_to_target_conditions(#[case] prefix_mode: McpPrefixMode) {
 	let allowed = mock_streamable_http_server(true).await;
 	let other = mock_streamable_http_server(true).await;
 	let mut t = setup_proxy_test("{}")
@@ -372,7 +375,7 @@ async fn explicit_prefix_exposes_tool_to_target_conditions() {
 			vec![("a", allowed.addr, false), ("b", other.addr, false)],
 			false,
 			vec![],
-			McpPrefixMode::Always,
+			prefix_mode,
 			FailureMode::FailClosed,
 			vec![
 				Some(Arc::new(
