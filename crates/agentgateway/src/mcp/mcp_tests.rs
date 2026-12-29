@@ -23,8 +23,8 @@ use crate::test_helpers::proxymock::{
 };
 use crate::test_helpers::ratelimitmock::{RateLimitMock, over_limit_response};
 use crate::types::agent::{
-	BackendTrafficPolicy, FrontendPolicy, McpAuthenticationMode, McpServerOverrides, PolicyTarget,
-	TargetedPolicy,
+	BackendTrafficPolicy, FrontendPolicy, McpAuthenticationMode, McpPrefixMode, McpServerOverrides,
+	PolicyTarget, TargetedPolicy,
 };
 use crate::*;
 
@@ -372,7 +372,7 @@ async fn explicit_prefix_exposes_tool_to_target_conditions() {
 			vec![("a", allowed.addr, false), ("b", other.addr, false)],
 			false,
 			vec![],
-			crate::types::agent::McpPrefixMode::Always,
+			McpPrefixMode::Always,
 			FailureMode::FailClosed,
 			vec![
 				Some(Arc::new(
@@ -402,23 +402,30 @@ async fn explicit_prefix_exposes_tool_to_target_conditions() {
 	);
 }
 
+#[rstest::rstest]
+#[case(McpPrefixMode::Conditional)]
+#[case(McpPrefixMode::Never)]
 #[tokio::test]
-async fn conditioned_single_target_preserves_unprefixed_names() {
+async fn conditioned_single_target_preserves_unprefixed_names(#[case] prefix_mode: McpPrefixMode) {
 	let allowed = mock_streamable_http_server(true).await;
 	let denied = mock_streamable_http_server(true).await;
 	let mut t = setup_proxy_test("{}")
 		.unwrap()
-		.with_multiplex_mcp_backend_target_conditions(
+		.with_multiplex_mcp_backend_options(
 			"mcp",
 			vec![
 				("actor-a", allowed.addr, false),
 				("actor-b", denied.addr, false),
 			],
 			true,
+			vec![],
+			prefix_mode,
+			FailureMode::FailClosed,
 			vec![
 				Some(Arc::new(cel::Expression::new_strict("true").unwrap())),
 				Some(Arc::new(cel::Expression::new_strict("false").unwrap())),
 			],
+			vec![],
 		)
 		.with_bind(simple_bind())
 		.with_route(basic_named_route(strng::new("/mcp")));

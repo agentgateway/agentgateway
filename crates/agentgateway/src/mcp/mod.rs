@@ -707,10 +707,8 @@ impl MCPInfo {
 
 		let selected;
 		let backend = if backend.targets.len() > 1
-			&& matches!(
-				backend.prefix_mode,
-				crate::types::agent::McpPrefixMode::Conditional
-			) {
+			&& backend.prefix_mode != crate::types::agent::McpPrefixMode::Always
+		{
 			selected = info.selected_backend(req, backend);
 			if selected.targets.len() == 1 {
 				selected.as_ref()
