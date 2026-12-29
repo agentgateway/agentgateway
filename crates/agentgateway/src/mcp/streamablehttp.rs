@@ -529,7 +529,7 @@ fn validate_request_protocol(
 			|| (matches!(req.request, ClientRequest::CustomRequest(_))
 				&& !mcp::is_known_client_request_method(method))
 		{
-			return Err(mcp::Error::MethodNotFound(request_id, method.to_string()).into());
+			return Err(mcp::Error::MethodNotFound(request_id, method.to_string(), true).into());
 		}
 		if body_version.is_none() {
 			return Err(
@@ -585,7 +585,7 @@ fn unknown_method_error(headers: &::http::HeaderMap, bytes: &[u8]) -> Option<mcp
 		return None;
 	}
 	let request_id: RequestId = serde_json::from_value(value.get("id")?.clone()).ok()?;
-	Some(mcp::Error::MethodNotFound(Some(request_id), method))
+	Some(mcp::Error::MethodNotFound(Some(request_id), method, true))
 }
 
 fn message_protocol_version(message: &ClientJsonRpcMessage) -> Option<ProtocolVersion> {

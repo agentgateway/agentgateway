@@ -15,9 +15,9 @@ use futures_util::StreamExt;
 use headers::HeaderMapExt;
 use http_body_util::BodyExt as _;
 use rmcp::model::{
-	ClientConfig, ClientJsonRpcMessage, ClientNotification, ClientRequest, ConstString, ErrorCode,
-	ErrorData, GetMeta, Implementation, InitializeRequest, JsonRpcRequest, ProtocolVersion,
-	Reference, RequestId, RequestMetaObject, ServerJsonRpcMessage,
+	ClientConfig, ClientJsonRpcMessage, ClientNotification, ClientRequest, ConstString, GetMeta,
+	Implementation, InitializeRequest, JsonRpcRequest, ProtocolVersion, Reference, RequestId,
+	RequestMetaObject, ServerJsonRpcMessage,
 };
 use rmcp::transport::common::http_header::{EVENT_STREAM_MIME_TYPE, JSON_MIME_TYPE};
 use sse_stream::{KeepAlive, Sse, SseBody, SseStream};
@@ -71,25 +71,10 @@ impl Session {
 			ClientJsonRpcMessage::Request(r) => Some(r.id.clone()),
 			_ => None,
 		};
-		let (log, _) = mcp::handler::setup_request_log(&ctx);
 		let res = self
 			.send_internal(ctx, message)
 			.assert_size::<{ SEND_INTERNAL_FUTURE_SIZE }>()
 			.await;
-		let res = match (req_id.clone(), res) {
-			(Some(id), Err(UpstreamError::InvalidMethod(method))) => {
-				let error = ErrorData::new(
-					ErrorCode::METHOD_NOT_FOUND,
-					mcp::Error::MethodNotFound(Some(id.clone()), method)
-						.external_message()
-						.into_owned(),
-					None,
-				);
-				let message = ServerJsonRpcMessage::error(error, Some(id.clone()));
-				mcp::handler::messages_to_response(id, Messages::from(message), Some(log), false, None)
-			},
-			(_, res) => res,
-		};
 		Self::handle_error(req_id, res, false).await
 	}
 
@@ -225,14 +210,7 @@ impl Session {
 			.send_internal(ctx, message)
 			.assert_size::<{ SEND_INTERNAL_FUTURE_SIZE }>()
 			.await;
-		match res {
-			// Modern requests are never part of a legacy session, so method-not-found can use its
-			// 404 status; on the legacy `send` path a 404 would signal session termination.
-			Err(UpstreamError::InvalidMethod(method)) if req_id.is_some() => {
-				Err(mcp::Error::MethodNotFound(req_id, method).into())
-			},
-			other => Self::handle_error(req_id, other, true).await,
-		}
+		Self::handle_error(req_id, res, true).await
 	}
 
 	pub fn with_inputs(
@@ -485,6 +463,9 @@ impl Session {
 				}
 				.into(),
 			),
+			Err(UpstreamError::InvalidMethod(method)) if req_id.is_some() => {
+				Err(mcp::Error::MethodNotFound(req_id, method, downstream_modern).into())
+			},
 			Err(UpstreamError::InvalidRequest(message)) if req_id.is_some() => {
 				Err(mcp::Error::InvalidParams(req_id, message).into())
 			},

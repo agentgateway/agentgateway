@@ -654,7 +654,9 @@ impl ProxyError {
 			ProxyError::MCP(mcp::Error::VersionMismatch(_)) => StatusCode::BAD_REQUEST,
 			ProxyError::MCP(mcp::Error::HeaderBodyMismatch(_, _)) => StatusCode::BAD_REQUEST,
 			ProxyError::MCP(mcp::Error::InvalidRoutingHeader(_, _)) => StatusCode::BAD_REQUEST,
-			ProxyError::MCP(mcp::Error::MethodNotFound(_, _)) => StatusCode::NOT_FOUND,
+			ProxyError::MCP(mcp::Error::MethodNotFound(_, _, true)) => StatusCode::NOT_FOUND,
+			// Legacy streamable HTTP clients treat a 404 as an expired session.
+			ProxyError::MCP(mcp::Error::MethodNotFound(_, _, false)) => StatusCode::OK,
 			ProxyError::MCP(mcp::Error::InvalidParams(_, _)) => StatusCode::BAD_REQUEST,
 			ProxyError::MCP(mcp::Error::CreateSseUrl(_)) => StatusCode::BAD_REQUEST,
 			ProxyError::MCP(mcp::Error::EstablishGetStream(_)) => StatusCode::INTERNAL_SERVER_ERROR,
