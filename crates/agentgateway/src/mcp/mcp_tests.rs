@@ -362,6 +362,47 @@ async fn overlapping_target_names_are_rejected() {
 }
 
 #[tokio::test]
+async fn explicit_prefix_exposes_tool_to_target_conditions() {
+	let allowed = mock_streamable_http_server(true).await;
+	let other = mock_streamable_http_server(true).await;
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_options(
+			"mcp",
+			vec![("a", allowed.addr, false), ("b", other.addr, false)],
+			false,
+			vec![],
+			crate::types::agent::McpPrefixMode::Always,
+			FailureMode::FailClosed,
+			vec![
+				Some(Arc::new(
+					cel::Expression::new_strict("mcp.tool.name == 'echo'").unwrap(),
+				)),
+				None,
+			],
+			vec![],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	t.attach_route_policy(serde_json::json!({
+		"transformations":{"request":{"set":{"x-tool":"mcp.tool.name"}}}
+	}))
+	.await;
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let call = serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"a_echo","arguments":{"n":1}}});
+	let resp = mcp_json_post(&reqwest::Client::new(), &format!("http://{io}/mcp"), &call)
+		.header("mcp-protocol-version", "2025-06-18")
+		.send()
+		.await
+		.unwrap();
+	let result = read_response_message(resp).await;
+	assert_eq!(
+		result["result"]["content"][0]["text"], r#"{"n":1}"#,
+		"{result}"
+	);
+}
+
+#[tokio::test]
 async fn conditioned_single_target_preserves_unprefixed_names() {
 	let allowed = mock_streamable_http_server(true).await;
 	let denied = mock_streamable_http_server(true).await;
