@@ -39,6 +39,7 @@ impl ProxyError {
 			| ProxyError::MisdirectedRequest
 			| ProxyError::ServiceNotFound => ProxyResponseReason::NotFound,
 			ProxyError::NoHealthyEndpoints
+			| ProxyError::PickedEndpointNotFound
 			| ProxyError::InvalidBackendType
 			| ProxyError::DnsResolution { .. }
 			| ProxyError::NoValidBackends
@@ -236,6 +237,8 @@ pub enum ProxyError {
 	InvalidBackendType,
 	#[error("no healthy backends")]
 	NoHealthyEndpoints,
+	#[error("endpoint picker selected an unknown endpoint")]
+	PickedEndpointNotFound,
 	#[error("external authorization failed")]
 	ExternalAuthorizationFailed(Option<StatusCode>),
 	#[error("authorization failed")]
@@ -437,7 +440,7 @@ impl ProxyError {
 			ProxyError::UpstreamCallFailed(_) => true,
 			ProxyError::UpstreamCallTimeout => true,
 			ProxyError::DnsResolution { .. } => true,
-			ProxyError::NoHealthyEndpoints => true,
+			ProxyError::PickedEndpointNotFound => true,
 			ProxyError::MCP(mcp::Error::SendError(_, _, retryable)) => *retryable,
 			_ => false,
 		}
@@ -485,6 +488,7 @@ impl ProxyError {
 			ProxyError::MisdirectedRequest => "misdirected request",
 			ProxyError::NoValidBackends
 			| ProxyError::NoHealthyEndpoints
+			| ProxyError::PickedEndpointNotFound
 			| ProxyError::BackendDoesNotExist
 			| ProxyError::ServiceNotFound
 			| ProxyError::InvalidBackendType => "no backends available",
@@ -609,7 +613,9 @@ impl ProxyError {
 			ProxyError::SubstrateEgressMisconfigured(_) => StatusCode::INTERNAL_SERVER_ERROR,
 			ProxyError::ExternalAuthorizationFailed(status) => status.unwrap_or(StatusCode::FORBIDDEN),
 			ProxyError::DnsResolution { .. } => StatusCode::SERVICE_UNAVAILABLE,
-			ProxyError::NoHealthyEndpoints => StatusCode::SERVICE_UNAVAILABLE,
+			ProxyError::NoHealthyEndpoints | ProxyError::PickedEndpointNotFound => {
+				StatusCode::SERVICE_UNAVAILABLE
+			},
 			ProxyError::UpstreamCallFailed(_) => StatusCode::SERVICE_UNAVAILABLE,
 			ProxyError::UpstreamCallTimeout => StatusCode::GATEWAY_TIMEOUT,
 
@@ -1110,6 +1116,7 @@ mod tests {
 				Code::Unavailable,
 			),
 			(ProxyError::NoHealthyEndpoints, Code::Unavailable),
+			(ProxyError::PickedEndpointNotFound, Code::Unavailable),
 			(ProxyError::UpstreamCallTimeout, Code::Unavailable),
 			(ProxyError::NoValidBackends, Code::Unavailable),
 			(ProxyError::ServiceNotFound, Code::Unavailable),

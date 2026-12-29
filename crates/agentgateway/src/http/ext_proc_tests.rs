@@ -3078,13 +3078,16 @@ mod standalone_inference_routing {
 
 		let request = send_request(io, Method::GET, "http://lo");
 		let discover = async {
-			while request_headers_seen.load(Ordering::SeqCst) == 0 {
+			while request_headers_seen.load(Ordering::SeqCst) < 2 {
 				tokio::time::sleep(Duration::from_millis(1)).await;
 			}
-			tokio::time::sleep(Duration::from_millis(50)).await;
 			add_standalone_endpoint(&bind, *backend.address());
 		};
-		let (res, ()) = tokio::join!(request, discover);
+		tokio::pin!(request);
+		let res = tokio::select! {
+			res = &mut request => res,
+			() = discover => request.await,
+		};
 
 		assert_eq!(res.status(), 200);
 		assert!(
@@ -3099,6 +3102,73 @@ mod standalone_inference_routing {
 				.len(),
 			1,
 		);
+	}
+
+	#[tokio::test]
+	async fn service_without_endpoints_is_not_retried() {
+		let mut bind = setup_proxy_test("{}").unwrap().with_bind(simple_bind());
+		configure_standalone_service(&bind);
+		bind
+			.attach_route(json!({
+				"name": "no-epp-retry",
+				"policies": {"retry": {"attempts": 1, "backoff": "60s"}},
+				"backends": [{
+					"service": {
+						"name": STANDALONE_SERVICE_REF,
+						"port": STANDALONE_SERVICE_PORT,
+					},
+				}],
+			}))
+			.await;
+		let io = bind.serve_http(BIND_KEY);
+
+		let res = tokio::time::timeout(
+			Duration::from_secs(10),
+			send_request(io, Method::GET, "http://lo"),
+		)
+		.await
+		.expect("should fail without waiting for a retry");
+		assert_eq!(res.status(), 503);
+	}
+
+	#[tokio::test]
+	async fn standalone_inference_routing_unknown_service_port_is_not_retried() {
+		let request_headers_seen = Arc::new(AtomicUsize::new(0));
+		let ext_proc = {
+			let request_headers_seen = request_headers_seen.clone();
+			ExtProcMock::new(move || {
+				StandaloneInferenceRouter::new(
+					Some("127.0.0.1:1".to_string()),
+					request_headers_seen.clone(),
+				)
+			})
+			.spawn()
+			.await
+		};
+		let mut bind = setup_proxy_test("{}").unwrap().with_bind(simple_bind());
+		configure_standalone_service(&bind);
+		bind
+			.attach_route(json!({
+				"name": "standalone-epp-unknown-port",
+				"policies": {"retry": {"attempts": 2}},
+				"backends": [{
+					"service": {
+						"name": STANDALONE_SERVICE_REF,
+						"port": STANDALONE_SERVICE_PORT + 1,
+					},
+					"policies": {
+						"inferenceRouting": {
+							"endpointPicker": {"host": ext_proc.address.to_string()},
+						},
+					},
+				}],
+			}))
+			.await;
+		let io = bind.serve_http(BIND_KEY);
+
+		let res = send_request(io, Method::GET, "http://lo").await;
+		assert_eq!(res.status(), 503);
+		assert_eq!(request_headers_seen.load(Ordering::SeqCst), 1);
 	}
 
 	#[tokio::test]

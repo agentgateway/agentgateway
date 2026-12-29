@@ -2451,7 +2451,8 @@ async fn apply_inference_routing(
 	};
 	log.add(|l| l.inference_pool = inference_result.destination.clone());
 
-	let destination_passthrough = inference_result.destination.is_some()
+	let destination_from_epp = inference_result.destination.is_some();
+	let destination_passthrough = destination_from_epp
 		&& matches!(
 			inference_result.destination_mode,
 			InferenceRoutingDestinationMode::Passthrough
@@ -2472,6 +2473,7 @@ async fn apply_inference_routing(
 	let service_override = ServiceCallOverride {
 		destination,
 		destination_passthrough,
+		destination_from_epp,
 		inference_failed_open: inference_result.failed_open,
 		affinity_key,
 	};
@@ -3744,7 +3746,13 @@ pub fn build_service_call(
 			validated_dest,
 			service_override.affinity_key,
 		)
-		.ok_or(ProxyError::NoHealthyEndpoints)?;
+		.ok_or(
+			if service_override.destination_from_epp && svc.ports.contains_key(&port) {
+				ProxyError::PickedEndpointNotFound
+			} else {
+				ProxyError::NoHealthyEndpoints
+			},
+		)?;
 
 	let target_port = select_service_target_port(
 		ep.as_ref(),
@@ -5303,6 +5311,7 @@ pub struct WaypointTarget {
 pub struct ServiceCallOverride {
 	pub destination: Option<Target>,
 	pub destination_passthrough: bool,
+	pub destination_from_epp: bool,
 	pub inference_failed_open: bool,
 	pub affinity_key: Option<u64>,
 }
