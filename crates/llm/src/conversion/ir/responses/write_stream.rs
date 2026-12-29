@@ -1,10 +1,13 @@
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use agent_core::strng::Strng;
 use bytes::{BufMut, BytesMut};
 
-use super::write::{response_usage, schema_enforcement_error};
+use super::write::{
+	incomplete_details, is_interrupted_call, response_usage, schema_enforcement_error,
+	write_service_tier,
+};
 use super::{ReasoningCarrier, item_id};
 use crate::conversion::ir::stream::{Ending, Event, Start, WriteEvents};
 use crate::conversion::ir::{
@@ -25,16 +28,16 @@ use crate::types::responses::typed::{
 /// Clients read complete items at the end, so retain content even when logging is off.
 /// Queue closing events by index to avoid buffering several copies of the same content.
 pub struct StreamWriter {
-	response_id: String,
 	response: Option<ResponseBuilder>,
 	namespaces: Option<Arc<NamespaceToolMap>>,
 	sequence_number: u64,
 	next_output_index: u32,
-	message: Message,
+	message: Option<Message>,
 	reasoning: Option<Reasoning>,
 	calls: HashMap<u32, Call>,
-	/// The item the provider is still writing, which a cut reply leaves unfinished.
+	call_ids: HashSet<String>,
 	open_item: Option<u32>,
+	last_call: Option<u32>,
 	finished_items: BTreeMap<u32, OutputItem>,
 	queued_events: VecDeque<Closing>,
 	held_bytes: usize,
@@ -43,30 +46,44 @@ pub struct StreamWriter {
 }
 
 struct Message {
-	id: String,
-	index: Option<u32>,
-	text_opened: bool,
-	text: String,
+	item_id: String,
+	index: u32,
+	parts: Vec<String>,
+	part_open: bool,
+}
+
+impl Message {
+	fn next_content_index(&self) -> u32 {
+		u32::try_from(self.parts.len()).expect("the buffer limit bounds the parts")
+	}
 }
 
 struct Reasoning {
-	id: String,
+	item_id: String,
 	index: u32,
 	text: String,
 }
 
 struct Call {
-	id: String,
+	item_id: String,
+	call_id: String,
 	index: u32,
 	name: String,
 	arguments: String,
 }
 
 enum Closing {
-	MessageAdded(u32),
-	RedactedAdded(u32),
+	Event(Box<ResponseStreamEvent>),
+	EncryptedAdded(u32),
 	ContentDone(u32),
-	PartDone(u32),
+	TextDone {
+		output_index: u32,
+		content_index: u32,
+	},
+	PartDone {
+		output_index: u32,
+		content_index: u32,
+	},
 	ItemDone(u32),
 	Ended(Box<Ended>),
 }
@@ -78,27 +95,23 @@ struct Ended {
 
 enum Terminal {
 	Completed,
-	Incomplete,
+	Incomplete(IncompleteDetails),
 	Failed(ResponseError),
 }
 
 impl StreamWriter {
 	pub fn new(namespaces: Option<Arc<NamespaceToolMap>>) -> Self {
 		Self {
-			response_id: item_id("resp"),
 			response: None,
 			namespaces,
 			sequence_number: 0,
 			next_output_index: 0,
-			message: Message {
-				id: item_id("msg"),
-				index: None,
-				text_opened: false,
-				text: String::new(),
-			},
+			message: None,
 			reasoning: None,
 			calls: HashMap::new(),
+			call_ids: HashSet::new(),
 			open_item: None,
+			last_call: None,
 			finished_items: BTreeMap::new(),
 			queued_events: VecDeque::new(),
 			held_bytes: 0,
@@ -116,63 +129,56 @@ impl WriteEvents for StreamWriter {
 				false
 			},
 			Event::Start(Start {
+				id,
 				model,
 				speed,
 				service_tier,
-				..
 			}) => {
-				if speed.is_some() || service_tier.is_some() {
-					drops.unsupported("service_tier");
-				}
-				self.open_response(model);
+				let id = if id.is_empty() { item_id("resp") } else { id };
+				let mut response = ResponseBuilder::new(id, model);
+				response.service_tier = write_service_tier(speed, service_tier, drops);
+				self.open_response(response);
+				false
+			},
+			Event::ServiceTier { .. } => {
+				drops.unsupported("service_tier");
 				false
 			},
 			Event::Reasoning(delta) => {
 				self.ensure_response_open();
 				let (id, index) = self.open_reasoning();
 				self.open_item = Some(index);
-				self.event(|sequence_number| {
+				let delta = delta.into_owned();
+				self.held_bytes += delta.len();
+				let reasoning = self.reasoning.as_mut().expect("the reasoning opened");
+				reasoning.text.push_str(&delta);
+				self.event(move |sequence_number| {
 					ResponseStreamEvent::ResponseReasoningTextDelta(ResponseReasoningTextDeltaEvent {
 						sequence_number,
 						item_id: id,
 						output_index: index,
 						content_index: 0,
-						delta: delta.to_string(),
+						delta,
 					})
 				});
-				if let Some(reasoning) = &mut self.reasoning {
-					self.held_bytes += delta.len();
-					reasoning.text.push_str(&delta);
-				}
 				true
 			},
-			// Each message holds one text part, so refusal text joins it.
+			// Refusals go out as ordinary text, in a part of their own.
 			Event::Text(delta) | Event::Refusal(delta) => {
 				self.ensure_response_open();
-				let index = self.open_message();
+				let (id, index, content_index) = self.open_text_part();
 				self.open_item = Some(index);
-				if !std::mem::replace(&mut self.message.text_opened, true) {
-					let id = self.message.id.clone();
-					self.event(|sequence_number| {
-						ResponseStreamEvent::ResponseContentPartAdded(ResponseContentPartAddedEvent {
-							sequence_number,
-							item_id: id,
-							output_index: index,
-							content_index: 0,
-							part: OutputContent::OutputText(text_content(String::new())),
-						})
-					});
-				}
 				self.held_bytes += delta.len();
-				self.message.text.push_str(&delta);
-				let id = self.message.id.clone();
-				self.event(|sequence_number| {
+				let message = self.message.as_mut().expect("the message opened");
+				message.parts[content_index as usize].push_str(&delta);
+				let delta = delta.into_owned();
+				self.event(move |sequence_number| {
 					ResponseStreamEvent::ResponseOutputTextDelta(ResponseTextDeltaEvent {
 						sequence_number,
 						item_id: id,
 						output_index: index,
-						content_index: 0,
-						delta: delta.into_owned(),
+						content_index,
+						delta,
 						logprobs: None,
 					})
 				});
@@ -180,7 +186,7 @@ impl WriteEvents for StreamWriter {
 			},
 			Event::ToolDelta {
 				index: call_index,
-				id: _,
+				id,
 				name,
 				arguments,
 				signature,
@@ -188,6 +194,10 @@ impl WriteEvents for StreamWriter {
 				self.ensure_response_open();
 				let opened_call = match self.calls.get_mut(&call_index) {
 					Some(call) => {
+						// The client already has the ID the call opened with.
+						if id.is_some_and(|id| id != call.call_id) {
+							drops.unsupported("late tool call id");
+						}
 						if let Some(name) = name {
 							self.held_bytes = self.held_bytes - call.name.len() + name.len();
 							call.name = name;
@@ -199,25 +209,27 @@ impl WriteEvents for StreamWriter {
 						false
 					},
 					None => {
-						self.open_call(call_index, name.unwrap_or_default(), signature);
+						self.open_call(call_index, id, name.unwrap_or_default(), signature);
 						true
 					},
 				};
-				self.open_item = Some(self.calls[&call_index].index);
+				// Buffered replies use call order even when the last delta belongs to an earlier call.
+				self.open_item = self.last_call;
 				let Some(arguments) = arguments.filter(|arguments| !arguments.is_empty()) else {
 					return opened_call;
 				};
 				let call = self.calls.get_mut(&call_index).expect("the call opened");
 				self.held_bytes += arguments.len();
 				call.arguments.push_str(&arguments);
-				let (item_id, output_index) = (call.id.clone(), call.index);
-				self.event(|sequence_number| {
+				let (item_id, output_index) = (call.item_id.clone(), call.index);
+				let delta = arguments.into_owned();
+				self.event(move |sequence_number| {
 					ResponseStreamEvent::ResponseFunctionCallArgumentsDelta(
 						ResponseFunctionCallArgumentsDeltaEvent {
 							sequence_number,
 							item_id,
 							output_index,
-							delta: arguments.into_owned(),
+							delta,
 						},
 					)
 				});
@@ -225,24 +237,29 @@ impl WriteEvents for StreamWriter {
 			},
 			Event::RedactedReasoning(data) => {
 				self.ensure_response_open();
-				self.finish_reasoning(None);
-				self.add_redacted_reasoning(&data);
+				self.finish_open(OutputStatus::Completed);
+				// The events stay queued so the buffer limit is checked before exposing opaque data.
+				self.add_encrypted_reasoning(ReasoningCarrier::RedactedThinking { data: &data }.encode());
 				self.open_item = None;
 				false
 			},
 			// A signature delta ends the reasoning block even when the provider sends an empty signature.
 			Event::Signature(signature) if signature.is_empty() => {
-				self.finish_reasoning_block(None);
+				self.end_reasoning(None);
 				false
 			},
 			Event::Signature(signature) => {
 				self.ensure_response_open();
 				self.open_reasoning();
-				self.finish_reasoning_block(Some(&signature));
+				self.end_reasoning(Some(&signature));
 				false
 			},
-			// Every item finishes as the reply ends.
-			Event::TextDone | Event::ToolDone { .. } => false,
+			// Later text can still join the message, as a new part.
+			Event::TextDone => {
+				self.finish_text_part();
+				false
+			},
+			Event::ToolDone { .. } => false,
 		}
 	}
 
@@ -260,7 +277,7 @@ impl WriteEvents for StreamWriter {
 			drops.unsupported("usage audio tokens");
 		}
 		self.ensure_response_open();
-		self.close_output(true);
+		self.close_output(OutputStatus::Completed);
 		let terminal = self.terminal(reason);
 		self.queued_events.push_back(Closing::Ended(Box::new(Ended {
 			terminal,
@@ -270,7 +287,8 @@ impl WriteEvents for StreamWriter {
 
 	fn fail(&mut self, error: ProviderError, usage: Option<Usage>) {
 		self.ensure_response_open();
-		self.close_output(false);
+		self.close_output(OutputStatus::Incomplete);
+		self.mark_interrupted_items();
 		let code = match error.kind {
 			ProviderErrorKind::RateLimited => ResponseErrorCode::RateLimitExceeded,
 			ProviderErrorKind::Overloaded | ProviderErrorKind::Server => ResponseErrorCode::ServerError,
@@ -295,23 +313,11 @@ impl WriteEvents for StreamWriter {
 		};
 		let sequence_number = self.sequence_number + 1;
 		let event = match closing {
-			Closing::MessageAdded(output_index) => {
-				ResponseStreamEvent::ResponseOutputItemAdded(ResponseOutputItemAddedEvent {
-					sequence_number,
-					output_index,
-					item: OutputItem::Message(OutputMessage {
-						content: Vec::new(),
-						id: self.message.id.clone(),
-						role: AssistantRole::Assistant,
-						phase: None,
-						status: OutputStatus::InProgress,
-					}),
-				})
-			},
-			Closing::RedactedAdded(output_index) => {
+			Closing::Event(event) => *event,
+			Closing::EncryptedAdded(output_index) => {
 				let mut item = self.finished_items[&output_index].clone();
 				let OutputItem::Reasoning(reasoning) = &mut item else {
-					unreachable!("redacted reasoning is a reasoning item");
+					unreachable!("encrypted reasoning is a reasoning item");
 				};
 				reasoning.status = Some(OutputStatus::InProgress);
 				ResponseStreamEvent::ResponseOutputItemAdded(ResponseOutputItemAddedEvent {
@@ -325,16 +331,31 @@ impl WriteEvents for StreamWriter {
 				output_index,
 				sequence_number,
 			),
-			Closing::PartDone(output_index) => {
-				let OutputItem::Message(message) = &self.finished_items[&output_index] else {
-					unreachable!("only the message has a content part");
-				};
+			Closing::TextDone {
+				output_index,
+				content_index,
+			} => {
+				let (id, text) = self.text_part(output_index, content_index);
+				ResponseStreamEvent::ResponseOutputTextDone(ResponseTextDoneEvent {
+					sequence_number,
+					item_id: id.to_string(),
+					output_index,
+					content_index,
+					text: text.to_string(),
+					logprobs: None,
+				})
+			},
+			Closing::PartDone {
+				output_index,
+				content_index,
+			} => {
+				let (id, text) = self.text_part(output_index, content_index);
 				ResponseStreamEvent::ResponseContentPartDone(ResponseContentPartDoneEvent {
 					sequence_number,
-					item_id: message.id.clone(),
+					item_id: id.to_string(),
 					output_index,
-					content_index: 0,
-					part: OutputContent::OutputText(text_content(message_text(message).to_string())),
+					content_index,
+					part: OutputContent::OutputText(text_content(text.to_string())),
 				})
 			},
 			Closing::ItemDone(output_index) => {
@@ -352,13 +373,9 @@ impl WriteEvents for StreamWriter {
 				let response = self.response();
 				let mut event = match terminal {
 					Terminal::Completed => response.completed_event(sequence_number, usage),
-					Terminal::Incomplete => response.incomplete_event(
-						sequence_number,
-						usage,
-						IncompleteDetails {
-							reason: "max_output_tokens".to_string(),
-						},
-					),
+					Terminal::Incomplete(details) => {
+						response.incomplete_event(sequence_number, usage, details)
+					},
 					Terminal::Failed(error) => response.failed_event(sequence_number, usage, error),
 				};
 				let response = match &mut event {
@@ -372,7 +389,7 @@ impl WriteEvents for StreamWriter {
 				event
 			},
 		};
-		self.event(|_| event);
+		self.write_event(event);
 		true
 	}
 
@@ -390,10 +407,10 @@ impl WriteEvents for StreamWriter {
 
 	/// Including the buffered output in the failure would exceed the same limit.
 	fn fail_too_large(&mut self) {
-		self.message.index = None;
-		self.message.text = String::new();
+		self.message = None;
 		self.reasoning = None;
 		self.calls = HashMap::new();
+		self.call_ids = HashSet::new();
 		self.finished_items = BTreeMap::new();
 		self.queued_events = VecDeque::new();
 		self.held_bytes = 0;
@@ -412,29 +429,29 @@ impl WriteEvents for StreamWriter {
 }
 
 impl StreamWriter {
-	fn open_response(&mut self, model: String) {
-		let response = ResponseBuilder::new(self.response_id.clone(), model);
-		self.event(|sequence_number| response.created_event(sequence_number));
-		self.event(|sequence_number| {
-			ResponseStreamEvent::ResponseInProgress(ResponseInProgressEvent {
-				sequence_number,
+	fn open_response(&mut self, response: ResponseBuilder) {
+		self.write_event(response.created_event(self.sequence_number + 1));
+		self.write_event(ResponseStreamEvent::ResponseInProgress(
+			ResponseInProgressEvent {
+				sequence_number: self.sequence_number + 1,
 				response: response.response(Status::InProgress, None, None, None),
-			})
-		});
+			},
+		));
 		self.response = Some(response);
 	}
 
 	// A missing or out-of-order message_start must still produce a response.created event.
 	fn ensure_response_open(&mut self) {
 		if self.response.is_none() {
-			self.open_response(String::new());
+			self.open_response(ResponseBuilder::new(item_id("resp"), String::new()));
 		}
 	}
 
 	fn open_reasoning(&mut self) -> (String, u32) {
 		if let Some(reasoning) = &self.reasoning {
-			return (reasoning.id.clone(), reasoning.index);
+			return (reasoning.item_id.clone(), reasoning.index);
 		}
+		self.finish_open(OutputStatus::Completed);
 		let id = item_id("rs");
 		let index = self.next_output_index();
 		self.held_bytes += crate::conversion::HELD_ITEM_BYTES;
@@ -449,65 +466,102 @@ impl StreamWriter {
 			}),
 		);
 		self.reasoning = Some(Reasoning {
-			id: id.clone(),
+			item_id: id.clone(),
 			index,
 			text: String::new(),
 		});
 		(id, index)
 	}
 
-	fn open_message(&mut self) -> u32 {
-		if let Some(index) = self.message.index {
-			return index;
+	fn open_text_part(&mut self) -> (String, u32, u32) {
+		let mut message = match self.message.take() {
+			Some(message) => message,
+			None => self.open_message(),
+		};
+		if !message.part_open {
+			let (item_id, output_index) = (message.item_id.clone(), message.index);
+			let content_index = message.next_content_index();
+			self.held_bytes += crate::conversion::HELD_ITEM_BYTES;
+			self.event(move |sequence_number| {
+				ResponseStreamEvent::ResponseContentPartAdded(ResponseContentPartAddedEvent {
+					sequence_number,
+					item_id,
+					output_index,
+					content_index,
+					part: OutputContent::OutputText(text_content(String::new())),
+				})
+			});
+			message.parts.push(String::new());
+			message.part_open = true;
 		}
-		let index = self.next_output_index();
-		self.message.index = Some(index);
-		let item = OutputItem::Message(OutputMessage {
-			content: Vec::new(),
-			id: self.message.id.clone(),
-			role: AssistantRole::Assistant,
-			phase: None,
-			status: OutputStatus::InProgress,
-		});
-		self.item_added(index, item);
-		index
+		let position = (
+			message.item_id.clone(),
+			message.index,
+			message.next_content_index() - 1,
+		);
+		self.message = Some(message);
+		position
 	}
 
-	/// The signature's reasoning item carries the call's ID so the client can send both back.
-	fn open_call(&mut self, call_index: u32, name: String, signature: Option<String>) {
-		self.open_message();
-		let id = item_id("call");
-		self.held_bytes += crate::conversion::HELD_ITEM_BYTES + name.len();
-		if let Some(signature) = signature {
-			let index = self.next_output_index();
-			let encrypted = ToolCallSignatureCarrier::encode(&id, &signature);
-			self.held_bytes += crate::conversion::HELD_ITEM_BYTES + encrypted.len();
-			let item = |status| {
-				OutputItem::Reasoning(ReasoningItem {
-					id: Some(item_id("rs")),
-					summary: Vec::new(),
-					content: None,
-					encrypted_content: Some(encrypted.clone()),
-					status: Some(status),
-				})
-			};
-			let mut item = item(OutputStatus::InProgress);
-			self.item_added(index, item.clone());
-			if let OutputItem::Reasoning(reasoning) = &mut item {
-				reasoning.status = Some(OutputStatus::Completed);
-			}
-			self.item_done(index, item.clone());
-			self.finished_items.insert(index, item);
-		}
+	fn open_message(&mut self) -> Message {
+		self.finish_open(OutputStatus::Completed);
+		let id = item_id("msg");
 		let index = self.next_output_index();
 		self.item_added(
 			index,
-			function_call(&id, &name, String::new(), OutputStatus::InProgress),
+			OutputItem::Message(OutputMessage {
+				content: Vec::new(),
+				id: id.clone(),
+				role: AssistantRole::Assistant,
+				phase: None,
+				status: OutputStatus::InProgress,
+			}),
+		);
+		Message {
+			item_id: id,
+			index,
+			parts: Vec::new(),
+			part_open: false,
+		}
+	}
+
+	/// The signature's reasoning item carries the call's ID so the client can send both back.
+	///
+	/// Clients match tool results by call ID, so a call whose ID is missing or repeated gets a new one.
+	fn open_call(
+		&mut self,
+		call_index: u32,
+		provider_id: Option<String>,
+		name: String,
+		signature: Option<String>,
+	) {
+		self.finish_open(OutputStatus::Completed);
+		let call_id = provider_id
+			.filter(|id| !id.is_empty() && !self.call_ids.contains(id))
+			.unwrap_or_else(|| item_id("call"));
+		self.call_ids.insert(call_id.clone());
+		self.held_bytes += crate::conversion::HELD_ITEM_BYTES + 2 * call_id.len() + name.len();
+		if let Some(signature) = signature {
+			self.add_encrypted_reasoning(ToolCallSignatureCarrier::encode(&call_id, &signature));
+		}
+		let id = item_id("fc");
+		let index = self.next_output_index();
+		self.last_call = Some(index);
+		self.item_added(
+			index,
+			function_call(
+				&id,
+				&call_id,
+				&name,
+				String::new(),
+				OutputStatus::InProgress,
+			),
 		);
 		self.calls.insert(
 			call_index,
 			Call {
-				id,
+				item_id: id,
+				call_id,
 				index,
 				name,
 				arguments: String::new(),
@@ -515,14 +569,25 @@ impl StreamWriter {
 		);
 	}
 
-	/// A signature ends the provider's current block, so a cut that follows leaves no item open.
-	fn finish_reasoning_block(&mut self, signature: Option<&str>) {
+	fn end_reasoning(&mut self, signature: Option<&str>) {
 		self.open_item = None;
-		self.finish_reasoning(signature);
+		self.finish_reasoning(signature, OutputStatus::Completed);
 	}
 
-	fn finish_reasoning(&mut self, signature: Option<&str>) {
-		let Some(Reasoning { id, index, text }) = self.reasoning.take() else {
+	/// At most one of the reasoning and the message is open. Calls stay open because providers can
+	/// interleave argument deltas.
+	fn finish_open(&mut self, status: OutputStatus) {
+		self.finish_reasoning(None, status);
+		self.finish_message(status);
+	}
+
+	fn finish_reasoning(&mut self, signature: Option<&str>, status: OutputStatus) {
+		let Some(Reasoning {
+			item_id,
+			index,
+			text,
+		}) = self.reasoning.take()
+		else {
 			return;
 		};
 		// Clients may omit visible reasoning text on replay.
@@ -540,7 +605,7 @@ impl StreamWriter {
 		}
 		self.queued_events.push_back(Closing::ItemDone(index));
 		let item = OutputItem::Reasoning(ReasoningItem {
-			id: Some(id),
+			id: Some(item_id),
 			summary: Vec::new(),
 			content: (!text.is_empty()).then(|| {
 				vec![ReasoningItemContent::ReasoningText(ReasoningTextContent {
@@ -548,13 +613,71 @@ impl StreamWriter {
 				})]
 			}),
 			encrypted_content,
-			status: Some(OutputStatus::Completed),
+			status: Some(status),
 		});
 		self.finished_items.insert(index, item);
 	}
 
-	fn add_redacted_reasoning(&mut self, data: &str) {
-		let encrypted = ReasoningCarrier::RedactedThinking { data }.encode();
+	fn finish_message(&mut self, status: OutputStatus) {
+		self.finish_text_part();
+		let Some(Message {
+			item_id,
+			index,
+			parts,
+			..
+		}) = self.message.take()
+		else {
+			return;
+		};
+		let item = OutputItem::Message(OutputMessage {
+			content: parts
+				.into_iter()
+				.map(|text| OutputMessageContent::OutputText(text_content(text)))
+				.collect(),
+			id: item_id,
+			role: AssistantRole::Assistant,
+			phase: None,
+			status,
+		});
+		self.finished_items.insert(index, item);
+		self.queued_events.push_back(Closing::ItemDone(index));
+	}
+
+	fn finish_text_part(&mut self) {
+		let Some(message) = self.message.as_mut().filter(|message| message.part_open) else {
+			return;
+		};
+		message.part_open = false;
+		let output_index = message.index;
+		let content_index = message.next_content_index() - 1;
+		self.queued_events.extend([
+			Closing::TextDone {
+				output_index,
+				content_index,
+			},
+			Closing::PartDone {
+				output_index,
+				content_index,
+			},
+		]);
+	}
+
+	fn text_part(&self, output_index: u32, content_index: u32) -> (&str, &str) {
+		if let Some(message) = &self.message
+			&& message.index == output_index
+		{
+			return (&message.item_id, &message.parts[content_index as usize]);
+		}
+		let OutputItem::Message(message) = &self.finished_items[&output_index] else {
+			unreachable!("only a message has text parts");
+		};
+		let OutputMessageContent::OutputText(part) = &message.content[content_index as usize] else {
+			unreachable!("the writer sends only text parts");
+		};
+		(&message.id, &part.text)
+	}
+
+	fn add_encrypted_reasoning(&mut self, encrypted: String) {
 		self.held_bytes += crate::conversion::HELD_ITEM_BYTES + encrypted.len();
 		let index = self.next_output_index();
 		let item = OutputItem::Reasoning(ReasoningItem {
@@ -565,85 +688,59 @@ impl StreamWriter {
 			status: Some(OutputStatus::Completed),
 		});
 		self.finished_items.insert(index, item);
-		// Queue both events so the buffer limit is checked before exposing opaque data.
 		self
 			.queued_events
-			.extend([Closing::RedactedAdded(index), Closing::ItemDone(index)]);
+			.extend([Closing::EncryptedAdded(index), Closing::ItemDone(index)]);
 	}
 
-	fn close_output(&mut self, add_missing_message: bool) {
-		self.finish_reasoning(None);
-		if add_missing_message && self.message.index.is_none() {
-			let index = self.next_output_index();
-			self.message.index = Some(index);
-			self.queued_events.push_back(Closing::MessageAdded(index));
-		}
-		let mut calls: Vec<Call> = self.calls.drain().map(|(_, call)| call).collect();
-		calls.sort_by_key(|call| call.index);
+	/// `status` is for the open message or reasoning, which always follows every call. Calls finish as
+	/// completed until `mark_interrupted_items` checks them.
+	fn close_output(&mut self, status: OutputStatus) {
+		let mut calls: Vec<Call> = std::mem::take(&mut self.calls).into_values().collect();
+		calls.sort_unstable_by_key(|call| call.index);
 		for Call {
-			id,
+			item_id,
+			call_id,
 			index,
 			name,
 			arguments,
 		} in calls
 		{
-			let item = function_call(&id, &name, arguments, OutputStatus::Completed);
+			let item = function_call(
+				&item_id,
+				&call_id,
+				&name,
+				arguments,
+				OutputStatus::Completed,
+			);
 			self.finished_items.insert(index, item);
 			self
 				.queued_events
 				.extend([Closing::ContentDone(index), Closing::ItemDone(index)]);
 		}
-		if let Some(index) = self.message.index {
-			let mut content = Vec::new();
-			if self.message.text_opened {
-				let text = std::mem::take(&mut self.message.text);
-				content.push(OutputMessageContent::OutputText(text_content(text)));
-				self
-					.queued_events
-					.extend([Closing::ContentDone(index), Closing::PartDone(index)]);
-			}
-			let item = OutputItem::Message(OutputMessage {
-				content,
-				id: self.message.id.clone(),
-				role: AssistantRole::Assistant,
-				phase: None,
-				status: OutputStatus::Completed,
-			});
-			self.finished_items.insert(index, item);
-			self.queued_events.push_back(Closing::ItemDone(index));
-		}
+		self.finish_open(status);
 	}
 
 	fn terminal(&mut self, reason: Option<StopReason>) -> Terminal {
-		match reason {
-			None | Some(StopReason::Completed | StopReason::StopSequence(_) | StopReason::ToolUse) => {
-				Terminal::Completed
-			},
-			Some(StopReason::Length | StopReason::ContextWindow) => {
-				self.mark_open_item_incomplete();
-				Terminal::Incomplete
-			},
-			Some(StopReason::ContentFilter) => Terminal::Failed(ResponseError {
-				code: ResponseErrorCode::Other("content_filter".to_string()),
-				message: "Content filtered".to_string(),
-				misalignment: None,
-				param: None,
-				r#type: None,
-			}),
-			Some(StopReason::SchemaEnforcementFailed) => {
-				self.mark_open_item_incomplete();
-				Terminal::Failed(schema_enforcement_error())
+		if reason == Some(StopReason::SchemaEnforcementFailed) {
+			self.mark_interrupted_items();
+			return Terminal::Failed(schema_enforcement_error());
+		}
+		match reason.as_ref().and_then(incomplete_details) {
+			None => Terminal::Completed,
+			Some(details) => {
+				self.mark_interrupted_items();
+				Terminal::Incomplete(details)
 			},
 		}
 	}
 
-	fn mark_open_item_incomplete(&mut self) {
-		if let Some(index) = self.open_item {
-			let item = self
-				.finished_items
-				.get_mut(&index)
-				.expect("every item finishes as the reply closes");
-			super::mark_incomplete(item);
+	/// Call this before the closing events go out, so they agree with the final response.
+	fn mark_interrupted_items(&mut self) {
+		for (index, item) in &mut self.finished_items {
+			if self.open_item == Some(*index) || is_interrupted_call(item) {
+				super::mark_incomplete(item);
+			}
 		}
 	}
 
@@ -655,18 +752,8 @@ impl StreamWriter {
 	}
 
 	fn item_added(&mut self, output_index: u32, item: OutputItem) {
-		self.event(|sequence_number| {
+		self.event(move |sequence_number| {
 			ResponseStreamEvent::ResponseOutputItemAdded(ResponseOutputItemAddedEvent {
-				sequence_number,
-				output_index,
-				item,
-			})
-		});
-	}
-
-	fn item_done(&mut self, output_index: u32, item: OutputItem) {
-		self.event(|sequence_number| {
-			ResponseStreamEvent::ResponseOutputItemDone(ResponseOutputItemDoneEvent {
 				sequence_number,
 				output_index,
 				item,
@@ -681,8 +768,19 @@ impl StreamWriter {
 	}
 
 	fn event(&mut self, make: impl FnOnce(u64) -> ResponseStreamEvent) {
+		// Each queued entry goes out first, as one event.
+		let event = make(self.sequence_number + self.queued_events.len() as u64 + 1);
+		if self.queued_events.is_empty() {
+			self.write_event(event);
+		} else {
+			self
+				.queued_events
+				.push_back(Closing::Event(Box::new(event)));
+		}
+	}
+
+	fn write_event(&mut self, mut event: ResponseStreamEvent) {
 		self.sequence_number += 1;
-		let mut event = make(self.sequence_number);
 		if let Some(namespaces) = &self.namespaces {
 			namespaces.restore_event(&mut event);
 		}
@@ -694,10 +792,16 @@ impl StreamWriter {
 	}
 }
 
-fn function_call(id: &str, name: &str, arguments: String, status: OutputStatus) -> OutputItem {
+fn function_call(
+	id: &str,
+	call_id: &str,
+	name: &str,
+	arguments: String,
+	status: OutputStatus,
+) -> OutputItem {
 	OutputItem::FunctionCall(FunctionToolCall {
 		arguments,
-		call_id: id.to_string(),
+		call_id: call_id.to_string(),
 		namespace: None,
 		name: name.to_string(),
 		caller: None,
@@ -734,33 +838,20 @@ fn content_done(item: &OutputItem, output_index: u32, sequence_number: u64) -> R
 				text: text.clone(),
 			})
 		},
-		OutputItem::FunctionCall(call) => ResponseStreamEvent::ResponseFunctionCallArgumentsDone(
+		OutputItem::FunctionCall(FunctionToolCall {
+			id: Some(id),
+			name,
+			arguments,
+			..
+		}) => ResponseStreamEvent::ResponseFunctionCallArgumentsDone(
 			ResponseFunctionCallArgumentsDoneEvent {
 				sequence_number,
 				output_index,
-				name: Some(call.name.clone()),
-				item_id: call.call_id.clone(),
-				arguments: call.arguments.clone(),
+				name: Some(name.clone()),
+				item_id: id.clone(),
+				arguments: arguments.clone(),
 			},
 		),
-		OutputItem::Message(message) => {
-			ResponseStreamEvent::ResponseOutputTextDone(ResponseTextDoneEvent {
-				sequence_number,
-				item_id: message.id.clone(),
-				output_index,
-				content_index: 0,
-				text: message_text(message).to_string(),
-				logprobs: None,
-			})
-		},
-		_ => unreachable!("only reasoning, calls and the message finish content"),
+		_ => unreachable!("only reasoning and calls finish content this way"),
 	}
-}
-
-fn message_text(message: &OutputMessage) -> &str {
-	let [OutputMessageContent::OutputText(OutputTextContent { text, .. })] = &message.content[..]
-	else {
-		unreachable!("a message with text has one text part");
-	};
-	text
 }

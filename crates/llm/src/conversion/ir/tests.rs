@@ -1080,6 +1080,28 @@ fn reads_tool_arguments(
 	assert_eq!(wire["stop_reason"], expected_stop_reason);
 }
 
+/// Responses calls keep input that is not an object, but the client is not asked to run them.
+#[rstest]
+#[case::object("{}", json!({}), "tool_use")]
+#[case::empty("", json!({}), "tool_use")]
+#[case::null("null", json!({}), "tool_use")]
+#[case::not_an_object("[]", json!([]), "end_turn")]
+#[case::cut("{", json!("{"), "end_turn")]
+fn responses_call_stop_reason_follows_its_arguments(
+	#[case] arguments: &str,
+	#[case] input: Value,
+	#[case] stop_reason: &str,
+) {
+	let (response, _) = responses_reply_to_messages(reply(
+		json!([{"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "f",
+			"arguments": arguments, "status": "completed"}]),
+		Value::Null,
+	));
+	let wire = serde_json::to_value(response).expect("serializes");
+	assert_eq!(wire["content"][0]["input"], input);
+	assert_eq!(wire["stop_reason"], stop_reason);
+}
+
 /// A Gemini signature belongs to its call, so a call left out takes its signature with it.
 #[test]
 fn drops_gemini_signature_with_its_tool_call() {

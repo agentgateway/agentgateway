@@ -24,6 +24,11 @@ pub use serve::serve;
 
 pub enum Event<'a> {
 	Start(Start),
+	/// The tier that served the reply, when it was not known at the start or has changed.
+	ServiceTier {
+		speed: Option<Speed>,
+		service_tier: Option<String>,
+	},
 	Text(Cow<'a, str>),
 	/// `TextDone` also ends a refusal.
 	Refusal(Cow<'a, str>),
@@ -99,7 +104,7 @@ pub enum Progress {
 }
 
 pub struct Ending {
-	/// `None` when the provider ended the reply without a reason.
+	/// `None` means the reader saw the reply end but couldn't determine why.
 	pub reason: Option<StopReason>,
 }
 
@@ -131,9 +136,8 @@ pub trait WriteEvents {
 		0
 	}
 
-	/// Writes the next event that `finish` or `fail` queued, and returns false once none is left.
-	/// Queued events go out between batches, so closing events that each repeat the whole reply are
-	/// not all held at once.
+	/// Writes the next queued event, and returns false once none is left. Queued events go out between
+	/// batches, so closing events that each repeat the whole reply are not all held at once.
 	fn write_queued(&mut self) -> bool {
 		false
 	}
@@ -355,7 +359,8 @@ impl Telemetry {
 					logged.append(completion, text);
 				}
 			},
-			Event::TextDone
+			Event::ServiceTier { .. }
+			| Event::TextDone
 			| Event::Reasoning(_)
 			| Event::Signature(_)
 			| Event::RedactedReasoning(_)

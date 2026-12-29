@@ -750,6 +750,7 @@ pub struct ResponseBuilder {
 	response_id: String,
 	model: String,
 	created_at: u64,
+	pub service_tier: Option<typed::ServiceTierResponses>,
 }
 
 impl ResponseBuilder {
@@ -758,6 +759,7 @@ impl ResponseBuilder {
 			response_id: response_id.into(),
 			model: model.into(),
 			created_at: chrono::Utc::now().timestamp() as u64,
+			service_tier: None,
 		}
 	}
 
@@ -794,7 +796,7 @@ impl ResponseBuilder {
 			prompt_cache_retention: None,
 			reasoning: None,
 			safety_identifier: None,
-			service_tier: None,
+			service_tier: self.service_tier.clone(),
 			status,
 			temperature: None,
 			text: None,

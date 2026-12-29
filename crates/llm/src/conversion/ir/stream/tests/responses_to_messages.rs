@@ -101,6 +101,33 @@ fn incomplete_without_created_starts_reply() {
 }
 
 #[test]
+fn unknown_incomplete_reason_does_not_ask_to_run_the_call() {
+	let mut incomplete = response("resp_1", "incomplete");
+	incomplete["incomplete_details"] = json!({"reason": "something_new"});
+	let output = run(vec![
+		created(),
+		call_added(),
+		call_done("{}"),
+		wire(json!({"type": "response.incomplete", "response": incomplete})),
+	]);
+	assert_eq!(
+		output.of_type("message_delta")[0]["delta"]["stop_reason"],
+		"end_turn"
+	);
+}
+
+#[rstest]
+#[case::done(raw(&format!("data: {DONE}\n\n")))]
+#[case::completed(completed())]
+fn cut_call_does_not_ask_to_run_it(#[case] ending: Piece) {
+	let output = run(vec![created(), call_added(), call_done("{"), ending]);
+	assert_eq!(
+		output.of_type("message_delta")[0]["delta"]["stop_reason"],
+		"end_turn"
+	);
+}
+
+#[test]
 fn tool_call_without_created_starts_reply() {
 	let output = run(vec![call_done("{\"a\":1}"), completed()]);
 	let [start, rest @ ..] = &output.after[0][..] else {
@@ -264,7 +291,10 @@ fn drops_service_tier_once() {
 		output_text(0, 0, "a"),
 		wire(json!({"type": "response.completed", "response": with_tier("completed")})),
 	]);
-	assert_eq!(json!(output.dropped), json!({"unread": ["service_tier"]}));
+	assert_eq!(
+		json!(output.dropped),
+		json!({"unsupported": ["service_tier"]})
+	);
 }
 
 #[test]

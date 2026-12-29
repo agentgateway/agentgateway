@@ -26,11 +26,29 @@ fn done_without_usage(#[case] done: &str) {
 	assert_eq!(output.error, None);
 }
 
-#[test]
-fn done_defaults_to_end_turn() {
-	let output = run(vec![text("Hi"), done()]);
-	assert_eq!(shapes(&output), REPLY);
-	assert_eq!(output.sent()[4]["delta"]["stop_reason"], "end_turn");
+#[rstest]
+#[case::text(text("Hi"), "text", "text_delta", "end_turn")]
+#[case::refusal(refusal("No."), "text", "text_delta", "refusal")]
+#[case::call(tool(0, "a", "f", "{}"), "tool_use", "input_json_delta", "tool_use")]
+fn done_without_finish_reason_reflects_the_content(
+	#[case] content: Piece,
+	#[case] block: &str,
+	#[case] delta: &str,
+	#[case] stop_reason: &str,
+) {
+	let output = run(vec![content, done()]);
+	assert_eq!(
+		shapes(&output),
+		[
+			"message_start",
+			&format!("content_block_start 0 {block}"),
+			&format!("content_block_delta 0 {delta}"),
+			"content_block_stop 0",
+			"message_delta",
+			"message_stop",
+		]
+	);
+	assert_eq!(output.sent()[4]["delta"]["stop_reason"], stop_reason);
 }
 
 #[test]
@@ -186,9 +204,38 @@ fn upstream_error_only_fails_open_reply(
 }
 
 #[rstest]
-#[case::tool_calls(text("Hi"), "tool_calls", "tool_use")]
-#[case::function_call(text("Hi"), "function_call", "tool_use")]
-#[case::stop_after_call(tool(0, "call_1", "get", "{}"), "stop", "end_turn")]
+#[case::tool_calls_without_call(text("Hi"), "tool_calls", "end_turn")]
+#[case::function_call_without_call(text("Hi"), "function_call", "end_turn")]
+#[case::tool_calls_after_unnamed_call(unnamed_call(), "tool_calls", "end_turn")]
+#[case::tool_calls_after_refusal(refusal("No."), "tool_calls", "refusal")]
+#[case::tool_calls_after_call(tool(0, "call_1", "get", "{}"), "tool_calls", "tool_use")]
+#[case::stop_after_call(tool(0, "call_1", "get", "{}"), "stop", "tool_use")]
+#[case::stop_after_closed_call(together(vec![tool(0, "call_1", "get", "{}"), text("Hi")]), "stop", "tool_use")]
+#[case::stop_after_cut_call(tool(0, "call_1", "get", "{"), "stop", "end_turn")]
+#[case::tool_calls_after_cut_call(
+	tool(0, "call_1", "get", "{\"a\":\"}\\\""),
+	"tool_calls",
+	"end_turn"
+)]
+#[case::cut_call_after_refusal(together(vec![refusal("No."), tool(0, "call_1", "get", "{")]), "stop", "refusal")]
+#[case::whole_call_beside_cut_call(
+	together(vec![tool(0, "call_1", "get", "{}"), tool(1, "call_2", "get", "{")]), "stop", "tool_use",
+)]
+#[case::call_closed_across_deltas(
+	together(vec![
+		tool(0, "call_1", "get", "{\"a\":\"\\"),
+		calls(&json!([{"index": 0, "function": {"arguments": "\"{\"}"}}])),
+	]), "stop", "tool_use",
+)]
+#[case::call_with_array_arguments(tool(0, "call_1", "get", "[]"), "stop", "end_turn")]
+#[case::call_with_cut_null(tool(0, "call_1", "get", "nu"), "stop", "end_turn")]
+#[case::call_with_missing_value(tool(0, "call_1", "get", "{\"a\":}"), "stop", "end_turn")]
+#[case::call_with_raw_text(tool(0, "call_1", "get", "Paris"), "stop", "end_turn")]
+#[case::call_without_arguments(tool(0, "call_1", "get", ""), "stop", "tool_use")]
+#[case::call_with_null_arguments(tool(0, "call_1", "get", "null"), "stop", "tool_use")]
+#[case::unknown_after_call(tool(0, "call_1", "get", "{}"), "eos", "tool_use")]
+#[case::length_after_call(tool(0, "call_1", "get", "{}"), "length", "max_tokens")]
+#[case::content_filter_after_call(tool(0, "call_1", "get", "{}"), "content_filter", "refusal")]
 #[case::content_filter(text("Hi"), "content_filter", "refusal")]
 fn maps_finish_reason(#[case] content: Piece, #[case] reason: &str, #[case] stop_reason: &str) {
 	let output = run(vec![content, finish(reason), usage(3, 2, 5), done()]);
@@ -198,6 +245,62 @@ fn maps_finish_reason(#[case] content: Piece, #[case] reason: &str, #[case] stop
 		.find(|event| event["type"] == "message_delta")
 		.unwrap();
 	assert_eq!(delta["delta"]["stop_reason"], stop_reason);
+}
+
+#[rstest]
+#[case::one_chunk(vec![json!({"content": "Well, ", "refusal": "no."})], &["Well, ", "no."])]
+#[case::split_with_empty_deltas(
+	vec![
+		json!({"content": "Well", "refusal": ""}),
+		json!({"content": ", ", "refusal": null}),
+		json!({"content": "", "refusal": "n"}),
+		json!({"content": "", "refusal": "o."}),
+	],
+	&["Well, ", "no."],
+)]
+#[case::refusal_only(vec![json!({"refusal": "n"}), json!({"refusal": "o."})], &["no."])]
+#[case::text_after_refusal(
+	vec![json!({"refusal": "No"}), json!({"content": " way", "refusal": "."})],
+	&["No", " way", "."],
+)]
+fn sends_refusal_in_its_own_block(#[case] deltas: Vec<Value>, #[case] blocks: &[&str]) {
+	let pieces = || {
+		let mut pieces: Vec<Piece> = deltas
+			.iter()
+			.map(|delta| chunk(&json!({"index": 0, "delta": delta})))
+			.collect();
+		pieces.extend([finish("stop"), usage(3, 2, 5), done()]);
+		pieces
+	};
+	let logged = assert_chunk_boundaries_preserve_reply(run, pieces);
+	assert_eq!(logged["completion"], json!([blocks.concat()]));
+
+	let output = run(pieces());
+	let mut sent = vec![String::new(); output.of_type("content_block_start").len()];
+	for event in output.of_type("content_block_delta") {
+		let index = usize::try_from(event["index"].as_u64().unwrap()).unwrap();
+		sent[index].push_str(event["delta"]["text"].as_str().unwrap());
+	}
+	assert_eq!(sent, blocks);
+	let endings = output.of_type("message_delta");
+	assert_eq!(endings.len(), 1);
+	assert_eq!(endings[0]["delta"]["stop_reason"], "refusal");
+	assert_eq!(json!(output.dropped), json!({}));
+
+	let unlogged = run_with(pieces(), LIMIT, LogContentFields::default(), true);
+	assert_eq!(unlogged.text, output.text);
+	assert_eq!(unlogged.telemetry.completion, None);
+}
+
+#[test]
+fn refusal_deltas_count_toward_token_timing() {
+	let output = run(vec![
+		refusal("n"),
+		refusal("o."),
+		finish("stop"),
+		usage(3, 2, 5),
+	]);
+	assert_eq!(gaps(&output.telemetry), 1);
 }
 
 #[test]
@@ -318,6 +421,33 @@ fn flushes_arguments_when_tool_is_named() {
 	assert_eq!(sent[2]["delta"]["partial_json"], "{\"a\":1}");
 }
 
+#[rstest]
+#[case::cut(vec![tool(1, "b", "g", "nu")], &["nu"])]
+#[case::cut_before_text(vec![tool(1, "b", "g", "nu"), text("Hi")], &["nu"])]
+#[case::cut_across_deltas(vec![tool(1, "b", "g", " n"), more_arguments(1, "u")], &[" nu"])]
+#[case::finished_after_text(vec![tool(1, "b", "g", "nu"), text("Hi"), more_arguments(1, "ll")], &["nu", "ll"])]
+#[case::no_input(vec![tool(1, "b", "g", "nu"), more_arguments(1, "ll")], &[])]
+fn cut_null_arguments_do_not_look_like_no_input(
+	#[case] second_call: Vec<Piece>,
+	#[case] sent: &[&str],
+) {
+	let mut pieces = vec![tool(0, "a", "f", "{}")];
+	pieces.extend(second_call);
+	pieces.extend([finish("stop"), usage(1, 1, 2)]);
+	let output = run(pieces);
+	let arguments: Vec<&Value> = output
+		.of_type("content_block_delta")
+		.into_iter()
+		.filter(|event| event["index"] == 1)
+		.map(|event| &event["delta"]["partial_json"])
+		.collect();
+	assert_eq!(arguments, sent);
+	assert_eq!(
+		output.of_type("message_delta")[0]["delta"]["stop_reason"],
+		"tool_use"
+	);
+}
+
 #[test]
 fn interleaved_calls_keep_separate_blocks() {
 	let output = run(vec![
@@ -354,6 +484,55 @@ fn interleaved_calls_keep_separate_blocks() {
 	};
 	assert_eq!(arguments(0), "{\"a\":1}");
 	assert_eq!(arguments(1), "{\"b\":2}");
+}
+
+#[test]
+fn keeps_each_signed_reasoning_block_apart() {
+	let output = run(vec![
+		chunk(&json!({"index": 0, "delta": {"reasoning_content": "a"}})),
+		chunk(&json!({"index": 0, "delta": {"reasoning_signature": "sig0"}})),
+		chunk(&json!({"index": 0, "delta": {"reasoning_content": "b"}})),
+		chunk(&json!({"index": 0, "delta": {"reasoning_signature": "sig1"}})),
+		chunk(&json!({"index": 0, "delta": {"reasoning_signature": "sig2"}})),
+		finish("stop"),
+		usage(1, 1, 2),
+	]);
+	assert_eq!(
+		shapes(&output),
+		[
+			"message_start",
+			"content_block_start 0 thinking",
+			"content_block_delta 0 thinking_delta",
+			"content_block_delta 0 signature_delta",
+			"content_block_stop 0",
+			"content_block_start 1 thinking",
+			"content_block_delta 1 thinking_delta",
+			"content_block_delta 1 signature_delta",
+			"content_block_stop 1",
+			"content_block_start 2 thinking",
+			"content_block_delta 2 signature_delta",
+			"content_block_stop 2",
+			"message_delta",
+			"message_stop",
+		]
+	);
+	let deltas: Vec<&Value> = output
+		.sent()
+		.into_iter()
+		.filter(|event| event["type"] == "content_block_delta")
+		.map(|event| &event["delta"])
+		.collect();
+	assert_eq!(
+		deltas,
+		[
+			&json!({"type": "thinking_delta", "thinking": "a"}),
+			&json!({"type": "signature_delta", "signature": "sig0"}),
+			&json!({"type": "thinking_delta", "thinking": "b"}),
+			&json!({"type": "signature_delta", "signature": "sig1"}),
+			&json!({"type": "signature_delta", "signature": "sig2"}),
+		]
+	);
+	assert_eq!(json!(output.dropped), json!({}));
 }
 
 #[test]
@@ -492,33 +671,35 @@ fn ignores_calls_after_message_stop() {
 }
 
 #[rstest]
-#[case::pending_arguments(
-	vec![
+#[case::unnamed(json!({}), &[], &["error"])]
+#[case::named(
+	json!({"name": "f"}),
+	&["content_block_stop 0", "content_block_start 1 tool_use", "content_block_delta 1 input_json_delta"],
+	&["content_block_delta 1 input_json_delta", "error"],
+)]
+fn buffer_limit_counts_tool_arguments(
+	#[case] mut function: Value,
+	#[case] first: &[&str],
+	#[case] crossing: &[&str],
+) {
+	function["arguments"] = json!("x".repeat(100));
+	let more = || calls(&json!([{"index": 0, "function": {"arguments": "x".repeat(100)}}]));
+	let pieces = vec![
 		text("Hi"),
-		calls(&json!([{"index": 0, "id": "call_1", "function": {"arguments": "x".repeat(100)}}])),
-		calls(&json!([{"index": 0, "function": {"arguments": "x".repeat(100)}}])),
-		calls(&json!([{"index": 0, "function": {"arguments": "x".repeat(100)}}])),
-	],
-	&REPLY[..3],
-)]
-#[case::signature_and_arguments(
-	vec![
-		chunk(&json!({"index": 0, "delta": {"reasoning_content": "r"}})),
-		chunk(&json!({"index": 0, "delta": {"reasoning_signature": "s".repeat(200)}})),
-		calls(&json!([{"index": 0, "id": "call_1", "function": {"arguments": "x".repeat(150)}}])),
-	],
-	&["message_start", "content_block_start 0 thinking", "content_block_delta 0 thinking_delta"],
-)]
-fn buffer_limit_rejects_held_output(#[case] mut pieces: Vec<Piece>, #[case] start: &[&str]) {
-	pieces.extend([finish("tool_calls"), usage(1, 1, 2)]);
+		calls(&json!([{"index": 0, "id": "call_1", "function": function}])),
+		more(),
+		more(),
+		finish("tool_calls"),
+		usage(1, 1, 2),
+	];
 	let output = run_with(pieces, 300, LOG_ALL, true);
 	let events = events_by_piece(&output, shape);
-	assert_eq!(events[0], start);
-	assert_eq!(events[1], Vec::<String>::new());
-	assert_eq!(events[2], ["error"]);
+	assert_eq!(events[0], REPLY[..3]);
+	assert_eq!(events[1], first);
+	assert_eq!(events[2], crossing);
 	assert!(events[3..].iter().all(Vec::is_empty));
 	assert_eq!(
-		output.sent()[3]["error"],
+		output.sent().last().unwrap()["error"],
 		json!({"type": "api_error", "message": "response was too large"})
 	);
 }
@@ -542,6 +723,36 @@ fn maps_matched_stop_and_cache_usage() {
 	assert_eq!(output.telemetry.input_tokens, Some(10));
 	assert_eq!(output.telemetry.cache_creation_input_tokens, Some(2));
 	assert_eq!(output.telemetry.cached_input_tokens, Some(3));
+}
+
+#[test]
+fn drops_signature_after_a_call_that_follows_signed_reasoning() {
+	let output = run(vec![
+		chunk(&json!({"index": 0, "delta": {"reasoning_content": "a", "reasoning_signature": "sig0"}})),
+		tool(0, "p", "f", "{}"),
+		chunk(&json!({"index": 0, "delta": {"reasoning_signature": "sig1"}})),
+		finish("tool_calls"),
+		usage(1, 1, 2),
+	]);
+	assert_eq!(
+		shapes(&output),
+		[
+			"message_start",
+			"content_block_start 0 thinking",
+			"content_block_delta 0 thinking_delta",
+			"content_block_delta 0 signature_delta",
+			"content_block_stop 0",
+			"content_block_start 1 tool_use",
+			"content_block_delta 1 input_json_delta",
+			"content_block_stop 1",
+			"message_delta",
+			"message_stop",
+		]
+	);
+	assert_eq!(
+		json!(output.dropped),
+		json!({"unsupported": ["reasoning signature"]})
+	);
 }
 
 #[test]
@@ -615,6 +826,19 @@ fn emitted_arguments_count_toward_token_timing(
 	pieces.extend([finish("tool_calls"), usage(1, 2, 3), done()]);
 	let output = run(pieces);
 	assert_eq!(gaps(&output.telemetry), gaps_after_text);
+}
+
+#[test]
+fn reports_unnamed_call_as_dropped() {
+	let output = run(vec![unnamed_call(), finish("tool_calls"), usage(1, 1, 2)]);
+	assert_eq!(
+		shapes(&output),
+		["message_start", "message_delta", "message_stop"]
+	);
+	assert_eq!(
+		json!(output.dropped),
+		json!({"unsupported": ["tool call 0"]})
+	);
 }
 
 #[rstest]
@@ -703,14 +927,13 @@ fn reports_dropped_fields() {
 		]
 	};
 	let logged = assert_chunk_boundaries_preserve_reply(run, pieces);
-	assert_eq!(logged["completion"], json!(["a"]));
+	assert_eq!(logged["completion"], json!(["ano"]));
 	let output = run(pieces());
 	assert_eq!(
 		json!(output.dropped),
 		json!({
 			"unread": [
 				"choices[1]",
-				"choices[0].delta.refusal",
 				"choices[0].delta.function_call",
 			],
 			"unsupported": [
@@ -774,6 +997,10 @@ fn text(content: &str) -> Piece {
 	chunk(&json!({"index": 0, "delta": {"content": content}}))
 }
 
+fn refusal(refusal: &str) -> Piece {
+	chunk(&json!({"index": 0, "delta": {"refusal": refusal}}))
+}
+
 fn finish(reason: &str) -> Piece {
 	chunk(&json!({"index": 0, "delta": {}, "finish_reason": reason}))
 }
@@ -786,6 +1013,14 @@ fn tool(index: u32, id: &str, name: &str, arguments: &str) -> Piece {
 
 fn calls(calls: &Value) -> Piece {
 	chunk(&json!({"index": 0, "delta": {"tool_calls": calls}}))
+}
+
+fn more_arguments(index: u32, arguments: &str) -> Piece {
+	calls(&json!([{"index": index, "function": {"arguments": arguments}}]))
+}
+
+fn unnamed_call() -> Piece {
+	calls(&json!([{"index": 0, "id": "call_1", "function": {"arguments": "{}"}}]))
 }
 
 fn done() -> Piece {

@@ -15,7 +15,7 @@ fn opens_response_on_first_chunk() {
 	assert_eq!(created["status"], "in_progress");
 	assert_eq!(created["model"], "gpt-x");
 	let id = created["id"].as_str().unwrap();
-	assert!(id.starts_with("resp_") && id.len() == 21, "{id}");
+	assert_eq!(id, "chatcmpl-1");
 	assert_eq!(output.after[0][1]["response"]["id"], id);
 	assert_eq!(output.terminal()["response"]["id"], id);
 	assert_eq!(output.terminal()["response"]["model"], "gpt-x");
@@ -102,23 +102,22 @@ fn reasoning_takes_first_index_and_finishes_first() {
 		"item_id": reasoning_id, "output_index": 0, "content_index": 0, "delta": "Think"})
 	);
 	assert_eq!(output.after[1].len(), 1);
-	assert_eq!(output.after[2][0]["output_index"], 1);
-	assert_eq!(output.after[2][0]["item"]["type"], "message");
+	assert_eq!(
+		output.after[2]
+			.iter()
+			.map(|event| (event["type"].as_str().unwrap(), &event["output_index"]))
+			.collect::<Vec<_>>(),
+		[
+			("response.reasoning_text.done", &json!(0)),
+			("response.output_item.done", &json!(0)),
+			("response.output_item.added", &json!(1)),
+			("response.content_part.added", &json!(1)),
+			("response.output_text.delta", &json!(1)),
+		],
+		"the reasoning finishes before the message starts"
+	);
 	let reasoning = json!({"type": "reasoning", "id": reasoning_id, "summary": [], "status": "completed",
 		"content": [{"type": "reasoning_text", "text": "Thinking"}]});
-	let types = output.types();
-	let ending = &types[types.len() - 6..];
-	assert_eq!(
-		ending,
-		[
-			"response.reasoning_text.done",
-			"response.output_item.done",
-			"response.output_text.done",
-			"response.content_part.done",
-			"response.output_item.done",
-			"response.completed",
-		]
-	);
 	assert_eq!(
 		output.of_type("response.reasoning_text.done")[0]["text"],
 		"Thinking"
@@ -133,7 +132,7 @@ fn reasoning_takes_first_index_and_finishes_first() {
 }
 
 #[test]
-fn calls_follow_message_and_keep_their_ids() {
+fn parallel_calls_keep_their_order_and_ids() {
 	let output = run(vec![
 		call(0, Some("provider_a"), Some("get_weather"), Some("")),
 		call(1, Some("provider_b"), Some("get_time"), Some("{\"tz\"")),
@@ -143,20 +142,18 @@ fn calls_follow_message_and_keep_their_ids() {
 		finish("tool_calls"),
 		usage(3, 2, 5),
 	]);
-	assert_eq!(output.after[0][2]["item"]["type"], "message");
-	assert_eq!(output.after[0][2]["output_index"], 0);
-	let first = &output.after[0][3];
-	assert_eq!(first["output_index"], 1);
+	let first = &output.after[0][2];
+	assert_eq!(first["output_index"], 0);
 	let a = first["item"]["id"].as_str().unwrap().to_string();
-	assert!(a.starts_with("call_") && a.len() == 21, "{a}");
+	assert!(a.starts_with("fc_"), "{a}");
 	assert_eq!(
 		first["item"],
-		json!({"type": "function_call", "arguments": "", "call_id": a,
+		json!({"type": "function_call", "arguments": "", "call_id": "provider_a",
 		"name": "get_weather", "id": a, "status": "in_progress"})
 	);
 	assert_eq!(
 		output.after[0].len(),
-		4,
+		3,
 		"an empty argument delta is not sent"
 	);
 	let b = output.after[1][0]["item"]["id"]
@@ -164,56 +161,89 @@ fn calls_follow_message_and_keep_their_ids() {
 		.unwrap()
 		.to_string();
 	assert_ne!(a, b);
-	assert_eq!(output.after[1][0]["output_index"], 2);
+	assert_eq!(output.after[1][0]["output_index"], 1);
 	assert_eq!(
 		output.after[1][1],
 		json!({"type": "response.function_call_arguments.delta",
-		"sequence_number": 6, "item_id": b, "output_index": 2, "delta": "{\"tz\""})
+		"sequence_number": 5, "item_id": b, "output_index": 1, "delta": "{\"tz\""})
 	);
 	assert_eq!(
 		output.after[2],
 		[json!({"type": "response.function_call_arguments.delta",
-		"sequence_number": 7, "item_id": a, "output_index": 1, "delta": "{\"city\":"})]
+		"sequence_number": 6, "item_id": a, "output_index": 0, "delta": "{\"city\":"})]
 	);
-	let call_a = json!({"type": "function_call", "arguments": "{\"city\":\"Lima\"}", "call_id": a,
+	let call_a = json!({"type": "function_call", "arguments": "{\"city\":\"Lima\"}", "call_id": "provider_a",
 		"name": "get_weather", "id": a, "status": "completed"});
-	let call_b = json!({"type": "function_call", "arguments": "{\"tz\":\"UTC\"}", "call_id": b,
+	let call_b = json!({"type": "function_call", "arguments": "{\"tz\":\"UTC\"}", "call_id": "provider_b",
 		"name": "get_time", "id": b, "status": "completed"});
-	let message = json!({"type": "message", "content": [], "id": output.after[0][2]["item"]["id"],
-		"role": "assistant", "status": "completed"});
 	assert_eq!(
-		output.after[6][..6],
+		output.after[6][..4],
 		[
-			json!({"type": "response.function_call_arguments.done", "name": "get_weather", "sequence_number": 10,
-			"item_id": a, "output_index": 1, "arguments": "{\"city\":\"Lima\"}"}),
-			json!({"type": "response.output_item.done", "sequence_number": 11, "output_index": 1, "item": call_a}),
-			json!({"type": "response.function_call_arguments.done", "name": "get_time", "sequence_number": 12,
-			"item_id": b, "output_index": 2, "arguments": "{\"tz\":\"UTC\"}"}),
-			json!({"type": "response.output_item.done", "sequence_number": 13, "output_index": 2, "item": call_b}),
-			json!({"type": "response.output_item.done", "sequence_number": 14, "output_index": 0, "item": message}),
-			output.after[6][5].clone(),
+			json!({"type": "response.function_call_arguments.done", "name": "get_weather", "sequence_number": 9,
+			"item_id": a, "output_index": 0, "arguments": "{\"city\":\"Lima\"}"}),
+			json!({"type": "response.output_item.done", "sequence_number": 10, "output_index": 0, "item": call_a}),
+			json!({"type": "response.function_call_arguments.done", "name": "get_time", "sequence_number": 11,
+			"item_id": b, "output_index": 1, "arguments": "{\"tz\":\"UTC\"}"}),
+			json!({"type": "response.output_item.done", "sequence_number": 12, "output_index": 1, "item": call_b}),
 		]
 	);
 	assert_eq!(output.terminal()["response"]["status"], "completed");
 	assert_eq!(
 		output.terminal()["response"]["output"],
-		json!([message, call_a, call_b])
+		json!([call_a, call_b])
 	);
 }
 
 #[test]
-fn text_after_calls_joins_earlier_message() {
+fn text_after_a_call_follows_it() {
 	let output = run(vec![
 		call(0, Some("p"), Some("f"), Some("{}")),
 		text("Done"),
 		finish("stop"),
 		usage(3, 2, 5),
 	]);
-	assert_eq!(output.after[1][0]["type"], "response.content_part.added");
-	assert_eq!(output.after[1][0]["output_index"], 0);
+	assert_eq!(output.after[1][0]["type"], "response.output_item.added");
+	assert_eq!(output.after[1][0]["output_index"], 1);
 	let final_output = &output.terminal()["response"]["output"];
-	assert_eq!(final_output[0]["content"][0]["text"], "Done");
-	assert_eq!(final_output[1]["type"], "function_call");
+	assert_eq!(final_output[0]["type"], "function_call");
+	assert_eq!(final_output[1]["content"][0]["text"], "Done");
+}
+
+#[test]
+fn text_finishes_before_a_refusal_in_the_same_chunk_starts() {
+	let output = run(vec![
+		delta(&json!({"content": "Well, ", "refusal": "no."})),
+		finish("stop"),
+		usage(3, 2, 5),
+	]);
+	let parts: Vec<(&str, &Value)> = output
+		.sent()
+		.into_iter()
+		.filter(|event| event["content_index"].is_u64())
+		.map(|event| (event["type"].as_str().unwrap(), &event["content_index"]))
+		.collect();
+	assert_eq!(
+		parts,
+		[
+			("response.content_part.added", &json!(0)),
+			("response.output_text.delta", &json!(0)),
+			("response.output_text.done", &json!(0)),
+			("response.content_part.done", &json!(0)),
+			("response.content_part.added", &json!(1)),
+			("response.output_text.delta", &json!(1)),
+			("response.output_text.done", &json!(1)),
+			("response.content_part.done", &json!(1)),
+		]
+	);
+	let numbers: Vec<u64> = output
+		.sent()
+		.iter()
+		.map(|event| event["sequence_number"].as_u64().unwrap())
+		.collect();
+	assert!(
+		numbers.iter().copied().eq(1..=numbers.len() as u64),
+		"{numbers:?}"
+	);
 }
 
 #[test]
@@ -223,7 +253,7 @@ fn repeated_call_id_keeps_one_call_with_latest_name() {
 		call(0, Some("p"), Some("second"), None),
 		done(),
 	]);
-	assert_eq!(output.of_type("response.output_item.added").len(), 2);
+	assert_eq!(output.of_type("response.output_item.added").len(), 1);
 	assert_eq!(
 		output.of_type("response.function_call_arguments.delta"),
 		Vec::<&Value>::new()
@@ -231,7 +261,7 @@ fn repeated_call_id_keeps_one_call_with_latest_name() {
 	let arguments_done = &output.of_type("response.function_call_arguments.done")[0];
 	assert_eq!(arguments_done["name"], "second");
 	assert_eq!(arguments_done["arguments"], "");
-	assert_eq!(output.terminal()["response"]["output"][1]["name"], "second");
+	assert_eq!(output.terminal()["response"]["output"][0]["name"], "second");
 }
 
 #[test]
@@ -241,13 +271,38 @@ fn arguments_before_name_open_unnamed_call() {
 		call(0, Some("p"), Some("f"), Some(":1}")),
 		done(),
 	]);
-	assert_eq!(output.after[0][3]["item"]["name"], "");
-	assert_eq!(output.after[0][4]["delta"], "{\"a\"");
+	assert_eq!(output.after[0][2]["item"]["name"], "");
+	assert_eq!(output.after[0][3]["delta"], "{\"a\"");
 	assert_eq!(output.after[1].len(), 1);
 	assert_eq!(output.after[1][0]["delta"], ":1}");
-	let call = &output.terminal()["response"]["output"][1];
+	let call = &output.terminal()["response"]["output"][0];
 	assert_eq!(call["name"], "f");
 	assert_eq!(call["arguments"], "{\"a\":1}");
+}
+
+#[rstest]
+#[case::missing(None)]
+#[case::empty(Some(""))]
+#[case::repeated(Some("p"))]
+fn call_without_its_own_id_gets_one(#[case] id: Option<&str>) {
+	let output = run(vec![
+		call(0, Some("p"), Some("f"), Some("{}")),
+		call(1, id, Some("g"), Some("{")),
+		call(1, Some("late"), None, Some("}")),
+		done(),
+	]);
+	let calls = &output.terminal()["response"]["output"];
+	assert_eq!(calls[0]["call_id"], "p");
+	let made_up = calls[1]["call_id"].as_str().unwrap();
+	assert!(made_up.starts_with("call_"), "{made_up}");
+	assert_eq!(
+		output.of_type("response.output_item.added")[1]["item"]["call_id"],
+		made_up
+	);
+	assert_eq!(
+		json!(output.dropped),
+		json!({"unsupported": ["late tool call id"]})
+	);
 }
 
 #[test]
@@ -259,7 +314,7 @@ fn unnamed_call_keeps_arguments_and_reports_gap() {
 		finish("tool_calls"),
 		usage(1, 1, 2),
 	]);
-	let [added, arguments] = &output.after[1][..] else {
+	let [_, _, _, added, arguments] = &output.after[1][..] else {
 		panic!("{:?}", output.after[1]);
 	};
 	assert_eq!(added["item"]["name"], "");
@@ -292,34 +347,36 @@ fn call_stays_open_across_text_and_reasoning() {
 	assert_eq!(
 		shape(&output.after[1]),
 		[
-			"response.content_part.added 0",
-			"response.output_text.delta 0"
+			"response.output_item.added 1",
+			"response.content_part.added 1",
+			"response.output_text.delta 1"
 		]
 	);
 	assert_eq!(
 		shape(&output.after[2]),
 		[
+			"response.output_text.done 1",
+			"response.content_part.done 1",
+			"response.output_item.done 1",
 			"response.output_item.added 2",
 			"response.reasoning_text.delta 2"
 		]
 	);
 	assert_eq!(
 		shape(&output.after[3]),
-		["response.function_call_arguments.delta 1"]
+		["response.function_call_arguments.delta 0"]
 	);
 	assert_eq!(
-		shape(&output.after[5])[..6],
+		shape(&output.after[5])[..4],
 		[
+			"response.function_call_arguments.done 0",
+			"response.output_item.done 0",
 			"response.reasoning_text.done 2",
 			"response.output_item.done 2",
-			"response.function_call_arguments.done 1",
-			"response.output_item.done 1",
-			"response.output_text.done 0",
-			"response.content_part.done 0",
 		]
 	);
 	assert_eq!(
-		output.terminal()["response"]["output"][1]["arguments"],
+		output.terminal()["response"]["output"][0]["arguments"],
 		"{}"
 	);
 }
@@ -351,26 +408,23 @@ fn round_trips_thought_signature_on_the_matching_call() {
 	let call_id = call_added["item"]["call_id"].as_str().unwrap();
 	let reasoning = json!({"type": "reasoning", "id": reasoning_added["item"]["id"], "summary": [],
 		"encrypted_content": crate::conversion::ir::ToolCallSignatureCarrier::encode(call_id, "sig-0"), "status": "completed"});
-	assert_eq!(reasoning_added["output_index"], 2);
+	assert_eq!(reasoning_added["output_index"], 1);
 	assert_eq!(reasoning_added["item"]["status"], "in_progress");
 	assert_eq!(reasoning_done["type"], "response.output_item.done");
-	assert_eq!(reasoning_done["output_index"], 2);
+	assert_eq!(reasoning_done["output_index"], 1);
 	assert_eq!(reasoning_done["item"], reasoning);
-	assert_eq!(call_added["output_index"], 3);
+	assert_eq!(call_added["output_index"], 2);
 	let final_output = output.terminal()["response"]["output"]
 		.as_array()
 		.unwrap()
 		.clone();
 	let types: Vec<&Value> = final_output.iter().map(|item| &item["type"]).collect();
-	assert_eq!(
-		types,
-		["message", "function_call", "reasoning", "function_call"]
-	);
-	assert_eq!(final_output[2], reasoning);
-	assert_eq!(output.of_type("response.output_item.done").len(), 4);
+	assert_eq!(types, ["function_call", "reasoning", "function_call"]);
+	assert_eq!(final_output[1], reasoning);
+	assert_eq!(output.of_type("response.output_item.done").len(), 3);
 
-	let mut input: Vec<Value> = final_output[1..].to_vec();
-	for item in &final_output[1..] {
+	let mut input: Vec<Value> = final_output.clone();
+	for item in &final_output {
 		if item["type"] == "function_call" {
 			input
 				.push(json!({"type": "function_call_output", "call_id": item["call_id"], "output": "ok"}));
@@ -382,7 +436,7 @@ fn round_trips_thought_signature_on_the_matching_call() {
 		crate::conversion::openai_compat::from_responses::translate_request(&request).unwrap();
 	let next: Value = serde_json::to_value(&translated.request).unwrap();
 	let calls = next["messages"][0]["tool_calls"].as_array().unwrap();
-	assert_eq!(calls[0]["id"], final_output[1]["call_id"]);
+	assert_eq!(calls[0]["id"], final_output[0]["call_id"]);
 	assert!(calls[0].get("extra_content").is_none());
 	assert_eq!(calls[1]["id"], call_id);
 	assert_eq!(
@@ -405,7 +459,7 @@ fn restores_call_namespace(#[case] ending: Vec<Piece>) {
 	let mut pieces = vec![call(0, Some("p"), Some("kernel__js"), Some("{}"))];
 	pieces.extend(ending);
 	let output = run_with(pieces, LIMIT, LOG_ALL, Some(namespaces), true);
-	let added = &output.of_type("response.output_item.added")[1]["item"];
+	let added = &output.of_type("response.output_item.added")[0]["item"];
 	assert_eq!(
 		(&added["namespace"], &added["name"]),
 		(&json!("kernel"), &json!("js"))
@@ -419,7 +473,7 @@ fn restores_call_namespace(#[case] ending: Vec<Piece>) {
 		(&done["namespace"], &done["name"]),
 		(&json!("kernel"), &json!("js"))
 	);
-	let call = &output.terminal()["response"]["output"][1];
+	let call = &output.terminal()["response"]["output"][0];
 	assert_eq!(
 		(&call["namespace"], &call["name"]),
 		(&json!("kernel"), &json!("js"))
@@ -461,10 +515,16 @@ fn ends_on_finish_reason_and_usage_or_done(
 	);
 }
 
-#[test]
-fn splits_large_closing_events_across_frames() {
+#[rstest]
+#[case::at_the_end(vec![])]
+#[case::before_a_call(vec![call(0, Some("p"), Some("f"), Some("{}"))])]
+#[case::before_reasoning_and_text(vec![reasoning("r"), text("more")])]
+fn splits_large_closing_events_across_frames(#[case] after_text: Vec<Piece>) {
 	let long = "x".repeat(128 * 1024);
-	let output = run(vec![text(&long), finish("stop"), usage(1, 1, 2)]);
+	let mut pieces = vec![text(&long)];
+	pieces.extend(after_text);
+	pieces.extend([finish("stop"), usage(1, 1, 2)]);
+	let output = run(pieces);
 	assert_eq!(
 		output.terminal()["response"]["output"][0]["content"][0]["text"],
 		long.as_str()
@@ -501,6 +561,24 @@ fn buffer_limit_stops_sending_and_logging_later_calls() {
 	);
 	let logged = &output.telemetry()["output_messages"][0]["content"];
 	assert_eq!(logged.as_array().unwrap().len(), 2, "{logged}");
+}
+
+#[rstest]
+#[case::call_ids(vec![
+	call(0, Some(&"a".repeat(1024)), Some("f"), Some("{}")),
+	call(1, Some(&"b".repeat(1024)), Some("f"), Some("{}")),
+])]
+#[case::call_signatures((0..2).map(|index| delta(&json!({"tool_calls": [{"index": index,
+	"id": format!("p{index}"), "function": {"name": "f", "arguments": "{}"},
+	"extra_content": {"google": {"thought_signature": "s".repeat(1024)}}}]}))).collect())]
+fn buffer_limit_counts_retained_call_ids_and_signatures(#[case] calls: Vec<Piece>) {
+	let output = run_with(calls, 4 * 1024, LOG_ALL, None, true);
+	assert_eq!(
+		output.after[0].last().unwrap()["type"],
+		"response.function_call_arguments.delta"
+	);
+	assert_eq!(output.after[1].last().unwrap()["type"], "response.failed");
+	assert_eq!(output.terminal()["response"]["output"], json!([]));
 }
 
 #[test]
@@ -549,16 +627,11 @@ fn done_alone_completes_empty_reply() {
 		[
 			"response.created",
 			"response.in_progress",
-			"response.output_item.added",
-			"response.output_item.done",
 			"response.completed"
 		]
 	);
 	assert_eq!(output.terminal()["response"]["model"], "");
-	assert_eq!(
-		output.terminal()["response"]["output"][0]["content"],
-		json!([])
-	);
+	assert_eq!(output.terminal()["response"]["output"], json!([]));
 }
 
 #[rstest]
@@ -587,34 +660,22 @@ fn unknown_finish_reason_completes_reply() {
 	assert_eq!(output.telemetry()["finish_reasons"], json!(["eos"]));
 }
 
-#[test]
-fn length_leaves_response_incomplete() {
-	let output = run(vec![text("Hi"), finish("length"), usage(1, 1, 2)]);
+#[rstest]
+#[case::length("length", "max_output_tokens")]
+#[case::content_filter("content_filter", "content_filter")]
+fn early_end_leaves_response_incomplete(#[case] finish_reason: &str, #[case] reason: &str) {
+	let output = run(vec![text("Hi"), finish(finish_reason), usage(1, 1, 2)]);
 	let response = &output.terminal()["response"];
 	assert_eq!(output.terminal()["type"], "response.incomplete");
 	assert_eq!(response["status"], "incomplete");
-	assert_eq!(
-		response["incomplete_details"],
-		json!({"reason": "max_output_tokens"})
-	);
+	assert_eq!(response["incomplete_details"], json!({"reason": reason}));
+	assert_eq!(response.get("error"), None);
 	assert_eq!(response["output"][0]["status"], "incomplete");
+	assert_eq!(response["output"][0]["content"][0]["text"], "Hi");
 	assert_eq!(
 		output.of_type("response.output_item.done")[0]["item"],
 		response["output"][0]
 	);
-	assert_eq!(response["usage"]["total_tokens"], 2);
-}
-
-#[test]
-fn content_filter_fails_response() {
-	let output = run(vec![text("Hi"), finish("content_filter"), usage(1, 1, 2)]);
-	let response = &output.terminal()["response"];
-	assert_eq!(output.terminal()["type"], "response.failed");
-	assert_eq!(
-		response["error"],
-		json!({"code": "content_filter", "message": "Content filtered"})
-	);
-	assert_eq!(response["output"][0]["content"][0]["text"], "Hi");
 	assert_eq!(response["usage"]["total_tokens"], 2);
 }
 
@@ -747,6 +808,67 @@ fn provider_error_fails_response_and_stops() {
 	assert_eq!(output.error, None);
 }
 
+#[rstest]
+#[case::both_interrupted(vec![
+	call(0, Some("a"), Some("f"), Some("{\"x\":")),
+	call(1, Some("b"), Some("g"), Some("{\"y\":")),
+], &["a incomplete", "b incomplete"])]
+#[case::first_finished(vec![
+	call(0, Some("a"), Some("f"), Some("{\"x\":1}")),
+	call(1, Some("b"), Some("g"), Some("{\"y\":")),
+], &["a completed", "b incomplete"])]
+#[case::first_finished_in_turns(vec![
+	call(0, Some("a"), Some("f"), Some("{\"x\":")),
+	call(1, Some("b"), Some("g"), Some("{\"y\":")),
+	call(0, None, None, Some("{}}")),
+	call(1, None, None, Some("{")),
+], &["a completed", "b incomplete"])]
+#[case::first_finished_last(vec![
+	call(0, Some("a"), Some("f"), Some("{")),
+	call(1, Some("b"), Some("g"), Some("{")),
+	call(0, None, None, Some("}")),
+], &["a completed", "b incomplete"])]
+#[case::both_finished_first_last(vec![
+	call(0, Some("a"), Some("f"), Some("{")),
+	call(1, Some("b"), Some("g"), Some("{}")),
+	call(0, None, None, Some("}")),
+], &["a completed", "b incomplete"])]
+#[case::first_only_opened(vec![
+	call(0, Some("a"), Some("f"), Some("")),
+	call(1, Some("b"), Some("g"), Some("{")),
+], &["a incomplete", "b incomplete"])]
+#[case::closed_nested_object(vec![
+	call(0, Some("a"), Some("f"), Some("{\"x\":{}")),
+	call(1, Some("b"), Some("g"), Some("{")),
+], &["a incomplete", "b incomplete"])]
+fn early_end_completes_only_finished_calls(
+	#[case] calls: Vec<Piece>,
+	#[case] expected: &[&str],
+	#[values("length", "content_filter", "failure")] ending: &str,
+) {
+	let mut pieces = calls;
+	match ending {
+		"failure" => pieces.push(Piece::Fail),
+		reason => pieces.extend([finish(reason), usage(1, 1, 2)]),
+	}
+	let output = run(pieces);
+	let status = |item: &Value| {
+		let field = |name: &str| item[name].as_str().unwrap().to_string();
+		format!("{} {}", field("call_id"), field("status"))
+	};
+	let done: Vec<String> = output
+		.of_type("response.output_item.done")
+		.iter()
+		.map(|event| status(&event["item"]))
+		.collect();
+	let reply = output.terminal()["response"]["output"].as_array().unwrap();
+	assert_eq!(reply.iter().map(status).collect::<Vec<_>>(), expected);
+	assert_eq!(
+		done, expected,
+		"item.done events agree with the final response"
+	);
+}
+
 #[test]
 fn oversized_event_fails_response() {
 	let output = run(vec![
@@ -844,6 +966,14 @@ fn logs_reply_metadata_and_first_service_tier(#[case] pieces: Vec<Piece>) {
 	assert_eq!(telemetry["provider_model"], "gpt-x");
 	assert_eq!(telemetry["response_id"], "chatcmpl-1");
 	assert_eq!(telemetry["service_tier"], "flex");
+}
+
+#[test]
+fn sends_the_service_tier_from_the_start() {
+	let output = run(vec![tiered("priority", "a"), done()]);
+	assert_eq!(output.after[0][0]["response"]["service_tier"], "priority");
+	assert_eq!(output.terminal()["response"]["service_tier"], "priority");
+	assert_eq!(json!(output.dropped), json!({}));
 }
 
 #[test]
@@ -1017,7 +1147,6 @@ fn reports_unsupported_fields_in_drop_order() {
 	assert_eq!(
 		json!(output.dropped),
 		json!({"unsupported": [
-			"service_tier",
 			"tool call signature",
 			"stop_sequence",
 			"usage audio tokens",

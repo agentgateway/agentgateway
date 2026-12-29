@@ -33,10 +33,10 @@ impl WriteFromIr<ir::Reply> for messages::MessagesResponse {
 		let refused = parts
 			.iter()
 			.any(|part| matches!(part, ReplyPart::Refusal(_)));
-		let (content, emitted_tool_call) = writer.content(parts);
+		let (content, calls_tool) = writer.content(parts);
 		let (stop_reason, stop_sequence) = match stop_reason {
 			StopReason::StopSequence(sequence) => (messages::StopReason::StopSequence, sequence),
-			reason => (write_stop_reason(&reason, emitted_tool_call, refused), None),
+			reason => (write_stop_reason(&reason, calls_tool, refused), None),
 		};
 		Ok(Self {
 			content,
@@ -97,7 +97,7 @@ struct Writer<'a> {
 impl Writer<'_> {
 	fn content(&mut self, parts: Vec<ReplyPart>) -> (Vec<messages::ContentBlock>, bool) {
 		let mut content = Vec::with_capacity(parts.len());
-		let mut has_tool_calls = false;
+		let mut calls_tool = false;
 		for part in parts {
 			let carrier = match &part {
 				ReplyPart::ToolCall {
@@ -110,19 +110,19 @@ impl Writer<'_> {
 			let Some(block) = self.content_block(part) else {
 				continue;
 			};
-			if matches!(block, messages::ContentBlock::ToolUse { .. }) {
-				has_tool_calls = true;
-				// Carry the Gemini signature in a thinking block so the client can replay it.
-				if let Some(signature) = carrier {
-					content.push(messages::ContentBlock::Thinking {
-						thinking: String::new(),
-						signature,
-					});
-				}
+			// A client must not run a call whose arguments are cut off or malformed.
+			calls_tool |=
+				matches!(&block, messages::ContentBlock::ToolUse { input, .. } if input.is_object());
+			// Carry the Gemini signature in a thinking block so the client can replay it.
+			if let Some(signature) = carrier {
+				content.push(messages::ContentBlock::Thinking {
+					thinking: String::new(),
+					signature,
+				});
 			}
 			content.push(block);
 		}
-		(content, has_tool_calls)
+		(content, calls_tool)
 	}
 
 	/// Messages takes tool input only as an object, so a call with cut-off or non-object arguments
@@ -155,22 +155,15 @@ impl Writer<'_> {
 				name,
 				arguments,
 				thought_signature: _,
-			} if self.keep_unparsed_tool_input => messages::ContentBlock::ToolUse {
-				input: arguments.to_json(),
-				id,
-				name,
-				cache_control: None,
-			},
-			ReplyPart::ToolCall {
-				id,
-				name,
-				arguments,
-				thought_signature: _,
 			} => {
-				let Some(input) = arguments.to_object() else {
-					// TODO(mk): Use the provider's tool-call path because call IDs can repeat.
-					self.dropped.unsupported(|| format!("tool call {id}"));
-					return None;
+				let input = match arguments.to_object() {
+					Some(input) => input,
+					None if self.keep_unparsed_tool_input => arguments.to_json(),
+					None => {
+						// TODO(mk): Use the provider's tool-call path because call IDs can repeat.
+						self.dropped.unsupported(|| format!("tool call {id}"));
+						return None;
+					},
 				};
 				messages::ContentBlock::ToolUse {
 					input,

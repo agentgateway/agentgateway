@@ -1298,13 +1298,16 @@ mod responses {
 	const STREAM_FILTERS: &[(&str, &str)] = &[
 		(r#""created":[0-9]+"#, r#""created":123"#),
 		(r#""created_at":[0-9]+"#, r#""created_at":123"#),
-		(r#""id":"(resp|msg|call)_[0-9a-f]+""#, r#""id":"$1_xxx""#),
-		(r#""id":"rs_[0-9a-f]{16}""#, r#""id":"rs_xxx""#),
+		(r#""id":"(resp|msg|call)_[0-9a-f]+""#, r#""id":"${1}_xxx""#),
+		(r#""id":"(rs|fc)_[0-9a-f]{16}""#, r#""id":"${1}_xxx""#),
 		(
 			r#""item_id":"(msg|call)_[0-9a-f]+""#,
-			r#""item_id":"$1_xxx""#,
+			r#""item_id":"${1}_xxx""#,
 		),
-		(r#""item_id":"rs_[0-9a-f]{16}""#, r#""item_id":"rs_xxx""#),
+		(
+			r#""item_id":"(rs|fc)_[0-9a-f]{16}""#,
+			r#""item_id":"${1}_xxx""#,
+		),
 		(r#""call_id":"call_[0-9a-f]+""#, r#""call_id":"call_xxx""#),
 		(
 			r#"\\"call_id\\":\\"call_[0-9a-f]+\\""#,
@@ -1620,6 +1623,14 @@ mod responses {
 		("stream-truncated_tool_call", ALL_COMPLETIONS),
 		// Captured from the API: the token limit cuts the text.
 		("stream-length", ALL_COMPLETIONS),
+		(
+			"stream-refusal",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
+		(
+			"stream-tool_call_finish_stop",
+			&[COMPLETIONS_TO_MESSAGES, COMPLETIONS_TO_RESPONSES],
+		),
 	];
 	const VERTEX_GEMINI_STREAM_RESPONSES: &[&str] = &[
 		"stream_tool",
@@ -2659,16 +2670,16 @@ data: [DONE]
 		let delta = json!({"id": "c", "model": "m", "choices": [{"index": 0, "delta": {"content": "x".repeat(100)}}]});
 		let stream = |deltas: usize| format!("data: {delta}\n\n").repeat(deltas) + FINISH_CHUNK;
 
-		let (events, logged) = translate_to_responses(stream(10)).await;
+		let (events, logged) = translate_to_responses(stream(5)).await;
 		let done = events.last().unwrap();
 		assert_eq!(done["type"], "response.completed");
 		assert_eq!(
 			done["response"]["output"][0]["content"][0]["text"],
-			"x".repeat(1000)
+			"x".repeat(500)
 		);
 		assert_eq!(logged.total_tokens, Some(2));
 
-		let (events, logged) = translate_to_responses(stream(11)).await;
+		let (events, logged) = translate_to_responses(stream(6)).await;
 		let failed = events.last().unwrap();
 		assert_eq!(failed["type"], "response.failed");
 		assert_eq!(failed["response"]["output"], json!([]));
@@ -2679,8 +2690,8 @@ data: [DONE]
 		let mut overflowing = delta.clone();
 		overflowing["usage"] = usage["usage"].clone();
 		for body in [
-			format!("data: {usage}\n\n") + &format!("data: {delta}\n\n").repeat(11),
-			format!("data: {delta}\n\n").repeat(10) + &format!("data: {overflowing}\n\n"),
+			format!("data: {usage}\n\n") + &format!("data: {delta}\n\n").repeat(6),
+			format!("data: {delta}\n\n").repeat(5) + &format!("data: {overflowing}\n\n"),
 		] {
 			let (events, logged) = translate_to_responses(body + "data: [DONE]\n\n").await;
 			assert_eq!(events.last().unwrap()["type"], "response.failed");
@@ -2712,7 +2723,7 @@ data: [DONE]
 			translate_to_responses(format!("data: {delta}\n\n").repeat(3) + FINISH_CHUNK).await;
 		let done = events.last().unwrap();
 		assert_eq!(done["type"], "response.completed");
-		assert_eq!(done["response"]["output"][1]["name"], name);
+		assert_eq!(done["response"]["output"][0]["name"], name);
 	}
 
 	/// Nothing reaches the client after the response ends, though usage the provider still sends counts.

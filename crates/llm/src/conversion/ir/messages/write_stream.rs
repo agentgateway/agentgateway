@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use agent_core::strng::Strng;
 use bytes::{BufMut, BytesMut};
@@ -8,7 +8,9 @@ use serde_json::Value;
 
 use super::write::write_stop_reason;
 use crate::conversion::ir::stream::{Ending, Event, Start, WriteEvents};
-use crate::conversion::ir::{self, Drops, ProviderError, StopReason, ToolCallSignatureCarrier};
+use crate::conversion::ir::{
+	self, Drops, ProviderError, StopReason, ToolArguments, ToolCallSignatureCarrier,
+};
 use crate::types::messages::typed::{
 	ContentBlock, MessageDelta, MessageDeltaUsage, MessagesResponse, MessagesStreamEvent, Speed,
 	StopReason as Stop, Usage,
@@ -20,9 +22,10 @@ pub struct StreamWriter {
 	next_block: usize,
 	text: Option<usize>,
 	thinking: Option<usize>,
-	signature: Option<String>,
+	after_signature: bool,
 	tools: HashMap<u32, Tool>,
-	open_tool_blocks: BTreeSet<usize>,
+	/// The call each open block belongs to.
+	open_tool_blocks: BTreeMap<usize, u32>,
 	tool_bytes: usize,
 	/// Messages signals refusal in the stop reason.
 	refused: bool,
@@ -32,8 +35,9 @@ pub struct StreamWriter {
 
 #[derive(Default)]
 struct Tool {
+	arguments: String,
+	sent: usize,
 	pending_id: Option<String>,
-	pending_arguments: String,
 	pending_signature: Option<String>,
 	opened: Option<Opened>,
 }
@@ -51,9 +55,9 @@ impl StreamWriter {
 			next_block: 0,
 			text: None,
 			thinking: None,
-			signature: None,
+			after_signature: false,
 			tools: HashMap::new(),
-			open_tool_blocks: BTreeSet::new(),
+			open_tool_blocks: BTreeMap::new(),
 			tool_bytes: 0,
 			refused: false,
 			ended_as: None,
@@ -81,6 +85,10 @@ impl WriteEvents for StreamWriter {
 				self.event(&MessagesStreamEvent::MessageStart { message });
 				false
 			},
+			Event::ServiceTier { .. } => {
+				drops.unsupported("service_tier");
+				false
+			},
 			Event::Reasoning(thinking) => {
 				let index = self.open_thinking();
 				self.delta(
@@ -91,11 +99,18 @@ impl WriteEvents for StreamWriter {
 				);
 				true
 			},
-			// The provider can send a signature for withheld reasoning.
+			// A signature on its own can represent withheld reasoning.
 			Event::Signature(signature) => {
-				if self.thinking.is_some() || self.next_block == 0 {
-					self.open_thinking();
-					self.signature = Some(signature.into_owned());
+				if self.thinking.is_some() || self.next_block == 0 || self.after_signature {
+					let index = self.open_thinking();
+					self.delta(
+						index,
+						Delta::SignatureDelta {
+							signature: &signature,
+						},
+					);
+					self.close_thinking();
+					self.after_signature = true;
 				} else {
 					drops.unsupported("reasoning signature");
 				}
@@ -145,8 +160,15 @@ impl WriteEvents for StreamWriter {
 		let Some(Ending { reason }) = ending else {
 			return;
 		};
-		for (call, tool) in &self.tools {
-			if tool.opened.is_none() {
+		self.close_thinking();
+		self.close_text();
+		self.close_tools();
+		let mut calls_tool = false;
+		for (call, tool) in std::mem::take(&mut self.tools) {
+			if tool.opened.is_some() {
+				// A client must not run a call whose arguments are cut off or malformed.
+				calls_tool |= ToolArguments::from(tool.arguments).to_object().is_some();
+			} else {
 				drops.unsupported(|| format!("tool call {call}"));
 			}
 		}
@@ -155,11 +177,8 @@ impl WriteEvents for StreamWriter {
 		}) {
 			drops.unsupported("usage audio tokens");
 		}
-		let (stop_reason, stop_sequence) = stop_reason(reason, self.refused);
+		let (stop_reason, stop_sequence) = stop_reason(reason, calls_tool, self.refused);
 		self.ended_as = crate::types::serialize_str(&stop_reason);
-		self.close_thinking();
-		self.close_text();
-		self.close_tools();
 		self.release_tools();
 		let usage = usage.map(Usage::from);
 		self.event(&MessagesStreamEvent::MessageDelta {
@@ -180,7 +199,6 @@ impl WriteEvents for StreamWriter {
 
 	fn fail(&mut self, error: ProviderError, _usage: Option<ir::Usage>) {
 		self.release_tools();
-		self.signature = None;
 		self.event(&MessagesStreamEvent::Error {
 			error: error.into(),
 		});
@@ -195,7 +213,7 @@ impl WriteEvents for StreamWriter {
 	}
 
 	fn held_bytes(&self) -> usize {
-		self.tool_bytes + self.signature.as_ref().map_or(0, String::len)
+		self.tool_bytes
 	}
 
 	fn output(&mut self) -> &mut BytesMut {
@@ -249,6 +267,9 @@ impl StreamWriter {
 			self.tool_bytes += std::mem::size_of::<(u32, Tool)>();
 			Tool::default()
 		});
+		let arguments = arguments.unwrap_or_default();
+		self.tool_bytes += arguments.len();
+		tool.arguments.push_str(&arguments);
 		// Gemini needs the signature back with the call, so it goes to the client in a thinking block.
 		let mut signature_block = None;
 		if let Some(opened) = &tool.opened {
@@ -271,10 +292,6 @@ impl StreamWriter {
 				tool.pending_signature = Some(signature);
 			}
 			let Some(name) = name else {
-				self.tool_bytes += arguments.as_ref().map_or(0, |args| args.len());
-				tool
-					.pending_arguments
-					.push_str(arguments.as_deref().unwrap_or_default());
 				return false;
 			};
 			let id = tool.pending_id.take().unwrap_or_else(|| {
@@ -298,26 +315,31 @@ impl StreamWriter {
 				name,
 			});
 		}
-		self.tool_bytes -= tool.pending_arguments.len();
-		let arguments = match std::mem::take(&mut tool.pending_arguments) {
-			pending if pending.is_empty() => arguments.unwrap_or_default(),
-			pending => Cow::Owned(pending + arguments.as_deref().unwrap_or_default()),
-		};
+		let has_unsent = tool.sent < tool.arguments.len();
+		let held = tool.sent == 0 && may_mean_no_input(&tool.arguments);
 		if let Some((index, signature)) = signature_block {
 			self.signature_block(index, &signature);
 		}
 		// An empty delta can still reopen an interrupted tool block.
 		let block = self.open_tool(call);
-		if arguments.is_empty() {
+		if held || !has_unsent {
 			return false;
 		}
-		self.delta(
-			block,
-			Delta::InputJsonDelta {
-				partial_json: &arguments,
-			},
-		);
+		self.send_arguments(call, block);
 		true
+	}
+
+	fn send_arguments(&mut self, call: u32, index: usize) {
+		let tool = self.tools.get_mut(&call).expect("the call opened");
+		let delta = Delta::InputJsonDelta {
+			partial_json: &tool.arguments[tool.sent..],
+		};
+		write_event(
+			&mut self.output,
+			"content_block_delta",
+			&DeltaEvent { index, delta },
+		);
+		tool.sent = tool.arguments.len();
 	}
 
 	fn signature_block(&mut self, index: usize, signature: &str) {
@@ -335,6 +357,7 @@ impl StreamWriter {
 	}
 
 	fn open_tool(&mut self, call: u32) -> usize {
+		self.after_signature = false;
 		self.close_text();
 		self.close_thinking();
 		let opened = self.tools[&call]
@@ -342,7 +365,7 @@ impl StreamWriter {
 			.as_ref()
 			.expect("a tool call's block opens once it has a name");
 		let index = opened.block;
-		if self.open_tool_blocks.insert(index) {
+		if self.open_tool_blocks.insert(index, call).is_none() {
 			let content_block = ContentBlock::ToolUse {
 				id: opened.id.clone(),
 				name: opened.name.clone(),
@@ -365,14 +388,6 @@ impl StreamWriter {
 
 	fn close_thinking(&mut self) {
 		if let Some(index) = self.thinking.take() {
-			if let Some(signature) = self.signature.take() {
-				self.delta(
-					index,
-					Delta::SignatureDelta {
-						signature: &signature,
-					},
-				);
-			}
 			self.event(&MessagesStreamEvent::ContentBlockStop { index });
 		}
 	}
@@ -383,25 +398,39 @@ impl StreamWriter {
 			.get(&call)
 			.and_then(|tool| tool.opened.as_ref())
 			.map(|opened| opened.block)
-			&& self.open_tool_blocks.remove(&index)
+			&& self.open_tool_blocks.remove(&index).is_some()
 		{
-			self.event(&MessagesStreamEvent::ContentBlockStop { index });
+			self.stop_tool(call, index);
 		}
 	}
 
 	fn close_tools(&mut self) {
-		for index in std::mem::take(&mut self.open_tool_blocks) {
-			self.event(&MessagesStreamEvent::ContentBlockStop { index });
+		for (index, call) in std::mem::take(&mut self.open_tool_blocks) {
+			self.stop_tool(call, index);
 		}
+	}
+
+	fn stop_tool(&mut self, call: u32, index: usize) {
+		let tool = &self.tools[&call];
+		// Held arguments such as a cut `null` must not reach the client as no input.
+		if tool.sent < tool.arguments.len()
+			&& ToolArguments::from(tool.arguments.clone())
+				.to_object()
+				.is_none()
+		{
+			self.send_arguments(call, index);
+		}
+		self.event(&MessagesStreamEvent::ContentBlockStop { index });
 	}
 
 	fn release_tools(&mut self) {
 		self.tools = HashMap::new();
-		self.open_tool_blocks = BTreeSet::new();
+		self.open_tool_blocks = BTreeMap::new();
 		self.tool_bytes = 0;
 	}
 
 	const fn new_block(&mut self) -> usize {
+		self.after_signature = false;
 		let block = self.next_block;
 		self.next_block += 1;
 		block
@@ -420,12 +449,21 @@ impl StreamWriter {
 	}
 }
 
-fn stop_reason(reason: Option<StopReason>, refused: bool) -> (Stop, Option<String>) {
+fn stop_reason(
+	reason: Option<StopReason>,
+	calls_tool: bool,
+	refused: bool,
+) -> (Stop, Option<String>) {
 	match reason {
 		Some(StopReason::StopSequence(sequence)) => (Stop::StopSequence, sequence),
-		Some(reason) => (write_stop_reason(&reason, false, refused), None),
+		Some(reason) => (write_stop_reason(&reason, calls_tool, refused), None),
 		None => (Stop::EndTurn, None),
 	}
+}
+
+/// Blank or `null` arguments mean no input, which clients expect as a block without deltas.
+fn may_mean_no_input(arguments: &str) -> bool {
+	"null".starts_with(arguments.trim())
 }
 
 fn write_event(output: &mut BytesMut, name: &str, value: &impl Serialize) {

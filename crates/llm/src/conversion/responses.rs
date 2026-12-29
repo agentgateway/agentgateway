@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "responses_tests.rs"]
+mod tests;
+
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -319,6 +323,7 @@ pub mod from_completions {
 		if let Some(user) = req.user.take() {
 			passthrough.insert("user".to_string(), Value::String(user));
 		}
+		let moderation = req.moderation.take();
 		let mut dropped = ir::Drops::logged("completions request fields not sent to responses");
 		let request = (&req).into_ir(&mut dropped)?;
 		// The reply reader cannot translate custom tool calls.
@@ -332,6 +337,7 @@ pub mod from_completions {
 			)));
 		}
 		let mut request = types::responses::Request::from_ir(request, &mut dropped)?;
+		request.moderation = moderation;
 		let Value::Object(rest) = &mut request.rest else {
 			unreachable!("the Responses writer builds an object");
 		};
@@ -383,59 +389,6 @@ pub mod from_completions {
 			log_content.completion,
 			"responses stream fields not sent to completions",
 		)
-	}
-
-	#[test]
-	fn preserves_shared_fields_and_defaults_store_to_false() {
-		let request = serde_json::from_value(serde_json::json!({
-			"model": "gpt-5",
-			"messages": [{"role": "user", "content": "hi"}],
-			"response_format": {"type": "json_object"},
-			"verbosity": "low",
-			"user": "u1",
-			"safety_identifier": "s1",
-			"prompt_cache_key": "k1",
-			"metadata": {"team": "a"},
-		}))
-		.unwrap();
-		let request = serde_json::to_value(translate_request(request).unwrap()).unwrap();
-		for (field, value) in [
-			(
-				"/text",
-				serde_json::json!({"format": {"type": "json_object"}, "verbosity": "low"}),
-			),
-			("/store", serde_json::json!(false)),
-			("/user", serde_json::json!("u1")),
-			("/safety_identifier", serde_json::json!("s1")),
-			("/prompt_cache_key", serde_json::json!("k1")),
-			("/metadata", serde_json::json!({"team": "a"})),
-		] {
-			assert_eq!(request.pointer(field), Some(&value), "{field}");
-		}
-	}
-
-	#[test]
-	fn sends_custom_tool_history_as_custom_items() {
-		let request = serde_json::from_value(serde_json::json!({
-			"model": "gpt-5",
-			"messages": [
-				{"role": "user", "content": "run it"},
-				{"role": "assistant", "tool_calls": [{"type": "custom", "id": "call_1",
-					"custom": {"name": "python", "input": "print(1)"}}]},
-				{"role": "tool", "tool_call_id": "call_1", "content": "1"},
-			],
-		}))
-		.unwrap();
-		let request = serde_json::to_value(translate_request(request).unwrap()).unwrap();
-		assert_eq!(
-			request["input"][1],
-			serde_json::json!({"type": "custom_tool_call", "call_id": "call_1", "name": "python",
-				"input": "print(1)"})
-		);
-		assert_eq!(
-			request["input"][2],
-			serde_json::json!({"type": "custom_tool_call_output", "call_id": "call_1", "output": "1"})
-		);
 	}
 }
 

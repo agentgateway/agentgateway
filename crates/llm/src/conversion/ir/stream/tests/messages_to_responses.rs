@@ -30,8 +30,11 @@ fn streams_text_and_tool_arguments_as_they_arrive() {
 				"output_text.delta Hel",
 			],
 			vec!["output_text.delta lo"],
-			vec![],
-			vec!["output_item.added function_call get_weather"],
+			vec!["output_text.done Hello", "content_part.done"],
+			vec![
+				"output_item.done message",
+				"output_item.added function_call get_weather",
+			],
 			vec![r#"function_call_arguments.delta {"city":"#],
 			vec![r#"function_call_arguments.delta "Lima"}"#],
 			vec![],
@@ -39,9 +42,6 @@ fn streams_text_and_tool_arguments_as_they_arrive() {
 			vec![
 				r#"function_call_arguments.done get_weather {"city":"Lima"}"#,
 				"output_item.done function_call get_weather",
-				"output_text.done Hello",
-				"content_part.done",
-				"output_item.done message",
 				"completed",
 			],
 			vec![],
@@ -54,6 +54,88 @@ fn streams_text_and_tool_arguments_as_they_arrive() {
 }
 
 #[test]
+fn adjacent_text_blocks_are_parts_of_one_message() {
+	let output = run(vec![
+		start(),
+		text_block(0),
+		text(0, "One"),
+		stop(0),
+		text_block(1),
+		text(1, "Two"),
+		stop(1),
+		end_turn(),
+		message_stop(),
+	]);
+	let part_events: Vec<_> = output
+		.sent()
+		.into_iter()
+		.filter(|event| event.get("content_index").is_some())
+		.map(|event| format!("{} {}", event["content_index"], describe(event)))
+		.collect();
+	assert_eq!(
+		part_events,
+		[
+			"0 content_part.added",
+			"0 output_text.delta One",
+			"0 output_text.done One",
+			"0 content_part.done",
+			"1 content_part.added",
+			"1 output_text.delta Two",
+			"1 output_text.done Two",
+			"1 content_part.done",
+		]
+	);
+	assert_eq!(output.of_type("response.output_item.done").len(), 1);
+}
+
+#[test]
+fn text_split_by_other_blocks_keeps_its_order() {
+	let output = run(vec![
+		start(),
+		text_block(0),
+		text(0, "One"),
+		stop(0),
+		thinking_block(1),
+		thinking(1, "more"),
+		signature(1, "sig-1"),
+		stop(1),
+		text_block(2),
+		text(2, "Two"),
+		stop(2),
+		tool_block(3, "toolu_1", "lookup"),
+		arguments(3, "{}"),
+		stop(3),
+		end("tool_use", &json!({"output_tokens": 9})),
+		message_stop(),
+	]);
+	assert_eq!(
+		output.after[5].iter().map(describe).collect::<Vec<_>>(),
+		[
+			"output_item.done message",
+			"output_item.added reasoning",
+			"reasoning_text.delta more",
+		],
+		"a message finishes before the next item starts"
+	);
+	assert_eq!(
+		output
+			.of_type("response.output_item.done")
+			.iter()
+			.map(|event| event["output_index"].as_u64().unwrap())
+			.collect::<Vec<_>>(),
+		[0, 1, 2, 3]
+	);
+	let replayed: Vec<Value> = replay_assistant_turn(reply_output(&output))
+		.into_iter()
+		.map(|block| match block["type"].as_str().unwrap() {
+			"text" => block["text"].clone(),
+			kind => json!(kind),
+		})
+		.collect();
+	assert_eq!(replayed, ["One", "thinking", "Two", "tool_use"]);
+}
+
+#[test]
 fn tool_without_arguments_gets_an_empty_object() {
 	let output = run(vec![
 		start(),
@@ -63,7 +145,7 @@ fn tool_without_arguments_gets_an_empty_object() {
 		message_stop(),
 	]);
 	assert_eq!(
-		output.terminal()["response"]["output"][1]["arguments"],
+		output.terminal()["response"]["output"][0]["arguments"],
 		"{}"
 	);
 }
@@ -96,7 +178,7 @@ fn restores_tool_namespace_and_name() {
 	let namespace_and_name = |item: &Value| (item["namespace"].clone(), item["name"].clone());
 	let restored = (json!("kernel"), json!("js"));
 	assert_eq!(
-		namespace_and_name(&output.of_type("response.output_item.added")[1]["item"]),
+		namespace_and_name(&output.of_type("response.output_item.added")[0]["item"]),
 		restored
 	);
 	assert_eq!(
@@ -108,12 +190,54 @@ fn restores_tool_namespace_and_name() {
 		restored
 	);
 	assert_eq!(
-		namespace_and_name(&output.terminal()["response"]["output"][1]),
+		namespace_and_name(&output.terminal()["response"]["output"][0]),
 		restored
 	);
 	assert!(
 		!output.text.contains(&alias),
 		"the client never sees the upstream alias"
+	);
+}
+
+#[test]
+fn failure_leaves_only_the_interrupted_call_incomplete() {
+	let output = run(vec![
+		start(),
+		thinking_block(0),
+		thinking(0, "plan"),
+		signature(0, "sig-1"),
+		stop(0),
+		text_block(1),
+		text(1, "Looking"),
+		stop(1),
+		tool_block(2, "toolu_1", "lookup"),
+		arguments(2, r#"{"q": "Llanberis"}"#),
+		stop(2),
+		tool_block(3, "toolu_2", "lookup"),
+		arguments(3, r#"{"q": "Llanfair"#),
+		overloaded(),
+	]);
+	let expected = [
+		"reasoning completed",
+		"message completed",
+		"function_call completed",
+		"function_call incomplete",
+	];
+	assert_eq!(output.terminal()["type"], "response.failed");
+	assert_eq!(
+		reply_output(&output)
+			.iter()
+			.map(item_status)
+			.collect::<Vec<_>>(),
+		expected
+	);
+	assert_eq!(
+		output
+			.of_type("response.output_item.done")
+			.iter()
+			.map(|event| item_status(&event["item"]))
+			.collect::<Vec<_>>(),
+		expected
 	);
 }
 
@@ -149,7 +273,7 @@ fn completes_with_final_usage() {
 
 #[rstest]
 #[case::max_tokens("max_tokens", "response.incomplete")]
-#[case::refusal("refusal", "response.failed")]
+#[case::refusal("refusal", "response.incomplete")]
 #[case::schema_enforcement_failed("schema_enforcement_failed", "response.failed")]
 #[case::stop_sequence("stop_sequence", "response.completed")]
 #[case::unknown_reason("a_new_reason", "response.completed")]
@@ -223,26 +347,26 @@ fn ends_with_failure(
 	assert_eq!(output.error.as_deref(), body_error);
 }
 
-/// Anthropic stops every block, the cut one included, so the item the provider wrote last is the
-/// one `max_tokens` cut, as in buffered replies. A signature shows its reasoning finished.
+// Anthropic sends `content_block_stop` even for a truncated block.
 #[rstest]
 #[case::call_after_reasoning(vec![
 	thinking_block(0), thinking(0, "plan"), signature(0, "sig-1"), stop(0),
 	tool_block(1, "toolu_1", "lookup"), arguments(1, r#"{"q": "Llanfair"#), stop(1),
-], &["reasoning completed", "message completed", "function_call incomplete"])]
+], &["reasoning completed", "function_call incomplete"])]
 #[case::text_after_call(vec![
 	tool_block(0, "toolu_1", "lookup"), arguments(0, r#"{"q": "x"}"#), stop(0),
 	text_block(1), text(1, "Looking"), stop(1),
-], &["message incomplete", "function_call completed"])]
+], &["function_call completed", "message incomplete"])]
 #[case::call_between_text(vec![
 	text_block(0), text(0, "One"), stop(0),
 	tool_block(1, "toolu_1", "lookup"), arguments(1, r#"{"q": "x"}"#), stop(1),
 	text_block(2), text(2, "Two"), stop(2),
-], &["message incomplete", "function_call completed"])]
+], &["message completed", "function_call completed", "message incomplete"])]
 #[case::reasoning_after_call(vec![
 	tool_block(0, "toolu_1", "lookup"), arguments(0, r#"{"q": "x"}"#), stop(0),
 	thinking_block(1), thinking(1, "more"), stop(1),
-], &["message completed", "function_call completed", "reasoning incomplete"])]
+], &["function_call completed", "reasoning incomplete"])]
+#[case::nothing_written(vec![], &[])]
 #[case::signed_reasoning_last(vec![
 	text_block(0), text(0, "One"), stop(0),
 	thinking_block(1), thinking(1, "more"), signature(1, "sig-1"), stop(1),
@@ -272,19 +396,12 @@ fn max_tokens_marks_the_last_written_item_incomplete(
 		reply["incomplete_details"],
 		json!({"reason": "max_output_tokens"})
 	);
-	let status = |item: &Value| {
-		format!(
-			"{} {}",
-			item["type"].as_str().unwrap(),
-			item["status"].as_str().unwrap()
-		)
-	};
 	assert_eq!(
 		reply["output"]
 			.as_array()
 			.unwrap()
 			.iter()
-			.map(status)
+			.map(item_status)
 			.collect::<Vec<_>>(),
 		expected
 	);
@@ -293,7 +410,7 @@ fn max_tokens_marks_the_last_written_item_incomplete(
 	assert_eq!(
 		done
 			.iter()
-			.map(|event| status(&event["item"]))
+			.map(|event| item_status(&event["item"]))
 			.collect::<Vec<_>>(),
 		expected,
 		"item.done events agree with the final response"
@@ -557,14 +674,17 @@ fn large_signed_reasoning_keeps_frames_bounded() {
 #[case::accumulated_small_unsigned_blocks((0..64)
  .flat_map(|index| [thinking_block(index), thinking(index, "think"), signature(index, ""), stop(index)])
  .collect(), 30, &["output_item.added reasoning", "reasoning_text.delta think", "failed"])]
-fn buffer_limit_rejects_held_reasoning(
-	#[case] reasoning_events: Vec<Piece>,
+#[case::accumulated_text_parts((0..64)
+ .flat_map(|index| [text_block(index), text(index, "x"), stop(index)])
+ .collect(), 23, &["content_part.added", "output_text.delta x", "failed"])]
+fn buffer_limit_rejects_held_output(
+	#[case] content_events: Vec<Piece>,
 	#[case] failure_chunk: usize,
 	#[case] crossing_events: &[&str],
 	#[values(LOG_ALL, LogContentFields::default())] log_content: LogContentFields,
 ) {
 	let mut pieces = vec![start()];
-	pieces.extend(reasoning_events);
+	pieces.extend(content_events);
 	pieces.extend([end_turn(), message_stop()]);
 	let output = run_with(pieces, 4 * 1024, log_content, None);
 	let events = events_by_piece(&output, describe);
@@ -669,6 +789,85 @@ fn logs_reply_and_tool_calls() {
 		1
 	);
 	assert!(logged.first_token.is_some());
+}
+
+#[rstest]
+#[case::interleaved(&[
+	json!({"type": "text", "text": "One"}),
+	json!({"type": "thinking", "thinking": "more", "signature": "sig-1"}),
+	json!({"type": "text", "text": "Two"}),
+	json!({"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"q": 1}}),
+], "tool_use")]
+#[case::adjacent_text(&[
+	json!({"type": "text", "text": "One"}),
+	json!({"type": "text", "text": "Two"}),
+	json!({"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"q": 1}}),
+	json!({"type": "text", "text": "Three"}),
+	json!({"type": "text", "text": "Four"}),
+], "end_turn")]
+#[case::refusal(&[json!({"type": "text", "text": "One"})], "refusal")]
+#[case::cut_text(&[json!({"type": "text", "text": "One"})], "max_tokens")]
+#[case::cut_after_signed_reasoning(&[
+	json!({"type": "thinking", "thinking": "more", "signature": "sig-1"}),
+], "max_tokens")]
+#[case::cut_after_redacted_reasoning(&[
+	json!({"type": "redacted_thinking", "data": "opaque"}),
+], "max_tokens")]
+#[case::cut_before_output(&[], "max_tokens")]
+fn streamed_reply_matches_the_buffered_one(#[case] content: &[Value], #[case] reason: &str) {
+	let message = |content: &[Value], reason: Option<&str>| {
+		json!({"id": "msg_1", "type": "message", "role": "assistant", "model": "claude",
+			"content": content, "stop_reason": reason, "stop_sequence": null,
+			"usage": {"input_tokens": 10, "output_tokens": 2, "speed": "fast"}})
+	};
+	let mut pieces = vec![event(
+		&json!({"type": "message_start", "message": message(&[], None)}),
+	)];
+	for (index, part) in (0..).zip(content) {
+		let string = |field: &str| part[field].as_str().unwrap();
+		match string("type") {
+			"text" => pieces.extend([text_block(index), text(index, string("text"))]),
+			"thinking" => pieces.extend([
+				thinking_block(index),
+				thinking(index, string("thinking")),
+				signature(index, string("signature")),
+			]),
+			"tool_use" => pieces.extend([
+				tool_block(index, string("id"), string("name")),
+				arguments(index, &part["input"].to_string()),
+			]),
+			_ => pieces.push(block(index, part)),
+		}
+		pieces.push(stop(index));
+	}
+	pieces.extend([end(reason, &json!({"output_tokens": 2})), message_stop()]);
+	let output = run(pieces);
+
+	let body = Bytes::from(message(content, Some(reason)).to_string());
+	let buffered =
+		crate::conversion::messages::from_responses::translate_response(&body, None).unwrap();
+	let buffered: Value = serde_json::from_slice(&buffered.serialize().unwrap()).unwrap();
+	// The gateway makes up item IDs, and the two replies are written at different times.
+	let comparable = |response: &Value| {
+		let mut response = response.clone();
+		response.as_object_mut().unwrap().remove("created_at");
+		for item in response["output"].as_array_mut().unwrap() {
+			item.as_object_mut().unwrap().remove("id");
+		}
+		response
+	};
+	assert_eq!(
+		comparable(&output.terminal()["response"]),
+		comparable(&buffered)
+	);
+}
+
+fn item_status(item: &Value) -> String {
+	format!(
+		"{} {}",
+		item["type"].as_str().unwrap(),
+		item["status"].as_str().unwrap()
+	)
 }
 
 fn reply_output(output: &Output) -> Vec<Value> {

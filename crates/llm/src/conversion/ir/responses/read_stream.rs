@@ -4,12 +4,13 @@ use agent_core::strng::{self, Strng};
 use rand::RngExt;
 use serde_json::{Map, Value};
 
-use super::decode::read_incomplete_reason;
+use super::decode::{read_incomplete_reason, read_service_tier};
 use crate::conversion::ir::stream::{Ending, Event, Progress, ReadEvents, Start, StreamState};
 use crate::conversion::ir::{self, ProviderError, ProviderErrorKind, StopReason};
 use crate::conversion::responses::{record_provider_response, take_output_messages};
 use crate::types::responses::typed::{
 	OutputContent, OutputItem, OutputMessageContent, Response, ResponseStreamEvent as Wire,
+	ServiceTierResponses,
 };
 use crate::{LogBudget, OutputMessagePart, StreamingUsageGuard};
 
@@ -33,7 +34,8 @@ pub struct StreamReader {
 	next_call_index: u32,
 	/// The text or refusal part whose text is going out, by output and content index.
 	active_text_part: Option<(u32, u32)>,
-	dropped_tier: bool,
+	service_tier: Option<ServiceTierResponses>,
+	sent_tier: Option<ServiceTierResponses>,
 	/// Tracked until the output item finishes to avoid replaying the same refusal text.
 	emitted_refusal_parts: HashSet<(u32, u32)>,
 	/// The latest response the provider sent, until it is logged, and whether it was the last.
@@ -53,7 +55,8 @@ impl StreamReader {
 			open_calls: HashMap::new(),
 			next_call_index: 0,
 			active_text_part: None,
-			dropped_tier: false,
+			service_tier: None,
+			sent_tier: None,
 			emitted_refusal_parts: HashSet::new(),
 			unlogged: None,
 			logged_tool_calls: log_tool_calls.then(BTreeMap::new),
@@ -74,14 +77,9 @@ impl ReadEvents for StreamReader {
 		let emit = &mut emit;
 		if data == b"[DONE]" {
 			self.start(state, emit);
-			let reason = if self.emitted_tool_call {
-				Some(StopReason::ToolUse)
-			} else if self.emitted_refusal {
-				// Without response.completed, writers still need a reason to finish a refusal.
-				Some(StopReason::Completed)
-			} else {
-				None
-			};
+			// Without response.completed, writers still need a reason to finish a call or refusal.
+			let reason =
+				(self.emitted_tool_call || self.emitted_refusal).then_some(StopReason::Completed);
 			return Ok(end(state, reason));
 		}
 		let Ok(wire) = serde_json::from_slice::<Wire>(data) else {
@@ -281,12 +279,8 @@ impl ReadEvents for StreamReader {
 			Wire::ResponseCompleted(completed) => {
 				self.read_response(completed.response, true, state);
 				self.start(state, emit);
-				let reason = if self.emitted_tool_call {
-					StopReason::ToolUse
-				} else {
-					StopReason::Completed
-				};
-				return Ok(end(state, Some(reason)));
+				self.send_final_tier(state, emit);
+				return Ok(end(state, Some(StopReason::Completed)));
 			},
 			Wire::ResponseIncomplete(incomplete) => {
 				let reason = match &incomplete.response.incomplete_details {
@@ -296,6 +290,7 @@ impl ReadEvents for StreamReader {
 				};
 				self.read_response(incomplete.response, true, state);
 				self.start(state, emit);
+				self.send_final_tier(state, emit);
 				return Ok(end(state, reason));
 			},
 			Wire::ResponseFailed(failed) => {
@@ -355,6 +350,8 @@ impl StreamReader {
 		if std::mem::replace(&mut self.started, true) {
 			return;
 		}
+		self.sent_tier.clone_from(&self.service_tier);
+		let (speed, service_tier) = read_service_tier(self.service_tier.as_ref());
 		emit(
 			Event::Start(Start {
 				id: self
@@ -362,16 +359,38 @@ impl StreamReader {
 					.clone()
 					.unwrap_or_else(|| format!("msg_{:016x}", rand::rng().random::<u64>())),
 				model: self.model.clone().unwrap_or_default(),
-				speed: None,
-				service_tier: None,
+				speed,
+				service_tier,
 			}),
 			state,
 		);
 	}
 
+	fn send_final_tier(
+		&mut self,
+		state: &mut StreamState,
+		emit: &mut impl FnMut(Event<'_>, &mut StreamState),
+	) {
+		if self.service_tier == self.sent_tier {
+			return;
+		}
+		self.sent_tier.clone_from(&self.service_tier);
+		let (speed, service_tier) = read_service_tier(self.service_tier.as_ref());
+		emit(
+			Event::ServiceTier {
+				speed,
+				service_tier,
+			},
+			state,
+		);
+	}
+
 	fn read_response(&mut self, response: Response, terminal: bool, state: &mut StreamState) {
-		if response.service_tier.is_some() && !std::mem::replace(&mut self.dropped_tier, true) {
-			state.drops.unread("service_tier");
+		// Until the reply ends, `auto` only means OpenAI has not said which tier it used.
+		if let Some(tier) = &response.service_tier
+			&& (terminal || *tier != ServiceTierResponses::Auto)
+		{
+			self.service_tier = Some(tier.clone());
 		}
 		self.id = Some(response.id.clone());
 		self.model = Some(response.model.clone());
