@@ -21,7 +21,7 @@ use crate::{
 	XDSConfig, cel, client, serdes, telemetry, types,
 };
 
-const DEFAULT_UI_USER_ATTRIBUTE: &str = r#"coalesce(jwt.email, jwt.sub, apiKey["agentgateway.dev/owner"], apiKey.user, apiKey.owner, basicAuth.username, source.identity.namespace + "/" + source.identity.serviceAccount, source.subjectCn, null)"#;
+const DEFAULT_UI_USER_ATTRIBUTE: &str = r#"coalesce(coalesce(jwt.email_verified, true) in [false, "false"] ? null : jwt.email, jwt.sub, apiKey["agentgateway.dev/owner"], apiKey.user, apiKey.owner, basicAuth.username, source.identity.namespace + "/" + source.identity.serviceAccount, source.subjectCn, null)"#;
 const DEFAULT_UI_GROUP_ATTRIBUTE: &str = r#"coalesce(apiKey.group, jwt.groups[0], null)"#;
 const DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV: &str = "AGENTGATEWAY_DYNAMIC_BACKEND_BLOCKED_CIDRS";
 
@@ -2262,5 +2262,27 @@ config:
 			.spiffe
 			.expect("spiffe.endpoint should enable the SPIFFE Workload API");
 		assert_eq!(spiffe.endpoint, "unix:///run/spire/agent.sock");
+	}
+
+	#[rstest::rstest]
+	#[case::verified(serde_json::json!({"email_verified": true}), "a@example.com")]
+	#[case::unset(serde_json::json!({}), "a@example.com")]
+	#[case::unverified(serde_json::json!({"email_verified": false}), "id")]
+	#[case::unverified_string(serde_json::json!({"email_verified": "false"}), "id")]
+	fn default_user_skips_unverified_email(
+		#[case] claims: serde_json::Value,
+		#[case] expected: &str,
+	) {
+		let mut inner = claims.as_object().unwrap().clone();
+		inner.insert("sub".into(), "id".into());
+		inner.insert("email".into(), "a@example.com".into());
+		let mut req = ::http::Request::new(crate::http::Body::empty());
+		req.extensions_mut().insert(crate::http::jwt::Claims {
+			inner,
+			..Default::default()
+		});
+		let user = cel::Expression::new_strict(DEFAULT_UI_USER_ATTRIBUTE).unwrap();
+		let executor = cel::Executor::new_request(&req);
+		assert_eq!(executor.eval(&user).unwrap().json().unwrap(), expected);
 	}
 }
