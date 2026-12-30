@@ -23,8 +23,8 @@ use crate::test_helpers::proxymock::{
 };
 use crate::test_helpers::ratelimitmock::{RateLimitMock, over_limit_response};
 use crate::types::agent::{
-	BackendTrafficPolicy, FrontendPolicy, McpAuthenticationMode, McpServerOverrides, PolicyTarget,
-	TargetedPolicy,
+	BackendTrafficPolicy, FrontendPolicy, McpAuthenticationMode, McpPrefixMode, McpServerOverrides,
+	PolicyTarget, TargetedPolicy,
 };
 use crate::*;
 
@@ -268,6 +268,210 @@ async fn multiplex_target_condition_skips_denied_upstream() {
 		0,
 		"a conditionally disabled target must not be initialized"
 	);
+}
+
+#[rstest::rstest]
+#[case(true)]
+#[case(false)]
+#[tokio::test]
+async fn conditioned_targets_reuse_the_selected_session(#[case] sse: bool) {
+	let upstream = if sse {
+		mock_sse_server().await
+	} else {
+		mock_streamable_http_server(true).await
+	};
+	let other = mock_streamable_http_server(true).await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_target_conditions(
+			"mcp",
+			vec![("tools", upstream.addr, sse), ("tools", other.addr, false)],
+			true,
+			vec![
+				Some(Arc::new(
+					cel::Expression::new_strict("request.headers['x-selector'] == 'a'").unwrap(),
+				)),
+				Some(Arc::new(
+					cel::Expression::new_strict("request.headers['x-selector'] == 'b'").unwrap(),
+				)),
+			],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let url = format!("http://{io}/mcp");
+	let client = reqwest::Client::new();
+	let init = mcp_json_post(&client, &url, &mcp_initialize_body())
+		.header("x-selector", "a")
+		.header("mcp-protocol-version", "2025-06-18")
+		.send()
+		.await
+		.unwrap();
+	let sid = init.headers()["mcp-session-id"].clone();
+	let list = serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list"});
+	let response = mcp_json_post(&client, &url, &list)
+		.header("x-selector", "a")
+		.header("mcp-protocol-version", "2025-06-18")
+		.header("mcp-session-id", sid.clone())
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(response.status(), reqwest::StatusCode::OK);
+	let changed = mcp_json_post(&client, &url, &list)
+		.header("x-selector", "b")
+		.header("mcp-protocol-version", "2025-06-18")
+		.header("mcp-session-id", sid)
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(changed.status(), reqwest::StatusCode::NOT_FOUND);
+	assert_eq!(other.init_count().await, 0);
+}
+
+#[tokio::test]
+async fn overlapping_target_names_are_rejected() {
+	let upstream = mock_streamable_http_server(true).await;
+	let other = mock_streamable_http_server(true).await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_target_conditions(
+			"mcp",
+			vec![
+				("tools", upstream.addr, false),
+				("tools", other.addr, false),
+			],
+			true,
+			vec![
+				Some(Arc::new(cel::Expression::new_strict("true").unwrap())),
+				Some(Arc::new(cel::Expression::new_strict("true").unwrap())),
+			],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let url = format!("http://{io}/mcp");
+	let client = reqwest::Client::new();
+	let init = mcp_json_post(&client, &url, &mcp_initialize_body())
+		.header("mcp-protocol-version", "2025-06-18")
+		.send()
+		.await
+		.unwrap();
+	assert!(!init.status().is_success());
+	assert_eq!(upstream.init_count().await, 0);
+	assert_eq!(other.init_count().await, 0);
+}
+
+#[rstest::rstest]
+#[case(McpPrefixMode::Always, "mcp.tool.name == 'echo'")]
+#[case(McpPrefixMode::Conditional, "mcp.tool.name == 'echo'")]
+#[case(McpPrefixMode::Conditional, "request.headers['x-tool'] == 'echo'")]
+#[case(
+	McpPrefixMode::Conditional,
+	"'echo' in {request.headers['x-tool']: true}"
+)]
+#[tokio::test]
+async fn prefix_exposes_tool_to_target_conditions(
+	#[case] prefix_mode: McpPrefixMode,
+	#[case] condition: &str,
+) {
+	let allowed = mock_streamable_http_server(true).await;
+	let other = mock_streamable_http_server(true).await;
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_options(
+			"mcp",
+			vec![("a", allowed.addr, false), ("b", other.addr, false)],
+			false,
+			vec![],
+			prefix_mode,
+			FailureMode::FailClosed,
+			vec![
+				Some(Arc::new(cel::Expression::new_strict(condition).unwrap())),
+				None,
+			],
+			vec![],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	t.attach_route_policy(serde_json::json!({
+		"transformations":{"request":{"set":{"x-tool":"mcp.tool.name"}}}
+	}))
+	.await;
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let call = serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"a_echo","arguments":{"n":1}}});
+	let resp = mcp_json_post(&reqwest::Client::new(), &format!("http://{io}/mcp"), &call)
+		.header("mcp-protocol-version", "2025-06-18")
+		.send()
+		.await
+		.unwrap();
+	let result = read_response_message(resp).await;
+	assert_eq!(
+		result["result"]["content"][0]["text"], r#"{"n":1}"#,
+		"{result}"
+	);
+}
+
+#[rstest::rstest]
+#[case(McpPrefixMode::Conditional)]
+#[case(McpPrefixMode::Never)]
+#[tokio::test]
+async fn conditioned_single_target_preserves_unprefixed_names(#[case] prefix_mode: McpPrefixMode) {
+	let allowed = mock_streamable_http_server(true).await;
+	let denied = mock_streamable_http_server(true).await;
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_options(
+			"mcp",
+			vec![
+				("actor-a", allowed.addr, false),
+				("actor-b", denied.addr, false),
+			],
+			true,
+			vec![],
+			prefix_mode,
+			FailureMode::FailClosed,
+			vec![
+				Some(Arc::new(
+					cel::Expression::new_strict("['127.0.0.1', '::1'].exists(ip, ip == source.address)")
+						.unwrap(),
+				)),
+				Some(Arc::new(cel::Expression::new_strict("false").unwrap())),
+			],
+			vec![],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	t.attach_route_policy(serde_json::json!({
+		"transformations":{"conditional":[{
+			"condition":"mcp.tool.name == 'echo' && mcp.tool.target == 'actor-a'",
+			"request":{"body":r#"{"jsonrpc":"2.0","id":json(request.body).id,"method":"tools/call","params":{"name":"echo","arguments":{"matched":true}}}"#}
+		}]}
+	})).await;
+	let io = t.serve_real_listener(strng::new("bind")).await;
+	let client = mcp_streamable_client(io).await;
+	let tools = client.list_tools(None).await.unwrap();
+	let names = tools
+		.tools
+		.iter()
+		.map(|tool| tool.name.as_ref())
+		.collect_vec();
+	assert!(names.contains(&"echo"), "tools = {names:?}");
+	assert!(
+		names.iter().all(|name| !name.starts_with("actor-")),
+		"tools = {names:?}"
+	);
+	let echo = client
+		.call_tool(
+			rmcp::model::CallToolRequestParams::new("echo").with_arguments(serde_json::Map::new()),
+		)
+		.await
+		.unwrap();
+	assert_eq!(
+		echo.content[0].as_text().unwrap().text,
+		r#"{"matched":true}"#
+	);
+	assert!(allowed.init_count().await > 0);
+	assert_eq!(denied.init_count().await, 0);
 }
 
 #[tokio::test]
@@ -2317,6 +2521,40 @@ fn mcp_initialize_body() -> serde_json::Value {
 			"clientInfo": {"name": "test-client", "version": "0.0.1"}
 		}
 	})
+}
+
+#[tokio::test]
+async fn oauth_discovery_only_forwards_to_a_selected_target() {
+	let upstream = wiremock::MockServer::start().await;
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_multiplex_mcp_backend_target_conditions(
+			"mcp",
+			vec![("tools", *upstream.address(), false)],
+			true,
+			vec![Some(Arc::new(
+				cel::Expression::new_strict("request.headers['x-selector'] == 'a'").unwrap(),
+			))],
+		)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::new("/mcp")));
+	let io = t.serve_real_listener(BIND_KEY).await;
+	let client = reqwest::Client::new();
+	let url = format!("http://{io}/.well-known/oauth-protected-resource/mcp");
+	client
+		.get(&url)
+		.header("x-selector", "b")
+		.send()
+		.await
+		.unwrap();
+	assert!(upstream.received_requests().await.unwrap().is_empty());
+	client
+		.get(&url)
+		.header("x-selector", "a")
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(upstream.received_requests().await.unwrap().len(), 1);
 }
 
 #[tokio::test]

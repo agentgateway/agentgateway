@@ -685,7 +685,7 @@ impl MCPInfo {
 	/// Builds the MCP information available to HTTP request policies. Response-derived
 	/// fields are populated later by MCP processing.
 	pub(crate) fn from_request(
-		headers: &crate::http::HeaderMap,
+		req: &crate::http::Request,
 		message: &rmcp::model::ClientJsonRpcMessage,
 		backend: &crate::types::agent::McpBackend,
 	) -> Self {
@@ -694,7 +694,8 @@ impl MCPInfo {
 
 		let mut info = Self {
 			method_name: streamablehttp::message_method(message).map(Into::into),
-			session_id: headers
+			session_id: req
+				.headers()
 				.get(HEADER_SESSION_ID)
 				.and_then(|value| value.to_str().ok())
 				.map(str::to_owned),
@@ -704,6 +705,24 @@ impl MCPInfo {
 			return info;
 		};
 
+		let selected;
+		let backend = if backend.targets.len() > 1
+			&& backend.prefix_mode != crate::types::agent::McpPrefixMode::Always
+			&& !backend
+				.targets
+				.iter()
+				.filter_map(|t| t.condition.as_deref())
+				.any(condition_needs_more_than_source)
+		{
+			selected = info.selected_backend(req, backend);
+			if selected.targets.len() == 1 {
+				selected.as_ref()
+			} else {
+				backend
+			}
+		} else {
+			backend
+		};
 		match &request.request {
 			ClientRequest::CallToolRequest(request) => {
 				if let Some((target, name)) = mcp_request_name(backend, &request.params.name) {
@@ -777,6 +796,29 @@ impl MCPInfo {
 		} else {
 			None
 		}
+	}
+
+	fn selected_backend<'a>(
+		&self,
+		req: &crate::http::Request,
+		backend: &'a crate::types::agent::McpBackend,
+	) -> Cow<'a, crate::types::agent::McpBackend> {
+		if !backend.targets.iter().any(|t| t.condition.is_some()) {
+			return Cow::Borrowed(backend);
+		}
+		let mut info = self.clone();
+		let mut selected = backend.clone();
+		selected.targets.retain(|target| {
+			target.condition.as_ref().is_none_or(|condition| {
+				info.target = Some(MCPTarget {
+					name: target.name.to_string(),
+				});
+				let mut executor = crate::cel::Executor::new_request(req);
+				executor.mcp = Some(MCPView::new(&info));
+				executor.eval_bool(condition)
+			})
+		});
+		Cow::Owned(selected)
 	}
 
 	pub fn target_name(&self) -> Option<&str> {
@@ -875,6 +917,10 @@ impl MCPInfo {
 			tool.error = serde_json::to_value(error).ok();
 		}
 	}
+}
+
+fn condition_needs_more_than_source(condition: &crate::cel::Expression) -> bool {
+	!(condition.attributes() - crate::cel::Attributes::Source).is_empty()
 }
 
 fn mcp_request_name(

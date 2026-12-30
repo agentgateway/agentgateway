@@ -10,8 +10,15 @@ We call this "multiplexing" if N>1.
 Each target of a virtual MCP may set `condition` to a boolean CEL expression. The condition is evaluated
 when Agentgateway selects the upstream targets for a virtual MCP request, with the authenticated request context and
 `mcp.target.name` available. A target whose expression evaluates to `false` is excluded before
-it is initialized or contacted; omitting `condition` allows the target. A condition requires at
-least two configured targets.
+it is initialized or contacted. Omitting `condition` allows the target.
+
+A single target can have a condition. Targets may share a name if each has a condition and
+at most one of them matches each request. Agentgateway rejects ambiguous selections.
+
+With the default prefix mode, a single selected target exposes unprefixed tools when the
+conditions are constant or depend only on `source`. Conditions that depend on request headers,
+authentication results, or MCP metadata keep the configured prefixes so names can be parsed
+before those inputs are available.
 
 This is distinct from `mcpAuthorization`: target conditions choose which upstream servers participate
 in the virtual MCP request, while `mcpAuthorization` evaluates individual returned tools and other
