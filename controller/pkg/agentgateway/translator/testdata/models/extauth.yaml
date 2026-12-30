@@ -224,7 +224,7 @@ output:
                     namespace: other
             name: backend
             openai: {}
-      key: default/extauth-cross-ns-allowed/backend.llm
+      key: default/extauth-cross-ns-allowed/backend,llm
       name:
         name: extauth-cross-ns-allowed
         namespace: default
@@ -250,7 +250,7 @@ output:
                     namespace: default
             name: backend
             openai: {}
-      key: default/extauth-grpc/backend.llm
+      key: default/extauth-grpc/backend,llm
       name:
         name: extauth-grpc
         namespace: default
@@ -275,7 +275,7 @@ output:
                     port: 443
             name: backend
             openai: {}
-      key: default/extauth-http-url/backend.llm
+      key: default/extauth-http-url/backend,llm
       name:
         name: extauth-http-url
         namespace: default
@@ -297,7 +297,7 @@ output:
                     namespace: default
             name: backend
             openai: {}
-      key: default/failover-target/backend.llm
+      key: default/failover-target/backend,llm
       name:
         name: failover-target
         namespace: default
@@ -320,7 +320,7 @@ output:
             name: failover-target
             openai:
               model: gpt-5-mini
-      key: default/failover-virtual/failover.llm
+      key: default/failover-virtual/failover,llm
       name:
         name: failover-virtual
         namespace: default
@@ -337,7 +337,7 @@ output:
   resource:
     listener:
       bindKey: 8080/default/llm-gateway
-      key: default/llm-gateway.llm
+      key: default/llm-gateway/llm
       name:
         gatewayName: llm-gateway
         gatewayNamespace: default
@@ -350,12 +350,12 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/extauth-cross-ns-allowed/backend.llm
+          backend: default/extauth-cross-ns-allowed/backend,llm
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
-      key: default/extauth-cross-ns-allowed.llm
-      listenerKey: default/llm-gateway.llm
+      key: default/extauth-cross-ns-allowed,llm
+      listenerKey: default/llm-gateway/llm
       match:
         model: extauth-cross-ns-allowed
 - gateway:
@@ -365,12 +365,12 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/extauth-grpc/backend.llm
+          backend: default/extauth-grpc/backend,llm
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
-      key: default/extauth-grpc.llm
-      listenerKey: default/llm-gateway.llm
+      key: default/extauth-grpc,llm
+      listenerKey: default/llm-gateway/llm
       match:
         model: extauth-grpc
 - gateway:
@@ -380,12 +380,12 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/extauth-http-url/backend.llm
+          backend: default/extauth-http-url/backend,llm
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
-      key: default/extauth-http-url.llm
-      listenerKey: default/llm-gateway.llm
+      key: default/extauth-http-url,llm
+      listenerKey: default/llm-gateway/llm
       match:
         model: extauth-http-url
 - gateway:
@@ -395,13 +395,13 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/failover-target/backend.llm
+          backend: default/failover-target/backend,llm
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
         modelVisibility: INTERNAL
-      key: default/failover-target.llm
-      listenerKey: default/llm-gateway.llm
+      key: default/failover-target,llm
+      listenerKey: default/llm-gateway/llm
       match:
         model: gpt-5-mini
 - gateway:
@@ -409,14 +409,14 @@ output:
     Namespace: default
   resource:
     modelRoute:
-      key: default/failover-virtual.llm
-      listenerKey: default/llm-gateway.llm
+      key: default/failover-virtual,llm
+      listenerKey: default/llm-gateway/llm
       match:
         model: failover-virtual
       virtualModel:
         failover:
           backend:
-            backend: default/failover-virtual/failover.llm
+            backend: default/failover-virtual/failover,llm
 - gateway:
     Name: llm-gateway
     Namespace: default
