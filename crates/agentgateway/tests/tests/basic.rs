@@ -481,6 +481,160 @@ async fn tracing_honors_unsampled_parent_by_default() {
 	assert!(spans.lock().unwrap().is_empty());
 }
 
+/// Without tracing configured, incoming `traceparent` values must pass through.
+#[tokio::test]
+async fn tracing_disabled_preserves_incoming_traceparent() {
+	const SAMPLED: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+	const UNSAMPLED: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00";
+
+	for client_tp in [SAMPLED, UNSAMPLED] {
+		let (_mock, _bind, io) = basic_setup().await;
+		let res =
+			send_request_headers(io, Method::GET, "http://lo", &[("traceparent", client_tp)]).await;
+		assert_eq!(res.status(), 200);
+
+		let upstream = read_body(res.into_body()).await;
+		let forwarded = upstream
+			.headers
+			.get("traceparent")
+			.expect("traceparent should be forwarded upstream")
+			.to_str()
+			.unwrap();
+		assert_eq!(
+			forwarded, client_tp,
+			"without tracing configured, the incoming traceparent must pass through unchanged"
+		);
+	}
+}
+
+/// With tracing configured, continues the incoming sampled trace under a new gateway span
+/// parented to the incoming span.
+#[tokio::test]
+async fn tracing_configured_continues_sampled_parent_with_own_span() {
+	unsafe {
+		std::env::set_var("OTEL_BLRP_SCHEDULE_DELAY", "20");
+		std::env::set_var("OTEL_BSP_SCHEDULE_DELAY", "20");
+	}
+	struct CountingTraceHandler {
+		spans: Arc<StdMutex<Vec<opentelemetry_proto::tonic::trace::v1::Span>>>,
+	}
+
+	#[async_trait::async_trait]
+	impl oteltracemock::Handler for CountingTraceHandler {
+		async fn export(
+			&mut self,
+			request: &opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest,
+		) -> Result<
+			opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceResponse,
+			tonic::Status,
+		> {
+			self.spans.lock().unwrap().extend(
+				request
+					.resource_spans
+					.iter()
+					.flat_map(|resource| &resource.scope_spans)
+					.flat_map(|scope| &scope.spans)
+					.cloned(),
+			);
+			oteltracemock::ok_response()
+		}
+	}
+
+	const TRACE_ID: &str = "0af7651916cd43dd8448eb211c80319c";
+	const PARENT_SPAN_ID: &str = "b7ad6b7169203331";
+	let sampled = format!("00-{TRACE_ID}-{PARENT_SPAN_ID}-01");
+
+	let spans = Arc::new(StdMutex::new(Vec::new()));
+	let otel = oteltracemock::OtelTraceMock::new({
+		let spans = Arc::clone(&spans);
+		move || CountingTraceHandler {
+			spans: Arc::clone(&spans),
+		}
+	})
+	.spawn()
+	.await;
+
+	let (_mock, mut bind, io) = basic_setup().await;
+	bind
+		.attach_frontend_policy(json!({
+			"tracing": {
+				"host": otel.address.to_string(),
+				"clientSampling": true
+			}
+		}))
+		.await;
+
+	let res = send_request_headers(
+		io,
+		Method::GET,
+		"http://lo",
+		&[("traceparent", sampled.as_str())],
+	)
+	.await;
+	assert_eq!(res.status(), 200);
+
+	let upstream = read_body(res.into_body()).await;
+	let forwarded = upstream
+		.headers
+		.get("traceparent")
+		.expect("traceparent should be forwarded upstream")
+		.to_str()
+		.unwrap()
+		.to_string();
+	assert!(
+		forwarded.starts_with(&format!("00-{TRACE_ID}-")),
+		"upstream traceparent must stay in the client's trace, got {forwarded}"
+	);
+	assert!(
+		!forwarded.contains(PARENT_SPAN_ID),
+		"upstream traceparent must carry the gateway's own span id, got {forwarded}"
+	);
+	assert!(forwarded.ends_with("-01"), "got {forwarded}");
+	let forwarded_span_id = forwarded
+		.split('-')
+		.nth(2)
+		.expect("traceparent should have a span id")
+		.to_string();
+
+	tokio::time::timeout(Duration::from_secs(10), async {
+		loop {
+			let ready = {
+				let spans = spans.lock().unwrap();
+				let has_request_span = spans
+					.iter()
+					.any(|span| hex::encode(&span.parent_span_id) == PARENT_SPAN_ID);
+				let has_outbound_span = spans
+					.iter()
+					.any(|span| hex::encode(&span.span_id) == forwarded_span_id);
+				has_request_span && has_outbound_span
+			};
+			if ready {
+				break;
+			}
+			tokio::time::sleep(Duration::from_millis(5)).await;
+		}
+	})
+	.await
+	.expect("request and outbound spans should be exported for a sampled parent");
+
+	let spans = spans.lock().unwrap();
+	let request = spans
+		.iter()
+		.find(|span| hex::encode(&span.parent_span_id) == PARENT_SPAN_ID)
+		.expect("exported request span should have the client's parent span id");
+	assert_eq!(hex::encode(&request.trace_id), TRACE_ID);
+	assert_eq!(request.flags & 0x01, 0x01);
+	let outbound = spans
+		.iter()
+		.find(|span| hex::encode(&span.span_id) == forwarded_span_id)
+		.expect("forwarded span id should name an exported outbound span");
+	assert_eq!(hex::encode(&outbound.trace_id), TRACE_ID);
+	assert_eq!(
+		hex::encode(&outbound.parent_span_id),
+		hex::encode(&request.span_id)
+	);
+}
+
 #[tokio::test]
 async fn multiple_requests() {
 	let (_mock, _bind, io) = basic_setup().await;
