@@ -26,28 +26,28 @@ impl CreditCardRecognizer {
 
 		recognizer.add_pattern(
 			"visa",
-			r"\b4\d{3}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})\b",
+			r"(?-u:\b)4\d{3}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})(?-u:\b)",
 			0.3,
 		);
 		recognizer.add_pattern(
 			"mastercard",
-			r"\b5[0-5]\d{2}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})\b",
+			r"(?-u:\b)5[0-5]\d{2}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})(?-u:\b)",
 			0.3,
 		);
 		recognizer.add_pattern(
 			"discover",
-			r"\b6\d{3}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})\b",
+			r"(?-u:\b)6\d{3}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})(?-u:\b)",
 			0.3,
 		);
 		recognizer.add_pattern(
 			"amex",
-			r"\b3\d{3}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})\b",
+			r"(?-u:\b)3\d{3}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})(?-u:\b)",
 			0.3,
 		);
 		// For Diners Club (1xxx), we need to be more specific to avoid 13-digit matches
 		recognizer.add_pattern(
 			"diners",
-			r"\b1\d{3}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{4,5})\b",
+			r"(?-u:\b)1\d{3}[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{4,5})(?-u:\b)",
 			0.3,
 		);
 

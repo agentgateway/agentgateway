@@ -203,6 +203,43 @@ fn test_credit_card_recognizer() {
 }
 
 #[test]
+fn test_credit_card_recognizer_next_to_non_ascii_text() {
+	let recognizer = credit_card_recognizer::CreditCardRecognizer::new();
+
+	let found = |text: &str| -> Vec<String> {
+		recognizer
+			.recognize(text)
+			.iter()
+			.map(|r| text[r.start..r.end].to_string())
+			.collect()
+	};
+	for text in [
+		"카드번호는 4111-1111-1111-1111입니다",
+		"카드번호4111-1111-1111-1111",
+		"カード番号は4111-1111-1111-1111です",
+		"我的卡号是4111-1111-1111-1111。",
+	] {
+		assert_eq!(found(text), ["4111-1111-1111-1111"], "{text}");
+	}
+	for number in [
+		"5555555555554444",
+		"6011111111111117",
+		"378282246310005",
+		"1000-0000-0000-0008",
+	] {
+		assert_eq!(found(&format!("번호는 {number}입니다")), [number]);
+	}
+	for text in [
+		"번호는 4111-1111-1111-1112입니다",
+		"order_4111-1111-1111-1111",
+		"4111-1111-1111-1111abc",
+		"94111-1111-1111-1111",
+	] {
+		assert!(found(text).is_empty(), "{text}");
+	}
+}
+
+#[test]
 fn test_ssn_recognizer() {
 	let recognizer = us_ssn_recognizer::UsSsnRecognizer::new();
 
