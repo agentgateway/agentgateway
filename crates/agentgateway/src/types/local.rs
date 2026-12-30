@@ -466,6 +466,8 @@ pub struct LocalLLMConfig {
 	#[serde(default)]
 	path_prefix: String,
 	/// unknownPaths controls requests to paths that are not recognized LLM endpoints. Defaults to `passthrough`.
+	/// With `passthrough`, any path is forwarded with the provider credential, as long as the request names an allowed model.
+	/// LLM policies do not apply to these requests.
 	/// With `reject`, native provider paths are only served by models that set `passthrough`.
 	#[serde(default)]
 	unknown_paths: llm::model_router::UnknownPaths,

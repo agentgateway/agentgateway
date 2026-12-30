@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
 use std::net::TcpListener as StdTcpListener;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use ::http::HeaderValue;
 use agent_xds::{RejectedConfig, XdsUpdate};
@@ -41,6 +41,18 @@ use crate::types::proto::agent::{
 };
 use crate::types::{agent, frontend};
 use crate::*;
+
+// TODO: Remove after one minor release.
+static LEGACY_HTTPROUTE_LLM_PASSTHROUGH: LazyLock<bool> = LazyLock::new(|| {
+	let enabled =
+		std::env::var("AGENTGATEWAY_LEGACY_HTTPROUTE_LLM_PASSTHROUGH").is_ok_and(|v| v == "true");
+	if enabled {
+		warn!(
+			"HTTPRoute model routers are forwarding unknown paths because AGENTGATEWAY_LEGACY_HTTPROUTE_LLM_PASSTHROUGH=true. This flag is deprecated and will be removed after one minor release"
+		);
+	}
+	enabled
+});
 
 #[derive(Debug)]
 enum ResourceKind {
@@ -895,15 +907,16 @@ impl Store {
 			return;
 		}
 
+		let mut router = crate::llm::model_router::ModelRouter::new(models, virtual_models);
+		if !implicit_route && *LEGACY_HTTPROUTE_LLM_PASSTHROUGH {
+			router = router.with_unknown_paths(crate::llm::model_router::UnknownPaths::Passthrough);
+		}
 		self.insert_backend(
 			backend_key.clone(),
 			BackendWithPolicies {
 				backend: Backend::LLMRouter(
 					agent::ResourceName::new(backend_name, strng::EMPTY),
-					Arc::new(crate::llm::model_router::ModelRouter::new(
-						models,
-						virtual_models,
-					)),
+					Arc::new(router),
 				),
 				inline_policies: vec![],
 			},

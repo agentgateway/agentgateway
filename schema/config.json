@@ -14033,7 +14033,7 @@
           "default": ""
         },
         "unknownPaths": {
-          "description": "unknownPaths controls requests to paths that are not recognized LLM endpoints. Defaults to `passthrough`.\nWith `reject`, native provider paths are only served by models that set `passthrough`.",
+          "description": "unknownPaths controls requests to paths that are not recognized LLM endpoints. Defaults to `passthrough`.\nWith `passthrough`, any path is forwarded with the provider credential, as long as the request names an allowed model.\nLLM policies do not apply to these requests.\nWith `reject`, native provider paths are only served by models that set `passthrough`.",
           "$ref": "#/$defs/UnknownPaths",
           "default": "passthrough"
         },
