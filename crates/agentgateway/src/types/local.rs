@@ -3386,6 +3386,12 @@ pub struct FilterOrPolicy {
 	#[serde(default, deserialize_with = "de_backend_auth")]
 	#[cfg_attr(feature = "schema", schemars(with = "Option<BackendAuthCompat>"))]
 	backend_auth: Option<LocalBackendAuth>,
+	/// Hold requests while the targeted Service has no endpoints, giving an external autoscaler
+	/// time to scale it up from zero. Applies only to HTTP and gRPC traffic, and only to `service`
+	/// and route targets. Services behind an AI provider or using inference routing are not held.
+	/// Not supported in `mcp` policies.
+	#[serde(default)]
+	activation: Option<crate::proxy::activation::Policy>,
 	/// Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.
 	#[serde(default)]
 	local_rate_limit: Option<LocalRateLimitPolicy>,
@@ -3616,6 +3622,9 @@ async fn convert(
 
 	for p in policies {
 		p.target.validate()?;
+		if p.policy.activation.is_some() {
+			crate::proxy::activation::validate_target(&p.target)?;
+		}
 		let policy_key = p.name.to_string();
 		let backend_target = matches!(p.target, PolicyTarget::Backend(_));
 		let res = split_policies_for_target(
@@ -3795,6 +3804,7 @@ async fn convert(
 		}
 	}
 	if let Some(mcp_config) = mcp {
+		reject_mcp_config_activation(&mcp_config)?;
 		if mcp_config.gateways.is_empty() {
 			let (mcp_bind, mcp_routes, mcp_policies, mcp_backends) = Box::pin(convert_mcp_config(
 				resources,
@@ -5771,6 +5781,16 @@ async fn convert_llm_config(
 	Ok((bind, routes, all_policies, all_backends))
 }
 
+fn reject_mcp_config_activation(mcp: &LocalSimpleMcpConfig) -> anyhow::Result<()> {
+	let mut policies = std::iter::once(&mcp.policies)
+		.chain(mcp.endpoints.iter().map(|ep| &ep.policies))
+		.flatten();
+	if policies.any(|p| p.activation.is_some()) {
+		bail!("activation is not supported in mcp policies");
+	}
+	Ok(())
+}
+
 async fn convert_mcp_config(
 	resources: &crate::resource_manager::ResourceFetcher,
 	ctx: ConversionContext<'_>,
@@ -6349,6 +6369,7 @@ pub(crate) async fn split_policies_for_target(
 		backend_tls,
 		backend_tunnel,
 		backend_auth,
+		activation,
 		authorization,
 		require_authentication,
 		local_rate_limit,
@@ -6449,6 +6470,10 @@ pub(crate) async fn split_policies_for_target(
 	}
 	if let Some(p) = backend_tunnel {
 		backend_policies.push(BackendTrafficPolicy::Tunnel(p))
+	}
+	if let Some(p) = activation {
+		p.validate()?;
+		backend_policies.push(BackendTrafficPolicy::Activation(p))
 	}
 	if let Some(p) = backend_auth {
 		backend_policies.push(BackendTrafficPolicy::BackendAuth(

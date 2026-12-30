@@ -2,9 +2,11 @@ package agentgateway
 
 import (
 	"encoding/json"
+	"fmt"
 	"iter"
 	"log/slog"
 	"math"
+	"strings"
 	"time"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -58,6 +60,8 @@ type AgentgatewayPolicyList struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.backend) || !has(self.backend.mcp) || ((!has(self.targetRefs) || !self.targetRefs.exists(t, t.kind == 'AgentgatewayBackend' && has(t.sectionName))) && (!has(self.targetSelectors) || !self.targetSelectors.exists(t, t.kind == 'AgentgatewayBackend' && has(t.sectionName))))",message="backend.mcp may not target an AgentgatewayBackend sectionName"
 // +kubebuilder:validation:XValidation:rule="!has(self.backend) || !has(self.backend.ai) || ((!has(self.targetRefs) || !self.targetRefs.exists(t, t.kind == 'Service')) && (!has(self.targetSelectors) || !self.targetSelectors.exists(t, t.kind == 'Service')))",message="backend.ai may not be used with a Service target"
 // +kubebuilder:validation:XValidation:rule="!has(self.backend) || !has(self.backend.sessionAffinity) || ((!has(self.targetRefs) || !self.targetRefs.exists(t, t.kind == 'AgentgatewayBackend' && has(t.sectionName))) && (!has(self.targetSelectors) || !self.targetSelectors.exists(t, t.kind == 'AgentgatewayBackend' && has(t.sectionName))))",message="backend.sessionAffinity must target the whole AgentgatewayBackend, not an individual AI provider"
+// +kubebuilder:validation:XValidation:rule="!has(self.backend) || !has(self.backend.activation) || !has(self.targetRefs) || self.targetRefs.all(t, t.kind in ['Service', 'HTTPRoute', 'GRPCRoute'])",message="backend.activation may only target a Service, HTTPRoute, or GRPCRoute"
+// +kubebuilder:validation:XValidation:rule="!has(self.backend) || !has(self.backend.activation) || !has(self.targetSelectors) || self.targetSelectors.all(t, t.kind in ['Service', 'HTTPRoute', 'GRPCRoute'])",message="backend.activation may only target a Service, HTTPRoute, or GRPCRoute"
 // +kubebuilder:validation:XValidation:rule="!(has(self.traffic) && has(self.traffic.jwtAuthentication) && has(self.backend) && has(self.backend.mcp) && has(self.backend.mcp.authentication))",message="traffic.jwtAuthentication may not be used with backend.mcp.authentication in the same policy"
 // +kubebuilder:validation:XValidation:rule="has(self.frontend) && has(self.targetRefs) ? self.targetRefs.all(t, t.kind == 'Gateway') : true",message="the 'frontend' field can only target a Gateway"
 // +kubebuilder:validation:XValidation:rule="has(self.frontend) && has(self.targetSelectors) ? self.targetSelectors.all(t, t.kind == 'Gateway') : true",message="the 'frontend' field can only target a Gateway"
@@ -123,7 +127,7 @@ type AgentgatewayPolicySpec struct {
 	// settings have their own merge rules. Use `sectionName` for a listener, route rule, numeric
 	// Service port, or AI provider or MCP target name.
 	// +optional
-	Backend *BackendFull `json:"backend,omitempty"`
+	Backend *BackendPolicy `json:"backend,omitempty"`
 }
 
 type PolicyStrategy struct {
@@ -175,6 +179,32 @@ type SessionAffinity struct {
 	// For example, `request.headers["x-session-id"]` or `string(source.address)`.
 	// +required
 	Source CELExpression `json:"source"`
+}
+
+// Holds requests for a Service that has no ready endpoints until an endpoint
+// appears, instead of failing them immediately. This lets a workload that was
+// scaled to zero receive traffic while it starts.
+//
+// Each proxy counts held requests per Service, across all of its ports and
+// routes. A request that waits longer than `maxWait`, or that arrives when the
+// count has reached its `maxPendingRequests`, fails with
+// `503 Service Unavailable`. The route request timeout still applies while a
+// request is held.
+type BackendActivation struct {
+	// Maximum time a request waits for an endpoint. Must be between 1ms and 2m.
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1ms') && duration(self) <= duration('2m')",message="maxWait must be between 1ms and 2m"
+	// +required
+	MaxWait Duration `json:"maxWait"`
+
+	// Admission threshold for held requests. Each proxy keeps one held-request
+	// count per Service, shared across all of its ports and routes, and holds a
+	// request only while that count is below the `maxPendingRequests` of the
+	// policy that applies to the request. When policies with different values
+	// apply to one Service, each request is checked against its own value.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1024
+	// +required
+	MaxPendingRequests int32 `json:"maxPendingRequests"`
 }
 
 // PolicyBackendEndpoint identifies a backend used by policy features.
@@ -376,6 +406,31 @@ type BackendWithAI struct {
 	Health *Health `json:"health,omitempty"`
 }
 
+// BackendPolicy holds AgentgatewayPolicy backend settings, which add policy-only
+// fields to the settings that an AgentgatewayBackend also accepts inline.
+// +kubebuilder:validation:AtLeastOneFieldSet
+// +kubebuilder:validation:OverrideXValidation:messageContains="at least one of the fields in [ai auth"
+type BackendPolicy struct {
+	BackendFull `json:",inline"`
+
+	// Holds requests while the target Service has no ready endpoints.
+	// Only valid when the policy targets a Service, HTTPRoute, or GRPCRoute.
+	// Without sectionName, a Service target applies to all of its ports; setting
+	// a numeric sectionName limits attachment to that port while sharing the
+	// per-Service pending queue.
+	//
+	// Activation applies only to requests sent to a Kubernetes Service upstream.
+	// AI provider and InferencePool Services, mirrors, and policy callouts fail
+	// fast instead of being held.
+	// MCP Service requests fail fast until the dataplane supports MCP activation.
+	// The proxy does not start the workload: an external autoscaler must scale it
+	// from `agentgateway_backend_activation_pending_requests` and
+	// `agentgateway_requests_active`. A shorter route request timeout still ends
+	// the hold before `maxWait`.
+	// +optional
+	Activation *BackendActivation `json:"activation,omitempty"`
+}
+
 // +kubebuilder:validation:AtLeastOneFieldSet
 type BackendFull struct {
 	BackendSimple `json:",inline"`
@@ -454,7 +509,12 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 }
 
 func (d Duration) MarshalJSON() ([]byte, error) {
-	return json.Marshal(d.Duration.String())
+	s := d.Duration.String()
+	if d.Duration > 0 && d.Duration%time.Millisecond == 0 && strings.Contains(s, ".") {
+		whole := d.Duration.Truncate(time.Second)
+		s = fmt.Sprintf("%s%dms", whole, (d.Duration - whole).Milliseconds())
+	}
+	return json.Marshal(s)
 }
 
 // +kubebuilder:validation:MinLength=1

@@ -275,6 +275,7 @@ impl tower::Service<::http::Request<tonic::body::Body>> for GrpcChannel {
 						target,
 						connection: transport.into(),
 						dynamic_backend: false,
+						pending_demand: None,
 					})
 					.await?,
 			)

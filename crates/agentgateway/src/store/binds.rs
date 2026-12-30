@@ -322,6 +322,8 @@ pub struct BackendPolicies {
 
 	pub health: Option<health::Policy>,
 
+	pub activation: Option<crate::proxy::activation::Policy>,
+
 	/// Internal-only override for destination endpoint selection.
 	/// Used for stateful MCP routing (session affinity).
 	/// Not exposed through config - set programmatically only.
@@ -379,6 +381,7 @@ impl BackendPolicies {
 			transformation: other.transformation.or(self.transformation),
 			session_affinity: other.session_affinity.or(self.session_affinity),
 			health: other.health.or(self.health),
+			activation: other.activation.or(self.activation),
 			override_dest: other.override_dest.or(self.override_dest),
 		}
 	}
@@ -1498,6 +1501,9 @@ impl Store {
 				},
 				BackendTrafficPolicy::Health(p) => {
 					pol.health.get_or_insert_with(|| p.clone());
+				},
+				BackendTrafficPolicy::Activation(p) => {
+					pol.activation.get_or_insert(*p);
 				},
 				BackendTrafficPolicy::RequestMirror(p) => {
 					if pol.request_mirror.is_empty() {

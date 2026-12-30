@@ -1,0 +1,149 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: grpc-svc
+  namespace: default
+spec:
+  ports:
+    - name: grpc
+      port: 9000
+      appProtocol: kubernetes.io/h2c
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: grpc
+  namespace: default
+spec:
+  parentRefs:
+    - name: test
+  rules:
+    - name: rule1
+      backendRefs:
+        - name: grpc-svc
+          port: 9000
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: activation-http
+  namespace: default
+spec:
+  targetRefs:
+    - kind: HTTPRoute
+      name: test
+      group: gateway.networking.k8s.io
+  backend:
+    activation:
+      maxWait: 2m
+      maxPendingRequests: 1024
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: activation-grpc
+  namespace: default
+spec:
+  targetRefs:
+    - kind: GRPCRoute
+      name: grpc
+      group: gateway.networking.k8s.io
+      sectionName: rule1
+  backend:
+    activation:
+      maxWait: 10s
+      maxPendingRequests: 5
+
+---
+# Output
+output:
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      backend:
+        activation:
+          maxPendingRequests: 5
+          maxWait: 10s
+      key: backend/default/activation-grpc:activation:default/grpc/rule1
+      name:
+        kind: AgentgatewayPolicy
+        name: activation-grpc
+        namespace: default
+      target:
+        route:
+          kind: GRPCRoute
+          name: grpc
+          namespace: default
+          routeRule: rule1
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      backend:
+        activation:
+          maxPendingRequests: 1024
+          maxWait: 120s
+      key: backend/default/activation-http:activation:default/test
+      name:
+        kind: AgentgatewayPolicy
+        name: activation-http
+        namespace: default
+      target:
+        route:
+          kind: HTTPRoute
+          name: test
+          namespace: default
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: activation-grpc
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: Policy accepted
+        reason: Valid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: activation-http
+    namespace: default
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: Policy accepted
+        reason: Valid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway

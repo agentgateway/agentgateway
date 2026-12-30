@@ -1022,6 +1022,7 @@ pub struct ProxyInputs {
 	pub ca: Option<Arc<CaClient>>,
 	pub spiffe: Option<Arc<control::spiffe::SpiffeClient>>,
 	pub admission: Arc<proxy::admission::AdmissionRegistry>,
+	pub activation: Arc<proxy::activation::ActivationRegistry>,
 }
 
 impl ProxyInputs {
@@ -1053,6 +1054,7 @@ impl ProxyInputs {
 			ca,
 			spiffe,
 			admission: Default::default(),
+			activation: Default::default(),
 		}
 	}
 }

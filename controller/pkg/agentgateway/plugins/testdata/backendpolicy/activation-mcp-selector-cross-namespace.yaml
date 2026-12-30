@@ -1,0 +1,186 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: granted-ns
+  labels:
+    env: mcp
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: denied-ns
+  labels:
+    env: mcp
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-selected
+  namespace: granted-ns
+  labels:
+    app: mcp-selected
+spec:
+  ports:
+    - name: mcp
+      port: 8080
+      appProtocol: agentgateway.dev/mcp
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-selected
+  namespace: denied-ns
+  labels:
+    app: mcp-selected
+spec:
+  ports:
+    - name: mcp
+      port: 8080
+      appProtocol: agentgateway.dev/mcp
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: mcp-remote-be
+  namespace: default
+spec:
+  mcp:
+    targets:
+      - name: tools
+        selector:
+          namespaces:
+            matchLabels:
+              env: mcp
+          services:
+            matchLabels:
+              app: mcp-selected
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: mcp-remote-route
+  namespace: default
+spec:
+  parentRefs:
+    - name: test
+  rules:
+    - backendRefs:
+        - group: agentgateway.dev
+          kind: AgentgatewayBackend
+          name: mcp-remote-be
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: activation
+  namespace: granted-ns
+spec:
+  targetRefs:
+    - kind: Service
+      name: mcp-selected
+      group: ""
+  backend:
+    activation:
+      maxWait: 30s
+      maxPendingRequests: 100
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: activation
+  namespace: denied-ns
+spec:
+  targetRefs:
+    - kind: Service
+      name: mcp-selected
+      group: ""
+  backend:
+    activation:
+      maxWait: 30s
+      maxPendingRequests: 100
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-mcp-backend
+  namespace: granted-ns
+spec:
+  from:
+    - group: agentgateway.dev
+      kind: AgentgatewayBackend
+      namespace: default
+  to:
+    - group: ""
+      kind: Service
+
+---
+# Output
+output:
+- gateway:
+    Name: test
+    Namespace: default
+  resource:
+    policy:
+      backend:
+        activation:
+          maxPendingRequests: 100
+          maxWait: 30s
+      key: backend/granted-ns/activation:activation:granted-ns/mcp-selected.granted-ns.svc.cluster.local
+      name:
+        kind: AgentgatewayPolicy
+        name: activation
+        namespace: granted-ns
+      target:
+        service:
+          hostname: mcp-selected.granted-ns.svc.cluster.local
+          namespace: granted-ns
+status:
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: activation
+    namespace: denied-ns
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: agentgateway.dev
+        name: StatusSummary
+      conditions:
+      - lastTransitionTime: fake
+        message: Policy accepted
+        reason: Valid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: 'Policy is not attached: Service denied-ns/mcp-selected is not attached
+          to any Gateway'
+        reason: Pending
+        status: "False"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway
+- apiVersion: agentgateway.dev/v1alpha1
+  kind: AgentgatewayPolicy
+  metadata:
+    name: activation
+    namespace: granted-ns
+  spec: null
+  status:
+    ancestors:
+    - ancestorRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test
+        namespace: default
+      conditions:
+      - lastTransitionTime: fake
+        message: Policy accepted
+        reason: Valid
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: Attached to all targets
+        reason: Attached
+        status: "True"
+        type: Attached
+      controllerName: agentgateway.dev/agentgateway

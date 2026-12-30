@@ -324,7 +324,10 @@ func TranslateAgentgatewayPolicy(
 		}, existingStatus, policy.Generation, attachmentErrorConditionMap(baseConds, attachmentErrors), controller))
 	}
 
-	deprecations := BackendPolicyDeprecations(policy.Spec.Backend, "spec.backend")
+	var deprecations []string
+	if policy.Spec.Backend != nil {
+		deprecations = BackendPolicyDeprecations(&policy.Spec.Backend.BackendFull, "spec.backend")
+	}
 	for i := range ancestors {
 		ancestors[i].Conditions = UpdateDeprecatedCondition(ancestors[i].Conditions, policy.Generation, deprecations)
 	}
@@ -2775,7 +2778,7 @@ func referencedBackendRefsFromPolicy(policy *agentgateway.AgentgatewayPolicy) []
 		}
 	}
 	if s.Backend != nil {
-		BackendReferencesFromBackendPolicy(s.Backend, app)
+		BackendReferencesFromBackendPolicy(&s.Backend.BackendFull, app)
 	}
 	return backends
 }

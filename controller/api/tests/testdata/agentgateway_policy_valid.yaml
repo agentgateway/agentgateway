@@ -1898,3 +1898,48 @@ spec:
           signingKeyRef:
             name: oidc-client-key
       redirectURI: https://app.example.com/oauth/callback
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-activation-service-port
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: scaled
+    sectionName: "8080"
+  backend:
+    activation:
+      maxWait: 1ms
+      maxPendingRequests: 1
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-activation-service-selector
+spec:
+  targetSelectors:
+  - group: ""
+    kind: Service
+    matchLabels:
+      app: scaled
+  backend:
+    activation:
+      maxWait: 2m
+      maxPendingRequests: 1024
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: backend-activation-grpcroute-rule
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: GRPCRoute
+    name: dummy
+    sectionName: rule1
+  backend:
+    activation:
+      maxWait: 10s
+      maxPendingRequests: 10
