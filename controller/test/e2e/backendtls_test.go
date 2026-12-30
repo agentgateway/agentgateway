@@ -54,6 +54,73 @@ func TestBackendTLSPolicyAndStatus(tt *testing.T) {
 	})
 }
 
+// A BackendTLSPolicy whose target no route references must still get a status ancestor
+// against the target itself, and switch to the Gateway ancestor once routed (issue #4553).
+func TestBackendTLSPolicyUnroutedStatus(tt *testing.T) {
+	t := New(tt, base.WithMinGwApiVersion(base.GwApiRequireBackendTLSPolicy))
+	t.Apply(manifest("backendtls", "unrouted.yaml"))
+
+	policy := &gwv1.BackendTLSPolicy{
+		Name:      "unrouted-tls-policy",
+		Namespace: base.Namespace,
+	}
+	err := t.TestInstallation.ClusterContext.ControllerClient.Get(t.Ctx, client.ObjectKeyFromObject(policy), policy)
+	assert.NoError(t, err)
+	accepted := metav1.Condition{
+		Type:               string(gwv1.PolicyConditionAccepted),
+		Status:             metav1.ConditionTrue,
+		Reason:             string(gwv1.PolicyReasonAccepted),
+		ObservedGeneration: policy.Generation,
+	}
+	targetRef := gwv1.ParentReference{
+		Group:     ptr.To(gwv1.Group("agentgateway.dev")),
+		Kind:      ptr.To(gwv1.Kind("AgentgatewayBackend")),
+		Namespace: ptr.To(gwv1.Namespace(base.Namespace)),
+		Name:      "unrouted-backend",
+	}
+	assertBackendTLSPolicyAncestor(t, policy, targetRef, accepted)
+
+	t.Apply(manifest("backendtls", "unrouted-route.yaml"))
+	gatewayRef := gwv1.ParentReference{
+		Group:     ptr.To(gwv1.Group("gateway.networking.k8s.io")),
+		Kind:      ptr.To(gwv1.Kind("Gateway")),
+		Namespace: ptr.To(gwv1.Namespace(base.Namespace)),
+		Name:      "gateway",
+	}
+	assertBackendTLSPolicyAncestor(t, policy, gatewayRef, accepted)
+
+	t.Delete(manifest("backendtls", "unrouted-route.yaml"))
+	assertBackendTLSPolicyAncestor(t, policy, targetRef, accepted)
+}
+
+func assertBackendTLSPolicyAncestor(t base.Test, policy *gwv1.BackendTLSPolicy, ref gwv1.ParentReference, inCondition metav1.Condition) {
+	t.Helper()
+	retry.UntilSuccessOrFail(t, func() error {
+		tlsPol := &gwv1.BackendTLSPolicy{}
+		if err := t.TestInstallation.ClusterContext.ControllerClient.Get(t.Ctx, client.ObjectKeyFromObject(policy), tlsPol); err != nil {
+			return err
+		}
+		if len(tlsPol.Status.Ancestors) != 1 {
+			return fmt.Errorf("ancestors length = %d, want 1", len(tlsPol.Status.Ancestors))
+		}
+		got := tlsPol.Status.Ancestors[0].AncestorRef
+		if ptr.Deref(got.Group, "") != ptr.Deref(ref.Group, "") ||
+			ptr.Deref(got.Kind, "") != ptr.Deref(ref.Kind, "") ||
+			ptr.Deref(got.Namespace, "") != ptr.Deref(ref.Namespace, "") ||
+			got.Name != ref.Name {
+			return fmt.Errorf("ancestor ref = %+v, want %+v", got, ref)
+		}
+		cond := meta.FindStatusCondition(tlsPol.Status.Ancestors[0].Conditions, inCondition.Type)
+		if cond == nil {
+			return fmt.Errorf("policy should have condition %s", inCondition.Type)
+		}
+		if cond.Status != inCondition.Status || cond.Reason != inCondition.Reason || cond.ObservedGeneration != inCondition.ObservedGeneration {
+			return fmt.Errorf("condition = %+v, want status=%s reason=%s observedGeneration=%d", cond, inCondition.Status, inCondition.Reason, inCondition.ObservedGeneration)
+		}
+		return nil
+	})
+}
+
 func assertBackendTLSPolicyStatus(t base.Test, policy *gwv1.BackendTLSPolicy, inCondition metav1.Condition) {
 	t.Helper()
 	retry.UntilSuccessOrFail(t, func() error {

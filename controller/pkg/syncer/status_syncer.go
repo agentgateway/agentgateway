@@ -201,8 +201,9 @@ func NewAgwStatusSyncer(
 			},
 		},
 		backendTLSPolicies: StatusSyncer[*gwv1.BackendTLSPolicy, gwv1.PolicyStatus]{
-			Name:   "backendTLSPolicy",
-			Client: kclient.NewFilteredDelayed[*gwv1.BackendTLSPolicy](client, wellknown.BackendTLSPolicyGVR, f),
+			Name:           "backendTLSPolicy",
+			ControllerName: controllerName,
+			Client:         kclient.NewFilteredDelayed[*gwv1.BackendTLSPolicy](client, wellknown.BackendTLSPolicyGVR, f),
 			Build: func(om metav1.ObjectMeta, s gwv1.PolicyStatus) *gwv1.BackendTLSPolicy {
 				return &gwv1.BackendTLSPolicy{
 					ObjectMeta: om,
@@ -385,8 +386,12 @@ func (s StatusSyncer[O, S]) ApplyStatus(ctx context.Context, obj status.Resource
 		case gwv1.PolicyStatus:
 			// PolicyStatus is multi-writer across controllers, so preserve entries not owned by our controller.
 			// NOTE: We can only merge if the current object is the expected type.
-			curPol, ok := any(current).(*agentgateway.AgentgatewayPolicy)
-			if ok {
+			switch curPol := any(current).(type) {
+			case *agentgateway.AgentgatewayPolicy:
+				merged := desired
+				merged.Ancestors = mergePolicyAncestorStatuses(s.ControllerName, curPol.Status.Ancestors, desired.Ancestors)
+				mergedAny = merged
+			case *gwv1.BackendTLSPolicy:
 				merged := desired
 				merged.Ancestors = mergePolicyAncestorStatuses(s.ControllerName, curPol.Status.Ancestors, desired.Ancestors)
 				mergedAny = merged

@@ -216,6 +216,75 @@ func TestStatusSyncerApplyStatus_MergesInferencePoolParents(t *testing.T) {
 	}, client.updated.Status.Parents)
 }
 
+// BackendTLSPolicy status is multi-writer; ApplyStatus must preserve foreign ancestors
+// from the live object instead of replacing the whole status with the translator snapshot.
+func TestStatusSyncerApplyStatus_MergesBackendTLSPolicyAncestors(t *testing.T) {
+	our := "agentgateway.dev/agentgateway"
+	other := "kgateway.dev/kgateway"
+	ancestor := func(controller, name, message string) gwv1.PolicyAncestorStatus {
+		return gwv1.PolicyAncestorStatus{
+			ControllerName: gwv1.GatewayController(controller),
+			AncestorRef:    gwv1.ParentReference{Name: gwv1.ObjectName(name)},
+			Conditions:     []metav1.Condition{{Type: "Accepted", Message: message}},
+		}
+	}
+	current := &gwv1.BackendTLSPolicy{
+		Name:            "tls",
+		Namespace:       "default",
+		ResourceVersion: "2",
+		Status: gwv1.PolicyStatus{Ancestors: []gwv1.PolicyAncestorStatus{
+			ancestor("", "istio", "current istio status"),
+			ancestor(other, "other", "current other status"),
+			ancestor(our, "stale", "our stale status"),
+		}},
+	}
+	desired := gwv1.PolicyStatus{Ancestors: []gwv1.PolicyAncestorStatus{
+		ancestor("", "istio", "stale istio status"),
+		ancestor(other, "other", "stale other status"),
+		ancestor("deleted.example/controller", "deleted", "gone"),
+		ancestor(our, "z", "our z"),
+		ancestor(our, "m", "our m"),
+	}}
+	client := &backendTLSPolicyStatusClient{current: current}
+	syncer := StatusSyncer[*gwv1.BackendTLSPolicy, gwv1.PolicyStatus]{
+		Name:           "backendTLSPolicy",
+		ControllerName: our,
+		Client:         client,
+		Build: func(om metav1.ObjectMeta, status gwv1.PolicyStatus) *gwv1.BackendTLSPolicy {
+			return &gwv1.BackendTLSPolicy{ObjectMeta: om, Status: status}
+		},
+	}
+	statusAny := any(desired)
+
+	syncer.ApplyStatus(context.Background(), syncstatus.Resource{
+		Name: current.Name, Namespace: current.Namespace,
+	}, &statusAny)
+
+	require.NotNil(t, client.updated)
+	require.Equal(t, current.ResourceVersion, client.updated.ResourceVersion)
+	require.Equal(t, []gwv1.PolicyAncestorStatus{
+		current.Status.Ancestors[0],
+		current.Status.Ancestors[1],
+		desired.Ancestors[4],
+		desired.Ancestors[3],
+	}, client.updated.Status.Ancestors)
+}
+
+type backendTLSPolicyStatusClient struct {
+	kclient.Client[*gwv1.BackendTLSPolicy]
+	current *gwv1.BackendTLSPolicy
+	updated *gwv1.BackendTLSPolicy
+}
+
+func (c *backendTLSPolicyStatusClient) Get(_, _ string) *gwv1.BackendTLSPolicy {
+	return c.current.DeepCopy()
+}
+
+func (c *backendTLSPolicyStatusClient) UpdateStatusNoResponse(pol *gwv1.BackendTLSPolicy) error {
+	c.updated = pol.DeepCopy()
+	return nil
+}
+
 type inferencePoolStatusClient struct {
 	kclient.Client[*inf.InferencePool]
 	current *inf.InferencePool

@@ -16,9 +16,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	inf "sigs.k8s.io/gateway-api-inference-extension/api/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/api"
+	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/policyselection"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
@@ -50,7 +52,7 @@ func NewBackendTLSPluginWithTargetBuilders(agw *AgwCollections, targetBuilders m
 			wellknown.BackendTLSPolicyGVK.GroupKind(): {
 				Build: func(input PolicyPluginInput) (krt.StatusCollection[controllers.Object, any], krt.Collection[AgwPolicy]) {
 					st, o := krt.NewStatusManyCollection(agw.BackendTLSPolicies, func(krtctx krt.HandlerContext, btls *gwv1.BackendTLSPolicy) (*gwv1.PolicyStatus, []AgwPolicy) {
-						return translatePoliciesForBackendTLS(krtctx, agw.ControllerName, input.References, agw.ConfigMaps, agw.ClusterTrustBundles, agw.Secrets, agw.Services, targetBuilders, backendTLSTargetIndex, agw.Gateways, btls)
+						return translatePoliciesForBackendTLS(krtctx, agw.ControllerName, input.References, agw.ConfigMaps, agw.ClusterTrustBundles, agw.Secrets, agw.Services, agw.Backends, agw.InferencePools, targetBuilders, backendTLSTargetIndex, agw.Gateways, btls)
 					}, agw.KrtOpts.ToOptions("policies/BackendTLS")...)
 					return ConvertStatusCollection(st, agw.KrtOpts.ToOptions, "policies/BackendTLS"), o
 				},
@@ -68,6 +70,8 @@ func translatePoliciesForBackendTLS(
 	clusterTrustBundles krt.Collection[*certificatesv1.ClusterTrustBundle],
 	secrets krt.Collection[*corev1.Secret],
 	svcs krt.Collection[*corev1.Service],
+	backends krt.Collection[*agentgateway.AgentgatewayBackend],
+	pools krt.Collection[*inf.InferencePool],
 	targetBuilders map[schema.GroupKind]BackendTLSTargetBuilder,
 	targetIndex krt.Index[utils.TypedNamespacedName, *gwv1.BackendTLSPolicy],
 	gateways krt.Collection[*gwv1.Gateway],
@@ -109,11 +113,12 @@ func translatePoliciesForBackendTLS(
 		return nil
 	})
 
-	// Ideally we would report status for an unknown reference. However, Gateway API has decided we should report 1 status
-	// per Gateway, instead of per-Backend. This is questionable for users, but also means we don't have to worry about
-	// telling users if a reference is invalid and should just silently fail...
+	// Gateway API expects one status per Gateway ancestor. When no Gateway reaches a target,
+	// we fall back to reporting against the target itself so the policy still gets a status.
 	uniqueGateways := sets.New[types.NamespacedName]()
 	gatewayClientCertErrors := map[types.NamespacedName]*ConfigError{}
+	// Targets with a supported kind, reported as fallback ancestors when no Gateway reaches them.
+	var fallbackTargets []gwv1.LocalPolicyTargetReferenceWithSectionName
 	for _, target := range btls.Spec.TargetRefs {
 		var policyTarget *api.PolicyTarget
 
@@ -125,16 +130,6 @@ func translatePoliciesForBackendTLS(
 
 		gatewayTargets := references.LookupGatewaysForBackend(krtctx, tgtRef).UnsortedList()
 		uniqueGateways = uniqueGateways.InsertAll(gatewayTargets...)
-
-		backendTLSPoliciesForThisTarget := targetIndex.Fetch(krtctx, tgtRef)
-		if err := checkConflicted(btls, target, backendTLSPoliciesForThisTarget); err != nil {
-			conds[string(gwv1.PolicyConditionAccepted)].Error = &ConfigError{
-				Reason:  string(gwv1.PolicyReasonConflicted),
-				Message: err.Error(),
-			}
-			// We cannot send this policy to agentgateway, as it would not know the priority logic.
-			continue
-		}
 
 		targetGK := schema.GroupKind{Group: string(target.Group), Kind: string(target.Kind)}
 		switch targetGK {
@@ -180,6 +175,18 @@ func translatePoliciesForBackendTLS(
 			}
 		}
 
+		fallbackTargets = append(fallbackTargets, target)
+
+		backendTLSPoliciesForThisTarget := targetIndex.Fetch(krtctx, tgtRef)
+		if err := checkConflicted(btls, target, backendTLSPoliciesForThisTarget); err != nil {
+			conds[string(gwv1.PolicyConditionAccepted)].Error = &ConfigError{
+				Reason:  string(gwv1.PolicyReasonConflicted),
+				Message: err.Error(),
+			}
+			// We cannot send this policy to agentgateway, as it would not know the priority logic.
+			continue
+		}
+
 		baseTLS := &api.BackendPolicySpec_BackendTLS{
 			Root: caCert,
 			// Validation.Hostname is a required value and validated with CEL
@@ -219,9 +226,10 @@ func translatePoliciesForBackendTLS(
 	ancestorStatus := make([]gwv1.PolicyAncestorStatus, 0, uniqueGateways.Len())
 	for _, g := range slices.SortBy(uniqueGateways.UnsortedList(), types.NamespacedName.String) {
 		pr := gwv1.ParentReference{
-			Group: new(gwv1.Group(gvk.KubernetesGateway.Group)),
-			Kind:  new(gwv1.Kind(gvk.KubernetesGateway.Kind)),
-			Name:  gwv1.ObjectName(g.Name),
+			Group:     new(gwv1.Group(gvk.KubernetesGateway.Group)),
+			Kind:      new(gwv1.Kind(gvk.KubernetesGateway.Kind)),
+			Namespace: new(gwv1.Namespace(g.Namespace)),
+			Name:      gwv1.ObjectName(g.Name),
 		}
 		gatewayConds := conds
 		if err := gatewayClientCertErrors[g]; err != nil {
@@ -230,8 +238,52 @@ func translatePoliciesForBackendTLS(
 		}
 		ancestorStatus = append(ancestorStatus, SetAncestorStatus(pr, status, btls.Generation, gatewayConds, gwv1.GatewayController(controllerName)))
 	}
+	if uniqueGateways.Len() == 0 {
+		// No Gateway reaches any target. Report against the targets themselves so the policy
+		// still gets a status entry; a Gateway ancestor supersedes these once a route attaches.
+		for _, target := range fallbackTargets {
+			pr := gwv1.ParentReference{
+				Group:       new(target.Group),
+				Kind:        new(target.Kind),
+				Namespace:   new(gwv1.Namespace(btls.Namespace)),
+				Name:        target.Name,
+				SectionName: target.SectionName,
+			}
+			targetConds := conds
+			if !backendTLSTargetExists(krtctx, target, btls.Namespace, svcs, backends, pools) {
+				targetConds = copyConditionMap(conds)
+				targetConds[string(gwv1.PolicyConditionAccepted)].Error = &ConfigError{
+					Reason:  string(gwv1.PolicyReasonTargetNotFound),
+					Message: fmt.Sprintf("%s %s/%s not found", target.Kind, btls.Namespace, target.Name),
+				}
+			}
+			ancestorStatus = append(ancestorStatus, SetAncestorStatus(pr, status, btls.Generation, targetConds, gwv1.GatewayController(controllerName)))
+		}
+	}
 	status.Ancestors = MergeAncestors(controllerName, status.Ancestors, ancestorStatus)
 	return status, policies
+}
+
+// backendTLSTargetExists reports whether a fallback target object exists. Extension kinds are assumed to exist.
+func backendTLSTargetExists(
+	krtctx krt.HandlerContext,
+	target gwv1.LocalPolicyTargetReferenceWithSectionName,
+	namespace string,
+	svcs krt.Collection[*corev1.Service],
+	backends krt.Collection[*agentgateway.AgentgatewayBackend],
+	pools krt.Collection[*inf.InferencePool],
+) bool {
+	nn := types.NamespacedName{Namespace: namespace, Name: string(target.Name)}
+	switch (schema.GroupKind{Group: string(target.Group), Kind: string(target.Kind)}) {
+	case schema.GroupKind{Kind: wellknown.ServiceKind}:
+		return ptr.Flatten(krt.FetchOne(krtctx, svcs, krt.FilterObjectName(nn))) != nil
+	case wellknown.AgentgatewayBackendGVK.GroupKind():
+		return ResourceExists(krtctx, backends, nn.String())
+	case wellknown.InferencePoolGVK.GroupKind():
+		return ResourceExists(krtctx, pools, nn.String())
+	default:
+		return true
+	}
 }
 
 // checkConflicted verifies if this target for this BackendTLSPolicy is conflicted.

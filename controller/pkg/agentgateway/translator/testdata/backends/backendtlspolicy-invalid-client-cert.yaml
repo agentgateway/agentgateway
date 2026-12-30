@@ -83,6 +83,7 @@ status:
         group: gateway.networking.k8s.io
         kind: Gateway
         name: basic
+        namespace: default
       conditions:
       - lastTransitionTime: fake
         message: Gateway.spec.tls.backend.clientCertificateRef Secret not found
