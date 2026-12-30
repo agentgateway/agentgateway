@@ -79,23 +79,28 @@ pub(crate) fn read_request_cookie<'a>(req: &'a Request, name: &str) -> Option<Co
 }
 
 pub(crate) fn strip_request_cookies_by_prefix(req: &mut Request, prefix: &str) {
+	let prefix = prefix.as_bytes();
 	if !req
 		.headers()
 		.get_all(header::COOKIE)
 		.iter()
-		.any(|v| v.to_str().map_or(true, |v| v.contains(prefix)))
+		.any(|v| v.as_bytes().windows(prefix.len()).any(|w| w == prefix))
 	{
 		return;
 	}
-	let preserved: Vec<String> = iter_request_cookies(req)
-		.filter(|cookie| !cookie.name().starts_with(prefix))
-		.map(|cookie| cookie.to_string())
+	let preserved: Vec<&[u8]> = req
+		.headers()
+		.get_all(header::COOKIE)
+		.iter()
+		.flat_map(|v| v.as_bytes().split(|b| *b == b';'))
+		.map(|cookie| cookie.trim_ascii())
+		.filter(|cookie| !cookie.is_empty() && !cookie.starts_with(prefix))
 		.collect();
+	let preserved = preserved.join(b"; ".as_slice());
 
 	req.headers_mut().remove(header::COOKIE);
 	if !preserved.is_empty() {
-		let hv =
-			HeaderValue::from_str(&preserved.join("; ")).expect("re-joined cookie header is valid");
+		let hv = HeaderValue::from_bytes(&preserved).expect("re-joined cookie header is valid");
 		req.headers_mut().insert(header::COOKIE, hv);
 	}
 }
@@ -1121,6 +1126,59 @@ mod tests {
 			.collect();
 		assert_eq!(cookies, ["upstream=1", "oidc=1", "transaction=1"]);
 		assert_eq!(dest.get(header::LOCATION).unwrap(), "/after-login");
+	}
+
+	fn strip_reserved_cookies(cookies: &[&str]) -> Vec<String> {
+		let mut req = ::http::Request::new(Body::empty());
+		for cookie in cookies {
+			req.headers_mut().append(
+				header::COOKIE,
+				HeaderValue::from_bytes(cookie.as_bytes()).unwrap(),
+			);
+		}
+		strip_request_cookies_by_prefix(&mut req, oidc::RESERVED_COOKIE_PREFIX);
+		req
+			.headers()
+			.get_all(header::COOKIE)
+			.iter()
+			.map(|value| String::from_utf8(value.as_bytes().to_vec()).unwrap())
+			.collect()
+	}
+
+	#[test]
+	fn strip_request_cookies_keeps_non_ascii_header_unchanged() {
+		let cookie = "session=abc; theme=体验";
+		assert_eq!(strip_reserved_cookies(&[cookie]), [cookie]);
+	}
+
+	#[test]
+	fn strip_request_cookies_removes_only_reserved_from_non_ascii_header() {
+		assert_eq!(
+			strip_reserved_cookies(&["agw_oidc_s_test=x; session=abc; theme=体验"]),
+			["session=abc; theme=体验"]
+		);
+	}
+
+	#[test]
+	fn strip_request_cookies_without_cookie_header() {
+		assert!(strip_reserved_cookies(&[]).is_empty());
+	}
+
+	#[test]
+	fn strip_request_cookies_removes_header_with_only_reserved() {
+		assert!(strip_reserved_cookies(&["agw_oidc_s_test=x; agw_oidc_t_test=y"]).is_empty());
+	}
+
+	#[test]
+	fn strip_request_cookies_with_multiple_headers() {
+		assert_eq!(
+			strip_reserved_cookies(&["a=1; b=2", "c=3"]),
+			["a=1; b=2", "c=3"]
+		);
+		assert_eq!(
+			strip_reserved_cookies(&["a=1; agw_oidc_s_test=x", "b=2"]),
+			["a=1; b=2"]
+		);
 	}
 
 	#[test]
