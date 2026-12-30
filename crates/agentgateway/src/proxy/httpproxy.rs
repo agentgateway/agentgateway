@@ -3555,7 +3555,6 @@ async fn send_backend_call(
 	};
 	let span_target = backend_call.span_target;
 	dtrace::trace(|trace| trace.backend_call_started(&call.target));
-	let upstream = inputs.upstream.clone();
 	let llm_logging = log.as_ref().map(|l| llm::LLMLogging {
 		response: l.llm_response.clone(),
 		guardrails: l.guardrails.clone(),
@@ -3564,7 +3563,6 @@ async fn send_backend_call(
 			tool_calls: l.cel.cel_context.needs_llm_tool_calls(),
 		},
 	});
-	let a2a_type = response_policies.a2a_type.clone();
 
 	let outbound_subtype = if backend_call.backend_policies.llm_provider.is_some() {
 		OutboundCallSubtype::Llm
@@ -3615,7 +3613,7 @@ async fn send_backend_call(
 			l.request_processing_duration = Some(l.request_processing_start.elapsed());
 		}
 	});
-	let resp = upstream.call(call).await;
+	let resp = inputs.upstream.call(call).await;
 	if let Some(span) = span.as_deref_mut() {
 		match &resp {
 			Ok(response) => span.record_http_client_status(response.status()),
@@ -3663,7 +3661,7 @@ async fn send_backend_call(
 	}
 	if let Some(a2a_response) = a2a::apply_to_response(
 		backend_call.backend_policies.a2a.as_ref(),
-		a2a_type,
+		response_policies.a2a_type.clone(),
 		&mut resp,
 	)
 	.await
