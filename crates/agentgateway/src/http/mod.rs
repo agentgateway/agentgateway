@@ -1160,6 +1160,12 @@ mod tests {
 	}
 
 	#[test]
+	fn strip_request_cookies_keeps_reserved_prefix_in_value() {
+		let cookie = "a=agw_oidc_x; b=2";
+		assert_eq!(strip_reserved_cookies(&[cookie]), [cookie]);
+	}
+
+	#[test]
 	fn strip_request_cookies_without_cookie_header() {
 		assert!(strip_reserved_cookies(&[]).is_empty());
 	}
