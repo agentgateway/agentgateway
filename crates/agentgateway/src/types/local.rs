@@ -1938,9 +1938,9 @@ impl LocalBackend {
 				}
 				let mut targets = vec![];
 				let mut backends = vec![];
-				for (idx, t) in tgt.targets.iter().enumerate() {
+				for t in tgt.targets.iter() {
 					validate_mcp_target_name(t.name.as_str()).map_err(Error::msg)?;
-					let name = strng::format!("mcp/{}/{}", name.clone(), idx);
+					let name = strng::format!("mcp/{}/{}", name.clone(), t.name);
 					let spec = match t.spec.clone() {
 						LocalMcpTargetSpec::Sse { backend } => {
 							let (bref, path, be) = Self::process_mcp_backend(
