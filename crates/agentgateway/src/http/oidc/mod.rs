@@ -500,8 +500,7 @@ impl crate::store::RequestPolicyTrait for OidcPolicy {
 	) -> Result<PolicyResponse, ProxyError> {
 		let response = match self.handle_logout(req)? {
 			Some(response) => response,
-			None => self
-				.apply(log, req, client.clone())
+			None => Box::pin(self.apply(log, req, client.clone()))
 				.await
 				.map_err(ProxyError::OidcFailure)?,
 		};

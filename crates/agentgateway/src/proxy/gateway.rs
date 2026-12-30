@@ -13,7 +13,6 @@ use agent_hbone::server::H2Request;
 use anyhow::anyhow;
 use bytes::Bytes;
 use futures::pin_mut;
-use futures_util::FutureExt;
 use futures_util::future::{self, Either};
 use http::{HeaderValue, StatusCode, Version, header};
 use hyper_util::rt::TokioIo;
@@ -48,7 +47,7 @@ const CONNECTION_TASK_SIZE: usize = 4 * 1024;
 const HTTP_CONNECTION_FUTURE_SIZE: usize = 4 * 1024;
 // Hyper HTTP/1 reserves the service future even when idle. Only active requests pay for the box.
 const HTTP_SERVICE_FUTURE_SIZE: usize = 128;
-const PROXY_REQUEST_FUTURE_SIZE: usize = 16 * 1024;
+const PROXY_REQUEST_FUTURE_SIZE: usize = 6 * 1024;
 
 #[cfg(test)]
 #[path = "gateway_test.rs"]
@@ -1087,7 +1086,7 @@ impl Gateway {
 				if let Some(buffer) = buffer {
 					req.extensions_mut().insert(BufferLimit::new(buffer));
 				}
-				let req = if pending {
+				let mut req = if pending {
 					let body_pending = service_body_pending.clone();
 					req.map(|b| crate::http::Body::new(TrackBodyEof::new(b, body_pending)))
 				} else {
@@ -1095,18 +1094,20 @@ impl Gateway {
 				};
 
 				let request = async move {
+					let tracer = dtrace::DebugTracer::for_request(&req);
 					let mut response =
-						telemetry::request_scope(dtrace::DebugTracer::maybe_scope(req, |req| async move {
-							proxy.proxy(connection, req).map(Ok::<_, Infallible>).await
+						telemetry::request_scope(dtrace::DebugTracer::maybe_scope(tracer, || {
+							proxy.proxy(connection, &mut req)
 						}))
-						.await?;
+						.await;
+					drop(req);
 					close_if_draining(
 						is_http1,
 						drain_observer.as_ref(),
 						&close_connection,
 						&mut response,
 					);
-					Ok(response.map(|body| body.with_drop_guard(request_permit)))
+					Ok::<_, Infallible>(response.map(|body| body.with_drop_guard(request_permit)))
 				};
 				Either::Right(Box::pin(request.assert_size::<PROXY_REQUEST_FUTURE_SIZE>()))
 					.assert_size::<HTTP_SERVICE_FUTURE_SIZE>()

@@ -591,21 +591,26 @@ fn take_sender(req: &Request) -> Option<(Sender<Message>, u64)> {
 }
 
 impl DebugTracer {
-	pub async fn maybe_scope<F, Fut>(req: Request, f: F) -> Fut::Output
-	where
-		F: FnOnce(Request) -> Fut,
-		Fut: Future,
-	{
-		let Some((tx, request_id)) = take_sender(&req) else {
-			return f(req).await;
-		};
-		let ins = DebugTracer {
-			sender: tx,
+	/// Returns a tracer if there is a watcher for `req`.
+	pub fn for_request(req: &Request) -> Option<Self> {
+		let (sender, request_id) = take_sender(req)?;
+		Some(DebugTracer {
+			sender,
 			request_id,
 			start: Instant::now(),
 			scope_state: Arc::new(Mutex::new(ScopeState { stack: Vec::new() })),
-		};
-		ACTIVE.scope(Some(ins), f(req)).await
+		})
+	}
+	/// Runs `f` with `tracer`, if any.
+	pub async fn maybe_scope<F, Fut>(tracer: Option<Self>, f: F) -> Fut::Output
+	where
+		F: FnOnce() -> Fut,
+		Fut: Future,
+	{
+		match tracer {
+			Some(tracer) => ACTIVE.scope(Some(tracer), f()).await,
+			None => f().await,
+		}
 	}
 	pub fn active() -> Option<Self> {
 		ACTIVE.try_with(Clone::clone).ok().flatten()
@@ -871,7 +876,7 @@ mod tests {
 			.expect("request should build");
 		let expr = Expression::new_strict("request.path").expect("expression should compile");
 
-		DebugTracer::maybe_scope(req, |req| async move {
+		DebugTracer::maybe_scope(DebugTracer::for_request(&req), || async move {
 			let executor = Executor::new_request(&req);
 			let value = executor.eval(&expr).expect("expression should evaluate");
 			assert_eq!(value.as_str().unwrap(), PATH);
@@ -903,8 +908,7 @@ mod tests {
 				.uri(format!("http://example.com{PATH}"))
 				.body(Body::empty())
 				.unwrap();
-			DebugTracer::maybe_scope(req, |req| async move {
-				let _ = req;
+			DebugTracer::maybe_scope(DebugTracer::for_request(&req), || async move {
 				trace(|tracer| tracer.request_started());
 			})
 			.await;
