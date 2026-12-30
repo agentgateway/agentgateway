@@ -54,7 +54,7 @@ output:
   resource:
     listener:
       bindKey: 8080/default/gateway-http
-      key: default/gateway-http.http
+      key: default/gateway-http/http
       name:
         gatewayName: gateway-http
         gatewayNamespace: default
@@ -74,7 +74,7 @@ output:
   resource:
     listener:
       bindKey: 8080/default/gateway-https
-      key: default/gateway-https.https
+      key: default/gateway-https/https
       name:
         gatewayName: gateway-https
         gatewayNamespace: default

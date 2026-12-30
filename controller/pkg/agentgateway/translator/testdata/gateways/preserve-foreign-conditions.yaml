@@ -60,7 +60,7 @@ output:
     listener:
       bindKey: 80/default/test-gateway
       hostname: second.example.com
-      key: default/test-gateway.http
+      key: default/test-gateway/http
       name:
         gatewayName: test-gateway
         gatewayNamespace: default

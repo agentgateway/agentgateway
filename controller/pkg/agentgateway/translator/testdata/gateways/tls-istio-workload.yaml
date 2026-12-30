@@ -46,7 +46,7 @@ output:
   resource:
     listener:
       bindKey: 8443/default/test-gateway
-      key: default/test-gateway.istio-mutual
+      key: default/test-gateway/istio-mutual
       name:
         gatewayName: test-gateway
         gatewayNamespace: default
@@ -60,7 +60,7 @@ output:
   resource:
     listener:
       bindKey: 443/default/test-gateway
-      key: default/test-gateway.istio-simple
+      key: default/test-gateway/istio-simple
       name:
         gatewayName: test-gateway
         gatewayNamespace: default

@@ -71,7 +71,7 @@ output:
         - providers:
           - name: backend
             openai: {}
-      key: default/direct-model/backend.http
+      key: default/direct-model/backend,http
       name:
         name: direct-model
         namespace: default
@@ -88,7 +88,7 @@ output:
   resource:
     listener:
       bindKey: 80/default/model-gateway
-      key: default/model-gateway.http
+      key: default/model-gateway/http
       name:
         gatewayName: model-gateway
         gatewayNamespace: default
@@ -101,12 +101,12 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/direct-model/backend.http
+          backend: default/direct-model/backend,http
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
-      key: default/direct-model.http
-      listenerKey: default/model-gateway.http
+      key: default/direct-model,http
+      listenerKey: default/model-gateway/http
       match:
         model: direct-model
 status:
@@ -147,7 +147,7 @@ status:
     - conditions:
       - lastTransitionTime: fake
         message: 'root model-serving HTTPRoute conflicts with directly attached models
-          on listeners: default/model-gateway.http'
+          on listeners: default/model-gateway/http'
         reason: NoMatchingParent
         status: "False"
         type: Accepted
@@ -226,7 +226,7 @@ status:
         type: Accepted
       - lastTransitionTime: fake
         message: 'root model-serving HTTPRoute conflicts with directly attached models
-          on listeners: default/model-gateway.http'
+          on listeners: default/model-gateway/http'
         reason: ModelRoutingConflict
         status: "False"
         type: ResolvedRefs

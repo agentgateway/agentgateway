@@ -59,7 +59,7 @@ output:
     listener:
       bindKey: 8080/default/test-gateway
       hostname: a.example.com
-      key: default/test-gateway.http-a
+      key: default/test-gateway/http-a
       name:
         gatewayName: test-gateway
         gatewayNamespace: default
@@ -72,7 +72,7 @@ output:
     listener:
       bindKey: 8080/default/test-gateway
       hostname: b.example.com
-      key: default/test-gateway.http-b
+      key: default/test-gateway/http-b
       name:
         gatewayName: test-gateway
         gatewayNamespace: default
@@ -84,7 +84,7 @@ output:
   resource:
     listener:
       bindKey: 443/default/test-gateway
-      key: default/test-gateway.https
+      key: default/test-gateway/https
       name:
         gatewayName: test-gateway
         gatewayNamespace: default

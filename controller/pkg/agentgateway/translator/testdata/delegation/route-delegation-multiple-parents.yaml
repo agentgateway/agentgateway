@@ -91,8 +91,8 @@ output:
         weight: 1
       hostnames:
       - parent1.example
-      key: default/parent1.00.http
-      listenerKey: default/test-gateway.http
+      key: default/parent1,00,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /anything/team2
@@ -110,8 +110,8 @@ output:
         weight: 1
       hostnames:
       - parent2.example
-      key: default/parent2.00.http
-      listenerKey: default/test-gateway.http
+      key: default/parent2,00,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /anything/team2
@@ -131,7 +131,7 @@ output:
             hostname: svc2.team2.svc.cluster.local
             namespace: team2
         weight: 1
-      key: team2/svc2.00.routegroup.default.parent1.team2.wildcard
+      key: team2/svc2,00,routegroup,default/parent1/team2/*
       matches:
       - path:
           exact: /anything/team2/foo

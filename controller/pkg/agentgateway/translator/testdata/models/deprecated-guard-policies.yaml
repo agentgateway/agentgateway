@@ -103,7 +103,7 @@ output:
                       version: DRAFT
             name: backend
             openai: {}
-      key: default/deprecated/backend.llm
+      key: default/deprecated/backend,llm
       name:
         name: deprecated
         namespace: default
@@ -130,7 +130,7 @@ output:
                       version: DRAFT
             name: backend
             openai: {}
-      key: default/migrated/backend.llm
+      key: default/migrated/backend,llm
       name:
         name: migrated
         namespace: default
@@ -147,7 +147,7 @@ output:
   resource:
     listener:
       bindKey: 8080/default/llm-gateway
-      key: default/llm-gateway.llm
+      key: default/llm-gateway/llm
       name:
         gatewayName: llm-gateway
         gatewayNamespace: default
@@ -160,12 +160,12 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/deprecated/backend.llm
+          backend: default/deprecated/backend,llm
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
-      key: default/deprecated.llm
-      listenerKey: default/llm-gateway.llm
+      key: default/deprecated,llm
+      listenerKey: default/llm-gateway/llm
       match:
         model: deprecated
 - gateway:
@@ -175,12 +175,12 @@ output:
     modelRoute:
       concreteModel:
         backend:
-          backend: default/migrated/backend.llm
+          backend: default/migrated/backend,llm
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
-      key: default/migrated.llm
-      listenerKey: default/llm-gateway.llm
+      key: default/migrated,llm
+      listenerKey: default/llm-gateway/llm
       match:
         model: migrated
 status:

@@ -120,7 +120,7 @@ output:
   resource:
     listener:
       bindKey: 8082/default/test-gateway
-      key: default/test-gateway.agw-backend
+      key: default/test-gateway/agw-backend
       name:
         gatewayName: test-gateway
         gatewayNamespace: default
@@ -141,7 +141,7 @@ output:
     listener:
       bindKey: 8080/default/test-gateway
       error: 'filters.requests[0]: unsupported listener filter type "ExtensionRef"'
-      key: default/test-gateway.extension-ref
+      key: default/test-gateway/extension-ref
       name:
         gatewayName: test-gateway
         gatewayNamespace: default
@@ -153,7 +153,7 @@ output:
   resource:
     listener:
       bindKey: 80/default/test-gateway
-      key: default/test-gateway.http
+      key: default/test-gateway/http
       name:
         gatewayName: test-gateway
         gatewayNamespace: default
@@ -175,7 +175,7 @@ output:
       bindKey: 8081/default/test-gateway
       error: 'filters.requests[0]: backend(missing.default.svc.cluster.local) not
         found'
-      key: default/test-gateway.missing-backend
+      key: default/test-gateway/missing-backend
       name:
         gatewayName: test-gateway
         gatewayNamespace: default

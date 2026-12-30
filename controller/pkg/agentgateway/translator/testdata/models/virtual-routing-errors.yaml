@@ -135,7 +135,7 @@ output:
         - providers:
           - name: backend
             openai: {}
-      key: default/wildcard-model/backend.llm
+      key: default/wildcard-model/backend,llm
       name:
         name: wildcard-model
         namespace: default
@@ -152,7 +152,7 @@ output:
   resource:
     listener:
       bindKey: 80/default/virtual-model-errors
-      key: default/virtual-model-errors.llm
+      key: default/virtual-model-errors/llm
       name:
         gatewayName: virtual-model-errors
         gatewayNamespace: default
@@ -163,8 +163,8 @@ output:
     Namespace: default
   resource:
     modelRoute:
-      key: default/callout-cross-namespace-without-grant.llm
-      listenerKey: default/virtual-model-errors.llm
+      key: default/callout-cross-namespace-without-grant,llm
+      listenerKey: default/virtual-model-errors/llm
       match:
         model: callout-cross-namespace-without-grant
       virtualModel:
@@ -176,25 +176,25 @@ output:
     Namespace: default
   resource:
     modelRoute:
-      key: default/conditional-invalid-when.llm
-      listenerKey: default/virtual-model-errors.llm
+      key: default/conditional-invalid-when,llm
+      listenerKey: default/virtual-model-errors/llm
       match:
         model: conditional-invalid-when
       virtualModel:
         conditional:
           targets:
           - model: gpt-premium
-            route: default/wildcard-model.llm
+            route: default/wildcard-model,llm
             when: request.headers["x-tier" == "premium"
           - model: gpt-working
-            route: default/wildcard-model.llm
+            route: default/wildcard-model,llm
 - gateway:
     Name: virtual-model-errors
     Namespace: default
   resource:
     modelRoute:
-      key: default/conditional-missing-model-target.llm
-      listenerKey: default/virtual-model-errors.llm
+      key: default/conditional-missing-model-target,llm
+      listenerKey: default/virtual-model-errors/llm
       match:
         model: conditional-missing-model-target
       virtualModel:
@@ -204,14 +204,14 @@ output:
             model: does-not-exist
             when: request.headers["x-use-missing"] == "true"
           - model: gpt-working
-            route: default/wildcard-model.llm
+            route: default/wildcard-model,llm
 - gateway:
     Name: virtual-model-errors
     Namespace: default
   resource:
     modelRoute:
-      key: default/missing-model-target.llm
-      listenerKey: default/virtual-model-errors.llm
+      key: default/missing-model-target,llm
+      listenerKey: default/virtual-model-errors/llm
       match:
         model: missing-model-target
       virtualModel:
@@ -221,15 +221,31 @@ output:
             model: does-not-exist
             weight: 20
           - model: gpt-working
-            route: default/wildcard-model.llm
+            route: default/wildcard-model,llm
             weight: 80
 - gateway:
     Name: virtual-model-errors
     Namespace: default
   resource:
     modelRoute:
-      key: default/wildcard-model-target-without-model.llm
-      listenerKey: default/virtual-model-errors.llm
+      concreteModel:
+        backend:
+          backend: default/wildcard-model/backend,llm
+        discoveryProvider: openai
+        discoveryProviderConfig:
+          openai: {}
+        modelVisibility: INTERNAL
+      key: default/wildcard-model,llm
+      listenerKey: default/virtual-model-errors/llm
+      match:
+        model: gpt-*
+- gateway:
+    Name: virtual-model-errors
+    Namespace: default
+  resource:
+    modelRoute:
+      key: default/wildcard-model-target-without-model,llm
+      listenerKey: default/virtual-model-errors/llm
       match:
         model: wildcard-model-target-without-model
       virtualModel:
@@ -238,22 +254,6 @@ output:
           - invalid: true
             model: wildcard-model
             weight: 1
-- gateway:
-    Name: virtual-model-errors
-    Namespace: default
-  resource:
-    modelRoute:
-      concreteModel:
-        backend:
-          backend: default/wildcard-model/backend.llm
-        discoveryProvider: openai
-        discoveryProviderConfig:
-          openai: {}
-        modelVisibility: INTERNAL
-      key: default/wildcard-model.llm
-      listenerKey: default/virtual-model-errors.llm
-      match:
-        model: gpt-*
 status:
 - apiVersion: agentgateway.dev/v1alpha1
   kind: AgentgatewayModel

@@ -51,7 +51,7 @@ var exampleGateway = types.NamespacedName{Namespace: "default", Name: "example"}
 
 // Dated older than every Gateway API ListenerSet here, so it takes listener precedence.
 func contributedListenerSet(name, section string, port gwv1.PortNumber, protocol gwv1.ProtocolType, internal bool) *translator.ListenerSet {
-	key := utils.InternalGatewayName("default", name, section)
+	key := utils.InternalListenerSetName(exampleGateway, "default", name, section)
 	return &translator.ListenerSet{
 		Name:          key,
 		ParentObject:  utils.TypedNamespacedName{Kind: "ListenerSet", NamespacedName: types.NamespacedName{Namespace: "default", Name: name}},
@@ -178,7 +178,7 @@ func TestContributedListenerSetsTakeListenerPrecedence(t *testing.T) {
 
 	keys := listenerKeys(s)
 	assert.Contains(t, keys, older.Name)
-	assert.NotContains(t, keys, "default/newer.shared")
+	assert.NotContains(t, keys, utils.InternalListenerSetName(exampleGateway, "default", "newer", "shared"))
 
 	// Losing is user-visible: the ListenerSet must say why its listener is gone.
 	dump, err := json.Marshal(sq.Dump())
@@ -195,7 +195,7 @@ func TestContributedListenerSetsCannotAliasAGatewayListener(t *testing.T) {
 	require.Contains(t, b, "8080/default/example")
 	assert.Equal(t, api.Bind_HTTP, b["8080/default/example"].GetProtocol())
 	// Exactly one listener, so nothing replaced the Gateway's own.
-	assert.Equal(t, []string{"default/example.http"}, listenerKeys(s))
+	assert.Equal(t, []string{"default/example/http"}, listenerKeys(s))
 
 	require.Len(t, s.Outputs.RejectedListenerSets.List(), 1)
 	assert.Equal(t, gwv1.ListenerSetReasonInvalid, s.Outputs.RejectedListenerSets.List()[0].Reason)

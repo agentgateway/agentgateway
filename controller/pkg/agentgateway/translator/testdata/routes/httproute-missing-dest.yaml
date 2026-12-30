@@ -44,8 +44,8 @@ output:
         weight: 6
       - backend: {}
         weight: 8
-      key: default/missing-dest.00.http
-      listenerKey: default/test-gateway.http
+      key: default/missing-dest,00,http
+      listenerKey: default/test-gateway/http
       name:
         kind: HTTPRoute
         name: missing-dest

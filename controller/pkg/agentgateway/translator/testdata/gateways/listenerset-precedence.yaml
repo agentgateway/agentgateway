@@ -88,21 +88,8 @@ output:
     Namespace: default
   resource:
     listener:
-      bindKey: 8080/default/example
-      hostname: gateway.example.com
-      key: default/example.gw-8080
-      name:
-        gatewayName: example
-        gatewayNamespace: default
-        listenerName: gw-8080
-      protocol: HTTP
-- gateway:
-    Name: example
-    Namespace: default
-  resource:
-    listener:
       bindKey: 8081/default/example
-      key: default/zzz-older.first-on-8081
+      key: default/example/default/zzz-older/first-on-8081
       name:
         gatewayName: example
         gatewayNamespace: default
@@ -118,7 +105,7 @@ output:
     listener:
       bindKey: 8080/default/example
       hostname: shared.example.com
-      key: default/zzz-older.shared
+      key: default/example/default/zzz-older/shared
       name:
         gatewayName: example
         gatewayNamespace: default
@@ -126,6 +113,19 @@ output:
         listenerSet:
           name: zzz-older
           namespace: default
+      protocol: HTTP
+- gateway:
+    Name: example
+    Namespace: default
+  resource:
+    listener:
+      bindKey: 8080/default/example
+      hostname: gateway.example.com
+      key: default/example/gw-8080
+      name:
+        gatewayName: example
+        gatewayNamespace: default
+        listenerName: gw-8080
       protocol: HTTP
 status:
 - apiVersion: gateway.networking.k8s.io/v1

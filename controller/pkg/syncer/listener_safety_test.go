@@ -52,7 +52,7 @@ func TestListenerSafetyAdditionalGatewayClassResolver(t *testing.T) {
 	for _, tc := range []struct {
 		name, returnedClass, listenerKey string
 	}{
-		{name: "additional class listener", returnedClass: "additional", listenerKey: "default/example.http"},
+		{name: "additional class listener", returnedClass: "additional", listenerKey: "default/example/http"},
 		{name: "delegated listener", returnedClass: "additional", listenerKey: "plugin/listener"},
 		{name: "resolver supplied class", returnedClass: "agentgateway", listenerKey: "plugin/listener"},
 	} {
@@ -88,7 +88,7 @@ func TestListenerSafetyAdditionalGatewayClassResolver(t *testing.T) {
 }
 
 func TestListenerSafetyServiceParentResolver(t *testing.T) {
-	for _, listenerKey := range []string{"", "plugin/listener", "default/example.http"} {
+	for _, listenerKey := range []string{"", "plugin/listener", "default/example/http"} {
 		t.Run(listenerKey, func(t *testing.T) {
 			service := &corev1.Service{Name: "service", Namespace: "default", Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 80}}}}
 			route := &gwv1.HTTPRoute{
@@ -223,9 +223,9 @@ func TestListenerSafetyExtensionResolverAndDormantRoutes(t *testing.T) {
 					)
 					assert.Empty(t, ls.Conflict)
 					if conflicted {
-						assert.Equal(t, []string{"default/example.http"}, listenerKeys(s))
+						assert.Equal(t, []string{"default/example/http"}, listenerKeys(s))
 					} else {
-						assert.ElementsMatch(t, []string{"default/example.http", ls.Name}, listenerKeys(s))
+						assert.ElementsMatch(t, []string{"default/example/http", ls.Name}, listenerKeys(s))
 					}
 					var routeKeys []string
 					for _, resource := range s.Outputs.Resources.List() {

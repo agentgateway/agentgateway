@@ -28,7 +28,7 @@ output:
   resource:
     listener:
       bindKey: 443/default/test-gateway
-      key: default/test-gateway.tls
+      key: default/test-gateway/tls
       name:
         gatewayName: test-gateway
         gatewayNamespace: default

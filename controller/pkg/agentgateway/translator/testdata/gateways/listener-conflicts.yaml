@@ -37,7 +37,7 @@ output:
   resource:
     listener:
       bindKey: 8080/default/example
-      key: default/example.http
+      key: default/example/http
       name:
         gatewayName: example
         gatewayNamespace: default

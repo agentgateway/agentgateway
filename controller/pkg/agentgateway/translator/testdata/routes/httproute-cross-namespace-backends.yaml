@@ -213,8 +213,8 @@ output:
             hostname: cross-ns-pool-with-grant.cross-ns-with-grant.inference.cluster.local
             namespace: cross-ns-with-grant
         weight: 1
-      key: default/cross-ns-with-refgrant.00.http
-      listenerKey: default/test-gateway.http
+      key: default/cross-ns-with-refgrant,00,http
+      listenerKey: default/test-gateway/http
       name:
         kind: HTTPRoute
         name: cross-ns-with-refgrant
@@ -228,8 +228,8 @@ output:
       - weight: 1
       - weight: 1
       - weight: 1
-      key: default/cross-ns-without-refgrant.00.http
-      listenerKey: default/test-gateway.http
+      key: default/cross-ns-without-refgrant,00,http
+      listenerKey: default/test-gateway/http
       name:
         kind: HTTPRoute
         name: cross-ns-without-refgrant

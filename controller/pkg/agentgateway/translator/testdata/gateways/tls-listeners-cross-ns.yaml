@@ -90,7 +90,7 @@ output:
     listener:
       bindKey: 443/default/test-gateway
       hostname: invalid
-      key: default/test-gateway.invalid
+      key: default/test-gateway/invalid
       name:
         gatewayName: test-gateway
         gatewayNamespace: default
@@ -106,7 +106,7 @@ output:
     listener:
       bindKey: 443/default/test-gateway
       hostname: invalid-missing
-      key: default/test-gateway.invalid-missing
+      key: default/test-gateway/invalid-missing
       name:
         gatewayName: test-gateway
         gatewayNamespace: default
@@ -122,7 +122,7 @@ output:
     listener:
       bindKey: 443/default/test-gateway
       hostname: valid
-      key: default/test-gateway.valid
+      key: default/test-gateway/valid
       name:
         gatewayName: test-gateway
         gatewayNamespace: default

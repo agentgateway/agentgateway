@@ -59,8 +59,8 @@ output:
         weight: 10
       hostnames:
       - mcp.example.com
-      key: default/canary-route.00.http
-      listenerKey: default/test-gateway.http
+      key: default/canary-route,00,http
+      listenerKey: default/test-gateway/http
       name:
         kind: HTTPRoute
         name: canary-route
