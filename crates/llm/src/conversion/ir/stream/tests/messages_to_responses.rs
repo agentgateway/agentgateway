@@ -37,11 +37,11 @@ fn streams_text_and_tool_arguments_as_they_arrive() {
 			vec![],
 			vec![],
 			vec![
-				r#"function_call_arguments.done get_weather {"city":"Lima"}"#,
-				"output_item.done function_call get_weather",
 				"output_text.done Hello",
 				"content_part.done",
 				"output_item.done message",
+				r#"function_call_arguments.done get_weather {"city":"Lima"}"#,
+				"output_item.done function_call get_weather",
 				"completed",
 			],
 			vec![],
@@ -104,7 +104,7 @@ fn restores_tool_namespace_and_name() {
 		"js"
 	);
 	assert_eq!(
-		namespace_and_name(&output.of_type("response.output_item.done")[0]["item"]),
+		namespace_and_name(&output.of_type("response.output_item.done")[1]["item"]),
 		restored
 	);
 	assert_eq!(

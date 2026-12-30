@@ -578,21 +578,6 @@ impl StreamWriter {
 			self.message.index = Some(index);
 			self.queued_events.push_back(Closing::MessageAdded(index));
 		}
-		let mut calls: Vec<Call> = self.calls.drain().map(|(_, call)| call).collect();
-		calls.sort_by_key(|call| call.index);
-		for Call {
-			id,
-			index,
-			name,
-			arguments,
-		} in calls
-		{
-			let item = function_call(&id, &name, arguments, OutputStatus::Completed);
-			self.finished_items.insert(index, item);
-			self
-				.queued_events
-				.extend([Closing::ContentDone(index), Closing::ItemDone(index)]);
-		}
 		if let Some(index) = self.message.index {
 			let mut content = Vec::new();
 			if self.message.text_opened {
@@ -611,6 +596,21 @@ impl StreamWriter {
 			});
 			self.finished_items.insert(index, item);
 			self.queued_events.push_back(Closing::ItemDone(index));
+		}
+		let mut calls: Vec<Call> = self.calls.drain().map(|(_, call)| call).collect();
+		calls.sort_by_key(|call| call.index);
+		for Call {
+			id,
+			index,
+			name,
+			arguments,
+		} in calls
+		{
+			let item = function_call(&id, &name, arguments, OutputStatus::Completed);
+			self.finished_items.insert(index, item);
+			self
+				.queued_events
+				.extend([Closing::ContentDone(index), Closing::ItemDone(index)]);
 		}
 	}
 

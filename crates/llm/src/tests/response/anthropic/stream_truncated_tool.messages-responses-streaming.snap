@@ -57,13 +57,13 @@ event: event
 data: {"type":"response.function_call_arguments.delta","sequence_number":18,"item_id":"","output_index":1,"delta":"gdom\""}
 
 event: event
-data: {"type":"response.function_call_arguments.done","name":"get_weather","sequence_number":19,"item_id":"","output_index":1,"arguments":"{\"location\": \"Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch, Wales, United Kingdom\""}
+data: {"type":"response.output_item.done","sequence_number":19,"output_index":0,"item":{"type":"message","content":[],"id":"","role":"assistant","status":"completed"}}
 
 event: event
-data: {"type":"response.output_item.done","sequence_number":20,"output_index":1,"item":{"type":"function_call","arguments":"{\"location\": \"Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch, Wales, United Kingdom\"","call_id":"call_xxx","name":"get_weather","id":"","status":"incomplete"}}
+data: {"type":"response.function_call_arguments.done","name":"get_weather","sequence_number":20,"item_id":"","output_index":1,"arguments":"{\"location\": \"Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch, Wales, United Kingdom\""}
 
 event: event
-data: {"type":"response.output_item.done","sequence_number":21,"output_index":0,"item":{"type":"message","content":[],"id":"","role":"assistant","status":"completed"}}
+data: {"type":"response.output_item.done","sequence_number":21,"output_index":1,"item":{"type":"function_call","arguments":"{\"location\": \"Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch, Wales, United Kingdom\"","call_id":"call_xxx","name":"get_weather","id":"","status":"incomplete"}}
 
 event: event
 data: {"type":"response.incomplete","sequence_number":22,"response":{"created_at":123,"id":"","incomplete_details":{"reason":"max_output_tokens"},"model":"claude-haiku-4-5-20251001","object":"response","output":[{"type":"message","content":[],"id":"","role":"assistant","status":"completed"},{"type":"function_call","arguments":"{\"location\": \"Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch, Wales, United Kingdom\"","call_id":"call_xxx","name":"get_weather","id":"","status":"incomplete"}],"status":"incomplete","usage":{"input_tokens":754,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":60,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":814}}}
