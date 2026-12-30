@@ -628,16 +628,27 @@ fn process_ratelimit_status_headers(
 			status.reset_seconds,
 		);
 	}
-	// Only denials need Retry-After; allowed responses still get advisory quota headers.
+	if !denied {
+		return;
+	}
+	let over_limit = statuses
+		.iter()
+		.filter(|s| s.code == proto::rate_limit_response::Code::OverLimit as i32);
+	if !hm.contains_key(&http::x_headers::X_RATELIMIT_DENIED_BY) {
+		for limit in over_limit.clone().filter_map(|s| s.current_limit.as_ref()) {
+			if !limit.name.trim().is_empty()
+				&& let Ok(name) = http::HeaderValue::try_from(limit.name.as_str())
+			{
+				hm.append(http::x_headers::X_RATELIMIT_DENIED_BY, name);
+			}
+		}
+	}
 	// Like Envoy, derive the longest denied reset separately: current_limit may be
 	// absent, and advisory x-ratelimit headers may describe a different descriptor.
-	if denied
-		&& let Some(reset) = statuses
-			.iter()
-			.filter(|s| s.code == proto::rate_limit_response::Code::OverLimit as i32)
-			.filter_map(|s| s.duration_until_reset.as_ref())
-			.map(|d| (d.seconds.max(0) as u64 + u64::from(d.nanos > 0)).max(1))
-			.max()
+	if let Some(reset) = over_limit
+		.filter_map(|s| s.duration_until_reset.as_ref())
+		.map(|d| (d.seconds.max(0) as u64 + u64::from(d.nanos > 0)).max(1))
+		.max()
 	{
 		hm.entry(::http::header::RETRY_AFTER)
 			.or_insert(reset.into());
