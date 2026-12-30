@@ -20,6 +20,7 @@ import mistralIcon from '@/assets/providers/mistral.svg';
 import nebiusIcon from '@/assets/providers/nebius.svg';
 import ollamaIcon from '@/assets/providers/ollama.svg';
 import openAiIcon from '@/assets/providers/openai.svg';
+import opencodeIcon from '@/assets/providers/opencode.svg';
 import openrouterIcon from '@/assets/providers/openrouter.svg';
 import perplexityIcon from '@/assets/providers/perplexity.svg';
 import togetheraiIcon from '@/assets/providers/togetherai.svg';
@@ -60,6 +61,7 @@ const providerIcons: Record<string, string> = {
 	nebius: nebiusIcon,
 	coreweave: coreweaveIcon,
 	workersai: workersaiIcon,
+	opencode: opencodeIcon,
 	custom: agwIcon
 };
 
@@ -76,6 +78,7 @@ const monochromeProviders = new Set<string>([
 	'copilot',
 	'nebius',
 	'ollama',
+	'opencode',
 	'openrouter',
 	'togetherai',
 	'xai'

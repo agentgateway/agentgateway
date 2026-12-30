@@ -108,6 +108,7 @@ export function providerDisplayName(
 		nebius: 'Nebius Token Factory',
 		coreweave: 'CoreWeave Serverless Inference',
 		workersai: 'Cloudflare Workers AI',
+		opencode: 'OpenCode Console',
 		custom: 'Custom'
 	};
 	return names[provider] ?? provider;

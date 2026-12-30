@@ -917,6 +917,20 @@ llm:
 }
 
 #[tokio::test]
+async fn test_llm_model_opencode_preset() {
+	normalize_test_config(
+		r#"
+llm:
+  models:
+  - name: "*"
+    provider: opencode
+"#,
+	)
+	.await
+	.expect("opencode with default baseUrl should be accepted");
+}
+
+#[tokio::test]
 async fn test_llm_model_rejects_duplicate_id() {
 	let err = normalize_test_config(
 		r#"

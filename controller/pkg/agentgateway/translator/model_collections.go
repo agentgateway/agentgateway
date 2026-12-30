@@ -1060,6 +1060,8 @@ func modelProviderPreset(provider agentgateway.ModelProvider) (api.AIBackend_Pro
 		return api.AIBackend_PROVIDER_PRESET_COREWEAVE, true
 	case agentgateway.ModelProviderWorkersAI:
 		return api.AIBackend_PROVIDER_PRESET_WORKERSAI, true
+	case agentgateway.ModelProviderOpenCode:
+		return api.AIBackend_PROVIDER_PRESET_OPENCODE, true
 	default:
 		return api.AIBackend_PROVIDER_PRESET_UNSPECIFIED, false
 	}
