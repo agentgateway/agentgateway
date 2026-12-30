@@ -274,13 +274,20 @@ pub(crate) fn parse_openapi_schema(
 								.unwrap_or_else(|| derive_tool_name(method, path));
 
 							// Build the schema
-							let mut final_schema = JsonSchema::default();
+							let mut final_schema = JsonSchema {
+								additional_properties: Some(false),
+								..Default::default()
+							};
 
 							let mut request_content_type: Option<String> = None;
 							let body: Option<(String, serde_json::Value, bool)> = match op.request_body.as_ref() {
 								Some(body) => {
 									let body = resolve_request_body(body, open_api)?;
-									if let Some(media_type) = body.content.get("application/json") {
+									if let Some(media_type) = body.content.get("application/json").or_else(|| {
+										body.content.iter().find_map(|(k, v)| {
+											content_matches_media_type(k, "application/json").then_some(v)
+										})
+									}) {
 										let schema_ref = media_type
 											.schema
 											.as_ref()
@@ -288,7 +295,12 @@ pub(crate) fn parse_openapi_schema(
 										let body_schema =
 											serde_json::to_value(schema_ref).map_err(ParseError::SerdeError)?;
 										Some((BODY_NAME.clone(), body_schema, body.required))
-									} else if body.content.contains_key("application/octet-stream") {
+									} else if body.content.contains_key("application/octet-stream")
+										|| body
+											.content
+											.keys()
+											.any(|k| content_matches_media_type(k, "application/octet-stream"))
+									{
 										request_content_type = Some("application/octet-stream".to_string());
 										let body_schema = json!({
 											"type": "string",
@@ -509,6 +521,11 @@ struct JsonSchema {
 	required: Vec<String>,
 	properties: JsonObject,
 	r#type: String,
+	#[serde(
+		rename = "additionalProperties",
+		skip_serializing_if = "Option::is_none"
+	)]
+	additional_properties: Option<bool>,
 }
 
 impl Default for JsonSchema {
@@ -517,7 +534,104 @@ impl Default for JsonSchema {
 			required: vec![],
 			properties: JsonObject::new(),
 			r#type: "object".to_string(),
+			additional_properties: None,
 		}
+	}
+}
+
+fn content_matches_media_type(content_type: &str, expected: &str) -> bool {
+	content_type
+		.split(';')
+		.next()
+		.is_some_and(|essence| essence.trim().eq_ignore_ascii_case(expected))
+}
+
+fn tool_input_error(message: impl Into<String>) -> CallToolResult {
+	CallToolResult::error(vec![ContentBlock::text(message.into())])
+}
+
+fn validate_tool_arguments(
+	tool_name: &str,
+	input_schema: &JsonObject,
+	args: &JsonObject,
+) -> Result<(), String> {
+	let allowed_properties = input_schema.get("properties").and_then(Value::as_object);
+
+	let mut unexpected: Vec<&str> = allowed_properties
+		.map(|props| {
+			args
+				.keys()
+				.filter(|key| !props.contains_key(key.as_str()))
+				.map(String::as_str)
+				.collect()
+		})
+		.unwrap_or_default();
+	unexpected.sort_unstable();
+
+	let body_required = input_schema
+		.get("required")
+		.and_then(Value::as_array)
+		.is_some_and(|required| {
+			required
+				.iter()
+				.any(|v| v.as_str() == Some(BODY_NAME.as_str()))
+		});
+
+	if body_required && !args.contains_key(BODY_NAME.as_str()) {
+		if unexpected.is_empty() {
+			return Err(format!(
+				"missing required argument '{}' for tool '{tool_name}'",
+				*BODY_NAME
+			));
+		}
+		return Err(format!(
+			"missing required argument '{}' for tool '{tool_name}'; unexpected top-level {}: {} (pass request body fields under '{}')",
+			*BODY_NAME,
+			if unexpected.len() == 1 {
+				"argument"
+			} else {
+				"arguments"
+			},
+			unexpected.join(", "),
+			*BODY_NAME,
+		));
+	}
+
+	if !unexpected.is_empty() {
+		let mut allowed: Vec<&str> = allowed_properties
+			.map(|props| props.keys().map(String::as_str).collect())
+			.unwrap_or_default();
+		allowed.sort_unstable();
+		let detail = if allowed.is_empty() {
+			"tool accepts no arguments".to_string()
+		} else {
+			format!("expected top-level arguments under: {}", allowed.join(", "))
+		};
+		return Err(format!(
+			"unexpected top-level {} for tool '{tool_name}': {} ({detail})",
+			if unexpected.len() == 1 {
+				"argument"
+			} else {
+				"arguments"
+			},
+			unexpected.join(", "),
+		));
+	}
+
+	Ok(())
+}
+
+fn extract_object_section<'a>(
+	tool_name: &str,
+	args: &'a JsonObject,
+	section: &str,
+) -> Result<Option<&'a JsonObject>, String> {
+	match args.get(section) {
+		None => Ok(None),
+		Some(Value::Object(map)) => Ok(Some(map)),
+		Some(_) => Err(format!(
+			"argument '{section}' for tool '{tool_name}' must be an object"
+		)),
 	}
 }
 
@@ -771,35 +885,36 @@ impl Handler {
 		args: Option<JsonObject>,
 		ctx: &IncomingRequestContext,
 	) -> Result<CallToolResult, UpstreamError> {
-		let (_tool, info) = self
+		let (tool, info) = self
 			.tools
 			.iter()
 			.find(|(t, _info)| t.name == name)
 			.ok_or_else(|| anyhow::anyhow!("tool {} not found", name))?;
 
 		let args = args.unwrap_or_default();
+		if let Err(msg) = validate_tool_arguments(name, &tool.input_schema, &args) {
+			return Ok(tool_input_error(msg));
+		}
 
 		// --- Parameter Extraction ---
-		let path_params = args
-			.get(&*PATH_NAME)
-			.and_then(Value::as_object)
-			.cloned()
-			.unwrap_or_default();
-		let query_params = args
-			.get(&*QUERY_NAME)
-			.and_then(Value::as_object)
-			.cloned()
-			.unwrap_or_default();
-		let header_params = args
-			.get(&*HEADER_NAME)
-			.and_then(Value::as_object)
-			.cloned()
-			.unwrap_or_default();
-		let body_value = args.get(&*BODY_NAME).cloned();
+		let empty_object = JsonObject::new();
+		let path_params = match extract_object_section(name, &args, &PATH_NAME) {
+			Ok(section) => section.unwrap_or(&empty_object),
+			Err(msg) => return Ok(tool_input_error(msg)),
+		};
+		let query_params = match extract_object_section(name, &args, &QUERY_NAME) {
+			Ok(section) => section.unwrap_or(&empty_object),
+			Err(msg) => return Ok(tool_input_error(msg)),
+		};
+		let header_params = match extract_object_section(name, &args, &HEADER_NAME) {
+			Ok(section) => section.unwrap_or(&empty_object),
+			Err(msg) => return Ok(tool_input_error(msg)),
+		};
+		let body_value = args.get(&*BODY_NAME);
 
 		// --- URL Construction ---
 		// Substitute path parameters into the path template in a single pass
-		let path = substitute_path_params(&info.path, &path_params)
+		let path = substitute_path_params(&info.path, path_params)
 			.map_err(|error| UpstreamError::InvalidRequest(error.to_string()))?;
 
 		// Use normalize_url_path to avoid double slashes
@@ -874,14 +989,25 @@ impl Handler {
 						CONTENT_TYPE,
 						HeaderValue::from_static("application/octet-stream"),
 					);
-					let s = body_val.as_str().unwrap_or_default();
-					base64::engine::general_purpose::STANDARD
-						.decode(s)
-						.map_err(|e| UpstreamError::OpenAPIError(e.into()))?
+					let Some(s) = body_val.as_str() else {
+						return Ok(tool_input_error(format!(
+							"argument '{}' for tool '{name}' must be a base64-encoded string",
+							*BODY_NAME
+						)));
+					};
+					match base64::engine::general_purpose::STANDARD.decode(s) {
+						Ok(bytes) => bytes,
+						Err(e) => {
+							return Ok(tool_input_error(format!(
+								"argument '{}' for tool '{name}' is not valid base64: {e}",
+								*BODY_NAME
+							)));
+						},
+					}
 				},
 				_ => {
 					rb = rb.header(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-					serde_json::to_vec(&body_val).map_err(|e| UpstreamError::OpenAPIError(e.into()))?
+					serde_json::to_vec(body_val).map_err(|e| UpstreamError::OpenAPIError(e.into()))?
 				},
 			}
 		} else {
@@ -896,7 +1022,7 @@ impl Handler {
 		ctx.apply(&mut request)?;
 
 		// First header set wins including headers set by ctx.apply or the gateway
-		for (key, value) in &header_params {
+		for (key, value) in header_params {
 			// Only allow headers defined in the OpenAPI schema
 			if !info.allowed_headers.contains(key) {
 				debug!(
