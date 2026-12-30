@@ -1,4 +1,4 @@
-import { Input } from 'antd';
+import { Input, InputNumber } from 'antd';
 
 import { Field } from '@/components/Primitives';
 import { AuthList, authListValues } from '@/policies/AuthenticationFields';
@@ -25,7 +25,11 @@ export type JwtSignDraft = SigningKeyDraft & {
 	claimExpressions: TransformationRow[];
 	requiredClaims: string[];
 	location: AuthorizationLocationDraft;
+	// null when caching is off.
+	cacheEntries: number | null;
 };
+
+const defaultCacheEntries = 1024;
 
 const str = (value: unknown) => (typeof value === 'string' ? value : '');
 
@@ -39,8 +43,14 @@ export function jwtSignDraftFrom(value: unknown): JwtSignDraft {
 		claims: Object.entries(claims).map(([key, v]) => [key, claimText(v)]),
 		claimExpressions: Object.entries(expressions).map(([key, v]) => [key, str(v)]),
 		requiredClaims: Array.isArray(jwt.requiredClaims) ? jwt.requiredClaims.map(str) : [],
-		location: authorizationLocationFrom(jwt.location)
+		location: authorizationLocationFrom(jwt.location),
+		cacheEntries: cacheEntriesFrom(jwt.cache)
 	};
+}
+
+function cacheEntriesFrom(cache: unknown): number | null {
+	if (!isRecord(cache)) return null;
+	return typeof cache.maxEntries === 'number' ? cache.maxEntries : defaultCacheEntries;
 }
 
 export function jwtSignDraftToValue(draft: JwtSignDraft): unknown {
@@ -49,7 +59,8 @@ export function jwtSignDraftToValue(draft: JwtSignDraft): unknown {
 		ttl: draft.ttl.trim(),
 		claimExpressions: Object.fromEntries(authPairs(draft.claimExpressions)),
 		requiredClaims: authListValues(draft.requiredClaims),
-		location: authorizationLocationToValue(draft.location)
+		location: authorizationLocationToValue(draft.location),
+		cache: draft.cacheEntries === null ? undefined : { maxEntries: draft.cacheEntries }
 	}) ?? {}) as Record<string, unknown>;
 	// Claim values are arbitrary JSON, where empty values are meaningful.
 	const claims = authPairs(draft.claims).map(([key, text]) => [key, claimValue(text)]);
@@ -91,7 +102,9 @@ export function JwtSignFields(props: {
 							at="jwtSign"
 							tip={tip}
 							filePlaceholder="/etc/agentgateway/jwt-signing.pem"
-							showAdvanced={Boolean(draft.ttl || draft.location.mode !== 'default')}
+							showAdvanced={Boolean(
+								draft.ttl || draft.location.mode !== 'default' || draft.cacheEntries !== null
+							)}
 							onChange={patch}
 						>
 							<Field label="Lifetime" path="jwtSign.ttl" tooltip={tip('ttl')}>
@@ -99,6 +112,19 @@ export function JwtSignFields(props: {
 									value={draft.ttl}
 									onChange={event => patch({ ttl: event.target.value })}
 									placeholder="300s"
+								/>
+							</Field>
+							<Field
+								label="Token cache entries"
+								path="jwtSign.cache.maxEntries"
+								tooltip={tip('cache')}
+							>
+								<InputNumber
+									min={0}
+									precision={0}
+									value={draft.cacheEntries}
+									onChange={cacheEntries => patch({ cacheEntries })}
+									placeholder="Off"
 								/>
 							</Field>
 
