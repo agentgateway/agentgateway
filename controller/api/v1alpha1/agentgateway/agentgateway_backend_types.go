@@ -547,7 +547,7 @@ type CopilotConfig struct {
 	Model *ShortString `json:"model,omitempty"`
 }
 
-// Settings for the [Gemini](https://ai.google.dev/gemini-api/docs) LLM provider.
+// Settings for the [Gemini](https://aistudio.google.com/docs) LLM provider.
 type GeminiConfig struct {
 	// Model name override, such as `gemini-2.5-pro`.
 	// If unset, the model name is taken from the request.
@@ -555,7 +555,7 @@ type GeminiConfig struct {
 	Model *ShortString `json:"model,omitempty"`
 }
 
-// Settings for the [Vertex AI](https://docs.cloud.google.com/gemini-enterprise-agent-platform) LLM provider.
+// Settings for the [Vertex AI](https://docs.cloud.google.com/gemini/platform) LLM provider.
 type VertexAISettings struct {
 	// The ID of the Google Cloud Project that you use for the Vertex AI.
 	// +required
