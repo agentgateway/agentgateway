@@ -13,11 +13,10 @@ use rmcp::ErrorData;
 use rmcp::model::{
 	CacheScope, CallToolRequestMethod, ClientJsonRpcMessage, ClientNotification, ClientRequest,
 	ConstString, DiscoverResult, ExtensionCapabilities, Extensions, GetMeta, Implementation,
-	JsonRpcNotification, JsonRpcRequest, ListPromptsResult, ListResourceTemplatesResult,
-	ListResourcesResult, ListSkillsRequestMethod, ListSkillsResult, ListToolsResult,
-	PaginatedRequestParams, ProtocolVersion, RequestId, RequestMetaObject, ResultType,
-	ServerCapabilities, ServerConfig, ServerJsonRpcMessage, ServerNotification, ServerRequest,
-	ServerResult, SubscriptionFilter,
+	JsonRpcRequest, ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult,
+	ListSkillsRequestMethod, ListSkillsResult, ListToolsResult, PaginatedRequestParams,
+	ProtocolVersion, RequestId, RequestMetaObject, ResultType, ServerCapabilities, ServerConfig,
+	ServerJsonRpcMessage, ServerNotification, ServerRequest, ServerResult, SubscriptionFilter,
 };
 use tracing::{debug, info, warn};
 
@@ -1925,14 +1924,16 @@ impl Relay {
 
 	pub async fn send_notification(
 		&self,
-		r: JsonRpcNotification<ClientNotification>,
+		notification: ClientNotification,
 		ctx: IncomingRequestContext,
+		allow_target: impl Fn(&str) -> bool,
 	) -> Result<Response, UpstreamError> {
 		let futs: Vec<_> = self
 			.upstreams
 			.iter_named()
+			.filter(|(name, _)| allow_target(name.as_str()))
 			.map(|(name, con)| {
-				let notification = r.notification.clone();
+				let notification = notification.clone();
 				let ctx = &ctx;
 				async move {
 					(
