@@ -1,15 +1,19 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
+use std::marker::PhantomData;
 use std::net::TcpListener as StdTcpListener;
-use std::sync::Arc;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use ::http::HeaderValue;
 use agent_xds::{RejectedConfig, XdsUpdate};
 use anyhow::Context;
+use arc_swap::ArcSwap;
 use futures_core::Stream;
 use hashbrown::{Equivalent, HashMap as HbHashMap};
 use itertools::Itertools;
-use tokio::sync::watch;
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, watch};
 use tracing::{Level, instrument, warn};
 
 use crate::cel::ContextBuilder;
@@ -42,7 +46,7 @@ use crate::types::proto::agent::{
 use crate::types::{agent, frontend};
 use crate::*;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum ResourceKind {
 	Policy(PolicyKey),
 	Bind(BindKey),
@@ -108,7 +112,7 @@ impl<'a> From<&'a RouteTarget> for RouteTargetRef<'a> {
 	}
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Store {
 	ipv6_enabled: bool,
 	core_ids: Option<Vec<core_affinity::CoreId>>,
@@ -133,8 +137,21 @@ pub struct Store {
 	listener_change_tx: watch::Sender<u64>,
 	listener_change_rx: watch::Receiver<u64>,
 
-	tx: tokio::sync::mpsc::UnboundedSender<BindEvent>,
-	rx: Option<tokio::sync::mpsc::UnboundedReceiver<BindEvent>>,
+	pending: PendingEvents,
+}
+
+/// Events for changes that are not published yet. They belong to the store that was changed, so a
+/// clone starts without any.
+#[derive(Debug, Default)]
+struct PendingEvents {
+	binds: Vec<BindEvent>,
+	listener_changed: bool,
+}
+
+impl Clone for PendingEvents {
+	fn clone(&self) -> Self {
+		Self::default()
+	}
 }
 
 #[derive(Debug)]
@@ -730,7 +747,6 @@ impl Store {
 		dynamic_ca_cert_cache: crate::DynamicCaCertCacheConfig,
 		oidc_cookie_encoder: Option<crate::http::sessionpersistence::Encoder>,
 	) -> Self {
-		let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
 		let (listener_change_tx, listener_change_rx) = watch::channel(0);
 		Self {
 			ipv6_enabled,
@@ -755,8 +771,7 @@ impl Store {
 			udp_routes: Default::default(),
 			listener_change_tx,
 			listener_change_rx,
-			tx,
-			rx: Some(rx),
+			pending: Default::default(),
 		}
 	}
 
@@ -806,12 +821,6 @@ impl Store {
 			.listeners
 			.get(bind)
 			.and_then(|listeners| listeners.inner.get(listener).cloned())
-	}
-
-	fn notify_listener_changed(&self) {
-		self
-			.listener_change_tx
-			.send_modify(|epoch| *epoch = epoch.saturating_add(1));
 	}
 
 	fn serving_listener_changed(old: &ListenerSet, new: &ListenerSet) -> bool {
@@ -976,7 +985,7 @@ impl Store {
 		// Gateway's listener task running. Address changes with a stable key likewise need
 		// to replace the old socket.
 		if transitioning_to_internal || (address_changed && !was_internal) {
-			let _ = self.tx.send(BindEvent::Remove(key.clone()));
+			self.pending.binds.push(BindEvent::Remove(key.clone()));
 		}
 
 		let listeners = if bind.mode == agent::BindMode::Internal {
@@ -1007,19 +1016,14 @@ impl Store {
 		};
 		self.binds.insert(key.clone(), Arc::new(bind.clone()));
 		if let Some(listeners) = listeners {
-			let _ = self.tx.send(BindEvent::Add(bind, listeners));
+			self.pending.binds.push(BindEvent::Add(bind, listeners));
 		} else if active_config_changed {
-			let _ = self.tx.send(BindEvent::Update(bind));
+			self.pending.binds.push(BindEvent::Update(bind));
 		}
 		if let Some(err) = bind_error {
 			return Err(err.context(format!("bind {key}")));
 		}
 		Ok(())
-	}
-
-	pub fn subscribe(&mut self) -> impl Stream<Item = BindEvent> + use<> {
-		let sub = self.rx.take().expect("bind subscriber already taken");
-		tokio_stream::wrappers::UnboundedReceiverStream::new(sub)
 	}
 
 	/// Returns policies oldest first for consumers where the first policy wins.
@@ -1717,7 +1721,7 @@ impl Store {
     )]
 	pub fn remove_bind(&mut self, bind: BindKey) {
 		self.binds.remove(&bind);
-		let _ = self.tx.send(BindEvent::Remove(bind));
+		self.pending.binds.push(BindEvent::Remove(bind));
 	}
 	#[instrument(
         level = Level::INFO,
@@ -1765,7 +1769,7 @@ impl Store {
 			!listeners.inner.is_empty()
 		});
 		if serving_listener_changed {
-			self.notify_listener_changed();
+			self.pending.listener_changed = true;
 		}
 	}
 
@@ -1916,7 +1920,7 @@ impl Store {
 		}
 		Arc::make_mut(listeners).insert(lis);
 		if serving_listener_changed {
-			self.notify_listener_changed();
+			self.pending.listener_changed = true;
 		}
 	}
 
@@ -2188,9 +2192,114 @@ impl Store {
 	}
 }
 
+/// Reads take the current version of the store without locking. Writes change a copy, which replaces
+/// the current version once the [`WriteGuard`] is dropped.
 #[derive(Clone, Debug)]
 pub struct StoreUpdater {
-	state: Arc<RwLock<Store>>,
+	state: Arc<VersionedStore>,
+}
+
+#[derive(Debug)]
+struct VersionedStore {
+	current: ArcSwap<Snapshot>,
+	writer: Mutex<()>,
+	bind_events_tx: mpsc::UnboundedSender<BindEvent>,
+	bind_events_rx: Mutex<Option<mpsc::UnboundedReceiver<BindEvent>>>,
+}
+
+/// The last reader can release a snapshot long after the writer has published its successor.
+/// Keep destruction of the store's maps on the admin runtime in either case.
+#[derive(Clone, Debug)]
+struct Snapshot {
+	store: Option<Store>,
+	admin: Option<Handle>,
+}
+
+impl Deref for Snapshot {
+	type Target = Store;
+	fn deref(&self) -> &Store {
+		self.store.as_ref().expect("store is present until drop")
+	}
+}
+
+impl DerefMut for Snapshot {
+	fn deref_mut(&mut self) -> &mut Store {
+		self.store.as_mut().expect("store is present until drop")
+	}
+}
+
+impl Drop for Snapshot {
+	fn drop(&mut self) {
+		let Some(admin) = &self.admin else {
+			return;
+		};
+		// The writer normally releases the last reference on the admin runtime itself.
+		if Handle::try_current().is_ok_and(|current| current.id() == admin.id()) {
+			return;
+		}
+		let store = self.store.take();
+		admin.spawn(async move { drop(store) });
+	}
+}
+
+/// The version of the store at the time of the read. It is not `Send`, so that it cannot be held
+/// across an await and keep an old version alive.
+pub struct ReadGuard {
+	store: arc_swap::Guard<Arc<Snapshot>>,
+	_not_send: PhantomData<*const ()>,
+}
+
+impl Deref for ReadGuard {
+	type Target = Store;
+	fn deref(&self) -> &Store {
+		&self.store
+	}
+}
+
+/// Exclusive write access. Readers see all changes at once when this is dropped, and events are sent
+/// after that. A panic discards the changes.
+pub struct WriteGuard<'a> {
+	state: &'a VersionedStore,
+	_writer: MutexGuard<'a, ()>,
+	/// The current version, until the first mutable access copies it.
+	store: Arc<Snapshot>,
+}
+
+impl Deref for WriteGuard<'_> {
+	type Target = Store;
+	fn deref(&self) -> &Store {
+		&self.store
+	}
+}
+
+impl DerefMut for WriteGuard<'_> {
+	fn deref_mut(&mut self) -> &mut Store {
+		Arc::make_mut(&mut self.store).deref_mut()
+	}
+}
+
+impl Drop for WriteGuard<'_> {
+	fn drop(&mut self) {
+		if std::thread::panicking() {
+			return;
+		}
+		// Only a copy is uniquely owned.
+		let Some(store) = Arc::get_mut(&mut self.store) else {
+			return;
+		};
+		let pending = std::mem::take(&mut store.pending);
+		let replaced = self.state.current.swap(self.store.clone());
+		for event in pending.binds {
+			let _ = self.state.bind_events_tx.send(event);
+		}
+		if pending.listener_changed {
+			self
+				.store
+				.listener_change_tx
+				.send_modify(|epoch| *epoch = epoch.saturating_add(1));
+		}
+		drop(replaced);
+	}
 }
 #[apply(schema_ser_schema!)]
 pub struct RoutesDump {
@@ -2237,18 +2346,47 @@ pub struct Dump {
 }
 
 impl StoreUpdater {
-	pub fn new(state: Arc<RwLock<Store>>) -> StoreUpdater {
-		Self { state }
+	pub fn new(store: Store) -> StoreUpdater {
+		Self::with_admin_runtime(store, None)
 	}
-	#[track_caller]
-	pub fn read(&self) -> crate::store::ReadGuard<'_, Store> {
-		thread_local! {
-			static BINDS_READ_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+
+	pub(super) fn with_admin_runtime(store: Store, admin: Option<Handle>) -> StoreUpdater {
+		let (tx, rx) = mpsc::unbounded_channel();
+		Self {
+			state: Arc::new(VersionedStore {
+				current: ArcSwap::from_pointee(Snapshot {
+					store: Some(store),
+					admin,
+				}),
+				writer: Mutex::new(()),
+				bind_events_tx: tx,
+				bind_events_rx: Mutex::new(Some(rx)),
+			}),
 		}
-		crate::store::ReadGuard::new(&self.state, &BINDS_READ_DEPTH)
 	}
-	pub fn write(&self) -> std::sync::RwLockWriteGuard<'_, Store> {
-		self.state.write().expect("mutex acquired")
+	pub fn read(&self) -> ReadGuard {
+		ReadGuard {
+			store: self.state.current.load(),
+			_not_send: PhantomData,
+		}
+	}
+	pub fn write(&self) -> WriteGuard<'_> {
+		let writer = self.state.writer.lock().expect("mutex acquired");
+		WriteGuard {
+			state: &self.state,
+			_writer: writer,
+			store: self.state.current.load_full(),
+		}
+	}
+	pub fn subscribe(&self) -> impl Stream<Item = BindEvent> + use<> {
+		let sub = self
+			.state
+			.bind_events_rx
+			.lock()
+			.expect("mutex acquired")
+			.take()
+			.expect("bind subscriber already taken");
+		tokio_stream::wrappers::UnboundedReceiverStream::new(sub)
 	}
 	pub fn dump(&self) -> Dump {
 		let store = self.read();
@@ -2351,7 +2489,7 @@ impl StoreUpdater {
 		route_groups: Vec<(RouteGroupKey, Vec<Route>)>,
 		prev: PreviousState,
 	) -> anyhow::Result<PreviousState> {
-		let mut s = self.state.write().expect("mutex acquired");
+		let mut s = self.write();
 		let prev_bind_keys = prev.binds.clone();
 		let mut old_binds = prev.binds;
 		let mut old_routes = prev.routes;
@@ -2395,7 +2533,7 @@ impl StoreUpdater {
 				.is_some_and(|old| Store::serving_listener_changed(old, &listeners));
 			s.listeners.insert(key.clone(), listeners);
 			if listener_changed && s.binds.contains_key(&key) {
-				s.notify_listener_changed();
+				s.pending.listener_changed = true;
 			}
 			if let Err(err) = s.upsert_bind(key, b)
 				&& is_new_bind
@@ -2490,7 +2628,7 @@ impl agent_xds::Handler<ADPResource> for StoreUpdater {
 		&self,
 		mut updates: Box<&mut dyn Iterator<Item = XdsUpdate<ADPResource>>>,
 	) -> Result<(), Vec<RejectedConfig>> {
-		let mut state = self.state.write().unwrap();
+		let mut state = self.write();
 		let mut rejects = Vec::new();
 
 		for res in updates.as_mut() {
@@ -2616,7 +2754,7 @@ mod tests {
 			.finish();
 
 		tracing::subscriber::with_default(subscriber, || {
-			let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(true))));
+			let updater = StoreUpdater::new(Store::with_ipv6_enabled(true));
 			let policy = XdsPolicy {
 				key: "gateways/default/policies/subscriptions".to_string(),
 				target: Some(crate::types::proto::agent::PolicyTarget {
@@ -2720,7 +2858,7 @@ mod tests {
 			}
 		}
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(true))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let mut updates = vec![
 			XdsUpdate::Update(XdsResource {
 				name: strng::literal!("backend/default/bad-gcp"),
@@ -2761,7 +2899,7 @@ mod tests {
 		let address = probe.local_addr().expect("probe has an address");
 		drop(probe);
 
-		let mut store = Store::with_ipv6_enabled(true);
+		let store = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let mut events = store.subscribe();
 		let mut bind = Bind {
 			key: strng::literal!("bind/test"),
@@ -2771,21 +2909,21 @@ mod tests {
 			mode: agent::BindMode::Standard,
 		};
 
-		store.insert_bind(bind.clone());
+		store.write().insert_bind(bind.clone());
 		assert!(
 			matches!(events.next().await, Some(BindEvent::Add(_, _))),
 			"a new standard bind should open a listener"
 		);
 
 		bind.mode = agent::BindMode::Internal;
-		store.insert_bind(bind.clone());
+		store.write().insert_bind(bind.clone());
 		assert!(
 			matches!(events.next().await, Some(BindEvent::Remove(key)) if key == bind.key),
 			"changing a standard bind to internal should stop its listener"
 		);
 
 		bind.mode = agent::BindMode::Standard;
-		store.insert_bind(bind.clone());
+		store.write().insert_bind(bind.clone());
 		assert!(
 			matches!(events.next().await, Some(BindEvent::Add(_, _))),
 			"changing an internal bind to standard should open a listener"
@@ -2794,7 +2932,7 @@ mod tests {
 		let probe = StdTcpListener::bind("127.0.0.1:0").expect("reserve another available port");
 		bind.address = probe.local_addr().expect("probe has an address");
 		drop(probe);
-		store.insert_bind(bind.clone());
+		store.write().insert_bind(bind.clone());
 		assert!(
 			matches!(events.next().await, Some(BindEvent::Remove(key)) if key == bind.key),
 			"changing a standard bind's address should stop its old listener"
@@ -2954,7 +3092,7 @@ mod tests {
 		};
 		let bind_8080 = strng::literal!("8080/ns/gw");
 		let bind_8443 = strng::literal!("8443/ns/gw");
-		let mut store = Store::with_ipv6_enabled(true);
+		let store = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let mut events = store.subscribe();
 
 		let mut first_bind = Bind {
@@ -2972,31 +3110,39 @@ mod tests {
 			mode: agent::BindMode::Standard,
 		};
 
-		store.insert_bind(first_bind.clone());
+		store.write().insert_bind(first_bind.clone());
 		assert!(matches!(events.next().await, Some(BindEvent::Add(_, _))));
-		store.insert_bind(second_bind.clone());
+		store.write().insert_bind(second_bind.clone());
 		assert!(matches!(events.next().await, Some(BindEvent::Add(_, _))));
-		store.insert_listener(http_listener.clone(), bind_8080.clone());
-		store.insert_listener(tls_listener.clone(), bind_8443.clone());
+		store
+			.write()
+			.insert_listener(http_listener.clone(), bind_8080.clone());
+		store
+			.write()
+			.insert_listener(tls_listener.clone(), bind_8443.clone());
 
 		// Both bind resources still exist during a port swap, so xDS updates the
 		// protocols and listeners in place rather than deleting either old bind first.
 		first_bind.protocol = BindProtocol::tls;
-		store.insert_bind(first_bind);
+		store.write().insert_bind(first_bind);
 		assert!(
 			matches!(events.next().await, Some(BindEvent::Update(updated)) if updated.key == bind_8080 && updated.protocol == BindProtocol::tls),
 			"the existing accept loop must receive the new TLS protocol"
 		);
 		second_bind.protocol = BindProtocol::http;
-		store.insert_bind(second_bind);
+		store.write().insert_bind(second_bind);
 		assert!(
 			matches!(events.next().await, Some(BindEvent::Update(updated)) if updated.key == bind_8443 && updated.protocol == BindProtocol::http),
 			"the existing accept loop must receive the new HTTP protocol"
 		);
-		store.insert_listener(http_listener, bind_8443.clone());
-		store.insert_listener(tls_listener, bind_8080.clone());
+		store
+			.write()
+			.insert_listener(http_listener, bind_8443.clone());
+		store
+			.write()
+			.insert_listener(tls_listener, bind_8080.clone());
 
-		let bind_8080 = store.bind(&bind_8080).unwrap();
+		let bind_8080 = store.read().bind(&bind_8080).unwrap();
 		assert_eq!(
 			bind_8080.listeners.inner.len(),
 			1,
@@ -3004,7 +3150,7 @@ mod tests {
 		);
 		assert!(bind_8080.listeners.contains(&tls_key));
 
-		let bind_8443 = store.bind(&bind_8443).unwrap();
+		let bind_8443 = store.read().bind(&bind_8443).unwrap();
 		assert_eq!(
 			bind_8443.listeners.inner.len(),
 			1,
@@ -3124,7 +3270,7 @@ mod tests {
 		use crate::types::proto::agent::model_route::concrete_model::ModelVisibility;
 		use crate::types::proto::agent::model_route::{ConcreteModel, Kind};
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(true))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let listener_key = strng::literal!("default/gw.http");
 		let model_route = crate::types::proto::agent::ModelRoute {
 			key: "default/gpt-5-mini".to_string(),
@@ -3395,7 +3541,7 @@ mod tests {
 			}
 		}
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(true))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let listener_a = strng::literal!("default/gw.a");
 		let listener_b = strng::literal!("default/gw.b");
 
@@ -3516,7 +3662,7 @@ mod tests {
 
 	#[test]
 	fn dump_includes_listener_routes() {
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(true))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let bind = BindSnapshot {
 			bind: Arc::new(Bind {
 				key: strng::literal!("bind"),
@@ -3602,6 +3748,40 @@ mod tests {
 		}
 	}
 
+	#[tokio::test]
+	async fn last_reader_releases_old_store_on_admin_runtime_without_another_write() {
+		let updater = StoreUpdater::with_admin_runtime(Store::default(), Some(Handle::current()));
+		let mut bind = Arc::unwrap_or_clone(standard_bind("127.0.0.1:8080".parse().unwrap()).bind);
+		bind.mode = agent::BindMode::Internal;
+		let key = bind.key.clone();
+		updater.write().insert_bind(bind);
+		let old = Arc::downgrade(&updater.read().binds[&key]);
+
+		let barrier = std::sync::Barrier::new(2);
+		std::thread::scope(|scope| {
+			scope.spawn(|| {
+				let reader = updater.read();
+				barrier.wait();
+				barrier.wait();
+				assert!(reader.binds.contains_key(&key));
+			});
+			barrier.wait();
+			updater.write().remove_bind(key.clone());
+			barrier.wait();
+		});
+
+		// The worker has exited, but this single-threaded admin runtime hasn't yielded yet.
+		assert!(!updater.read().binds.contains_key(&key));
+		assert!(old.upgrade().is_some(), "worker freed the old store");
+		tokio::time::timeout(Duration::from_secs(1), async {
+			while old.upgrade().is_some() {
+				tokio::task::yield_now().await;
+			}
+		})
+		.await
+		.expect("admin runtime should free the old store without another update");
+	}
+
 	// Regression for issue #87: a static local config that cannot open its listener socket
 	// must fail loudly (so startup can exit(1)) rather than silently binding nothing.
 	#[test]
@@ -3610,7 +3790,7 @@ mod tests {
 		let occupied = std::net::TcpListener::bind("127.0.0.1:0").expect("probe bind");
 		let addr = occupied.local_addr().expect("probe addr");
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(false))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(false));
 		let err = updater
 			.sync_local(
 				vec![standard_bind(addr)],
@@ -3631,8 +3811,8 @@ mod tests {
 
 	#[test]
 	fn sync_local_preserves_ephemeral_listener_on_reload() {
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(false))));
-		let mut events = updater.write().rx.take().unwrap();
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(false));
+		let mut events = updater.state.bind_events_rx.lock().unwrap().take().unwrap();
 		let sync = |prev| {
 			updater
 				.sync_local(
@@ -3672,7 +3852,7 @@ mod tests {
 		let occupied = std::net::TcpListener::bind("127.0.0.1:0").expect("probe bind");
 		let occupied_addr = occupied.local_addr().expect("probe addr");
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(false))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(false));
 		let prev = updater
 			.sync_local(
 				vec![standard_bind("127.0.0.1:0".parse().unwrap())],
@@ -3711,7 +3891,7 @@ mod tests {
 		let occupied = std::net::TcpListener::bind("127.0.0.1:0").expect("probe bind");
 		let addr = occupied.local_addr().expect("probe addr");
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(false))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(false));
 		let backend_key: BackendKey = strng::literal!("ns/backend");
 		let backend = BackendWithPolicies {
 			backend: Backend::Opaque(
@@ -3744,7 +3924,7 @@ mod tests {
 		use crate::types::proto::agent::RouteName as XdsRouteName;
 		use crate::types::proto::workload::NamespacedHostname as XdsNamespacedHostname;
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(true))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let listener = listener();
 		let svc = NamespacedHostname {
 			namespace: strng::literal!("ns"),

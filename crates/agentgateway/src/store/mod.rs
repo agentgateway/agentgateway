@@ -66,7 +66,7 @@ impl Stores {
 	}
 
 	pub fn new(ipv6_enabled: bool, threading_mode: crate::ThreadingMode) -> Stores {
-		Self::build(ipv6_enabled, threading_mode, Default::default(), None)
+		Self::build(ipv6_enabled, threading_mode, Default::default(), None, None)
 	}
 
 	pub fn from_config(config: &crate::Config) -> Stores {
@@ -75,6 +75,7 @@ impl Stores {
 			config.threading_mode,
 			config.dynamic_ca_cert_cache.clone(),
 			config.oidc_cookie_encoder.clone(),
+			config.admin_runtime_handle.clone(),
 		)
 	}
 
@@ -83,19 +84,22 @@ impl Stores {
 		threading_mode: crate::ThreadingMode,
 		dynamic_ca_cert_cache: crate::DynamicCaCertCacheConfig,
 		oidc_cookie_encoder: Option<crate::http::sessionpersistence::Encoder>,
+		admin: Option<tokio::runtime::Handle>,
 	) -> Stores {
 		Stores {
 			discovery: discovery::StoreUpdater::new(Arc::new(RwLock::new(discovery::Store::new()))),
-			binds: binds::StoreUpdater::new(Arc::new(RwLock::new(binds::Store::new(
-				ipv6_enabled,
-				threading_mode,
-				dynamic_ca_cert_cache,
-				oidc_cookie_encoder,
-			)))),
+			binds: binds::StoreUpdater::with_admin_runtime(
+				binds::Store::new(
+					ipv6_enabled,
+					threading_mode,
+					dynamic_ca_cert_cache,
+					oidc_cookie_encoder,
+				),
+				admin,
+			),
 		}
 	}
-	#[track_caller]
-	pub fn read_binds(&self) -> ReadGuard<'_, store::BindStore> {
+	pub fn read_binds(&self) -> binds::ReadGuard {
 		self.binds.read()
 	}
 
