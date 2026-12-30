@@ -55,12 +55,9 @@ impl OidcPolicy {
 		let prefix = format!("{}.", self.session.transaction_cookie_prefix);
 		cookies.extend(
 			crate::http::iter_request_cookies(req)
-				.filter(|cookie| cookie.name().starts_with(&prefix))
-				.map(|cookie| {
-					self
-						.session
-						.clear_cookie(cookie.name(), self.redirect_uri.https)
-				}),
+				.filter(|cookie| cookie.value.is_some() && cookie.name.starts_with(prefix.as_bytes()))
+				.filter_map(|cookie| std::str::from_utf8(cookie.name).ok())
+				.map(|name| self.session.clear_cookie(name, self.redirect_uri.https)),
 		);
 		let mut response = build_redirect_response(
 			self

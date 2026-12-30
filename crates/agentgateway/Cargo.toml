@@ -94,6 +94,7 @@ itertools.workspace = true
 jsonwebtoken.workspace = true
 lazy_static.workspace = true
 mediatype = "0.23.0"
+memchr.workspace = true
 notify-debouncer-full.workspace = true
 notify.workspace = true
 num_cpus.workspace = true
