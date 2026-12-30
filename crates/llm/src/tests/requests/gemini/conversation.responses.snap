@@ -1,0 +1,129 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/gemini/conversation.json
+info:
+  contents:
+    - role: user
+      parts:
+        - text: Name a prime number.
+    - role: model
+      parts:
+        - text: "7."
+    - role: user
+      parts:
+        - text: "Another one, "
+        - text: please.
+  systemInstruction:
+    parts:
+      - text: Answer briefly.
+  generationConfig:
+    temperature: 0.5
+    topP: 0.9
+    topK: 20
+    maxOutputTokens: 256
+    stopSequences:
+      - STOP
+    candidateCount: 1
+    seed: 7
+    presencePenalty: 0.2
+  safetySettings:
+    - category: HARM_CATEGORY_DANGEROUS_CONTENT
+      threshold: BLOCK_ONLY_HIGH
+  labels:
+    team: search
+---
+{
+  "request": {
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Name a prime number."
+          }
+        ]
+      },
+      {
+        "type": "message",
+        "id": "msg_redacted",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "7.",
+            "annotations": []
+          }
+        ],
+        "status": "completed"
+      },
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Another one, "
+          },
+          {
+            "type": "input_text",
+            "text": "please."
+          }
+        ]
+      }
+    ],
+    "model": "gpt-5",
+    "max_output_tokens": 256,
+    "temperature": 0.5,
+    "top_p": 0.9,
+    "stream": false,
+    "instructions": "Answer briefly.",
+    "metadata": {
+      "team": "search"
+    }
+  },
+  "parsed": {
+    "input_format": "GenerateContent",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-5",
+    "provider": "responses",
+    "streaming": false,
+    "params": {
+      "temperature": 0.5,
+      "top_p": 0.8999999761581421,
+      "presence_penalty": 0.20000000298023224,
+      "seed": 7,
+      "max_tokens": 256
+    },
+    "prompt": [
+      {
+        "role": "system",
+        "content": "Answer briefly."
+      },
+      {
+        "role": "user",
+        "content": "Name a prime number."
+      },
+      {
+        "role": "assistant",
+        "content": "7."
+      },
+      {
+        "role": "user",
+        "content": "Another one,  please."
+      }
+    ]
+  },
+  "translation": {
+    "unsupported": [
+      "stop_sequences",
+      "top_k"
+    ],
+    "unread": [
+      "safetySettings",
+      "generationConfig.presencePenalty",
+      "generationConfig.seed"
+    ]
+  }
+}

@@ -1,0 +1,73 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/gemini/media.json
+info:
+  contents:
+    - role: user
+      parts:
+        - text: "Compare the photo, the chart and the report."
+        - inlineData:
+            mimeType: image/png
+            data: iVBORw0KGgo=
+        - fileData:
+            mimeType: image/jpeg
+            fileUri: "https://example.com/chart.jpg"
+        - inlineData:
+            mimeType: application/pdf
+            data: JVBERi0=
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Compare the photo, the chart and the report."
+          },
+          {
+            "type": "image",
+            "source": {
+              "type": "base64",
+              "media_type": "image/png",
+              "data": "iVBORw0KGgo="
+            }
+          },
+          {
+            "type": "image",
+            "source": {
+              "type": "url",
+              "url": "https://example.com/chart.jpg"
+            }
+          },
+          {
+            "type": "document",
+            "source": {
+              "type": "base64",
+              "media_type": "application/pdf",
+              "data": "JVBERi0="
+            },
+            "title": "contents-0-3.pdf"
+          }
+        ]
+      }
+    ],
+    "model": "claude-sonnet-4-5",
+    "max_tokens": 4096
+  },
+  "parsed": {
+    "input_format": "GenerateContent",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "claude-sonnet-4-5",
+    "provider": "anthropic",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Compare the photo, the chart and the report."
+      }
+    ]
+  }
+}

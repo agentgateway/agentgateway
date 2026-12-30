@@ -1,0 +1,261 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/gemini/tool-history.json
+info:
+  contents:
+    - role: user
+      parts:
+        - text: "Weather in Paris and Rome, then book the warmer one."
+    - role: model
+      parts:
+        - functionCall:
+            name: get_weather
+            args:
+              city: Paris
+        - functionCall:
+            name: get_weather
+            args:
+              city: Rome
+    - role: user
+      parts:
+        - functionResponse:
+            name: get_weather
+            response:
+              output: 18C
+        - functionResponse:
+            name: get_weather
+            response:
+              output:
+                celsius: 24
+    - role: model
+      parts:
+        - text: Rome is warmer.
+        - functionCall:
+            name: book_trip
+            args:
+              city: Rome
+              nights: ~
+    - role: function
+      parts:
+        - functionResponse:
+            name: book_trip
+            response:
+              error: no rooms left
+  tools:
+    - functionDeclarations:
+        - name: get_weather
+          description: Current weather for a city
+          parameters:
+            type: OBJECT
+            properties:
+              city:
+                type: STRING
+            required:
+              - city
+        - name: book_trip
+          description: Book a hotel
+          parameters:
+            type: OBJECT
+            properties:
+              city:
+                type: STRING
+              nights:
+                type: INTEGER
+                nullable: true
+            required:
+              - city
+            propertyOrdering:
+              - city
+              - nights
+    - googleSearch: {}
+  toolConfig:
+    functionCallingConfig:
+      mode: AUTO
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "Weather in Paris and Rome, then book the warmer one."
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "toolUse": {
+              "toolUseId": "call_1_0",
+              "name": "get_weather",
+              "input": {
+                "city": "Paris"
+              }
+            }
+          },
+          {
+            "toolUse": {
+              "toolUseId": "call_1_1",
+              "name": "get_weather",
+              "input": {
+                "city": "Rome"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "toolResult": {
+              "toolUseId": "call_1_0",
+              "content": [
+                {
+                  "text": "18C"
+                }
+              ],
+              "status": null
+            }
+          },
+          {
+            "toolResult": {
+              "toolUseId": "call_1_1",
+              "content": [
+                {
+                  "text": "{\"celsius\":24}"
+                }
+              ],
+              "status": null
+            }
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "text": "Rome is warmer."
+          },
+          {
+            "toolUse": {
+              "toolUseId": "call_3_1",
+              "name": "book_trip",
+              "input": {
+                "city": "Rome",
+                "nights": null
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "toolResult": {
+              "toolUseId": "call_3_1",
+              "content": [
+                {
+                  "text": "no rooms left"
+                }
+              ],
+              "status": "error"
+            }
+          }
+        ]
+      }
+    ],
+    "inferenceConfig": {
+      "maxTokens": 4096
+    },
+    "toolConfig": {
+      "tools": [
+        {
+          "toolSpec": {
+            "name": "get_weather",
+            "description": "Current weather for a city",
+            "inputSchema": {
+              "json": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "city"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "toolSpec": {
+            "name": "book_trip",
+            "description": "Book a hotel",
+            "inputSchema": {
+              "json": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  },
+                  "nights": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "city"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "toolChoice": {
+        "auto": {}
+      }
+    }
+  },
+  "parsed": {
+    "input_format": "GenerateContent",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+    "provider": "bedrock",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Weather in Paris and Rome, then book the warmer one."
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "user",
+        "content": ""
+      },
+      {
+        "role": "assistant",
+        "content": "Rome is warmer."
+      },
+      {
+        "role": "function",
+        "content": ""
+      }
+    ]
+  },
+  "translation": {
+    "unread": [
+      "tools[1].googleSearch"
+    ]
+  }
+}

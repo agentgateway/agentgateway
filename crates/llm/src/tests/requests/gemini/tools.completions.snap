@@ -1,0 +1,145 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/gemini/tools.json
+info:
+  contents:
+    - role: user
+      parts:
+        - text: What is the weather in Boston?
+    - role: model
+      parts:
+        - functionCall:
+            name: get_weather
+            id: fc_1
+            args:
+              location: Boston
+              unit: celsius
+          thoughtSignature: CjEBc2lnbmF0dXJlLWZvci10aGUtY2FsbA==
+    - role: user
+      parts:
+        - functionResponse:
+            name: get_weather
+            id: fc_1
+            response:
+              temperature: 12
+              conditions: rain
+  tools:
+    - functionDeclarations:
+        - name: get_weather
+          description: Get the current weather for a city
+          parameters:
+            type: object
+            properties:
+              location:
+                type: string
+              unit:
+                type: string
+                enum:
+                  - celsius
+                  - fahrenheit
+            required:
+              - location
+          behavior: BLOCKING
+    - googleSearch: {}
+    - codeExecution: {}
+    - urlContext: {}
+  toolConfig:
+    functionCallingConfig:
+      mode: ANY
+      allowedFunctionNames:
+        - get_weather
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": "What is the weather in Boston?"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "type": "function",
+            "id": "fc_1",
+            "function": {
+              "name": "get_weather",
+              "arguments": "{\"location\":\"Boston\",\"unit\":\"celsius\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "content": "{\"temperature\":12,\"conditions\":\"rain\"}",
+        "tool_call_id": "fc_1"
+      }
+    ],
+    "model": "gpt-5",
+    "stream": false,
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "description": "Get the current weather for a city",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "location": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "celsius",
+                  "fahrenheit"
+                ]
+              }
+            },
+            "required": [
+              "location"
+            ]
+          }
+        }
+      }
+    ],
+    "tool_choice": {
+      "type": "function",
+      "function": {
+        "name": "get_weather"
+      }
+    }
+  },
+  "parsed": {
+    "input_format": "GenerateContent",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-5",
+    "provider": "openai",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "What is the weather in Boston?"
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "user",
+        "content": ""
+      }
+    ]
+  },
+  "translation": {
+    "unread": [
+      "contents[1].content[0].thoughtSignature",
+      "tools[0].functionDeclarations[0].behavior",
+      "tools[1].googleSearch",
+      "tools[2].codeExecution",
+      "tools[3].urlContext"
+    ]
+  }
+}

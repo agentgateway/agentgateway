@@ -241,3 +241,41 @@ fn drop_merged_duplicates(items: &mut Vec<Value>, parent_len: usize) {
 	let mut keep = keep.into_iter();
 	items.retain(|_| keep.next().expect("one flag per item"));
 }
+
+/// Rewrite a schema in Gemini's OpenAPI dialect (`parameters`, `responseSchema`) as JSON Schema:
+/// type names are lowercase, `nullable` adds `null` to the type and `propertyOrdering` is
+/// Gemini's own.
+pub fn to_json_schema(schema: &Value) -> Value {
+	let Value::Object(fields) = schema else {
+		return schema.clone();
+	};
+	let mut out = serde_json::Map::new();
+	let nullable = fields.get("nullable") == Some(&Value::Bool(true));
+	for (key, value) in fields {
+		let value = match key.as_str() {
+			"nullable" | "propertyOrdering" => continue,
+			"type" => match value {
+				Value::String(name) if nullable => json!([name.to_ascii_lowercase(), "null"]),
+				Value::String(name) => Value::String(name.to_ascii_lowercase()),
+				other => other.clone(),
+			},
+			"properties" | "$defs" | "definitions" => match value {
+				Value::Object(children) => Value::Object(
+					children
+						.iter()
+						.map(|(name, child)| (name.clone(), to_json_schema(child)))
+						.collect(),
+				),
+				other => other.clone(),
+			},
+			"items" | "additionalProperties" | "not" => to_json_schema(value),
+			"anyOf" | "oneOf" | "allOf" | "prefixItems" => match value {
+				Value::Array(members) => Value::Array(members.iter().map(to_json_schema).collect()),
+				other => other.clone(),
+			},
+			_ => value.clone(),
+		};
+		out.insert(key.clone(), value);
+	}
+	Value::Object(out)
+}

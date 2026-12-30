@@ -1,0 +1,58 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/anthropic/max_tokens.json
+info:
+  id: msg_01MaxTokensCutOffReply0001
+  type: message
+  role: assistant
+  model: claude-haiku-4-5-20251001
+  content:
+    - type: text
+      text: Hi there! Here is a long answer that stops before it
+  stop_reason: max_tokens
+  stop_sequence: ~
+  usage:
+    input_tokens: 15
+    cache_creation_input_tokens: 0
+    cache_read_input_tokens: 0
+    output_tokens: 12
+    service_tier: standard
+---
+{
+  "response": {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "Hi there! Here is a long answer that stops before it"
+            }
+          ]
+        },
+        "finishReason": "MAX_TOKENS",
+        "index": 0
+      }
+    ],
+    "usageMetadata": {
+      "promptTokenCount": 15,
+      "candidatesTokenCount": 12,
+      "totalTokenCount": 27,
+      "cachedContentTokenCount": 0
+    },
+    "responseId": "msg_01MaxTokensCutOffReply0001",
+    "modelVersion": "claude-haiku-4-5-20251001"
+  },
+  "parsed": {
+    "input_tokens": 15,
+    "output_tokens": 12,
+    "total_tokens": 27,
+    "cached_input_tokens": 0,
+    "service_tier": "standard",
+    "provider_model": "claude-haiku-4-5-20251001",
+    "response_id": "msg_01MaxTokensCutOffReply0001",
+    "finish_reasons": [
+      "max_tokens"
+    ]
+  }
+}

@@ -1,0 +1,114 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/gemini/passthrough-fields.json
+info:
+  contents:
+    - role: user
+      parts:
+        - text: hi
+          someNewPartField:
+            nested:
+              - 1
+              - 2
+              - 3
+      someNewContentField: true
+    - role: user
+      parts:
+        - someNewPartKind:
+            opaque: blob
+  systemInstruction:
+    parts:
+      - text: be brief
+    someNewSystemField: x
+  tools:
+    - functionDeclarations:
+        - name: f
+          someNewDeclField: 1
+      someNewToolField: y
+  toolConfig:
+    functionCallingConfig:
+      mode: AUTO
+      someNewKnob: 1
+    someNewToolConfigField: 2
+  generationConfig:
+    thinkingConfig:
+      thinkingBudget: 1024
+      someNewThinkingField: z
+    someNewGenerationField:
+      - a
+      - b
+  safetySettings:
+    - category: HARM_CATEGORY_HARASSMENT
+      threshold: "OFF"
+      someNewSafetyField: ~
+  modelArmorConfig:
+    promptTemplateName: projects/p/locations/l/templates/t
+  someNewTopLevelField:
+    deeply:
+      nested: 1
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "system",
+        "content": "be brief"
+      },
+      {
+        "role": "user",
+        "content": "hi"
+      }
+    ],
+    "model": "gpt-5",
+    "reasoning_effort": "low",
+    "stream": false,
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "f"
+        }
+      }
+    ],
+    "tool_choice": "auto"
+  },
+  "parsed": {
+    "input_format": "GenerateContent",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-5",
+    "provider": "openai",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "system",
+        "content": "be brief"
+      },
+      {
+        "role": "user",
+        "content": "hi"
+      },
+      {
+        "role": "user",
+        "content": ""
+      }
+    ]
+  },
+  "translation": {
+    "unread": [
+      "safetySettings",
+      "modelArmorConfig",
+      "someNewTopLevelField",
+      "systemInstruction.someNewSystemField",
+      "contents[0].someNewContentField",
+      "contents[0].content[0].someNewPartField",
+      "contents[1].content[0]",
+      "tools[0].someNewToolField",
+      "tools[0].functionDeclarations[0].someNewDeclField",
+      "toolConfig.someNewToolConfigField",
+      "toolConfig.functionCallingConfig.someNewKnob",
+      "generationConfig.someNewGenerationField",
+      "generationConfig.thinkingConfig.someNewThinkingField"
+    ]
+  }
+}

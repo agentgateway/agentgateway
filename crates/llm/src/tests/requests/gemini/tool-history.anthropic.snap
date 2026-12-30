@@ -1,0 +1,232 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/gemini/tool-history.json
+info:
+  contents:
+    - role: user
+      parts:
+        - text: "Weather in Paris and Rome, then book the warmer one."
+    - role: model
+      parts:
+        - functionCall:
+            name: get_weather
+            args:
+              city: Paris
+        - functionCall:
+            name: get_weather
+            args:
+              city: Rome
+    - role: user
+      parts:
+        - functionResponse:
+            name: get_weather
+            response:
+              output: 18C
+        - functionResponse:
+            name: get_weather
+            response:
+              output:
+                celsius: 24
+    - role: model
+      parts:
+        - text: Rome is warmer.
+        - functionCall:
+            name: book_trip
+            args:
+              city: Rome
+              nights: ~
+    - role: function
+      parts:
+        - functionResponse:
+            name: book_trip
+            response:
+              error: no rooms left
+  tools:
+    - functionDeclarations:
+        - name: get_weather
+          description: Current weather for a city
+          parameters:
+            type: OBJECT
+            properties:
+              city:
+                type: STRING
+            required:
+              - city
+        - name: book_trip
+          description: Book a hotel
+          parameters:
+            type: OBJECT
+            properties:
+              city:
+                type: STRING
+              nights:
+                type: INTEGER
+                nullable: true
+            required:
+              - city
+            propertyOrdering:
+              - city
+              - nights
+    - googleSearch: {}
+  toolConfig:
+    functionCallingConfig:
+      mode: AUTO
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Weather in Paris and Rome, then book the warmer one."
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "call_1_0",
+            "name": "get_weather",
+            "input": {
+              "city": "Paris"
+            }
+          },
+          {
+            "type": "tool_use",
+            "id": "call_1_1",
+            "name": "get_weather",
+            "input": {
+              "city": "Rome"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "call_1_0",
+            "content": "18C"
+          },
+          {
+            "type": "tool_result",
+            "tool_use_id": "call_1_1",
+            "content": "{\"celsius\":24}"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Rome is warmer."
+          },
+          {
+            "type": "tool_use",
+            "id": "call_3_1",
+            "name": "book_trip",
+            "input": {
+              "city": "Rome",
+              "nights": null
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "call_3_1",
+            "content": "no rooms left",
+            "is_error": true
+          }
+        ]
+      }
+    ],
+    "model": "claude-sonnet-4-5",
+    "max_tokens": 4096,
+    "tools": [
+      {
+        "name": "get_weather",
+        "description": "Current weather for a city",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "city": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "city"
+          ]
+        }
+      },
+      {
+        "name": "book_trip",
+        "description": "Book a hotel",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "city": {
+              "type": "string"
+            },
+            "nights": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "city"
+          ]
+        }
+      }
+    ],
+    "tool_choice": {
+      "type": "auto"
+    }
+  },
+  "parsed": {
+    "input_format": "GenerateContent",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "claude-sonnet-4-5",
+    "provider": "anthropic",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "Weather in Paris and Rome, then book the warmer one."
+      },
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "user",
+        "content": ""
+      },
+      {
+        "role": "assistant",
+        "content": "Rome is warmer."
+      },
+      {
+        "role": "function",
+        "content": ""
+      }
+    ]
+  },
+  "translation": {
+    "unread": [
+      "tools[1].googleSearch"
+    ]
+  }
+}

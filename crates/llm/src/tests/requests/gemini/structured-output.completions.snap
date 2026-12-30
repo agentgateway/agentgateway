@@ -1,0 +1,82 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/requests/gemini/structured-output.json
+info:
+  contents:
+    - role: user
+      parts:
+        - text: List three planets.
+  generationConfig:
+    responseMimeType: application/json
+    responseSchema:
+      type: ARRAY
+      items:
+        type: OBJECT
+        properties:
+          name:
+            type: STRING
+          moons:
+            type: INTEGER
+          habitable:
+            type: BOOLEAN
+        required:
+          - name
+          - moons
+        propertyOrdering:
+          - name
+          - moons
+          - habitable
+---
+{
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": "List three planets."
+      }
+    ],
+    "model": "gpt-5",
+    "response_format": {
+      "type": "json_schema",
+      "json_schema": {
+        "name": "structured_output",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "moons": {
+                "type": "integer"
+              },
+              "habitable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "moons"
+            ]
+          }
+        }
+      }
+    },
+    "stream": false
+  },
+  "parsed": {
+    "input_format": "GenerateContent",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "gpt-5",
+    "provider": "openai",
+    "streaming": false,
+    "params": {},
+    "prompt": [
+      {
+        "role": "user",
+        "content": "List three planets."
+      }
+    ]
+  }
+}

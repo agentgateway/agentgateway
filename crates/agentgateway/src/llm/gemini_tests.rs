@@ -1119,14 +1119,14 @@ async fn count_tokens_errors_pass_through_unchanged() {
 
 // ── unsupported upstreams ───────────────────────────────────────────────────
 
-#[tokio::test]
-async fn gemini_inbound_requires_a_gemini_upstream() {
-	let cases = [
+fn non_gemini_providers() -> [(AIProvider, &'static str, RouteType, &'static str); 4] {
+	[
 		(
 			AIProvider::Anthropic(anthropic::Provider {
 				model_override: None,
 			}),
 			"api.anthropic.com",
+			RouteType::Messages,
 			"anthropic",
 		),
 		(
@@ -1135,6 +1135,7 @@ async fn gemini_inbound_requires_a_gemini_upstream() {
 				moderation: None,
 			}),
 			"api.openai.com",
+			RouteType::Responses,
 			"openai",
 		),
 		(
@@ -1146,17 +1147,28 @@ async fn gemini_inbound_requires_a_gemini_upstream() {
 				endpoint_preference: Default::default(),
 			})),
 			"bedrock-runtime.us-east-1.amazonaws.com",
-			"bedrock",
+			RouteType::Completions,
+			"aws.bedrock",
 		),
 		// Vertex is Gemini-capable, but only for Gemini models.
 		(
 			vertex_provider(None, Some("claude-sonnet-4-5")),
 			"aiplatform.googleapis.com",
-			"vertex",
+			RouteType::Messages,
+			"gcp.vertex_ai",
 		),
-	];
-	for (provider, host, expected) in cases {
-		let err = provider
+	]
+}
+
+/// A buffered Gemini request reaches a provider of another format through the IR.
+#[tokio::test]
+async fn buffered_gemini_inbound_translates_for_other_providers() {
+	for (provider, host, route_type, _) in non_gemini_providers() {
+		let RequestResult::Success {
+			llm_request,
+			upstream_route_type,
+			..
+		} = provider
 			.process_gemini_request(
 				&backend_info(host),
 				None,
@@ -1166,12 +1178,40 @@ async fn gemini_inbound_requires_a_gemini_upstream() {
 				None,
 			)
 			.await
-			.expect_err("Gemini inbound must not reach a non-Gemini upstream");
-		assert!(matches!(err, AIError::UnsupportedConversion(_)), "{err}");
-		let msg = err.to_string();
-		assert!(
-			msg.contains("GenerateContent") && msg.contains(expected),
-			"{msg}"
+			.expect("buffered Gemini inbound translates")
+		else {
+			panic!("expected a translated request for {host}");
+		};
+		assert_eq!(upstream_route_type, route_type, "{host}");
+		assert_eq!(llm_request.input_format, InputFormat::GenerateContent);
+		assert!(!llm_request.streaming);
+	}
+}
+
+/// Only Gemini replies stream back to a Gemini client.
+#[tokio::test]
+async fn streamed_gemini_inbound_requires_a_gemini_upstream() {
+	for (provider, host, _, name) in non_gemini_providers() {
+		let err = provider
+			.process_gemini_request(
+				&backend_info(host),
+				None,
+				generate_content_body(
+					"https://example.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+				),
+				false,
+				&mut None,
+				None,
+			)
+			.await
+			.expect_err("streamed Gemini inbound must not reach a non-Gemini upstream");
+		let AIError::UnsupportedConversion(reason) = err else {
+			panic!("unexpected error for {host}: {err}");
+		};
+		assert_eq!(
+			reason.as_str(),
+			format!("streaming GenerateContent to provider {name}"),
+			"{host}"
 		);
 	}
 }
