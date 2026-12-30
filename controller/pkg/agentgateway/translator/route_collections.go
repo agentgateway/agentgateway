@@ -231,6 +231,12 @@ func buildHTTPRouteGroupBindings(
 // them today (routes already carry route_group_key). If RouteGroup gains meaningful fields in the
 // future, re-add this and handle XdsKind::RouteGroup in the data plane's insert_xds().
 
+const (
+	// maxDelegationDepth is the maximum number of delegating HTTPRoutes between a Gateway-attached route
+	// and a delegated child.
+	maxDelegationDepth = 4
+)
+
 func buildDelegatedHTTPRoutes(
 	httpRouteCol krt.Collection[*gwv1.HTTPRoute],
 	bindings krt.Collection[routeGroupBindingKey],
@@ -243,28 +249,41 @@ func buildDelegatedHTTPRoutes(
 	findMatchingBindings := func(krtctx krt.HandlerContext, obj *gwv1.HTTPRoute) []routeGroupBindingKey {
 		candidates := krt.Fetch(krtctx, bindings, krt.FilterIndex(bindingsByNamespace, obj.Namespace))
 		matched := slices.Filter(candidates, func(binding routeGroupBindingKey) bool {
-			return routeMatchesRouteGroup(obj, binding)
+			return routeMatchesRouteGroup(obj, binding) &&
+				childAllowsParent(krtctx, obj, resolvedBinding{Parent: binding.Source}, inputs.Grants, inputs.BackendRefGrantMode)
 		})
 		return slices.SortBy(matched, routeGroupBindingKey.String)
 	}
-	var resolveGateways func(krtctx krt.HandlerContext, binding routeGroupBindingKey, seen sets.Set[string]) []types.NamespacedName
-	resolveGateways = func(krtctx krt.HandlerContext, binding routeGroupBindingKey, seen sets.Set[string]) []types.NamespacedName {
+	resolveGateways := func(krtctx krt.HandlerContext, binding routeGroupBindingKey) []types.NamespacedName {
 		if binding.Gateway != nil {
 			return []types.NamespacedName{*binding.Gateway}
 		}
-		if seen.InsertContains(binding.Source.String()) {
-			return nil
-		}
-		sourceRoute := ptr.Flatten(krt.FetchOne(krtctx, httpRouteCol, krt.FilterObjectName(binding.Source)))
-		if sourceRoute == nil {
-			return nil
-		}
 		gateways := sets.New[types.NamespacedName]()
-		for _, parentBinding := range findMatchingBindings(krtctx, sourceRoute) {
-			if !childAllowsParent(krtctx, sourceRoute, resolvedBinding{Parent: parentBinding.Source}, inputs.Grants, inputs.BackendRefGrantMode) {
+		type queued struct {
+			source types.NamespacedName
+			depth  int
+		}
+		visited := sets.New[types.NamespacedName]()
+		queue := []queued{{source: binding.Source, depth: 1}}
+		for len(queue) > 0 {
+			next := queue[0]
+			queue = queue[1:]
+			if visited.InsertContains(next.source) {
 				continue
 			}
-			gateways.InsertAll(resolveGateways(krtctx, parentBinding, seen.Copy())...)
+			sourceRoute := ptr.Flatten(krt.FetchOne(krtctx, httpRouteCol, krt.FilterObjectName(next.source)))
+			if sourceRoute == nil {
+				continue
+			}
+			for _, parentBinding := range findMatchingBindings(krtctx, sourceRoute) {
+				if parentBinding.Gateway != nil {
+					gateways.Insert(*parentBinding.Gateway)
+					continue
+				}
+				if next.depth < maxDelegationDepth && !visited.Contains(parentBinding.Source) {
+					queue = append(queue, queued{source: parentBinding.Source, depth: next.depth + 1})
+				}
+			}
 		}
 		return slices.SortBy(gateways.UnsortedList(), types.NamespacedName.String)
 	}
@@ -277,7 +296,7 @@ func buildDelegatedHTTPRoutes(
 				Namespace: c.Namespace,
 				Name:      c.Name,
 			}
-			for _, gateway := range resolveGateways(krtctx, c, sets.New[string]()) {
+			for _, gateway := range resolveGateways(krtctx, c) {
 				resolvedBinding := resolvedBinding{
 					Gateway:    gateway,
 					Parent:     c.Source,
