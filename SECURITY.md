@@ -8,6 +8,15 @@ This report will be privately reviewed by the Agentgateway security team.
 **Please do not report security vulnerabilities through public GitHub issues.**
 If you aren't sure if an issue is a security vulnerability, it's best to err on the side of caution and report it privately.
 
+### AI-assisted and automated scanning
+
+The purpose of this security policy is to secure the project for the people who use it.
+
+If you are using AI to scan random projects for clout, keep in mind that we already run many AI scanners ourselves.
+Almost everything you report is likely to be either invalid or a duplicate.
+
+**We do not give credit for duplicate reports**, including duplicates of issues we have already found internally.
+
 ## EU Cyber Resilience Act (CRA) Stewardship
 
 This project is supported under the Linux Foundation CRA stewardship framework, as described at https://www.linuxfoundation.org/security.
@@ -34,6 +43,18 @@ A CVE is not simply "anything with security impact." We want CVEs to remain a us
 * **Administrative interfaces are privileged.** Interfaces intended for localhost or trusted operators are not designed as an untrusted security boundary. Exposing them publicly is normally a deployment error.
 * **Required privileges matter.** Issues remotely exploitable by an unauthenticated attacker are generally more serious than those requiring authentication, administrative access, infrastructure privileges, or equivalent authority. Existing privileges may reduce an issue's severity unless the issue crosses an additional meaningful security boundary.
 
+### Multi-tenancy
+
+Agentgateway supports sharing a Gateway and control plane between tenants, using Kubernetes namespaces, RBAC, and `ReferenceGrant` as the boundary.
+We treat this as a security boundary: a tenant should not be able to read another tenant's secrets, receive their traffic, or change their policies without authorization. Reports of this are generally considered vulnerabilities.
+
+Tenants on a shared Gateway also share its CPU and memory, and all tenants share the control plane.
+We validate configuration to limit how much one tenant can affect others, and fix problems when we find them.
+However, a tenant with permission to create configuration degrading or crashing a shared component is generally treated as a bug, as it does not expose another tenant's data.
+
+If tenants do not trust each other, we recommend a dedicated Gateway per tenant, so that one tenant's configuration cannot disrupt another tenant's traffic.
+The control plane is still shared; if this is a concern, use a separate control plane per tenant, or restrict who can create Agentgateway resources.
+
 ### Classification examples
 
 The following are high-level examples intended to explain how we generally apply this policy.
@@ -51,7 +72,8 @@ Issues that are generally more likely to be considered bugs, limitations, or use
 
 * A dangerous but documented default or behavior.
 * A user's CEL expression producing unintended behavior, including failing to compile or evaluate as the author expected.
-* An administrator-supplied configuration that crashes the control plane.
+* Configuration that crashes or slows the control plane or a shared Gateway.
 * A trusted ext-auth, ext-proc, or external rate-limiting component acting maliciously.
 * A user explicitly configuring an administrative interface to listen on a publicly reachable address.
-* LLM Guardrails not applying in the way a user intended.
+* LLM Guardrails not applying in the way a user intended. LLM Guardrails are best-effort and attempt to block/mask data where it can. 
+  However, this is a deny-list, not an allow-list, which will always have surfaces that are not fully covered.
