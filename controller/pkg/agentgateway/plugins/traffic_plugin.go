@@ -1625,10 +1625,12 @@ func buildExtAuthSpec(
 		errs = append(errs, fmt.Errorf("extAuth url path is only valid with http"))
 	}
 
+	failureMode, statusOnError := extAuthFailureMode(extAuth.FailureMode, extAuth.StatusOnError)
 	spec := &api.TrafficPolicySpec_ExternalAuth{
 		Target:         be,
 		InlinePolicies: inlinePolicies,
-		FailureMode:    extAuthFailureMode(extAuth.FailureMode),
+		FailureMode:    failureMode,
+		StatusOnError:  statusOnError,
 	}
 	if g := extAuth.GRPC; g != nil {
 		metadata := castCELMap(g.RequestMetadata, func(key string, expr agentgateway.CELExpression) {
@@ -2268,11 +2270,14 @@ func processRateLimitDescriptor(descriptor agentgateway.RateLimitDescriptor) (*a
 	}, errors.Join(errs...)
 }
 
-func extAuthFailureMode(mode agentgateway.FailureMode) api.TrafficPolicySpec_ExternalAuth_FailureMode {
+func extAuthFailureMode(mode agentgateway.FailureMode, statusOnError *int32) (api.TrafficPolicySpec_ExternalAuth_FailureMode, *uint32) {
 	if mode == agentgateway.FailOpen {
-		return api.TrafficPolicySpec_ExternalAuth_ALLOW
+		return api.TrafficPolicySpec_ExternalAuth_ALLOW, nil
 	}
-	return api.TrafficPolicySpec_ExternalAuth_DENY
+	if statusOnError != nil {
+		return api.TrafficPolicySpec_ExternalAuth_DENY_WITH_STATUS, ptr.Of(uint32(*statusOnError))
+	}
+	return api.TrafficPolicySpec_ExternalAuth_DENY, nil
 }
 
 func remoteRateLimitFailureMode(mode agentgateway.FailureMode) api.TrafficPolicySpec_RemoteRateLimit_FailureMode {

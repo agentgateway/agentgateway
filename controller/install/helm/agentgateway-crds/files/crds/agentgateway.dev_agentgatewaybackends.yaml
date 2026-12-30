@@ -21766,6 +21766,15 @@ spec:
                             maxProperties: 64
                             type: object
                         type: object
+                      statusOnError:
+                        description: |-
+                          HTTP status code returned to the client when `failureMode` is `FailClosed`
+                          (or unset) and the external authorization service is unavailable or returns
+                          an error. Defaults to 403 when unset.
+                        format: int32
+                        maximum: 599
+                        minimum: 400
+                        type: integer
                       url:
                         description: |-
                           HTTP(S) endpoint for this policy; mutually exclusive with `backendRef`. `https` enables
@@ -21788,6 +21797,9 @@ spec:
                     - message: http.path may not be set when url includes a path
                       rule: '!has(self.url) || !self.url.matches(''^https?://[^/?#]+/'')
                         || !has(self.http) || !has(self.http.path)'
+                    - message: statusOnError cannot be set when failureMode is FailOpen
+                      rule: '!has(self.statusOnError) || !has(self.failureMode) ||
+                        self.failureMode != ''FailOpen'''
                   health:
                     description: Settings for passive and active health checking.
                     properties:
