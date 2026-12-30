@@ -430,6 +430,19 @@ fn messages_to_gemini(request: Value) -> (Value, Vec<(String, DropReason)>) {
 	)
 }
 
+#[test]
+fn an_empty_reply_id_is_replaced() {
+	let (reply, _) = read_reply(
+		json!({"responseId": "", "candidates": [{"content": {"role": "model",
+		"parts": [{"functionCall": {"name": "f", "args": {}}}]}}]}),
+	);
+	assert_ne!(reply.id, "");
+	let ir::ReplyPart::ToolCall { id, .. } = &reply.parts[0] else {
+		panic!("expected a tool call");
+	};
+	assert_eq!(*id, format!("call_{}_0", reply.id));
+}
+
 fn read_reply(reply: Value) -> (ir::Reply, Vec<(String, DropReason)>) {
 	let reply: generate_content::GenerateContentResponse =
 		serde_json::from_value(reply).expect("failed to parse reply");

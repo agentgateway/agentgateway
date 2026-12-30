@@ -538,6 +538,7 @@ pub mod to_completions {
 			ir::generate_content::StreamReader::new(
 				format!("vertex-gemini-{created}"),
 				model.to_string(),
+				true,
 				log_content.tool_calls,
 			),
 			ir::completions::StreamWriter::new(created),
@@ -614,7 +615,10 @@ pub mod from_responses {
 }
 
 pub mod to_messages {
+	use agent_http::Body;
+
 	use super::*;
+	use crate::StreamingUsageGuard;
 	use crate::conversion::ir::{self, WriteFromIr};
 	use crate::types::messages::typed as messages;
 
@@ -625,14 +629,43 @@ pub mod to_messages {
 			messages::MessagesResponse::from_ir(reply, (Default::default(), &mut dropped));
 		Ok(meta.wrap(response))
 	}
+
+	/// The reply takes Gemini's response ID and model, falling back to a new message ID and `model`.
+	#[must_use]
+	pub fn translate_stream(
+		b: Body,
+		buffer_limit: usize,
+		model: &str,
+		log: StreamingUsageGuard,
+		log_content: crate::LogContentFields,
+	) -> Body {
+		ir::stream::serve(
+			b,
+			buffer_limit,
+			ir::generate_content::StreamReader::new(
+				super::super::bedrock::helpers::generate_anthropic_message_id(),
+				model.to_string(),
+				false,
+				log_content.tool_calls,
+			),
+			ir::messages::StreamWriter::new(),
+			log,
+			log_content.completion,
+			"gemini generateContent stream fields not sent to messages",
+		)
+	}
 }
 
 pub mod to_responses {
+	use std::sync::Arc;
+
+	use agent_http::Body;
+
 	use super::*;
 	use crate::conversion::ir::{self, WriteFromIr};
 	use crate::conversion::namespace_tools::NamespaceToolMap;
-	use crate::json;
 	use crate::types::responses::typed as responses;
+	use crate::{StreamingUsageGuard, json};
 
 	pub fn translate_response(
 		bytes: &Bytes,
@@ -652,6 +685,32 @@ pub mod to_responses {
 		let response =
 			json::convert::<_, types::responses::Response>(&typed).map_err(AIError::ResponseParsing)?;
 		Ok(meta.wrap(response))
+	}
+
+	/// The reply takes Gemini's response ID and model, falling back to a new response ID and `model`.
+	#[must_use]
+	pub fn translate_stream(
+		b: Body,
+		buffer_limit: usize,
+		model: &str,
+		log: StreamingUsageGuard,
+		log_content: crate::LogContentFields,
+		namespaces: Option<Arc<NamespaceToolMap>>,
+	) -> Body {
+		ir::stream::serve(
+			b,
+			buffer_limit,
+			ir::generate_content::StreamReader::new(
+				ir::responses::item_id("resp"),
+				model.to_string(),
+				false,
+				log_content.tool_calls,
+			),
+			ir::responses::StreamWriter::new(namespaces).with_requested_model(model),
+			log,
+			log_content.completion,
+			"gemini generateContent stream fields not sent to responses",
+		)
 	}
 }
 
@@ -703,8 +762,24 @@ fn read_reply(bytes: &Bytes) -> Result<(crate::conversion::ir::Reply, ReplyMeta)
 		}),
 	};
 	let mut dropped = ir::Drops::logged("gemini generateContent reply fields not read");
-	let Ok(reply) = resp.into_ir(&mut dropped);
+	let Ok(mut reply) = resp.into_ir(&mut dropped);
+	make_call_ids_distinct(&mut reply);
 	Ok((reply, meta))
+}
+
+fn make_call_ids_distinct(reply: &mut crate::conversion::ir::Reply) {
+	use crate::conversion::ir::ReplyPart;
+	use crate::conversion::ir::generate_content::{CallIds, call_id_seed};
+
+	let seed = call_id_seed(&reply.id);
+	let mut ids = CallIds::default();
+	let calls = reply.parts.iter_mut().filter_map(|part| match part {
+		ReplyPart::ToolCall { id, .. } => Some(id),
+		_ => None,
+	});
+	for (index, id) in (0..).zip(calls) {
+		*id = ids.take(Some(std::mem::take(id)), &seed, index);
+	}
 }
 
 /// OpenAI clients echo tool IDs, so the ID carries the signature Gemini 3 requires on replay.

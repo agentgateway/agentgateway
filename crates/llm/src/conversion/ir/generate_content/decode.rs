@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use crate::conversion::ir::{self, Drops, ReadIntoIr, ReplyPart, StopReason, ToolArguments, Usage};
 use crate::types::generate_content::typed as generate_content;
@@ -19,6 +20,7 @@ impl ReadIntoIr<ir::Reply> for generate_content::GenerateContentResponse {
 			rest: _,
 		} = self;
 		let id = response_id
+			.filter(|id| !id.is_empty())
 			.unwrap_or_else(|| format!("vertex-gemini-{}", chrono::Utc::now().timestamp_millis()));
 		for index in 1..candidates.len() {
 			reader.dropped.unread(|| format!("candidates[{index}]"));
@@ -120,7 +122,7 @@ impl Reader<'_> {
 					out.push(ReplyPart::ToolCall {
 						id,
 						name,
-						arguments: ToolArguments::from(args.to_string()),
+						arguments: ToolArguments::from(call_arguments(&args)),
 						thought_signature: thought_signature.filter(|signature| !signature.is_empty()),
 					});
 				},
@@ -193,6 +195,40 @@ impl From<&generate_content::UsageMetadata> for ir::Usage {
 			output_audio_tokens: None,
 			total_tokens: Some(total_tokens),
 		}
+	}
+}
+
+/// Gemini may leave out `args` when a call has none.
+pub(super) fn call_arguments(args: &serde_json::Value) -> String {
+	if args.is_null() {
+		"{}".to_string()
+	} else {
+		args.to_string()
+	}
+}
+
+/// The IDs a reply's calls have taken. Gemini can repeat an ID or leave it empty, but clients
+/// match each result to its call by ID.
+#[derive(Default)]
+pub struct CallIds(HashSet<String>);
+
+impl CallIds {
+	/// `id` if no earlier call took it, or else an ID made from the reply's seed and call `index`.
+	pub fn take(&mut self, id: Option<String>, seed: &str, index: u32) -> String {
+		let generated = format!("call_{seed}_{index}");
+		let mut id = id
+			.filter(|id| !id.is_empty())
+			.unwrap_or_else(|| generated.clone());
+		let mut attempt = 0;
+		while !self.0.insert(id.clone()) {
+			id = if attempt == 0 {
+				generated.clone()
+			} else {
+				format!("{generated}_{attempt}")
+			};
+			attempt += 1;
+		}
+		id
 	}
 }
 

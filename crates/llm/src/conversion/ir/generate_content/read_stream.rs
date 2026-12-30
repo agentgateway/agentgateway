@@ -1,7 +1,7 @@
 use agent_core::strng::{self, Strng};
 use serde::Deserialize;
 
-use super::decode::{read_stop_reason, service_tier};
+use super::decode::{CallIds, call_arguments, read_stop_reason, service_tier};
 use crate::conversion::completions::{build_output_messages, finalize_streaming_tool_calls};
 use crate::conversion::generate_content::join_tool_call_id;
 use crate::conversion::ir::stream::{
@@ -21,6 +21,10 @@ pub struct StreamReader {
 	reported_tier_change: bool,
 	call_id_seed: String,
 	next_tool_index: u32,
+	/// Whether the client's call IDs carry the thought signature. If not, calls that share an ID
+	/// get distinct ones.
+	signed_call_ids: bool,
+	call_ids: CallIds,
 	logged_calls: Option<Vec<LoggedCall>>,
 	/// The driver can yield between parts without buffering their serialized chunks.
 	pending_parts: Option<std::iter::Enumerate<std::vec::IntoIter<Part>>>,
@@ -42,7 +46,12 @@ struct EventMetadata {
 }
 
 impl StreamReader {
-	pub fn new(fallback_id: String, requested_model: String, log_tool_calls: bool) -> Self {
+	pub fn new(
+		fallback_id: String,
+		requested_model: String,
+		signed_call_ids: bool,
+		log_tool_calls: bool,
+	) -> Self {
 		Self {
 			fallback_id,
 			requested_model,
@@ -51,6 +60,8 @@ impl StreamReader {
 			reported_tier_change: false,
 			call_id_seed: String::new(),
 			next_tool_index: 0,
+			signed_call_ids,
+			call_ids: CallIds::default(),
 			logged_calls: log_tool_calls.then(Vec::new),
 			pending_parts: None,
 			pending_metadata: None,
@@ -98,6 +109,7 @@ impl ReadEvents for StreamReader {
 		if !std::mem::replace(&mut self.started, true) {
 			let id = event
 				.response_id
+				.filter(|id| !id.is_empty())
 				.unwrap_or_else(|| std::mem::take(&mut self.fallback_id));
 			self.call_id_seed = super::call_id_seed(&id).into_owned();
 			let model = event
@@ -156,6 +168,9 @@ impl ReadEvents for StreamReader {
 		state: &mut StreamState,
 		mut emit: impl FnMut(Event<'_>, &mut StreamState),
 	) -> bool {
+		if state.finished() {
+			self.pending_parts = None;
+		}
 		let Some((index, part)) = self.pending_parts.as_mut().and_then(Iterator::next) else {
 			self.pending_parts = None;
 			return false;
@@ -251,31 +266,25 @@ impl StreamReader {
 			Part::FunctionCall(call) => {
 				let tool_index = self.next_tool_index;
 				self.next_tool_index += 1;
-				let id = call
-					.function_call
-					.id
-					.unwrap_or_else(|| format!("call_{}_{tool_index}", self.call_id_seed));
+				let id = call.function_call.id;
+				let id = if self.signed_call_ids {
+					id.unwrap_or_else(|| format!("call_{}_{tool_index}", self.call_id_seed))
+				} else {
+					self.call_ids.take(id, &self.call_id_seed, tool_index)
+				};
 				let signature = call
 					.thought_signature
 					.filter(|signature| !signature.is_empty());
-				let arguments =
-					serde_json::to_string(&call.function_call.args).unwrap_or_else(|_| "{}".to_string());
-				if let Some(logged_calls) = &mut self.logged_calls {
-					let client_call_id = join_tool_call_id(id.clone(), signature.as_deref());
-					if state.logged.admit(
-						std::mem::size_of::<LoggedCall>()
-							+ client_call_id.len()
-							+ call.function_call.name.len()
-							+ arguments.len(),
-					) {
-						logged_calls.push(LoggedCall {
-							tool_index,
-							client_call_id,
-							name: call.function_call.name.clone(),
-							arguments: arguments.clone(),
-						});
+				let arguments = call_arguments(&call.function_call.args);
+				let logged_call = self.logged_calls.is_some().then(|| {
+					let id_signature = signature.as_deref().filter(|_| self.signed_call_ids);
+					LoggedCall {
+						tool_index,
+						client_call_id: join_tool_call_id(id.clone(), id_signature),
+						name: call.function_call.name.clone(),
+						arguments: arguments.clone(),
 					}
-				}
+				});
 				emit(
 					Event::ToolDelta {
 						index: tool_index,
@@ -288,6 +297,17 @@ impl StreamReader {
 				);
 				// Gemini sends each call whole.
 				emit(Event::ToolDone { index: tool_index }, state);
+				if let Some(logged_calls) = &mut self.logged_calls
+					&& let Some(call) = logged_call
+					&& !state.discarded_event
+					&& state.logged.admit(
+						std::mem::size_of::<LoggedCall>()
+							+ call.client_call_id.len()
+							+ call.name.len()
+							+ call.arguments.len(),
+					) {
+					logged_calls.push(call);
+				}
 			},
 			_ => state
 				.drops
@@ -360,7 +380,7 @@ mod tests {
 
 	#[test]
 	fn emits_complete_call_with_signature_separate_from_id() {
-		let mut reader = StreamReader::new("fallback".into(), "model".into(), false);
+		let mut reader = StreamReader::new("fallback".into(), "model".into(), true, false);
 		let mut state = StreamState::default();
 		let event = json!({"responseId": "r1", "candidates": [{"content": {"role": "model", "parts": [
 			{"functionCall": {"name": "lookup", "args": {}}, "thoughtSignature": "sig"},

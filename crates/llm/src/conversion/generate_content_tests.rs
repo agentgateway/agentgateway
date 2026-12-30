@@ -1941,7 +1941,7 @@ fn responses_signature_stays_on_its_call_when_ids_repeat() {
 		"candidates": [{
 			"content": { "role": "model", "parts": [
 				{ "functionCall": { "id": "a", "name": "lookup", "args": {} } },
-				{ "functionCall": { "id": "a", "name": "lookup", "args": {} }, "thoughtSignature": "second" }
+				{ "functionCall": { "id": "a", "name": "fetch", "args": {} }, "thoughtSignature": "second" }
 			] },
 			"finishReason": "STOP"
 		}]
@@ -1950,8 +1950,10 @@ fn responses_signature_stays_on_its_call_when_ids_repeat() {
 	let reply = client_json(response.as_ref());
 	let mut input = vec![json!({ "role": "user", "content": "Run it twice." })];
 	input.extend(reply["output"].as_array().expect("output").iter().cloned());
-	input.push(json!({ "type": "function_call_output", "call_id": "a", "output": "1" }));
-	input.push(json!({ "type": "function_call_output", "call_id": "a", "output": "2" }));
+	let calls = reply["output"].as_array().expect("output").iter();
+	input.extend(calls.filter(|item| item["type"] == "function_call").map(|call| {
+		json!({ "type": "function_call_output", "call_id": call["call_id"], "output": call["name"] })
+	}));
 	let request: types::responses::Request = serde_json::from_value(json!({
 		"model": "gemini-3-pro",
 		"input": input
@@ -1966,6 +1968,20 @@ fn responses_signature_stays_on_its_call_when_ids_repeat() {
 		.map(|part| part.get("thoughtSignature").cloned())
 		.collect();
 	assert_eq!(signatures, [None, Some(json!("second"))]);
+	let results: Vec<_> = body["contents"][2]["parts"]
+		.as_array()
+		.expect("result parts")
+		.iter()
+		.map(|part| {
+			let result = &part["functionResponse"];
+			(
+				result["name"].clone(),
+				result["response"]["content"].clone(),
+			)
+		})
+		.collect();
+	let results_of = |name: &str| (json!(name), json!(name));
+	assert_eq!(results, [results_of("lookup"), results_of("fetch")]);
 }
 
 #[rstest::rstest]

@@ -423,6 +423,10 @@ impl WriteEvents for StreamWriter {
 		self.held_bytes
 	}
 
+	fn has_queued(&self) -> bool {
+		!self.queued_events.is_empty()
+	}
+
 	/// Including the buffered output in the failure would exceed the same limit.
 	fn fail_too_large(&mut self) {
 		self.message = None;

@@ -2729,6 +2729,7 @@ async fn process_llm_request(
 			req,
 			llm.tokenize,
 			log,
+			llm.path_override.is_some(),
 			catalog,
 		))
 		.await
@@ -2739,6 +2740,7 @@ async fn process_llm_request(
 			req,
 			llm.tokenize,
 			log,
+			llm.path_override.is_some(),
 			catalog,
 		))
 		.await
@@ -2749,6 +2751,7 @@ async fn process_llm_request(
 			req,
 			llm.tokenize,
 			log,
+			llm.path_override.is_some(),
 			catalog,
 		))
 		.await
@@ -2804,6 +2807,7 @@ async fn process_llm_request(
 			req,
 			llm.tokenize,
 			log,
+			llm.path_override.is_some(),
 			catalog,
 		))
 		.await

@@ -209,7 +209,7 @@ fn gemini_signature_replay(api: &str, model: &str) -> (&'static str, Value) {
 #[rstest::rstest]
 #[case::messages_to_openai("messages", false, false)]
 #[case::responses_to_gemini("responses", true, false)]
-#[case::streamed_responses_to_gemini_compat("responses", true, true)]
+#[case::streamed_responses_to_gemini("responses", true, true)]
 #[tokio::test]
 async fn llm_gemini_thought_signature_follows_provider(
 	#[case] api: &str,
@@ -264,7 +264,7 @@ async fn llm_gemini_thought_signature_follows_provider(
 		!upstream_text.contains(GEMINI_SIGNATURE_CARRIER_PREFIX),
 		"carrier leaked upstream: {upstream_text}"
 	);
-	if is_gemini && !stream {
+	if is_gemini {
 		let call = upstream["contents"]
 			.as_array()
 			.unwrap()
@@ -273,17 +273,6 @@ async fn llm_gemini_thought_signature_follows_provider(
 			.find(|part| part.get("functionCall").is_some())
 			.unwrap_or_else(|| panic!("no replayed function call: {upstream_text}"));
 		assert_eq!(call["thoughtSignature"], GEMINI_SIGNATURE);
-	} else if is_gemini {
-		let tool_call = upstream["messages"]
-			.as_array()
-			.unwrap()
-			.iter()
-			.find_map(|message| message["tool_calls"].get(0))
-			.unwrap_or_else(|| panic!("no replayed tool call: {upstream_text}"));
-		assert_eq!(
-			tool_call["extra_content"]["google"]["thought_signature"],
-			GEMINI_SIGNATURE
-		);
 	} else {
 		assert!(
 			!upstream_text.contains(GEMINI_SIGNATURE) && !upstream_text.contains("extra_content"),

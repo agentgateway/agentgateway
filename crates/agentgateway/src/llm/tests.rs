@@ -39,6 +39,7 @@ async fn retry_replays_input_and_records_each_rendered_llm_attempt() {
 				req,
 				false,
 				&mut None,
+				false,
 				None,
 			)
 			.await
@@ -100,43 +101,122 @@ fn prefers_native_completions_over_responses(
 	#[values(false, true)] streaming: bool,
 ) {
 	let route = provider
-		.chat_translation(InputFormat::Completions, model, streaming, None)
+		.chat_translation(InputFormat::Completions, model, streaming, false, None)
 		.unwrap();
 	assert_eq!(route.output, expected);
 }
 
-#[test]
-fn vertex_gemini_uses_native_chat_and_compat_streams() {
+#[rstest::rstest]
+fn vertex_gemini_uses_native_chat(#[values(false, true)] streaming: bool) {
 	let provider = AIProvider::Vertex(vertex::Provider {
 		project_id: strng::new("test-project"),
 		model_override: None,
 		region: None,
 	});
-	let model = "google/gemini-2.5-flash-lite";
+	for input in [
+		InputFormat::Completions,
+		InputFormat::Messages,
+		InputFormat::Responses,
+	] {
+		assert_eq!(
+			provider
+				.chat_translation(
+					input,
+					"google/gemini-2.5-flash-lite",
+					streaming,
+					false,
+					None
+				)
+				.unwrap()
+				.output,
+			ChatFormat::GeminiGenerateContent,
+			"{input:?}"
+		);
+	}
+}
 
+#[rstest::rstest]
+fn messages_prefer_a_native_endpoint_over_gemini(#[values(false, true)] streaming: bool) {
+	let mut provider = custom_provider(custom::ProviderFormat::GenerateContent);
+	let AIProvider::Custom(custom) = &mut provider else {
+		unreachable!("a custom provider");
+	};
+	let mut messages = custom.formats[0].clone();
+	messages.format = custom::ProviderFormat::Messages;
+	custom.formats.push(messages);
 	assert_eq!(
 		provider
-			.chat_translation(InputFormat::Completions, model, false, None)
+			.chat_translation(
+				InputFormat::Messages,
+				"gemini-3-flash",
+				streaming,
+				false,
+				None
+			)
 			.unwrap()
 			.output,
-		ChatFormat::GeminiGenerateContent
+		ChatFormat::AnthropicMessages
 	);
-	// Streamed Messages and Responses replies have no native translation yet.
-	for input in [InputFormat::Messages, InputFormat::Responses] {
-		for (streaming, output) in [
-			(false, ChatFormat::GeminiGenerateContent),
-			(true, ChatFormat::OpenAICompletions),
-		] {
-			assert_eq!(
-				provider
-					.chat_translation(input, model, streaming, None)
-					.unwrap()
-					.output,
-				output,
-				"{input:?} streaming={streaming}"
-			);
-		}
-	}
+}
+
+/// A configured path names one Gemini method, so it cannot serve streamed requests too.
+#[rstest::rstest]
+#[case::default_path(None, true, ChatFormat::GeminiGenerateContent)]
+#[case::configured_path_buffered(
+	Some("/gemini:generateContent"),
+	false,
+	ChatFormat::GeminiGenerateContent
+)]
+#[case::configured_path_streamed(
+	Some("/gemini:generateContent"),
+	true,
+	ChatFormat::OpenAICompletions
+)]
+fn a_configured_gemini_path_is_not_streamed_from(
+	#[case] path: Option<&str>,
+	#[case] streaming: bool,
+	#[case] expected: ChatFormat,
+	#[values(InputFormat::Messages, InputFormat::Responses)] input: InputFormat,
+) {
+	let config = |format, path: Option<&str>| custom::ProviderFormatConfig {
+		format,
+		path: path.map(strng::new),
+	};
+	let provider = AIProvider::Custom(custom::Provider {
+		model_override: None,
+		provider_override: None,
+		formats: vec![
+			config(custom::ProviderFormat::GenerateContent, path),
+			config(custom::ProviderFormat::Completions, None),
+		],
+	});
+	let route = provider
+		.chat_translation(input, "gemini-3-flash", streaming, false, None)
+		.unwrap();
+	assert_eq!(route.output, expected);
+}
+
+#[rstest::rstest]
+fn streaming_is_refused_when_a_configured_gemini_path_is_the_only_format(
+	#[values(InputFormat::Messages, InputFormat::Responses)] input: InputFormat,
+) {
+	let provider = AIProvider::Custom(custom::Provider {
+		model_override: None,
+		provider_override: None,
+		formats: vec![custom::ProviderFormatConfig {
+			format: custom::ProviderFormat::GenerateContent,
+			path: Some(strng::new("/gemini:generateContent")),
+		}],
+	});
+	let Err(AIError::UnsupportedConversion(reason)) =
+		provider.chat_translation(input, "gemini-3-flash", true, false, None)
+	else {
+		panic!("expected a refusal");
+	};
+	assert_eq!(
+		reason.as_str(),
+		format!("streaming {input:?} to provider custom")
+	);
 }
 
 #[test]
@@ -164,6 +244,7 @@ fn bedrock_chat_translation_follows_endpoint_selection() {
 					input,
 					"anthropic.claude-3-5-sonnet-20241022-v2:0",
 					false,
+					false,
 					None
 				)
 				.unwrap()
@@ -188,7 +269,7 @@ fn bedrock_chat_translation_follows_endpoint_selection() {
 	] {
 		assert_eq!(
 			mantle
-				.chat_translation(input, "openai.gpt-oss-120b", false, catalog)
+				.chat_translation(input, "openai.gpt-oss-120b", false, false, catalog)
 				.unwrap()
 				.output,
 			expected,
@@ -201,6 +282,7 @@ fn bedrock_chat_translation_follows_endpoint_selection() {
 			.chat_translation(
 				InputFormat::Messages,
 				"anthropic.claude-sonnet-5",
+				false,
 				false,
 				catalog
 			)
@@ -257,17 +339,17 @@ async fn bedrock_chat_cache_convention_follows_upstream_format() {
 		let result = match input {
 			InputFormat::Completions => {
 				provider
-					.process_completions_request(&backend_info, None, req, false, &mut None, None)
+					.process_completions_request(&backend_info, None, req, false, &mut None, false, None)
 					.await
 			},
 			InputFormat::Responses => {
 				provider
-					.process_responses_request(&backend_info, None, req, false, &mut None, None)
+					.process_responses_request(&backend_info, None, req, false, &mut None, false, None)
 					.await
 			},
 			InputFormat::Messages => {
 				provider
-					.process_messages_request(&backend_info, None, req, false, &mut None, None)
+					.process_messages_request(&backend_info, None, req, false, &mut None, false, None)
 					.await
 			},
 			_ => unreachable!(),
@@ -306,7 +388,8 @@ fn bedrock_mantle_never_sends_completions_to_a_claude_model() {
 				InputFormat::Completions,
 				"anthropic.claude-sonnet-5",
 				false,
-				Some(catalog.as_handle()),
+				false,
+				Some(catalog.as_handle())
 			)
 			.unwrap()
 			.output,
@@ -320,6 +403,7 @@ fn bedrock_mantle_never_sends_completions_to_a_claude_model() {
 			.chat_translation(
 				InputFormat::Completions,
 				"anthropic.claude-opus-4-8",
+				false,
 				false,
 				None
 			)
@@ -343,6 +427,7 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 				InputFormat::GenerateContent,
 				"gemini-2.5-flash",
 				false,
+				false,
 				None
 			)
 			.unwrap()
@@ -355,6 +440,7 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 			.chat_translation(
 				InputFormat::GenerateContent,
 				"claude-sonnet-4-5",
+				false,
 				false,
 				None
 			)
@@ -370,33 +456,27 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 				InputFormat::GenerateContent,
 				"gemini-2.5-flash",
 				false,
+				false,
 				None
 			)
 			.unwrap()
 			.output,
 		ChatFormat::GeminiGenerateContent
 	);
-	// Completions inbound on the Gemini API provider prefers our native conversion over the
-	// OpenAI-compat shim, matching Vertex with a Gemini model.
-	assert_eq!(
-		gemini
-			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", false, None)
-			.unwrap()
-			.output,
-		ChatFormat::GeminiGenerateContent
-	);
-	// Streamed Messages and Responses replies have no native translation yet.
-	for input in [InputFormat::Messages, InputFormat::Responses] {
-		for (streaming, output) in [
-			(false, ChatFormat::GeminiGenerateContent),
-			(true, ChatFormat::OpenAICompletions),
-		] {
+	// Chat inbound on the Gemini API provider prefers our native conversions over the OpenAI-compat
+	// shim, matching Vertex with a Gemini model.
+	for input in [
+		InputFormat::Completions,
+		InputFormat::Messages,
+		InputFormat::Responses,
+	] {
+		for streaming in [false, true] {
 			assert_eq!(
 				gemini
-					.chat_translation(input, "gemini-2.5-flash", streaming, None)
+					.chat_translation(input, "gemini-2.5-flash", streaming, false, None)
 					.unwrap()
 					.output,
-				output,
+				ChatFormat::GeminiGenerateContent,
 				"{input:?} streaming={streaming}"
 			);
 		}
@@ -409,7 +489,7 @@ fn responses_inbound_to_anthropic_renders_messages() {
 		model_override: None,
 	});
 	let translation = provider
-		.chat_translation(InputFormat::Responses, "claude-opus-4", false, None)
+		.chat_translation(InputFormat::Responses, "claude-opus-4", false, false, None)
 		.expect("translation");
 	assert_eq!(translation.output, ChatFormat::AnthropicMessages);
 	let request: types::responses::Request = serde_json::from_value(json!({
@@ -540,7 +620,7 @@ async fn streamed_responses_inbound_to_anthropic_restores_namespaced_calls() {
 		model_override: None,
 	});
 	let translation = provider
-		.chat_translation(InputFormat::Responses, "claude-opus-4", true, None)
+		.chat_translation(InputFormat::Responses, "claude-opus-4", true, false, None)
 		.expect("a streaming translation");
 	assert_eq!(translation.output, ChatFormat::AnthropicMessages);
 	let request: types::responses::Request = serde_json::from_value(json!({
@@ -648,7 +728,7 @@ async fn streamed_responses_inbound_to_anthropic_restores_namespaced_calls() {
 }))]
 fn responses_inbound_to_anthropic_keeps_namespace_aliases(#[case] provider: AIProvider) {
 	let translation = provider
-		.chat_translation(InputFormat::Responses, "claude-opus-4", false, None)
+		.chat_translation(InputFormat::Responses, "claude-opus-4", false, false, None)
 		.expect("translation");
 	assert_eq!(translation.output, ChatFormat::AnthropicMessages);
 	let request: types::responses::Request = serde_json::from_value(json!({
@@ -690,9 +770,13 @@ fn gemini_inbound_to_non_gemini_upstream_is_unsupported() {
 	let anthropic = AIProvider::Anthropic(anthropic::Provider {
 		model_override: None,
 	});
-	let Err(err) =
-		anthropic.chat_translation(InputFormat::GenerateContent, "claude-opus-4", false, None)
-	else {
+	let Err(err) = anthropic.chat_translation(
+		InputFormat::GenerateContent,
+		"claude-opus-4",
+		false,
+		false,
+		None,
+	) else {
 		panic!("expected unsupported conversion");
 	};
 	assert!(matches!(err, AIError::UnsupportedConversion(_)));
@@ -710,6 +794,7 @@ fn gemini_inbound_to_non_gemini_upstream_is_unsupported() {
 	let Err(err) = vertex.chat_translation(
 		InputFormat::GenerateContent,
 		"claude-sonnet-4-5",
+		false,
 		false,
 		None,
 	) else {
@@ -733,6 +818,7 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 				InputFormat::GenerateContent,
 				"gemini-2.5-flash",
 				false,
+				false,
 				None
 			)
 			.unwrap()
@@ -743,7 +829,13 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 	// Vertex with a Gemini model (the CHAT_TRANSLATIONS quirk).
 	assert_eq!(
 		provider
-			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", false, None)
+			.chat_translation(
+				InputFormat::Completions,
+				"gemini-2.5-flash",
+				false,
+				false,
+				None
+			)
 			.unwrap()
 			.output,
 		ChatFormat::GeminiGenerateContent
@@ -756,6 +848,7 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 			.chat_translation(
 				InputFormat::GenerateContent,
 				"gemini-2.5-flash",
+				false,
 				false,
 				None
 			)
@@ -789,6 +882,7 @@ async fn custom_provider_completions_inbound_renders_native_gemini() {
 			req,
 			false,
 			&mut None,
+			false,
 			None,
 		)
 		.await
@@ -861,6 +955,7 @@ fn gemini_render_is_passthrough_with_unknown_fields() {
 			InputFormat::GenerateContent,
 			"gemini-2.5-flash",
 			false,
+			false,
 			None,
 		)
 		.unwrap();
@@ -931,6 +1026,7 @@ fn gemini_error_passes_google_shape_through() {
 		.chat_translation(
 			InputFormat::GenerateContent,
 			"gemini-2.5-flash",
+			false,
 			false,
 			None,
 		)
@@ -1190,7 +1286,7 @@ async fn openai_inline_moderation_injected_for_completions() {
 		upstream_route_type,
 		..
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, false, None)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -1237,7 +1333,7 @@ async fn openai_inline_moderation_overrides_client_value_for_completions() {
 	let RequestResult::Success {
 		request: forwarded, ..
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, false, None)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -1287,7 +1383,7 @@ async fn openai_client_moderation_passthrough_without_config() {
 	let RequestResult::Success {
 		request: forwarded, ..
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, false, None)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -1341,7 +1437,7 @@ async fn openai_inline_moderation_injected_for_responses() {
 		upstream_route_type,
 		..
 	} = provider
-		.process_responses_request(&backend_info, None, req, false, &mut None, None)
+		.process_responses_request(&backend_info, None, req, false, &mut None, false, None)
 		.await
 		.expect("OpenAI responses request should process")
 	else {
@@ -1382,7 +1478,6 @@ fn moderation_reaches_responses_from_completions(
 	let rendered = ChatTranslation {
 		input: InputFormat::Completions,
 		output: ChatFormat::OpenAIResponses,
-		streams: true,
 	}
 	.render_request(
 		types::ChatRequest::Completions(request),
@@ -1417,7 +1512,6 @@ fn openai_inline_moderation_injected_after_messages_translation() {
 			let rendered = ChatTranslation {
 				input: InputFormat::Messages,
 				output,
-				streams: true,
 			}
 			.render_request(
 				types::ChatRequest::Messages(request),
@@ -1501,7 +1595,6 @@ fn messages_to_responses_keeps_stream_flag() {
 		let rendered = ChatTranslation {
 			input: InputFormat::Messages,
 			output: ChatFormat::OpenAIResponses,
-			streams: true,
 		}
 		.render_request(
 			types::ChatRequest::Messages(request),
@@ -1598,7 +1691,7 @@ async fn openai_provider_normalizes_max_tokens_before_forwarding() {
 		llm_request,
 		..
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, false, None)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -1656,7 +1749,15 @@ async fn openai_provider_normalizes_max_tokens_after_model_alias() {
 		llm_request,
 		..
 	} = provider
-		.process_completions_request(&backend_info, Some(&policy), req, false, &mut None, None)
+		.process_completions_request(
+			&backend_info,
+			Some(&policy),
+			req,
+			false,
+			&mut None,
+			false,
+			None,
+		)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -1708,7 +1809,7 @@ async fn openai_provider_preserves_max_tokens_for_non_gpt_models() {
 		llm_request,
 		..
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, false, None)
 		.await
 		.expect("OpenAI-compatible completions request should process")
 	else {
@@ -1878,7 +1979,15 @@ async fn gemini_generate_content_forwards_unknown_top_level_fields() {
 		llm_request,
 		..
 	} = provider
-		.process_gemini_request(&vertex_backend_info(), None, req, false, &mut None, None)
+		.process_gemini_request(
+			&vertex_backend_info(),
+			None,
+			req,
+			false,
+			&mut None,
+			false,
+			None,
+		)
 		.await
 		.expect("generateContent request should process")
 	else {
@@ -1926,6 +2035,7 @@ async fn gemini_stream_without_alt_sse_is_a_json_stream() {
 				gemini_generate_content_request(uri),
 				false,
 				&mut None,
+				false,
 				None,
 			)
 			.await
@@ -2267,7 +2377,7 @@ async fn vertex_anthropic_messages_prepares_vertex_body() {
 		upstream_route_type,
 		..
 	} = provider
-		.process_messages_request(&backend_info, None, req, false, &mut None, None)
+		.process_messages_request(&backend_info, None, req, false, &mut None, false, None)
 		.await
 		.expect("Vertex Anthropic messages request should process")
 	else {
@@ -2322,7 +2432,7 @@ async fn vertex_anthropic_fast_mode_keeps_speed_without_unsupported_beta() {
 		llm_request,
 		upstream_route_type,
 	} = provider
-		.process_messages_request(&backend_info, None, req, false, &mut None, None)
+		.process_messages_request(&backend_info, None, req, false, &mut None, false, None)
 		.await
 		.expect("Vertex Anthropic messages request should process")
 	else {
@@ -2388,7 +2498,7 @@ async fn completions_to_anthropic_adds_fast_mode_beta_for_service_tier(
 	let RequestResult::Success {
 		request: forwarded, ..
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, false, None)
 		.await
 		.expect("completions request should process")
 	else {
@@ -2482,7 +2592,15 @@ async fn provider_model_is_set_before_llm_transformations() {
 		llm_request,
 		..
 	} = provider
-		.process_completions_request(&backend_info, Some(&policy), req, false, &mut None, None)
+		.process_completions_request(
+			&backend_info,
+			Some(&policy),
+			req,
+			false,
+			&mut None,
+			false,
+			None,
+		)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -2514,7 +2632,7 @@ async fn messages_to_completions_final_transformation() {
 			upstream_route_type,
 			..
 		} = provider
-			.process_messages_request(&backend_info, policy, req, false, &mut None, None)
+			.process_messages_request(&backend_info, policy, req, false, &mut None, false, None)
 			.await
 			.expect("Anthropic messages request should translate to OpenAI completions")
 		else {
@@ -2738,7 +2856,15 @@ async fn bedrock_transformed_provider_model_is_used_for_upstream_path() {
 		llm_request,
 		upstream_route_type,
 	} = provider
-		.process_completions_request(&backend_info, Some(&policy), req, false, &mut None, None)
+		.process_completions_request(
+			&backend_info,
+			Some(&policy),
+			req,
+			false,
+			&mut None,
+			false,
+			None,
+		)
 		.await
 		.expect("Bedrock completions request should process")
 	else {
@@ -2801,7 +2927,7 @@ async fn bedrock_provider_model_overrides_client_model() {
 		llm_request,
 		upstream_route_type,
 	} = provider
-		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.process_completions_request(&backend_info, None, req, false, &mut None, false, None)
 		.await
 		.expect("Bedrock completions request should process")
 	else {
@@ -2871,7 +2997,15 @@ async fn llm_transformations_can_set_missing_model() {
 		llm_request,
 		..
 	} = provider
-		.process_completions_request(&backend_info, Some(&policy), req, false, &mut None, None)
+		.process_completions_request(
+			&backend_info,
+			Some(&policy),
+			req,
+			false,
+			&mut None,
+			false,
+			None,
+		)
 		.await
 		.expect("OpenAI completions request should process")
 	else {
@@ -2951,7 +3085,7 @@ async fn copilot_anthropic_model_uses_messages_route() {
 		llm_request,
 		upstream_route_type,
 	} = provider
-		.process_messages_request(&backend_info, None, req, false, &mut None, None)
+		.process_messages_request(&backend_info, None, req, false, &mut None, false, None)
 		.await
 		.expect("Copilot Anthropic messages request should process")
 	else {
@@ -3555,7 +3689,7 @@ async fn context_overflow_reaches_messages_client_with_status_and_request_id() {
 	] {
 		assert_eq!(
 			provider
-				.chat_translation(InputFormat::Messages, model, false, None)
+				.chat_translation(InputFormat::Messages, model, false, false, None)
 				.unwrap()
 				.output,
 			format,
@@ -3726,7 +3860,7 @@ mod messages_to_completions_stream {
 	#[test]
 	fn route_selects_anthropic_messages() {
 		let translation = provider()
-			.chat_translation(InputFormat::Completions, MODEL, true, None)
+			.chat_translation(InputFormat::Completions, MODEL, true, false, None)
 			.expect("a streaming translation");
 		assert_eq!(translation.output, ChatFormat::AnthropicMessages);
 	}
@@ -4859,6 +4993,7 @@ fn copilot_decisions_capability(
 				InputFormat::Completions,
 				"microsoft-decision-1",
 				false,
+				false,
 				None
 			)
 			.is_err()
@@ -5576,7 +5711,6 @@ fn render_as_completions_part(provider: &AIProvider, part: Value) -> Result<Valu
 	let rendered = ChatTranslation {
 		input: InputFormat::Responses,
 		output: ChatFormat::OpenAICompletions,
-		streams: true,
 	}
 	.render_request(
 		types::ChatRequest::Responses(request),
