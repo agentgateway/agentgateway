@@ -713,7 +713,7 @@ pub(super) async fn entra_token(
 		.await
 		.map_err(ProxyError::Body)?;
 
-	let parsed = parse_entra_token_form(&bytes);
+	let parsed = add_missing_refresh_scope(parse_entra_token_form(&bytes), auth);
 	// The configured secret belongs to the app registration identified by the configured
 	// clientId (the one the DCR short-circuit hands out); never attach it to a request for
 	// any other client_id.
@@ -754,6 +754,7 @@ pub(super) async fn entra_token(
 struct EntraTokenForm {
 	form: String,
 	has_client_secret: bool,
+	has_scope: bool,
 	grant_type: Option<String>,
 	client_id: Option<String>,
 }
@@ -766,12 +767,14 @@ fn entra_grant_may_use_client_secret(grant_type: Option<&str>) -> bool {
 
 fn parse_entra_token_form(input: &[u8]) -> EntraTokenForm {
 	let mut has_client_secret = false;
+	let mut has_scope = false;
 	let mut grant_type = None;
 	let mut client_id = None;
 	let mut serializer = url::form_urlencoded::Serializer::new(String::new());
 	for (k, v) in url::form_urlencoded::parse(input) {
 		match k.as_ref() {
 			"client_secret" => has_client_secret = true,
+			"scope" => has_scope = true,
 			"grant_type" => grant_type = Some(v.to_string()),
 			"client_id" => client_id = Some(v.to_string()),
 			_ => {},
@@ -783,9 +786,27 @@ fn parse_entra_token_form(input: &[u8]) -> EntraTokenForm {
 	EntraTokenForm {
 		form: serializer.finish(),
 		has_client_secret,
+		has_scope,
 		grant_type,
 		client_id,
 	}
+}
+
+fn add_missing_refresh_scope(
+	mut parsed: EntraTokenForm,
+	auth: &McpAuthentication,
+) -> EntraTokenForm {
+	if parsed.grant_type.as_deref() == Some("refresh_token")
+		&& !parsed.has_scope
+		&& auth.client_id.is_some()
+		&& parsed.client_id == auth.client_id
+		&& let Some(scope) = auth.resource_metadata.scope_param()
+	{
+		parsed.form = url::form_urlencoded::Serializer::new(parsed.form)
+			.append_pair("scope", &scope)
+			.finish();
+	}
+	parsed
 }
 
 const MOCK_DCR_CLIENT_ID_ISSUED_AT: u64 = 0;
@@ -1731,5 +1752,84 @@ mod tests {
 			"urn:ietf:params:oauth:grant-type:jwt-bearer"
 		)));
 		assert!(!entra_grant_may_use_client_secret(None));
+	}
+
+	const ENTRA_REFRESH: &[u8] = b"grant_type=refresh_token&refresh_token=rt&client_id=client-id-guid&resource=https%3A%2F%2Fgw%2Fmcp";
+
+	fn entra_auth_with_scopes(key: &str, scopes: serde_json::Value) -> McpAuthentication {
+		let mut auth = entra_auth();
+		auth.resource_metadata.extra.insert(key.to_string(), scopes);
+		auth
+	}
+
+	fn entra_scopes_sent(input: &[u8], auth: &McpAuthentication) -> Vec<String> {
+		let parsed = add_missing_refresh_scope(parse_entra_token_form(input), auth);
+		url::form_urlencoded::parse(parsed.form.as_bytes())
+			.filter(|(k, _)| k == "scope")
+			.map(|(_, v)| v.into_owned())
+			.collect()
+	}
+
+	#[rstest::rstest]
+	#[case::camel_case("scopesSupported", serde_json::json!(["api://client-id-guid/mcp_access", "offline_access"]))]
+	#[case::snake_case("scopes_supported", serde_json::json!(["api://client-id-guid/mcp_access", "offline_access"]))]
+	#[case::json_string("scopesSupported", serde_json::json!(r#"["api://client-id-guid/mcp_access", "offline_access"]"#))]
+	fn entra_refresh_without_scope_gets_configured_scopes(
+		#[case] key: &str,
+		#[case] scopes: serde_json::Value,
+	) {
+		assert_eq!(
+			entra_scopes_sent(ENTRA_REFRESH, &entra_auth_with_scopes(key, scopes)),
+			["api://client-id-guid/mcp_access offline_access"]
+		);
+	}
+
+	#[test]
+	fn entra_refresh_keeps_scope_sent_by_client() {
+		let auth = entra_auth_with_scopes(
+			"scopesSupported",
+			serde_json::json!(["api://client-id-guid/mcp_access"]),
+		);
+		assert_eq!(
+			entra_scopes_sent(
+				b"grant_type=refresh_token&client_id=client-id-guid&scope=api%3A%2F%2Fclient-id-guid%2Fother",
+				&auth,
+			),
+			["api://client-id-guid/other"]
+		);
+	}
+
+	#[test]
+	fn entra_scope_only_added_to_refresh_for_configured_client() {
+		let mut auth = entra_auth_with_scopes(
+			"scopesSupported",
+			serde_json::json!(["api://client-id-guid/mcp_access"]),
+		);
+		for input in [
+			b"grant_type=authorization_code&code=abc&client_id=client-id-guid".as_slice(),
+			b"grant_type=refresh_token&refresh_token=rt&client_id=other-client",
+			b"grant_type=refresh_token&refresh_token=rt",
+		] {
+			assert!(entra_scopes_sent(input, &auth).is_empty());
+		}
+
+		auth.client_id = None;
+		assert!(entra_scopes_sent(ENTRA_REFRESH, &auth).is_empty());
+		assert!(entra_scopes_sent(b"grant_type=refresh_token&refresh_token=rt", &auth).is_empty());
+	}
+
+	#[test]
+	fn entra_refresh_without_usable_scopes_supported_is_unchanged() {
+		assert!(entra_scopes_sent(ENTRA_REFRESH, &entra_auth()).is_empty());
+		for scopes in [
+			serde_json::json!([]),
+			serde_json::json!("[]"),
+			serde_json::json!("not json"),
+			serde_json::json!(["ok", 1]),
+			serde_json::json!(null),
+		] {
+			let auth = entra_auth_with_scopes("scopesSupported", scopes);
+			assert!(entra_scopes_sent(ENTRA_REFRESH, &auth).is_empty());
+		}
 	}
 }
