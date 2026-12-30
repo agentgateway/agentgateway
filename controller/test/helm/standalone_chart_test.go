@@ -62,6 +62,19 @@ session:
 `,
 		},
 		{
+			name: "database-files",
+			valuesYAML: `mode: database
+database:
+  postgres:
+    url:
+      file: /vault/secrets/db-url
+    username:
+      file: /vault/secrets/db-username
+    password:
+      file: /vault/secrets/db-password
+`,
+		},
+		{
 			name: "service-full-config",
 			valuesYAML: `gateway:
   service:

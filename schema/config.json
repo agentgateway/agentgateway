@@ -171,7 +171,7 @@
           "description": "Primary database used by local runtime features. Request logs are also stored here unless\n`config.logging.database` sets its own `url` or `enabled: false`.",
           "anyOf": [
             {
-              "$ref": "#/$defs/DatabaseConfig"
+              "$ref": "#/$defs/RawDatabaseConfig"
             },
             {
               "type": "null"
@@ -1035,14 +1035,36 @@
       },
       "additionalProperties": false
     },
-    "DatabaseConfig": {
+    "RawDatabaseConfig": {
       "description": "Connection settings for a database.",
       "type": "object",
       "properties": {
         "url": {
-          "description": "Connection URL for the database. A postgres:// or postgresql:// URL uses Postgres; any other value is treated as a SQLite database.",
-          "type": "string",
+          "description": "Connection URL for the database. A postgres:// or postgresql:// URL uses Postgres; any other value is treated as a SQLite database.\nA file is read once at startup.",
+          "$ref": "#/$defs/FileOrInline",
           "pattern": "\\S"
+        },
+        "username": {
+          "description": "Username for a Postgres `url` that does not contain credentials.\nA file is read once at startup.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileOrInline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "password": {
+          "description": "Password for `username`. Surrounding whitespace is trimmed.\nA file is read once at startup.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileOrInline"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "maxConnections": {
           "description": "Maximum number of connections to open in this database's connection pool. Defaults to 5.\nWhen the request log and config stores have matching database settings, they share one pool\nwith this limit.",
@@ -1058,6 +1080,25 @@
       "additionalProperties": false,
       "required": [
         "url"
+      ]
+    },
+    "FileOrInline": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "file": {
+              "description": "Path to a file on disk to load the value from.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "file"
+          ]
+        },
+        {
+          "type": "string"
+        }
       ]
     },
     "RawStorageConfig": {
@@ -1210,25 +1251,6 @@
       "additionalProperties": false,
       "required": [
         "key"
-      ]
-    },
-    "FileOrInline": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "file": {
-              "description": "Path to a file on disk to load the value from.",
-              "type": "string"
-            }
-          },
-          "required": [
-            "file"
-          ]
-        },
-        {
-          "type": "string"
-        }
       ]
     },
     "RawOidc": {
@@ -1455,14 +1477,40 @@
           ]
         },
         "url": {
-          "description": "Connection URL for the request log database. A postgres:// or postgresql:// URL uses Postgres; any other value is treated as a SQLite database.\nDefaults to `config.database`.",
-          "type": [
-            "string",
-            "null"
+          "description": "Connection URL for the request log database. A postgres:// or postgresql:// URL uses Postgres; any other value is treated as a SQLite database.\nA file is read once at startup.\nDefaults to `config.database`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileOrInline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "username": {
+          "description": "Username for a Postgres `url` that does not contain credentials. Can only be set together with\n`url`.\nA file is read once at startup.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileOrInline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "password": {
+          "description": "Password for `username`. Surrounding whitespace is trimmed.\nA file is read once at startup.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileOrInline"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "maxConnections": {
-          "description": "Maximum number of connections to open in this database's connection pool. Defaults to 5.\nCan only be set together with `url`. Without a `url`, the `config.database` pool and its limit\nare used. With a `url`, the pool is shared only when both `url` and `maxConnections` match\n`config.database`.",
+          "description": "Maximum number of connections to open in this database's connection pool. Defaults to 5.\nCan only be set together with `url`. Without a `url`, the `config.database` pool and its limit\nare used. With a `url`, the pool is shared only when its connection settings match\n`config.database`.",
           "type": [
             "integer",
             "null"
@@ -1504,7 +1552,10 @@
         "then": {
           "properties": {
             "url": {
-              "type": "string"
+              "type": [
+                "string",
+                "object"
+              ]
             }
           },
           "required": [

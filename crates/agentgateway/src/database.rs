@@ -5,22 +5,46 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{PgPool, SqlitePool};
 
-use crate::{apply, schema};
+use crate::serdes::FileOrInline;
+use crate::{apply, schema_de};
 
 /// Connection settings for a database.
-#[apply(schema!)]
-#[derive(Eq, PartialEq)]
-pub struct DatabaseConfig {
+#[apply(schema_de!)]
+pub struct RawDatabaseConfig {
 	/// Connection URL for the database. A postgres:// or postgresql:// URL uses Postgres; any other value is treated as a SQLite database.
-	#[serde(serialize_with = "crate::serdes::ser_redact")]
-	#[cfg_attr(feature = "schema", schemars(pattern(r"\S")))]
-	pub url: String,
+	/// A file is read once at startup.
+	#[cfg_attr(feature = "schema", schemars(extend("pattern" = r"\S")))]
+	pub url: FileOrInline,
+	/// Username for a Postgres `url` that does not contain credentials.
+	/// A file is read once at startup.
+	pub username: Option<FileOrInline>,
+	/// Password for `username`. Surrounding whitespace is trimmed.
+	/// A file is read once at startup.
+	pub password: Option<FileOrInline>,
 	/// Maximum number of connections to open in this database's connection pool. Defaults to 5.
 	/// When the request log and config stores have matching database settings, they share one pool
 	/// with this limit.
 	#[serde(default)]
 	#[cfg_attr(feature = "schema", schemars(range(min = 1)))]
 	pub max_connections: Option<u32>,
+}
+
+/// Resolved connection settings for a database. `url` includes the credentials.
+#[derive(Clone, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseConfig {
+	#[serde(serialize_with = "crate::serdes::ser_redact")]
+	pub url: String,
+	pub max_connections: Option<u32>,
+}
+
+impl std::fmt::Debug for DatabaseConfig {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("DatabaseConfig")
+			.field("url", &"<redacted>")
+			.field("max_connections", &self.max_connections)
+			.finish()
+	}
 }
 
 /// Whether `url` selects the Postgres backend; any other url is treated as SQLite.

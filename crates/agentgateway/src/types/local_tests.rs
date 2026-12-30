@@ -2280,6 +2280,25 @@ binds:
 }
 
 #[test]
+fn test_migrate_deprecated_local_config_ignores_logging_database() {
+	let _env = ClearTracingEnv::new();
+	let out = super::migrate_deprecated_local_config(
+		r#"config:
+  database:
+    url:
+      file: /does/not/exist
+  logging:
+    filter: request.path == "/foo"
+    database:
+      enabled: true
+"#,
+	)
+	.unwrap();
+	assert!(out.contains("accessLog"), "{out}");
+	assert!(out.contains("enabled: true"), "{out}");
+}
+
+#[test]
 fn test_migrate_deprecated_local_config_moves_fields() {
 	let _env = ClearTracingEnv::new();
 	let input = r#"# yaml-language-server: $schema=./config.schema.json
