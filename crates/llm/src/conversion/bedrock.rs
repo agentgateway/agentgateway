@@ -272,11 +272,29 @@ pub mod from_embeddings {
 	use crate::types::ResponseType;
 	use crate::{AIError, json, logged_response_parsing, types};
 
+	/// Returns the model name to use for embedding family detection.
+	/// An application inference profile ARN does not contain the model name,
+	/// so use the model from the client request in that case.
+	fn family_model<'a>(model: &'a str, original_model: Option<&'a str>) -> &'a str {
+		if model.contains(":application-inference-profile/") {
+			original_model.unwrap_or(model)
+		} else {
+			model
+		}
+	}
+
 	pub fn translate(req: &types::embeddings::Request) -> Result<Vec<u8>, AIError> {
+		translate_with_original_model(req, None)
+	}
+
+	pub fn translate_with_original_model(
+		req: &types::embeddings::Request,
+		original_model: Option<&str>,
+	) -> Result<Vec<u8>, AIError> {
 		let typed = json::convert::<_, types::embeddings::typed::Request>(req)
 			.map_err(|err| AIError::RequestParsing(crate::InputFormat::Embeddings, err))?;
 
-		let model = typed.model.as_str();
+		let model = family_model(typed.model.as_str(), original_model);
 
 		// Bedrock has three embedding model families with incompatible APIs:
 		// Cohere accepts batched text arrays; Titan and Nova accept a single string.
@@ -374,7 +392,17 @@ pub mod from_embeddings {
 		headers: &http::HeaderMap,
 		model: &str,
 	) -> Result<Box<dyn ResponseType>, AIError> {
-		if model.contains("nova") {
+		translate_response_with_original_model(bytes, headers, model, None)
+	}
+
+	pub fn translate_response_with_original_model(
+		bytes: &[u8],
+		headers: &http::HeaderMap,
+		model: &str,
+		original_model: Option<&str>,
+	) -> Result<Box<dyn ResponseType>, AIError> {
+		let family = family_model(model, original_model);
+		if family.contains("nova") {
 			let resp: types::bedrock::NovaEmbeddingResponse =
 				serde_json::from_slice(bytes).map_err(logged_response_parsing(bytes))?;
 
@@ -408,7 +436,7 @@ pub mod from_embeddings {
 			let openai_resp = json::convert::<_, types::embeddings::Response>(&typed_resp)
 				.map_err(AIError::ResponseParsing)?;
 			Ok(Box::new(openai_resp))
-		} else if model.contains("cohere") {
+		} else if family.contains("cohere") {
 			let resp: types::bedrock::CohereEmbeddingResponse =
 				serde_json::from_slice(bytes).map_err(logged_response_parsing(bytes))?;
 			let embeddings = match resp.embeddings {

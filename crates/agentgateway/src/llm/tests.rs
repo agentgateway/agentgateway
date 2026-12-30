@@ -5919,3 +5919,76 @@ async fn provider_health_tracks_epp_failure_and_fail_open() {
 		}
 	}
 }
+
+const BEDROCK_EMBED_PROFILE_ARN: &str =
+	"arn:aws:bedrock:eu-west-1:123456789012:application-inference-profile/abc123";
+
+fn bedrock_embeddings_provider() -> AIProvider {
+	AIProvider::bedrock(bedrock::Provider {
+		model_override: None,
+		region: strng::new("eu-west-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference: Default::default(),
+	})
+}
+
+#[tokio::test]
+async fn bedrock_cohere_embeddings_request_with_inference_profile() {
+	let arn = format!("{BEDROCK_EMBED_PROFILE_ARN:?}");
+	let policy = crate::llm::policy::Policy {
+		transformations: Some(
+			[(
+				"model".to_string(),
+				std::sync::Arc::new(crate::cel::Expression::new_strict(arn).unwrap()),
+			)]
+			.into_iter()
+			.collect(),
+		),
+		..Default::default()
+	};
+	let req = ::http::Request::builder()
+		.uri("/v1/embeddings")
+		.body(Body::from(
+			r#"{"model":"cohere-embed-v4","input":["hello","world"]}"#,
+		))
+		.unwrap();
+
+	let RequestResult::Success { request, .. } = bedrock_embeddings_provider()
+		.process_embeddings_request(
+			&openai_test_backend_info(),
+			Some(&policy),
+			req,
+			false,
+			&mut None,
+		)
+		.await
+		.expect("Cohere request should translate")
+	else {
+		panic!("expected forwarded request");
+	};
+	let body = request.into_body().collect().await.unwrap().to_bytes();
+	let body: Value = serde_json::from_slice(&body).unwrap();
+
+	assert_eq!(body["texts"], json!(["hello", "world"]));
+}
+
+#[tokio::test]
+async fn bedrock_cohere_embeddings_response_with_inference_profile() {
+	let req = LLMRequest {
+		input_format: InputFormat::Embeddings,
+		cache_convention: CacheTokenConvention::pending(),
+		request_model: BEDROCK_EMBED_PROFILE_ARN.into(),
+		original_model: Some("cohere-embed-v4".into()),
+		provider: "aws.bedrock".into(),
+		..Default::default()
+	};
+	let bytes = Bytes::from_static(br#"{"id":"1","texts":["hello"],"embeddings":{"float":[[0.1]]}}"#);
+
+	let (_, body) = bedrock_embeddings_provider()
+		.process_embeddings_response(&req, &Default::default(), bytes)
+		.expect("Cohere response should parse");
+	let body: Value = serde_json::from_slice(&body).unwrap();
+
+	assert_eq!(body["model"], json!(BEDROCK_EMBED_PROFILE_ARN));
+}
