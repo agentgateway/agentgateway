@@ -23,6 +23,10 @@ use crate::mcp::MCPOperation;
 use crate::proxy::ProxyResponseReason;
 use crate::types::agent::TransportProtocol;
 
+#[path = "activation_metrics.rs"]
+mod activation_metrics;
+pub use activation_metrics::{ActivationLabels, ActivationMetrics};
+
 #[derive(Clone, Hash, Default, Debug, PartialEq, Eq, EncodeLabelSet)]
 pub struct RouteIdentifier {
 	pub bind: DefaultedUnknown<RichStrng>,
@@ -416,6 +420,8 @@ pub struct Metrics {
 	// Number of requests currently waiting for a Substrate actor to become routable.
 	pub substrate_request_parking_active: Gauge,
 
+	pub activation: ActivationMetrics,
+
 	pub label_limits: LabelLimits,
 }
 
@@ -681,6 +687,7 @@ impl Metrics {
 				);
 				m
 			},
+			activation: ActivationMetrics::register(&mut registry, histogram_mode),
 			requests: build(
 				&mut registry,
 				"requests",

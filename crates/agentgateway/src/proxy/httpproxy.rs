@@ -27,7 +27,7 @@ use crate::http::backendtls::{
 };
 use crate::http::buffer::Buffer;
 use crate::http::ext_proc::{ExtProcRequest, InferenceRoutingDestinationMode};
-use crate::http::filters::{AutoHostname, BackendRequestTimeout};
+use crate::http::filters::{AutoHostname, BackendRequestTimeout, RequestDeadline};
 use crate::http::substrate::{ActorIdentity, EgressRequestProtocol};
 use crate::http::transformation_cel::Transformation;
 use crate::http::x_headers::TRACEPARENT;
@@ -38,6 +38,7 @@ use crate::http::{
 use crate::llm::{
 	InputFormat, LLMInfo, LLMRequest, LLMResponse, RequestResult, RouteType, model_router,
 };
+use crate::proxy::activation::HoldEligibility;
 use crate::proxy::tcpproxy::TCPProxy;
 use crate::proxy::{
 	ProxyError, ProxyResponseReason, WaypointService, dtrace, resolve_simple_backend,
@@ -448,6 +449,28 @@ async fn apply_request_policies(
 }
 
 #[allow(clippy::result_large_err)]
+async fn apply_backend_access_policies(
+	policies: &BackendPolicies,
+	client: &PolicyClient,
+	req: &mut Request,
+	log: &mut Option<&mut RequestLog>,
+	rp: &mut ResponsePolicies,
+) -> Result<(), ProxyError> {
+	rp.backend_response_header = policies.response_header_modifier.as_response_policy();
+
+	let _ = policies
+		.authorization
+		.apply("backend authorization", client, log, req, rp.headers())
+		.await?;
+
+	let _ = policies
+		.ext_authz
+		.apply("backend ext authz", client, log, req, rp.headers())
+		.await?;
+	Ok(())
+}
+
+#[allow(clippy::result_large_err)]
 async fn apply_backend_policies(
 	backend_info: auth::BackendInfo,
 	client: PolicyClient,
@@ -455,6 +478,7 @@ async fn apply_backend_policies(
 	req: &mut Request,
 	log: &mut Option<&mut RequestLog>,
 	rp: &mut ResponsePolicies,
+	access_checked: bool,
 ) -> Result<(), ProxyError> {
 	let BackendPolicies {
 		backend_tls: _,
@@ -477,10 +501,10 @@ async fn apply_backend_policies(
 		mcp_guardrails: _,
 		// Applied elsewhere
 		inference_routing: _,
-		authorization,
-		ext_authz,
+		authorization: _,
+		ext_authz: _,
+		response_header_modifier: _,
 		request_header_modifier,
-		response_header_modifier,
 		request_redirect,
 		url_rewrite,
 		transformation,
@@ -491,17 +515,11 @@ async fn apply_backend_policies(
 		override_dest: _,
 		// Applied elsewhere
 		health: _,
+		activation: _,
 	} = &*backend_call.backend_policies;
-	rp.backend_response_header = response_header_modifier.as_response_policy();
-
-	let _ = authorization
-		.apply("backend authorization", &client, log, req, rp.headers())
-		.await?;
-
-	// Ext auth has no response-side
-	let _ = ext_authz
-		.apply("backend ext authz", &client, log, req, rp.headers())
-		.await?;
+	if !access_checked {
+		apply_backend_access_policies(&backend_call.backend_policies, &client, req, log, rp).await?;
+	}
 
 	if let Some(auth) = backend_auth {
 		auth::apply_backend_auth(&backend_info, auth, req).await?;
@@ -1473,13 +1491,32 @@ impl HTTPProxy {
 		response_policies: &mut ResponsePolicies,
 		req: &mut Request,
 	) -> Result<Response, ProxyError> {
+		let mut gate = None;
+		if let Some(policy) = proxy::activation::gate_policy(
+			&selected_backend.backend.backend,
+			&backend_policies,
+			HoldEligibility::Eligible,
+		) {
+			set_backend_cel_context(req, Some(&log), None);
+			gate = Some(ActivationGate::new(policy, &backend_policies, req));
+			apply_backend_access_policies(
+				&backend_policies,
+				&self.policy_client(),
+				req,
+				&mut Some(&mut *log),
+				response_policies,
+			)
+			.await?;
+		}
 		let backend_call = build_connect_backend_call(
 			self.inputs.as_ref(),
 			&selected_backend.backend.backend,
 			backend_policies,
 			log,
 			req,
-		)?;
+			gate.as_ref(),
+		)
+		.await?;
 		let backend_info = auth::BackendInfo {
 			target: selected_backend.backend.backend.target(),
 			call_target: backend_call.target.clone(),
@@ -1499,6 +1536,7 @@ impl HTTPProxy {
 				req,
 				&mut maybe_log,
 				response_policies,
+				gate.is_some(),
 			)
 			.await?;
 		}
@@ -1539,6 +1577,7 @@ impl HTTPProxy {
 		resp.extensions_mut().insert(ConnectTunnel {
 			upgrade,
 			upstream: Arc::new(Mutex::new(Some(upstream))),
+			pending_demand: backend_call.pending_demand.map(Arc::new),
 		});
 		Ok(resp)
 	}
@@ -1743,6 +1782,7 @@ impl HTTPProxy {
 			Some(log),
 			response_policies,
 			substrate_state,
+			HoldEligibility::Eligible,
 		)
 		.assert_size::<{ MAKE_BACKEND_CALL_FUTURE_SIZE }>();
 
@@ -1860,7 +1900,11 @@ async fn handle_upgrade(
 		.ok_or_else(|| ProxyError::ProcessingString("no upgrade".to_string()))?
 		.await
 		.map_err(|e| ProxyError::ProcessingString(format!("upgrade failed: {e:?}")))?;
+	let demand = resp
+		.extensions_mut()
+		.remove::<Arc<telemetry::metrics::GaugeGuard>>();
 	tokio::task::spawn(async move {
+		let _demand = demand;
 		let req = match upgrade.await {
 			Ok(u) => u,
 			Err(e) => {
@@ -1914,6 +1958,7 @@ async fn handle_upgrade(
 
 fn handle_connect_tunnel(connect: ConnectTunnel, resp: Response, log: DropOnLog) -> Response {
 	tokio::task::spawn(async move {
+		let _pending_demand = connect.pending_demand;
 		let Some(mut upstream) = connect
 			.upstream
 			.lock()
@@ -2484,12 +2529,36 @@ fn configure_tunnel_backend_call(
 	Ok(())
 }
 
+fn session_affinity_key(policies: &BackendPolicies, req: &Request) -> Option<u64> {
+	policies
+		.session_affinity
+		.as_ref()
+		.and_then(|policy| policy.affinity_key(req))
+}
+
+struct ActivationGate {
+	policy: proxy::activation::Policy,
+	affinity_key: Option<u64>,
+	request_host: Option<Strng>,
+}
+
+impl ActivationGate {
+	fn new(policy: proxy::activation::Policy, policies: &BackendPolicies, req: &Request) -> Self {
+		Self {
+			policy,
+			affinity_key: session_affinity_key(policies, req),
+			request_host: req.uri().host().map(Strng::from),
+		}
+	}
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn apply_inference_routing(
 	policies: &BackendPolicies,
 	policy_client: PolicyClient,
 	req: &mut Request,
 	log: &mut Option<&mut RequestLog>,
+	pre_access_affinity: Option<Option<u64>>,
 ) -> Result<
 	(
 		Option<Box<http::ext_proc::InferencePoolRouter>>,
@@ -2516,10 +2585,7 @@ async fn apply_inference_routing(
 		.destination
 		.or(policies.override_dest.map(Target::Address));
 	let affinity_key = if destination.is_none() {
-		policies
-			.session_affinity
-			.as_ref()
-			.and_then(|policy| policy.affinity_key(req))
+		pre_access_affinity.unwrap_or_else(|| session_affinity_key(policies, req))
 	} else {
 		None
 	};
@@ -2544,6 +2610,7 @@ async fn build_simple_backend_call(
 	req: &mut Request,
 	log: &mut Option<&mut RequestLog>,
 	hbone_source: Option<HboneSourceRole>,
+	gate: Option<&ActivationGate>,
 ) -> Result<
 	(
 		BackendCall,
@@ -2551,10 +2618,24 @@ async fn build_simple_backend_call(
 	),
 	ProxyError,
 > {
-	let (maybe_inference, service_override) =
-		apply_inference_routing(&policies, policy_client, req, log).await?;
+	let (maybe_inference, service_override) = apply_inference_routing(
+		&policies,
+		policy_client,
+		req,
+		log,
+		gate.map(|g| g.affinity_key),
+	)
+	.await?;
 	let backend_call = match backend {
 		SimpleBackend::Service(svc, port) => {
+			let (svc, pending_demand) = proxy::activation::resolve_service(
+				inputs,
+				gate.map(|g| &g.policy),
+				svc,
+				*port,
+				req.extensions().get::<RequestDeadline>().copied(),
+			)
+			.await?;
 			// If user explicitly set auto hostname, we support it for Service.
 			// Otherwise, the implicit default only applies to AgentgatewayBackend.
 			if let Some(auto) = req.extensions_mut().get_mut::<AutoHostname>()
@@ -2562,16 +2643,18 @@ async fn build_simple_backend_call(
 			{
 				auto.target = Some(svc.hostname.clone());
 			}
-			build_service_call(
+			let mut call = build_service_call(
 				inputs,
 				policies,
 				log,
 				service_override,
-				svc,
+				&svc,
 				port,
-				req.uri().host(),
+				gate.map_or_else(|| req.uri().host(), |g| g.request_host.as_deref()),
 				hbone_source,
-			)?
+			)?;
+			call.pending_demand = pending_demand;
+			call
 		},
 		SimpleBackend::Opaque(_, target) => BackendCall::from_shared(target.clone(), policies),
 		SimpleBackend::Aws(_, config) => {
@@ -2766,6 +2849,7 @@ async fn make_backend_call(
 	mut log: Option<&mut RequestLog>,
 	response_policies: &mut ResponsePolicies,
 	substrate_state: &mut Option<Box<http::substrate::SubstrateRequestState>>,
+	mut eligibility: HoldEligibility,
 ) -> Result<Response, ProxyError> {
 	let callout = req.extensions_mut().remove::<Callout>().is_some();
 	let resolved_backend;
@@ -2819,6 +2903,7 @@ async fn make_backend_call(
 	// In some cases, we want to treat this as a normal backend, so we swap it out.
 	let (backend, policies) = match backend {
 		Backend::MCP(_, mcp_backend) => {
+			eligibility = HoldEligibility::Ineligible;
 			if let Some(be) =
 				inputs
 					.clone()
@@ -2867,6 +2952,24 @@ async fn make_backend_call(
 			l.backend_protocol = Some(bp)
 		}
 	});
+
+	let mut gate = None;
+	if let Some(policy) = proxy::activation::gate_policy(backend, &policies, eligibility) {
+		if let Some(log) = log.as_mut() {
+			policies.register_cel_expressions(log.cel.ctx());
+			Box::pin(log.cel.ctx().maybe_buffer_request_body(&mut req)).await?;
+		}
+		set_backend_cel_context(&mut req, log.as_ref(), None);
+		gate = Some(ActivationGate::new(policy, &policies, &req));
+		apply_backend_access_policies(
+			&policies,
+			&policy_client,
+			&mut req,
+			&mut log,
+			response_policies,
+		)
+		.await?;
+	}
 
 	let (backend_call, maybe_inference) = match backend {
 		Backend::AI(n, ai) => {
@@ -2938,6 +3041,7 @@ async fn make_backend_call(
 					&mut req,
 					&mut log,
 					hbone_source,
+					None,
 				)
 				.await?
 			} else {
@@ -2990,6 +3094,7 @@ async fn make_backend_call(
 					policy_client.clone(),
 					&mut req,
 					&mut log,
+					None,
 				)
 				.await?;
 				(
@@ -3008,6 +3113,7 @@ async fn make_backend_call(
 				&mut req,
 				&mut log,
 				hbone_source,
+				gate.as_ref(),
 			)
 			.await?
 		},
@@ -3021,6 +3127,7 @@ async fn make_backend_call(
 				&mut req,
 				&mut log,
 				hbone_source,
+				gate.as_ref(),
 			)
 			.await?
 		},
@@ -3034,6 +3141,7 @@ async fn make_backend_call(
 				&mut req,
 				&mut log,
 				hbone_source,
+				gate.as_ref(),
 			)
 			.await?
 		},
@@ -3129,6 +3237,7 @@ async fn make_backend_call(
 		&mut req,
 		&mut log,
 		response_policies,
+		gate.is_some(),
 	)
 	.await?;
 
@@ -3478,6 +3587,7 @@ async fn send_backend_call(
 			backend: Some(backend.name()),
 		},
 		dynamic_backend: matches!(backend, Backend::Dynamic(_, _)),
+		pending_demand: backend_call.pending_demand,
 	};
 	let span_target = backend_call.span_target;
 	dtrace::trace(|trace| trace.backend_call_started(&call.target));
@@ -3693,33 +3803,41 @@ fn connect_authority_target(req: &Request) -> Result<Target, ProxyError> {
 	Ok(Target::from((authority.host(), port)))
 }
 
-fn build_connect_backend_call(
+async fn build_connect_backend_call(
 	inputs: &ProxyInputs,
 	backend: &Backend,
 	policies: Arc<BackendPolicies>,
 	log: &mut RequestLog,
-	req: &Request,
+	req: &mut Request,
+	gate: Option<&ActivationGate>,
 ) -> Result<BackendCall, ProxyError> {
 	match backend {
 		Backend::Service(svc, port) => {
+			let (svc, pending_demand) = proxy::activation::resolve_service(
+				inputs,
+				gate.map(|g| &g.policy),
+				svc,
+				*port,
+				req.extensions().get::<RequestDeadline>().copied(),
+			)
+			.await?;
 			let mut maybe_log = Some(log);
 			let service_override = ServiceCallOverride {
-				affinity_key: policies
-					.session_affinity
-					.as_ref()
-					.and_then(|policy| policy.affinity_key(req)),
+				affinity_key: gate.map_or_else(|| session_affinity_key(&policies, req), |g| g.affinity_key),
 				..Default::default()
 			};
-			build_service_call(
+			let mut call = build_service_call(
 				inputs,
 				policies,
 				&mut maybe_log,
 				service_override,
-				svc,
+				&svc,
 				port,
-				req.uri().host(),
+				gate.map_or_else(|| req.uri().host(), |g| g.request_host.as_deref()),
 				None,
-			)
+			)?;
+			call.pending_demand = pending_demand;
+			Ok(call)
 		},
 		Backend::Opaque(_, target) => Ok(BackendCall::from_shared(target.clone(), policies)),
 		Backend::Dynamic(_, expr) => {
@@ -3778,6 +3896,7 @@ pub fn build_service_call(
 			backend_policies,
 			tunnel_proxy: None,
 			dynamic_backend: false,
+			pending_demand: None,
 		});
 	}
 
@@ -3964,6 +4083,7 @@ pub fn build_service_call(
 		backend_policies,
 		tunnel_proxy: None,
 		dynamic_backend: false,
+		pending_demand: None,
 	})
 }
 
@@ -5017,6 +5137,7 @@ struct RequestUpgrade {
 struct ConnectTunnel {
 	upgrade: OnUpgrade,
 	upstream: Arc<Mutex<Option<Socket>>>,
+	pending_demand: Option<Arc<telemetry::metrics::GaugeGuard>>,
 }
 
 #[derive(Clone)]
@@ -5279,6 +5400,7 @@ pub struct BackendCall {
 	tunnel_proxy: Option<Box<BackendCall>>,
 	/// The target came from a dynamic backend, so loopback destinations are rejected unless allowed.
 	pub(super) dynamic_backend: bool,
+	pending_demand: Option<telemetry::metrics::GaugeGuard>,
 }
 
 impl BackendCall {
@@ -5303,6 +5425,7 @@ impl BackendCall {
 			backend_policies,
 			tunnel_proxy: None,
 			dynamic_backend: false,
+			pending_demand: None,
 		}
 	}
 
@@ -5857,6 +5980,7 @@ impl PolicyClient {
 					None,
 					&mut response_policies,
 					&mut substrate_state,
+					HoldEligibility::Ineligible,
 				)
 				.assert_size::<{ MAKE_BACKEND_CALL_FUTURE_SIZE }>(),
 			);

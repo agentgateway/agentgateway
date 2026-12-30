@@ -93,6 +93,7 @@ impl ListCache {
 			session_affinity: _,
 			health: _,
 			override_dest: _,
+			activation: _,
 		} = policies;
 		authorization.as_ref().is_none() && ext_authz.as_ref().is_none()
 	}

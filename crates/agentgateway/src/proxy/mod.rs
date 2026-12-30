@@ -1,3 +1,4 @@
+pub mod activation;
 pub mod admission;
 pub mod dtrace;
 mod gateway;
@@ -98,7 +99,9 @@ impl ProxyError {
 			| ProxyError::BudgetExceeded(_) => ProxyResponseReason::RateLimit,
 			ProxyError::GuardrailRejected { .. } => ProxyResponseReason::Guardrail,
 			ProxyError::DirectResponse { reason, .. } => *reason,
-			ProxyError::RequestLimitExceeded => ProxyResponseReason::Overload,
+			ProxyError::RequestLimitExceeded | ProxyError::ActivationCapacityExhausted => {
+				ProxyResponseReason::Overload
+			},
 			ProxyError::RequestBodyBufferFailed(_) => ProxyResponseReason::InvalidRequest,
 			ProxyError::ResponseBodyBufferFailed(_) => ProxyResponseReason::UpstreamFailure,
 			ProxyError::RequestBodyReadFailed(_) => ProxyResponseReason::RequestBodyReadFailed,
@@ -301,6 +304,8 @@ pub enum ProxyError {
 	RateLimitFailed,
 	#[error("request limit exceeded")]
 	RequestLimitExceeded,
+	#[error("backend activation capacity exhausted")]
+	ActivationCapacityExhausted,
 	#[error("request rejected by {guardrail} guardrail")]
 	GuardrailRejected {
 		guardrail: &'static str,
@@ -472,6 +477,7 @@ impl ProxyError {
 			ProxyError::SubstrateEgressUnavailable(_) => "service unavailable",
 			ProxyError::SubstrateEgressMisconfigured(_) => "internal error",
 			ProxyError::RequestLimitExceeded => "request limit exceeded",
+			ProxyError::ActivationCapacityExhausted => "backend activation capacity exhausted",
 			ProxyError::GuardrailRejected { .. } => "request rejected by guardrail",
 			ProxyError::DirectResponse { .. } => "direct response",
 			ProxyError::BudgetExceeded(_) => "budget exceeded",
@@ -620,6 +626,7 @@ impl ProxyError {
 			ProxyError::Body(_) => StatusCode::SERVICE_UNAVAILABLE,
 			ProxyError::ProcessingString(_) => StatusCode::SERVICE_UNAVAILABLE,
 			ProxyError::RequestLimitExceeded => StatusCode::SERVICE_UNAVAILABLE,
+			ProxyError::ActivationCapacityExhausted => StatusCode::SERVICE_UNAVAILABLE,
 			ProxyError::SubstrateIngressFailed(status, _, _) => status,
 			ProxyError::SubstrateIngressCapacityExhausted => StatusCode::SERVICE_UNAVAILABLE,
 			ProxyError::RateLimitExceeded { .. } => StatusCode::TOO_MANY_REQUESTS,

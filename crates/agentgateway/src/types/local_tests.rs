@@ -3306,3 +3306,6 @@ binds:
 	.expect_err("a listener named like a gateway should be rejected");
 	assert!(err.to_string().contains("listener name shared"), "{err}");
 }
+
+#[path = "local_activation_tests.rs"]
+mod activation_tests;

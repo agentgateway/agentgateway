@@ -8,7 +8,7 @@ use std::sync::Arc;
 use agent_xds::XdsUpdate;
 use hashbrown::HashMap as HbHashMap;
 use itertools::Itertools;
-use tokio::sync::watch::Sender;
+use tokio::sync::watch::{Receiver, Sender};
 use tracing::{Level, instrument};
 use types::discovery::{NamespacedHostname, NetworkAddress};
 use types::proto::workload::address::Type as XdsType;
@@ -28,6 +28,8 @@ pub struct Store {
 	pub services: ServiceStore,
 
 	pub self_workload: SelfWorkload,
+
+	endpoint_changes: Arc<Sender<()>>,
 }
 
 impl Store {}
@@ -49,7 +51,12 @@ impl Store {
 			},
 			services: Default::default(),
 			self_workload: SelfWorkload::new(),
+			endpoint_changes: Arc::new(Sender::new(())),
 		}
+	}
+
+	pub(crate) fn subscribe_changes(&self) -> Receiver<()> {
+		self.endpoint_changes.subscribe()
 	}
 
 	/// Recompute every endpoint's bucket against the current locality information.
@@ -78,6 +85,7 @@ impl Store {
 				});
 			}
 		}
+		self.endpoint_changes.send_replace(());
 	}
 
 	pub fn insert_address(&mut self, a: XdsAddress) -> anyhow::Result<()> {
@@ -670,6 +678,19 @@ impl StoreUpdater {
 		prev: PreviousState,
 	) -> anyhow::Result<PreviousState> {
 		let mut s = self.state.write().expect("mutex acquired");
+		let res = Self::sync_local_locked(&mut s, services, workloads, prev);
+		let changes = s.endpoint_changes.clone();
+		drop(s);
+		changes.send_replace(());
+		res
+	}
+
+	fn sync_local_locked(
+		s: &mut Store,
+		services: Vec<Service>,
+		workloads: Vec<LocalWorkload>,
+		prev: PreviousState,
+	) -> anyhow::Result<PreviousState> {
 		let mut old_workloads = prev.workloads;
 		let mut old_services = prev.services;
 		let mut next_state = PreviousState {
@@ -753,7 +774,11 @@ impl agent_xds::Handler<XdsAddress> for StoreUpdater {
 			}
 			Ok(())
 		};
-		agent_xds::handle_single_resource(updates, handle)
+		let res = agent_xds::handle_single_resource(updates, handle);
+		let changes = state.endpoint_changes.clone();
+		drop(state);
+		changes.send_replace(());
+		res
 	}
 }
 
@@ -772,3 +797,7 @@ pub struct LocalWorkload {
 	#[serde_as(as = "HashMap<_, HashMap<crate::types::discovery::PortKey, _>>")]
 	pub services: HashMap<String, HashMap<u16, u16>>,
 }
+
+#[cfg(test)]
+#[path = "discovery_test.rs"]
+mod tests;

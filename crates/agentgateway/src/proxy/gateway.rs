@@ -186,6 +186,10 @@ impl Gateway {
 	}
 
 	pub async fn run(self) {
+		self
+			.pi
+			.activation
+			.release_on_drain(self.drain.clone(), self.pi.cfg.termination_min_deadline);
 		let drain = self.drain.clone();
 		let subdrain = self.drain.clone();
 		let mut js = JoinSet::new();
