@@ -15,6 +15,7 @@ use tonic_types::{ErrorDetails, StatusExt};
 use crate::common::prelude::*;
 
 const ACTOR_UID: &str = "6f1c2d3e-4a5b-6c7d-8e9f-0a1b2c3d4e5f";
+const WORKER_SPIFFE_ID: &str = "spiffe://cluster.local/ns/ate-system/sa/ateworker";
 // Port 1 is privileged and outside the ephemeral range: nothing in the test process listens there.
 const UNREACHABLE_ADDR: &str = "127.0.0.1:1";
 
@@ -25,6 +26,11 @@ fn substrate_control_api_wire_tags() {
 	let status = actor.status.unwrap();
 	assert_eq!(status.state, ActorState::Running as i32);
 	assert!(status.worker_assignment.is_some());
+
+	// WorkerAssignment.worker_spiffe_id is field 10 (wire tag 0x52 = (10 << 3) | 2).
+	let decoded =
+		<protos::ateapi::WorkerAssignment as prost::Message>::decode(&b"\x52\x01a"[..]).unwrap();
+	assert_eq!(decoded.worker_spiffe_id, "a");
 
 	let request = protos::ateapi::MintActorJwtRequest {
 		actor: Some(protos::ateapi::ObjectRef {
@@ -241,6 +247,7 @@ impl ateapimock::Handler for IngressHandler {
 					state: 0,
 					worker_assignment: Some(protos::ateapi::WorkerAssignment {
 						worker_pod_ips: vec![self.pod_ip.clone()],
+						worker_spiffe_id: WORKER_SPIFFE_ID.to_owned(),
 					}),
 				}),
 			}),
@@ -309,6 +316,7 @@ impl ateapimock::Handler for SelectiveParkingHandler {
 					state: 0,
 					worker_assignment: Some(protos::ateapi::WorkerAssignment {
 						worker_pod_ips: vec![self.pod_ip.clone()],
+						worker_spiffe_id: WORKER_SPIFFE_ID.to_owned(),
 					}),
 				}),
 			}),
@@ -342,6 +350,7 @@ impl ateapimock::Handler for ParkingHandler {
 					state: 0,
 					worker_assignment: Some(protos::ateapi::WorkerAssignment {
 						worker_pod_ips: vec![self.pod_ip.clone()],
+						worker_spiffe_id: WORKER_SPIFFE_ID.to_owned(),
 					}),
 				}),
 				..Default::default()
@@ -351,13 +360,26 @@ impl ateapimock::Handler for ParkingHandler {
 	}
 }
 
+fn shared_test_ca() -> &'static TestCa {
+	static CA: std::sync::OnceLock<TestCa> = std::sync::OnceLock::new();
+	CA.get_or_init(TestCa::new)
+}
+
+async fn spiffe_actor_mock() -> (wiremock::MockServer, SocketAddr) {
+	let actor = simple_mock().await;
+	let tls_addr = shared_test_ca()
+		.spawn_tls_forwarder(*actor.address(), WORKER_SPIFFE_ID)
+		.await;
+	(actor, tls_addr)
+}
+
 #[tokio::test]
 async fn actor_ingress_resolves_the_dynamic_backend() {
-	let actor = simple_mock().await;
+	let (actor, actor_addr) = spiffe_actor_mock().await;
 	let calls = Arc::new(AtomicUsize::new(0));
 	let api = ateapimock::AteApiMock::new({
 		let calls = calls.clone();
-		let pod_ip = actor.address().ip().to_string();
+		let pod_ip = actor_addr.ip().to_string();
 		move || IngressHandler {
 			pod_ip: pod_ip.clone(),
 			calls: calls.clone(),
@@ -368,17 +390,16 @@ async fn actor_ingress_resolves_the_dynamic_backend() {
 	.spawn()
 	.await;
 
-	let dynamic = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
 	let mut gateway = setup_proxy_test("{}")
 		.unwrap()
-		.with_raw_backend(dynamic.into())
+		.with_raw_backend(shared_test_ca().spiffe_dynamic_backend())
 		.with_bind(simple_bind())
 		.with_route(basic_named_route(strng::literal!("/dynamic")));
 	gateway
 		.attach_route_policy(json!({
 			"substrateIngress": {
 				"host": api.address.to_string(),
-				"connectTargetPort": actor.address().port(),
+				"connectTargetPort": actor_addr.port(),
 			}
 		}))
 		.await;
@@ -455,10 +476,10 @@ async fn actor_ingress_propagates_trace_context_to_resume_actor() {
 	})
 	.spawn()
 	.await;
-	let actor = simple_mock().await;
+	let (_actor, actor_addr) = spiffe_actor_mock().await;
 	let seen = Arc::new(StdMutex::new(Vec::new()));
 	let api = ateapimock::AteApiMock::new({
-		let (seen, pod_ip) = (seen.clone(), actor.address().ip().to_string());
+		let (seen, pod_ip) = (seen.clone(), actor_addr.ip().to_string());
 		move || {
 			let inner = IngressHandler {
 				pod_ip: pod_ip.clone(),
@@ -472,10 +493,9 @@ async fn actor_ingress_propagates_trace_context_to_resume_actor() {
 	.spawn()
 	.await;
 
-	let dynamic = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
 	let mut gateway = setup_proxy_test("{}")
 		.unwrap()
-		.with_raw_backend(dynamic.into())
+		.with_raw_backend(shared_test_ca().spiffe_dynamic_backend())
 		.with_bind(simple_bind())
 		.with_route(basic_named_route(strng::literal!("/dynamic")));
 	gateway
@@ -485,7 +505,7 @@ async fn actor_ingress_propagates_trace_context_to_resume_actor() {
 		.attach_route_policy(json!({
 			"substrateIngress": {
 				"host": api.address.to_string(),
-				"connectTargetPort": actor.address().port(),
+				"connectTargetPort": actor_addr.port(),
 			}
 		}))
 		.await;
@@ -535,11 +555,11 @@ async fn actor_ingress_propagates_trace_context_to_resume_actor() {
 
 #[tokio::test]
 async fn actor_ingress_parks_while_worker_capacity_recovers() {
-	let actor = simple_mock().await;
+	let (_actor, actor_addr) = spiffe_actor_mock().await;
 	let calls = Arc::new(AtomicUsize::new(0));
 	let api = ateapimock::AteApiMock::new({
 		let calls = calls.clone();
-		let pod_ip = actor.address().ip().to_string();
+		let pod_ip = actor_addr.ip().to_string();
 		move || ParkingHandler {
 			pod_ip: pod_ip.clone(),
 			calls: calls.clone(),
@@ -552,17 +572,16 @@ async fn actor_ingress_parks_while_worker_capacity_recovers() {
 	.spawn()
 	.await;
 
-	let dynamic = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
 	let mut gateway = setup_proxy_test("{}")
 		.unwrap()
-		.with_raw_backend(dynamic.into())
+		.with_raw_backend(shared_test_ca().spiffe_dynamic_backend())
 		.with_bind(simple_bind())
 		.with_route(basic_named_route(strng::literal!("/dynamic")));
 	gateway
 		.attach_route_policy(json!({
 			"substrateIngress": {
 				"host": api.address.to_string(),
-				"connectTargetPort": actor.address().port(),
+				"connectTargetPort": actor_addr.port(),
 				"requestParking": {
 					"budget": "1s",
 					"max": 1,
@@ -585,13 +604,13 @@ async fn actor_ingress_parks_while_worker_capacity_recovers() {
 
 #[tokio::test]
 async fn actor_ingress_sheds_when_request_parking_is_full() {
-	let actor = simple_mock().await;
+	let (_actor, actor_addr) = spiffe_actor_mock().await;
 	let calls = Arc::new(AtomicUsize::new(0));
 	let entered = Arc::new(Notify::new());
 	let api = ateapimock::AteApiMock::new({
 		let calls = calls.clone();
 		let entered = entered.clone();
-		let pod_ip = actor.address().ip().to_string();
+		let pod_ip = actor_addr.ip().to_string();
 		move || ParkingHandler {
 			pod_ip: pod_ip.clone(),
 			calls: calls.clone(),
@@ -604,17 +623,16 @@ async fn actor_ingress_sheds_when_request_parking_is_full() {
 	.spawn()
 	.await;
 
-	let dynamic = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
 	let mut gateway = setup_proxy_test("{}")
 		.unwrap()
-		.with_raw_backend(dynamic.into())
+		.with_raw_backend(shared_test_ca().spiffe_dynamic_backend())
 		.with_bind(simple_bind())
 		.with_route(basic_named_route(strng::literal!("/dynamic")));
 	gateway
 		.attach_route_policy(json!({
 			"substrateIngress": {
 				"host": api.address.to_string(),
-				"connectTargetPort": actor.address().port(),
+				"connectTargetPort": actor_addr.port(),
 				"requestParking": {
 					"budget": "1s",
 					"max": 1,
@@ -643,7 +661,7 @@ async fn actor_ingress_sheds_when_request_parking_is_full() {
 
 #[tokio::test]
 async fn actor_ingress_keeps_cached_actor_available_when_parking_is_full() {
-	let actor = simple_mock().await;
+	let (_actor, actor_addr) = spiffe_actor_mock().await;
 	let calls = Arc::new(AtomicUsize::new(0));
 	let entered = Arc::new(Notify::new());
 	let release = Arc::new(Notify::new());
@@ -651,7 +669,7 @@ async fn actor_ingress_keeps_cached_actor_available_when_parking_is_full() {
 		let calls = calls.clone();
 		let entered = entered.clone();
 		let release = release.clone();
-		let pod_ip = actor.address().ip().to_string();
+		let pod_ip = actor_addr.ip().to_string();
 		move || SelectiveParkingHandler {
 			pod_ip: pod_ip.clone(),
 			parked_actor: "cold-actor".to_string(),
@@ -665,17 +683,16 @@ async fn actor_ingress_keeps_cached_actor_available_when_parking_is_full() {
 	.spawn()
 	.await;
 
-	let dynamic = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
 	let mut gateway = setup_proxy_test("{}")
 		.unwrap()
-		.with_raw_backend(dynamic.into())
+		.with_raw_backend(shared_test_ca().spiffe_dynamic_backend())
 		.with_bind(simple_bind())
 		.with_route(basic_named_route(strng::literal!("/dynamic")));
 	gateway
 		.attach_route_policy(json!({
 			"substrateIngress": {
 				"host": api.address.to_string(),
-				"connectTargetPort": actor.address().port(),
+				"connectTargetPort": actor_addr.port(),
 				"requestParking": {
 					"budget": "1s",
 					"max": 1,
@@ -748,17 +765,22 @@ async fn resume_disposition_gateway(
 	api_address: std::net::SocketAddr,
 	actor_port: u16,
 ) -> agentgateway::test_helpers::proxymock::TestBind {
-	let dynamic = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
+	let tls_addr = shared_test_ca()
+		.spawn_tls_forwarder(
+			SocketAddr::from(([127, 0, 0, 1], actor_port)),
+			WORKER_SPIFFE_ID,
+		)
+		.await;
 	let mut gateway = setup_proxy_test("{}")
 		.unwrap()
-		.with_raw_backend(dynamic.into())
+		.with_raw_backend(shared_test_ca().spiffe_dynamic_backend())
 		.with_bind(simple_bind())
 		.with_route(basic_named_route(strng::literal!("/dynamic")));
 	gateway
 		.attach_route_policy(json!({
 			"substrateIngress": {
 				"host": api_address.to_string(),
-				"connectTargetPort": actor_port,
+				"connectTargetPort": tls_addr.port(),
 			}
 		}))
 		.await;
@@ -1429,11 +1451,11 @@ async fn actor_ingress_reports_no_resume_when_the_resume_fails() {
 #[case(true)]
 #[tokio::test]
 async fn actor_ingress_uses_the_original_connect_target_actor(#[case] http2: bool) {
-	let actor = simple_mock().await;
+	let (actor, actor_addr) = spiffe_actor_mock().await;
 	let calls = Arc::new(AtomicUsize::new(0));
 	let api = ateapimock::AteApiMock::new({
 		let calls = calls.clone();
-		let pod_ip = actor.address().ip().to_string();
+		let pod_ip = actor_addr.ip().to_string();
 		move || IngressHandler {
 			pod_ip: pod_ip.clone(),
 			calls: calls.clone(),
@@ -1444,7 +1466,6 @@ async fn actor_ingress_uses_the_original_connect_target_actor(#[case] http2: boo
 	.spawn()
 	.await;
 
-	let dynamic = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
 	let mut outer = simple_bind();
 	outer.key = strng::literal!("outer");
 	outer.address = "127.0.0.1:15012".parse().unwrap();
@@ -1454,7 +1475,7 @@ async fn actor_ingress_uses_the_original_connect_target_actor(#[case] http2: boo
 	inner.mode = BindMode::Internal;
 	let mut gateway = setup_proxy_test("{}")
 		.unwrap()
-		.with_raw_backend(dynamic.into())
+		.with_raw_backend(shared_test_ca().spiffe_dynamic_backend())
 		.with_bind(outer)
 		.with_bind(inner)
 		.with_route(basic_named_route(strng::literal!("/dynamic")));
@@ -1462,7 +1483,7 @@ async fn actor_ingress_uses_the_original_connect_target_actor(#[case] http2: boo
 		.attach_route_policy(json!({
 			"substrateIngress": {
 				"host": api.address.to_string(),
-				"connectTargetPort": actor.address().port(),
+				"connectTargetPort": actor_addr.port(),
 			}
 		}))
 		.await;
@@ -1548,10 +1569,12 @@ async fn actor_ingress_uses_the_original_connect_target_actor(#[case] http2: boo
 async fn actor_ingress_uses_backend_tunnel_for_connect() {
 	let actor = simple_mock().await;
 	let actor_address = *actor.address();
+	let acceptor = shared_test_ca().server_acceptor(WORKER_SPIFFE_ID);
 	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let atunnel_address = listener.local_addr().unwrap();
 	let atunnel = tokio::spawn(async move {
-		let (mut downstream, _) = listener.accept().await.unwrap();
+		let (stream, _) = listener.accept().await.unwrap();
+		let mut downstream = acceptor.accept(stream).await.unwrap();
 		let mut request = Vec::new();
 		loop {
 			let mut chunk = [0; 1024];
@@ -1595,12 +1618,13 @@ async fn actor_ingress_uses_backend_tunnel_for_connect() {
 
 	let dynamic_backend = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
 	let dynamic_name = dynamic_backend.name();
+	let backend_tls = shared_test_ca().backend_tls().try_into().unwrap();
 	let dynamic = BackendWithPolicies {
 		backend: dynamic_backend,
 		inline_policies: vec![BackendTrafficPolicy::Tunnel(backend::Tunnel {
 			proxy: Arc::new(SimpleBackendReference::Backend(dynamic_name.clone())),
 			mode: backend::TunnelMode::Connect,
-			policies: vec![],
+			policies: vec![BackendTrafficPolicy::BackendTLS(backend_tls)],
 		})],
 	};
 	let mut outer = simple_bind();
@@ -1655,6 +1679,634 @@ async fn actor_ingress_uses_backend_tunnel_for_connect() {
 	);
 	drop(io);
 	atunnel.abort();
+}
+
+#[derive(Clone)]
+struct ScriptedSpiffeIngressHandler {
+	calls: Arc<AtomicUsize>,
+	responses: Arc<[(String, String)]>,
+}
+
+#[async_trait::async_trait]
+impl ateapimock::Handler for ScriptedSpiffeIngressHandler {
+	async fn resume_actor(
+		&mut self,
+		_request: &protos::ateapi::ResumeActorRequest,
+	) -> Result<ResumeActorResponse, tonic::Status> {
+		let call = self.calls.fetch_add(1, Ordering::Relaxed);
+		let (pod_ip, worker_spiffe_id) = &self.responses[call.min(self.responses.len() - 1)];
+		Ok(ResumeActorResponse {
+			actor: Some(Actor {
+				metadata: Some(ResourceMetadata {
+					uid: ACTOR_UID.to_owned(),
+					..Default::default()
+				}),
+				status: Some(ActorStatus {
+					state: ActorState::Running as i32,
+					worker_assignment: Some(protos::ateapi::WorkerAssignment {
+						worker_pod_ips: vec![pod_ip.clone()],
+						worker_spiffe_id: worker_spiffe_id.clone(),
+					}),
+				}),
+			}),
+			resumed: false,
+		})
+	}
+}
+
+struct TestCa {
+	ca_pem: Vec<u8>,
+	issuer: rcgen::Issuer<'static, rcgen::KeyPair>,
+	client_cert_pem: Vec<u8>,
+	client_key_pem: Vec<u8>,
+}
+
+impl TestCa {
+	fn new() -> Self {
+		let ca_key = rcgen::KeyPair::generate().unwrap();
+		let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+		ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+		let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+		let ca_pem = ca_cert.pem().into_bytes();
+		let issuer = rcgen::Issuer::new(ca_params, ca_key);
+		let (client_cert_pem, client_key_pem) = sign_spiffe_leaf(
+			&issuer,
+			"spiffe://cluster.local/ns/ate-system/sa/atenet-router",
+			rcgen::ExtendedKeyUsagePurpose::ClientAuth,
+		);
+		Self {
+			ca_pem,
+			issuer,
+			client_cert_pem,
+			client_key_pem,
+		}
+	}
+
+	fn server_acceptor(&self, uri: &str) -> tokio_rustls::TlsAcceptor {
+		let (cert_pem, key_pem) = sign_spiffe_leaf(
+			&self.issuer,
+			uri,
+			rcgen::ExtendedKeyUsagePurpose::ServerAuth,
+		);
+		mtls_server_acceptor(&self.ca_pem, &cert_pem, &key_pem)
+	}
+
+	fn backend_tls(&self) -> agentgateway::http::backendtls::ResolvedBackendTLS {
+		agentgateway::http::backendtls::ResolvedBackendTLS {
+			cert: Some(self.client_cert_pem.clone()),
+			key: Some(self.client_key_pem.clone()),
+			root: Some(self.ca_pem.clone()),
+			..Default::default()
+		}
+	}
+
+	fn spiffe_dynamic_backend(&self) -> BackendWithPolicies {
+		BackendWithPolicies {
+			backend: Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None),
+			inline_policies: vec![BackendTrafficPolicy::BackendTLS(
+				self.backend_tls().try_into().unwrap(),
+			)],
+		}
+	}
+
+	async fn spawn_tls_forwarder(&self, upstream_addr: SocketAddr, uri: &str) -> SocketAddr {
+		let acceptor = self.server_acceptor(uri);
+		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let addr = listener.local_addr().unwrap();
+		tokio::spawn(async move {
+			while let Ok((stream, _)) = listener.accept().await {
+				let acceptor = acceptor.clone();
+				tokio::spawn(async move {
+					let Ok(mut tls) = acceptor.accept(stream).await else {
+						return;
+					};
+					if let Ok(mut upstream) = TcpStream::connect(upstream_addr).await {
+						let _ = tokio::io::copy_bidirectional(&mut tls, &mut upstream).await;
+					}
+				});
+			}
+		});
+		addr
+	}
+}
+
+fn sign_spiffe_leaf(
+	issuer: &rcgen::Issuer<'_, rcgen::KeyPair>,
+	uri: &str,
+	eku: rcgen::ExtendedKeyUsagePurpose,
+) -> (Vec<u8>, Vec<u8>) {
+	let key = rcgen::KeyPair::generate().unwrap();
+	let mut params = rcgen::CertificateParams::default();
+	params.is_ca = rcgen::IsCa::NoCa;
+	params.extended_key_usages = vec![eku];
+	params
+		.subject_alt_names
+		.push(rcgen::SanType::URI(uri.try_into().unwrap()));
+	let cert = params.signed_by(&key, issuer).unwrap();
+	(cert.pem().into_bytes(), key.serialize_pem().into_bytes())
+}
+
+fn mtls_server_acceptor(
+	ca_pem: &[u8],
+	server_cert_pem: &[u8],
+	server_key_pem: &[u8],
+) -> tokio_rustls::TlsAcceptor {
+	let mut roots = rustls::RootCertStore::empty();
+	roots.add_parsable_certificates(agentgateway::types::agent::parse_cert(ca_pem).unwrap());
+	let provider = agentgateway::transport::tls::provider();
+	let client_verifier =
+		rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
+			.build()
+			.unwrap();
+	let server_cfg = rustls::ServerConfig::builder_with_provider(provider)
+		.with_protocol_versions(agentgateway::transport::tls::ALL_TLS_VERSIONS)
+		.unwrap()
+		.with_client_cert_verifier(client_verifier)
+		.with_single_cert(
+			agentgateway::types::agent::parse_cert(server_cert_pem).unwrap(),
+			agentgateway::types::agent::parse_key(server_key_pem).unwrap(),
+		)
+		.unwrap();
+	tokio_rustls::TlsAcceptor::from(Arc::new(server_cfg))
+}
+
+async fn serve_tls_connect(
+	acceptor: tokio_rustls::TlsAcceptor,
+	stream: tokio::net::TcpStream,
+	actor_address: SocketAddr,
+	stale: bool,
+) {
+	let Ok(mut tls) = acceptor.accept(stream).await else {
+		return;
+	};
+	let mut request = Vec::new();
+	let mut chunk = [0; 1024];
+	let mut ok = false;
+	while let Ok(n) = tls.read(&mut chunk).await {
+		if n == 0 {
+			break;
+		}
+		request.extend_from_slice(&chunk[..n]);
+		if request.windows(4).any(|w| w == b"\r\n\r\n") {
+			ok = true;
+			break;
+		}
+	}
+	if !ok {
+		return;
+	}
+	if stale {
+		let _ = tls
+			.write_all(b"HTTP/1.1 421 Misdirected Request\r\nx-ate-assignment-stale: true\r\n\r\n")
+			.await;
+		return;
+	}
+	let _ = tls
+		.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+		.await;
+	if let Ok(mut upstream) = TcpStream::connect(actor_address).await {
+		let _ = tokio::io::copy_bidirectional(&mut tls, &mut upstream).await;
+	}
+}
+
+async fn spawn_scripted_tls_atunnel_mock(
+	actor_address: SocketAddr,
+	steps: Vec<(tokio_rustls::TlsAcceptor, bool)>,
+) -> (SocketAddr, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = listener.local_addr().unwrap();
+	let accepted = Arc::new(AtomicUsize::new(0));
+	let task_accepted = accepted.clone();
+	let task = tokio::spawn(async move {
+		for (acceptor, stale) in steps {
+			let Ok((stream, _)) = listener.accept().await else {
+				break;
+			};
+			task_accepted.fetch_add(1, Ordering::Relaxed);
+			tokio::spawn(serve_tls_connect(acceptor, stream, actor_address, stale));
+		}
+	});
+	(addr, accepted, task)
+}
+
+async fn spiffe_tunnel_ingress_gateway(
+	api_address: SocketAddr,
+	atunnel_port: u16,
+	backend_tls: agentgateway::http::backendtls::ResolvedBackendTLS,
+	cache_ttl: Option<&str>,
+) -> TestBind {
+	let backend_tls = backend_tls.try_into().unwrap();
+	let dynamic_backend = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
+	let dynamic_name = dynamic_backend.name();
+	let dynamic = BackendWithPolicies {
+		backend: dynamic_backend,
+		inline_policies: vec![BackendTrafficPolicy::Tunnel(backend::Tunnel {
+			proxy: Arc::new(SimpleBackendReference::Backend(dynamic_name)),
+			mode: backend::TunnelMode::Connect,
+			policies: vec![BackendTrafficPolicy::BackendTLS(backend_tls)],
+		})],
+	};
+
+	let mut gateway = setup_proxy_test("{}")
+		.unwrap()
+		.with_raw_backend(dynamic)
+		.with_bind(simple_bind())
+		.with_route(basic_named_route(strng::literal!("/dynamic")));
+	let mut policy = json!({
+		"host": api_address.to_string(),
+		"connectTargetPort": atunnel_port,
+	});
+	if let Some(ttl) = cache_ttl {
+		policy["cacheTtl"] = json!(ttl);
+	}
+	gateway
+		.attach_route_policy(json!({ "substrateIngress": policy }))
+		.await;
+	gateway
+}
+
+#[tokio::test]
+async fn actor_ingress_verifies_worker_spiffe_san_over_backend_tunnel() {
+	let actor = simple_mock().await;
+	let actor_address = *actor.address();
+	let ca = TestCa::new();
+
+	let worker_pod_id = "spiffe://cluster.local/ns/ate-system/pod/worker-1";
+	let attacker_id = "spiffe://cluster.local/ns/default/sa/attacker";
+
+	for (
+		name,
+		presented_id,
+		expected_id,
+		insecure,
+		insecure_host,
+		static_sans,
+		want_status,
+		want_zero_dials,
+	) in [
+		(
+			"matching ns/sa SPIFFE ID succeeds without insecureHost",
+			WORKER_SPIFFE_ID,
+			WORKER_SPIFFE_ID,
+			false,
+			false,
+			None,
+			StatusCode::OK,
+			false,
+		),
+		(
+			"matching pod-scoped SPIFFE ID succeeds",
+			worker_pod_id,
+			worker_pod_id,
+			false,
+			false,
+			None,
+			StatusCode::OK,
+			false,
+		),
+		(
+			"wrong SPIFFE ID signed by same CA is rejected",
+			attacker_id,
+			WORKER_SPIFFE_ID,
+			false,
+			false,
+			None,
+			StatusCode::SERVICE_UNAVAILABLE,
+			false,
+		),
+		(
+			"insecureHost on base backendTLS still rejects wrong SPIFFE ID",
+			attacker_id,
+			WORKER_SPIFFE_ID,
+			false,
+			true,
+			None,
+			StatusCode::SERVICE_UNAVAILABLE,
+			false,
+		),
+		(
+			"insecureHost on base backendTLS still accepts matching SPIFFE ID",
+			WORKER_SPIFFE_ID,
+			WORKER_SPIFFE_ID,
+			false,
+			true,
+			None,
+			StatusCode::OK,
+			false,
+		),
+		(
+			"static subjectAltNames allowlist rejecting worker SPIFFE ID fails before dialing",
+			WORKER_SPIFFE_ID,
+			WORKER_SPIFFE_ID,
+			false,
+			false,
+			Some(vec![worker_pod_id.to_owned()]),
+			StatusCode::SERVICE_UNAVAILABLE,
+			true,
+		),
+		(
+			"empty static subjectAltNames allowlist fails closed before dialing",
+			WORKER_SPIFFE_ID,
+			WORKER_SPIFFE_ID,
+			false,
+			false,
+			Some(vec![]),
+			StatusCode::SERVICE_UNAVAILABLE,
+			true,
+		),
+		(
+			"multi-SAN static subjectAltNames still narrows to expected worker SPIFFE ID",
+			worker_pod_id,
+			WORKER_SPIFFE_ID,
+			false,
+			false,
+			Some(vec![WORKER_SPIFFE_ID.to_owned(), worker_pod_id.to_owned()]),
+			StatusCode::SERVICE_UNAVAILABLE,
+			false,
+		),
+		(
+			"insecure backendTLS fails closed before dialing",
+			WORKER_SPIFFE_ID,
+			WORKER_SPIFFE_ID,
+			true,
+			false,
+			None,
+			StatusCode::SERVICE_UNAVAILABLE,
+			true,
+		),
+	] {
+		let (atunnel_addr, connections, atunnel_task) = spawn_scripted_tls_atunnel_mock(
+			actor_address,
+			vec![(ca.server_acceptor(presented_id), false)],
+		)
+		.await;
+
+		let api = ateapimock::AteApiMock::new({
+			let responses: Arc<[(String, String)]> =
+				Arc::from([(atunnel_addr.ip().to_string(), expected_id.to_owned())]);
+			let calls = Arc::new(AtomicUsize::new(0));
+			move || ScriptedSpiffeIngressHandler {
+				calls: calls.clone(),
+				responses: responses.clone(),
+			}
+		})
+		.spawn()
+		.await;
+
+		let mut backend_tls = ca.backend_tls();
+		backend_tls.insecure = insecure;
+		backend_tls.insecure_host = insecure_host;
+		backend_tls.subject_alt_names = static_sans;
+
+		let gateway =
+			spiffe_tunnel_ingress_gateway(api.address, atunnel_addr.port(), backend_tls, None).await;
+
+		let response = send_request_headers(
+			gateway.serve_http("bind".into()),
+			Method::GET,
+			"http://application.example/",
+			&[("ate-target-actor", "demo/my-actor")],
+		)
+		.await;
+		assert_eq!(response.status(), want_status, "case: {name}");
+		if want_zero_dials {
+			assert_eq!(
+				connections.load(Ordering::Relaxed),
+				0,
+				"case {name} must fail before dialing atunnel"
+			);
+		}
+		atunnel_task.abort();
+	}
+
+	// SPIFFE-sourced backendTLS rejects per-connection expected SANs before dialing.
+	let (atunnel_addr, connections, atunnel_task) = spawn_scripted_tls_atunnel_mock(
+		actor_address,
+		vec![(ca.server_acceptor(WORKER_SPIFFE_ID), false)],
+	)
+	.await;
+	let api = ateapimock::AteApiMock::new({
+		let responses: Arc<[(String, String)]> =
+			Arc::from([(atunnel_addr.ip().to_string(), WORKER_SPIFFE_ID.to_owned())]);
+		let calls = Arc::new(AtomicUsize::new(0));
+		move || ScriptedSpiffeIngressHandler {
+			calls: calls.clone(),
+			responses: responses.clone(),
+		}
+	})
+	.spawn()
+	.await;
+	let gateway = spiffe_tunnel_ingress_gateway(
+		api.address,
+		atunnel_addr.port(),
+		agentgateway::http::backendtls::ResolvedBackendTLS {
+			spiffe: true,
+			..Default::default()
+		},
+		None,
+	)
+	.await;
+	let response = send_request_headers(
+		gateway.serve_http("bind".into()),
+		Method::GET,
+		"http://application.example/",
+		&[("ate-target-actor", "demo/my-actor")],
+	)
+	.await;
+	assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+	assert_eq!(
+		connections.load(Ordering::Relaxed),
+		0,
+		"SPIFFE backendTLS with expected SANs must fail before dialing atunnel"
+	);
+	atunnel_task.abort();
+}
+
+#[tokio::test]
+async fn actor_ingress_stale_assignment_retry_verifies_new_worker_spiffe_san() {
+	let actor = simple_mock().await;
+	let ca = TestCa::new();
+	let worker1_id = "spiffe://cluster.local/ns/ns-a/sa/worker-1";
+	let worker2_id = "spiffe://cluster.local/ns/ns-b/sa/worker-2";
+
+	// Connection 1 serves cert1 with 421, and connection 2 serves cert2 with 200 on the same IP:port.
+	let (atunnel_addr, _accepted, atunnel_task) = spawn_scripted_tls_atunnel_mock(
+		*actor.address(),
+		vec![
+			(ca.server_acceptor(worker1_id), true),
+			(ca.server_acceptor(worker2_id), false),
+		],
+	)
+	.await;
+
+	let calls = Arc::new(AtomicUsize::new(0));
+	let api = ateapimock::AteApiMock::new({
+		let calls = calls.clone();
+		let ip = atunnel_addr.ip().to_string();
+		let responses: Arc<[(String, String)]> = Arc::from([
+			(ip.clone(), worker1_id.to_owned()),
+			(ip, worker2_id.to_owned()),
+		]);
+		move || ScriptedSpiffeIngressHandler {
+			calls: calls.clone(),
+			responses: responses.clone(),
+		}
+	})
+	.spawn()
+	.await;
+
+	let gateway =
+		spiffe_tunnel_ingress_gateway(api.address, atunnel_addr.port(), ca.backend_tls(), None).await;
+
+	let response = send_request_headers(
+		gateway.serve_http("bind".into()),
+		Method::GET,
+		"http://application.example/",
+		&[("ate-target-actor", "demo/my-actor")],
+	)
+	.await;
+	assert_eq!(response.status(), StatusCode::OK);
+	assert_eq!(calls.load(Ordering::Relaxed), 2);
+	atunnel_task.abort();
+}
+
+#[tokio::test]
+async fn actor_ingress_does_not_reuse_pooled_connection_across_worker_spiffe_ids() {
+	let actor = simple_mock().await;
+	let ca = TestCa::new();
+	let worker1_id = "spiffe://cluster.local/ns/ns-a/sa/worker-1";
+	let worker2_id = "spiffe://cluster.local/ns/ns-b/sa/worker-2";
+	let acceptor1 = ca.server_acceptor(worker1_id);
+	let acceptor2 = ca.server_acceptor(worker2_id);
+
+	// Connection 1 succeeds with cert1 and enters the idle pool. Connection 2 serves cert1 again
+	// when ResumeActor switches to worker2_id and must be rejected; connection 3 serves cert2.
+	let (atunnel_addr, accepted, atunnel_task) = spawn_scripted_tls_atunnel_mock(
+		*actor.address(),
+		vec![
+			(acceptor1.clone(), false),
+			(acceptor1, false),
+			(acceptor2, false),
+		],
+	)
+	.await;
+
+	let calls = Arc::new(AtomicUsize::new(0));
+	let api = ateapimock::AteApiMock::new({
+		let calls = calls.clone();
+		let ip = atunnel_addr.ip().to_string();
+		let responses: Arc<[(String, String)]> = Arc::from([
+			(ip.clone(), worker1_id.to_owned()),
+			(ip, worker2_id.to_owned()),
+		]);
+		move || ScriptedSpiffeIngressHandler {
+			calls: calls.clone(),
+			responses: responses.clone(),
+		}
+	})
+	.spawn()
+	.await;
+
+	let gateway = spiffe_tunnel_ingress_gateway(
+		api.address,
+		atunnel_addr.port(),
+		ca.backend_tls(),
+		Some("0s"),
+	)
+	.await;
+
+	let client = gateway.serve_http("bind".into());
+	for (want_status, want_accepted) in [
+		(StatusCode::OK, 1),
+		(StatusCode::SERVICE_UNAVAILABLE, 2),
+		(StatusCode::OK, 3),
+	] {
+		let resp = send_request_headers(
+			client.clone(),
+			Method::GET,
+			"http://application.example/",
+			&[("ate-target-actor", "demo/my-actor")],
+		)
+		.await;
+		assert_eq!(resp.status(), want_status);
+		assert_eq!(accepted.load(Ordering::Relaxed), want_accepted);
+	}
+	atunnel_task.abort();
+}
+
+#[tokio::test]
+async fn actor_ingress_rejects_missing_backend_tls() {
+	for use_tunnel in [false, true] {
+		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let addr = listener.local_addr().unwrap();
+		let accepted = Arc::new(AtomicUsize::new(0));
+		let task_accepted = accepted.clone();
+		let server_task = tokio::spawn(async move {
+			while listener.accept().await.is_ok() {
+				task_accepted.fetch_add(1, Ordering::Relaxed);
+			}
+		});
+
+		let api = ateapimock::AteApiMock::new({
+			let responses: Arc<[(String, String)]> =
+				Arc::from([(addr.ip().to_string(), WORKER_SPIFFE_ID.to_owned())]);
+			let calls = Arc::new(AtomicUsize::new(0));
+			move || ScriptedSpiffeIngressHandler {
+				calls: calls.clone(),
+				responses: responses.clone(),
+			}
+		})
+		.spawn()
+		.await;
+
+		let dynamic_backend = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
+		let dynamic_name = dynamic_backend.name();
+		let dynamic = if use_tunnel {
+			BackendWithPolicies {
+				backend: dynamic_backend,
+				inline_policies: vec![BackendTrafficPolicy::Tunnel(backend::Tunnel {
+					proxy: Arc::new(SimpleBackendReference::Backend(dynamic_name)),
+					mode: backend::TunnelMode::Connect,
+					policies: vec![],
+				})],
+			}
+		} else {
+			dynamic_backend.into()
+		};
+
+		let mut gateway = setup_proxy_test("{}")
+			.unwrap()
+			.with_raw_backend(dynamic)
+			.with_bind(simple_bind())
+			.with_route(basic_named_route(strng::literal!("/dynamic")));
+		gateway
+			.attach_route_policy(json!({
+				"substrateIngress": {
+					"host": api.address.to_string(),
+					"connectTargetPort": addr.port(),
+				}
+			}))
+			.await;
+
+		let response = send_request_headers(
+			gateway.serve_http("bind".into()),
+			Method::GET,
+			"http://application.example/",
+			&[("ate-target-actor", "demo/my-actor")],
+		)
+		.await;
+		assert_eq!(
+			response.status(),
+			StatusCode::SERVICE_UNAVAILABLE,
+			"use_tunnel={use_tunnel} without backendTLS must fail closed"
+		);
+		assert_eq!(
+			accepted.load(Ordering::Relaxed),
+			0,
+			"use_tunnel={use_tunnel} without backendTLS must fail before dialing"
+		);
+		server_task.abort();
+	}
 }
 
 fn actor_certificate(uri: &str) -> String {

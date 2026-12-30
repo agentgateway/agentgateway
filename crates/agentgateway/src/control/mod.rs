@@ -56,15 +56,16 @@ impl RootCert {
 			},
 			RootCert::Default => return Ok(SYSTEM_TRUST.clone()),
 		};
+		let roots = Arc::new(roots);
 		let mut ccb = ClientConfig::builder_with_provider(transport::tls::provider())
 			.with_protocol_versions(transport::tls::ALL_TLS_VERSIONS)?
-			.with_root_certificates(roots)
+			.with_root_certificates(roots.clone())
 			.with_no_client_auth();
 		ccb.key_log = transport::tls::key_log();
 		ccb.alpn_protocols = vec![b"h2".to_vec()];
 		Ok(BackendTLS {
 			hostname_override: None,
-			source: BackendTLSSource::Static(PerAlpnConfig::new(Arc::new(ccb), false)),
+			source: BackendTLSSource::Static(PerAlpnConfig::new(Arc::new(ccb), roots, false)),
 			metadata,
 		})
 	}

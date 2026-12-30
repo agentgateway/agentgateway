@@ -412,10 +412,15 @@ fn build_server_verifier(
 ) -> Result<Arc<dyn ServerCertVerifier>, Error> {
 	let roots = roots_by_trust_domain(ctx, additional, "upstream server verification")?;
 	let provider = transport::tls::provider();
+	let alt_names: Arc<[transport::tls::ExtendedServerName]> = verify_sans
+		.into_iter()
+		.map(transport::tls::ExtendedServerName::try_from)
+		.collect::<Result<_, _>>()
+		.map_err(|e| Error::InvalidSan(e.to_string()))?;
 	let mut by_td: HashMap<TrustDomain, Arc<dyn ServerCertVerifier>> =
 		HashMap::with_capacity(roots.len());
 	for (td, store) in roots {
-		let verifier: Arc<dyn ServerCertVerifier> = if verify_sans.is_empty() {
+		let verifier: Arc<dyn ServerCertVerifier> = if alt_names.is_empty() {
 			// No SPIFFE ID pinned: accept any SVID that chains to this trust domain's bundle.
 			let inner =
 				rustls::client::WebPkiServerVerifier::builder_with_provider(store, provider.clone())
@@ -424,15 +429,9 @@ fn build_server_verifier(
 				inner,
 			))
 		} else {
-			// Rebuilt per trust domain because `ExtendedServerName` is not `Clone`.
-			let alt_names = verify_sans
-				.iter()
-				.cloned()
-				.map(transport::tls::ExtendedServerName::try_from)
-				.collect::<Result<Box<[_]>, _>>()
-				.map_err(|e| Error::InvalidSan(e.to_string()))?;
 			Arc::new(transport::tls::insecure::AltHostnameVerifier::new(
-				store, alt_names,
+				store,
+				alt_names.clone(),
 			))
 		};
 		by_td.insert(td, verifier);
