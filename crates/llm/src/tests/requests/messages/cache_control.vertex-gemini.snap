@@ -145,7 +145,8 @@ info:
             "functionCall": {
               "name": "lookup",
               "args": {}
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           },
           {
             "functionCall": {

@@ -87,7 +87,8 @@ info:
                 "package": "api",
                 "task_handle": "tests-api"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           },
           {
             "text": "The tests are running."

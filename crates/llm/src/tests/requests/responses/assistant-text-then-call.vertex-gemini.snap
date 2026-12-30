@@ -72,7 +72,8 @@ info:
               "args": {
                 "location": "Columbus, OH"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },

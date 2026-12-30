@@ -1,6 +1,5 @@
 ---
 source: crates/llm/src/golden_tests.rs
-assertion_line: 105
 description: src/tests/requests/messages/tool_result_empty.json
 info:
   model: claude-opus-4-6
@@ -51,7 +50,8 @@ info:
               "args": {
                 "location": "San Francisco, CA"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },

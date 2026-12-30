@@ -87,7 +87,8 @@ info:
               "args": {
                 "package": "api"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },
@@ -116,7 +117,8 @@ info:
               "args": {
                 "timeout_seconds": 120
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },
@@ -148,7 +150,8 @@ info:
             "functionCall": {
               "name": "wait",
               "args": {}
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },

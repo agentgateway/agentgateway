@@ -62,7 +62,8 @@ info:
               "args": {
                 "query": "widgets"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },

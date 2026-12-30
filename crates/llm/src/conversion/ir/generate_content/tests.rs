@@ -258,7 +258,7 @@ fn sends_messages_tool_history() {
 		request["contents"],
 		json!([
 			{"role": "user", "parts": [{"text": "weather?"}]},
-			{"role": "model", "parts": [{"functionCall": {"name": "get_weather", "args": {"city": "Paris"}}}]},
+			{"role": "model", "parts": [{"functionCall": {"name": "get_weather", "args": {"city": "Paris"}}, "thoughtSignature": "skip_thought_signature_validator"}]},
 			{"role": "user", "parts": [{"functionResponse": {"name": "get_weather", "response": {"content": "sunny"}}}]},
 		])
 	);

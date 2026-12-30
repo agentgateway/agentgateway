@@ -129,7 +129,6 @@ pub mod from_completions {
 		let mut typed = serde_json::from_value::<completions::Request>(value)
 			.map_err(|err| AIError::RequestParsing(InputFormat::Completions, err))?;
 		drop_refusals(&mut typed);
-		drop_custom_inputs(&mut typed, &mut dropped);
 		keep_empty_function_results(&mut typed);
 		// These go out through the extras, so the reader must not report them as dropped.
 		typed.n = None;
@@ -201,24 +200,6 @@ pub mod from_completions {
 						completions::RequestAssistantMessageContentPart::Refusal(_)
 					)
 				});
-			}
-		}
-	}
-
-	/// TODO(mk): Send custom call input that parses as an object, as the Gemini writer would.
-	fn drop_custom_inputs(request: &mut completions::Request, dropped: &mut ir::Drops) {
-		for (index, message) in request.messages.iter_mut().enumerate() {
-			let completions::RequestMessage::Assistant(message) = message else {
-				continue;
-			};
-			for (call_index, call) in message.tool_calls.iter_mut().flatten().enumerate() {
-				if let completions::MessageToolCalls::Custom(call) = call
-					&& !call.custom.input.is_empty()
-				{
-					dropped
-						.unsupported(|| format!("messages[{index}].tool_calls[{call_index}].custom.input"));
-					call.custom.input.clear();
-				}
 			}
 		}
 	}
@@ -566,6 +547,8 @@ pub mod from_messages {
 }
 
 pub mod from_responses {
+	use std::collections::HashSet;
+
 	use super::*;
 	use crate::conversion::ir::{self, ReadIntoIr, WriteFromIr};
 	use crate::conversion::namespace_tools::NamespaceToolMap;
@@ -578,7 +561,7 @@ pub mod from_responses {
 	) -> Result<(Vec<u8>, NamespaceToolMap), AIError> {
 		let mut typed = json::convert::<_, responses::CreateResponse>(req)
 			.map_err(|err| AIError::RequestParsing(InputFormat::Responses, err))?;
-		refuse_custom_tool_history(&typed)?;
+		refuse_unmatched_custom_outputs(&typed)?;
 		let namespaces = NamespaceToolMap::rewrite_request(&mut typed)?;
 		let mut dropped =
 			ir::Drops::logged("responses request fields not sent to gemini generateContent");
@@ -591,24 +574,26 @@ pub mod from_responses {
 		Ok((body, namespaces))
 	}
 
-	/// A custom tool call carries free-form text, but a Gemini function call takes only object
-	/// arguments, so replaying one would show the model a call with the input missing. With the
-	/// call refused, its output would reach Gemini as a function response with no name.
-	fn refuse_custom_tool_history(req: &responses::CreateResponse) -> Result<(), AIError> {
+	/// Gemini needs the function name with each result, and only the call has it.
+	fn refuse_unmatched_custom_outputs(req: &responses::CreateResponse) -> Result<(), AIError> {
 		let responses::InputParam::Items(items) = &req.input else {
 			return Ok(());
 		};
-		if items.iter().any(|item| {
-			matches!(
-				item,
-				responses::InputItem::Item(
-					responses::Item::CustomToolCall(_) | responses::Item::CustomToolCallOutput(_)
-				)
-			)
-		}) {
-			return Err(AIError::UnsupportedConversion(strng::literal!(
-				"responses custom tool call history cannot be represented by gemini generateContent"
-			)));
+		let mut calls = HashSet::new();
+		for item in items {
+			match item {
+				responses::InputItem::Item(responses::Item::CustomToolCall(call)) => {
+					calls.insert(call.call_id.as_str());
+				},
+				responses::InputItem::Item(responses::Item::CustomToolCallOutput(output))
+					if !calls.contains(output.call_id.as_str()) =>
+				{
+					return Err(AIError::UnsupportedConversion(strng::literal!(
+						"a responses custom tool call output needs its call to be sent to gemini generateContent"
+					)));
+				},
+				_ => {},
+			}
 		}
 		Ok(())
 	}

@@ -11,6 +11,11 @@ use crate::conversion::ir::{
 };
 use crate::types::generate_content::typed as generate_content;
 
+/// Gemini needs a signature on the first call of each step, which calls from another model lack.
+/// This value turns that check off.
+/// https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures
+const SKIP_SIGNATURE_CHECK: &str = "skip_thought_signature_validator";
+
 /// Gemini settings with no place in the IR, which a route takes from the client's request.
 #[derive(Debug, Default)]
 pub struct Extras {
@@ -456,19 +461,11 @@ impl Writer<'_> {
 					name,
 					arguments,
 					thought_signature,
-					custom: _,
+					custom,
 					cache,
 				} => {
 					self.drop_cache(cache.as_ref(), path);
-					let args = match serde_json::from_str::<Value>(arguments.as_str()) {
-						Ok(args @ Value::Object(_)) => args,
-						_ => {
-							if !arguments.as_str().trim().is_empty() {
-								self.dropped.unsupported(|| format!("{location}.arguments"));
-							}
-							json!({})
-						},
-					};
+					let args = ir::object_tool_input(arguments, custom, location, self.dropped);
 					calls.insert(id, (name.clone(), position));
 					position += 1;
 					parts.push(generate_content::Part::FunctionCall(
@@ -480,13 +477,24 @@ impl Writer<'_> {
 								rest: Value::default(),
 							},
 							thought: None,
-							thought_signature: thought_signature.map(|(_, signature)| signature),
+							thought_signature: thought_signature
+								.map(|(_, signature)| signature)
+								.filter(|signature| !signature.is_empty()),
 							rest: Value::default(),
 						},
 					));
 				},
 				ItemKind::ToolResult { .. } => unreachable!("tool results are not in an assistant turn"),
 			}
+		}
+		let first_call = parts.iter_mut().find_map(|part| match part {
+			generate_content::Part::FunctionCall(call) => Some(call),
+			_ => None,
+		});
+		if let Some(call) = first_call {
+			call
+				.thought_signature
+				.get_or_insert_with(|| SKIP_SIGNATURE_CHECK.to_string());
 		}
 		contents.push(ContentKind::Model, parts);
 	}

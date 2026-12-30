@@ -188,7 +188,8 @@ info:
               "args": {
                 "location": "Columbus"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           },
           {
             "functionCall": {
@@ -235,8 +236,11 @@ info:
           {
             "functionCall": {
               "name": "run_sql",
-              "args": {}
-            }
+              "args": {
+                "input": "select 1"
+              }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },
@@ -425,7 +429,6 @@ info:
   "translation": {
     "unsupported": [
       "tools[2]",
-      "messages[14].tool_calls[0].custom.input",
       "messages[1].content[1].cache_control",
       "messages[3].content[1].cache_control"
     ]

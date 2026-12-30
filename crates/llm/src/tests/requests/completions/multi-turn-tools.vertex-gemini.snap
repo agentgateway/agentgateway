@@ -63,7 +63,8 @@ info:
               "args": {
                 "location": "Columbus"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },
@@ -89,7 +90,8 @@ info:
               "args": {
                 "location": "Berlin"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },

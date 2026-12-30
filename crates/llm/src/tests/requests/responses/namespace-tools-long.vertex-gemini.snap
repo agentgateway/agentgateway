@@ -1,6 +1,5 @@
 ---
 source: crates/llm/src/golden_tests.rs
-assertion_line: 105
 description: src/tests/requests/responses/namespace-tools-long.json
 info:
   model: gpt-4o
@@ -34,7 +33,8 @@ info:
             "functionCall": {
               "name": "mcp.long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace_long_namespace___js",
               "args": {}
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },

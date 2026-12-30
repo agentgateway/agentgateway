@@ -90,7 +90,9 @@ fn object_tool_input(
 	match arguments.to_json() {
 		input @ Value::Object(_) => input,
 		_ => {
-			dropped.unsupported(|| format!("{location}.arguments"));
+			if !arguments.as_str().trim().is_empty() {
+				dropped.unsupported(|| format!("{location}.arguments"));
+			}
 			Value::Object(serde_json::Map::new())
 		},
 	}

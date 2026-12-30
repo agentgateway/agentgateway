@@ -52,7 +52,8 @@ info:
               "args": {
                 "location": "San Francisco, CA"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },

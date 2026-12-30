@@ -86,7 +86,8 @@ info:
               "args": {
                 "code": "1 + 1"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },
@@ -112,7 +113,8 @@ info:
               "args": {
                 "code": "2 + 2"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },

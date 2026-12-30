@@ -96,7 +96,8 @@ info:
               "args": {
                 "q": "one"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           },
           {
             "text": "case: reminder held across an assistant turn"
@@ -133,7 +134,8 @@ info:
               "args": {
                 "q": "two"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       }

@@ -50,7 +50,8 @@ info:
                 "format": "celsius",
                 "location": "Columbus, OH"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           },
           {
             "functionCall": {
