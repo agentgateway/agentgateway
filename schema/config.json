@@ -2488,6 +2488,18 @@
             }
           ]
         },
+        "activation": {
+          "description": "Hold requests while the targeted Service has no endpoints, giving an external autoscaler\ntime to scale it up from zero. Applies only to HTTP and gRPC traffic, and only to `service`\nand route targets. Services behind an AI provider or using inference routing are not held.\nNot supported in `mcp` policies.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActivationPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "localRateLimit": {
           "description": "Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.",
           "anyOf": [
@@ -7298,6 +7310,28 @@
           "type": "string",
           "const": "systemOne"
         }
+      ]
+    },
+    "ActivationPolicy": {
+      "description": "Activation settings for a Service.",
+      "type": "object",
+      "properties": {
+        "maxWait": {
+          "description": "Maximum time a request waits for the Service to gain an endpoint, from 1ms to 2m. A shorter\nroute request timeout takes precedence.",
+          "type": "string"
+        },
+        "maxPendingRequests": {
+          "description": "Admission threshold for held requests, from 1 to 1024. The proxy keeps one held-request count\nper Service, shared across all its ports and routes, and holds a request only while that count\nis below the threshold of the policy that applies to the request.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 1024
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "maxWait",
+        "maxPendingRequests"
       ]
     },
     "LocalPolicyList_RateLimitSpec": {
@@ -15938,6 +15972,10 @@
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/backendAuth",
           "title": "backendAuth"
+        },
+        {
+          "$ref": "#/$defs/FilterOrPolicy/properties/activation",
+          "title": "activation"
         },
         {
           "$ref": "#/$defs/FilterOrPolicy/properties/localRateLimit",
