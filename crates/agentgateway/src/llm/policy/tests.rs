@@ -1901,10 +1901,11 @@ mod google_model_armor_tests {
 
 	#[test]
 	fn test_sanitize_response_csam_filter_blocked() {
+		// The REST API nests the CSAM result under "csamFilterFilterResult" (doubled "Filter").
 		let json = json!({
 			"sanitizationResult": {
 				"filterResults": [{
-					"csamFilterResult": {
+					"csamFilterFilterResult": {
 						"matchState": "MATCH_FOUND"
 					}
 				}]
@@ -1912,6 +1913,124 @@ mod google_model_armor_tests {
 		});
 		let response: SanitizeResponse = serde_json::from_value(json).unwrap();
 		assert!(response.is_blocked());
+	}
+
+	#[test]
+	fn test_sanitize_response_top_level_match_blocks_unknown_filter() {
+		// A filter key the guard does not know about must still block when the
+		// top-level filterMatchState says MATCH_FOUND.
+		let json = json!({
+			"sanitizationResult": {
+				"filterMatchState": "MATCH_FOUND",
+				"invocationResult": "SUCCESS",
+				"filterResults": {
+					"future_filter": {
+						"futureFilterResult": { "matchState": "MATCH_FOUND" }
+					}
+				}
+			}
+		});
+		let response: SanitizeResponse = serde_json::from_value(json).unwrap();
+		assert!(response.is_blocked());
+		assert!(!response.matched_filters().is_empty());
+	}
+
+	#[test]
+	fn test_ensure_complete_scan() {
+		let clean_filters = json!({
+			"csam": {"csamFilterFilterResult": {"executionState": "EXECUTION_SUCCESS", "matchState": "NO_MATCH_FOUND"}},
+			"pi_and_jailbreak": {"piAndJailbreakFilterResult": {"executionState": "EXECUTION_SUCCESS", "matchState": "NO_MATCH_FOUND"}}
+		});
+		let skipped_filters = json!({
+			"csam": {"csamFilterFilterResult": {"executionState": "EXECUTION_SKIPPED", "matchState": "NO_MATCH_FOUND"}},
+			"pi_and_jailbreak": {"piAndJailbreakFilterResult": {"executionState": "EXECUTION_SKIPPED", "matchState": "NO_MATCH_FOUND"}}
+		});
+		// (name, reply, expect Ok). Only a complete clean scan or a definite match passes;
+		// everything else must error so failureMode decides.
+		let cases: Vec<(&str, serde_json::Value, bool)> = vec![
+			("empty reply", json!({}), false),
+			(
+				"empty sanitizationResult",
+				json!({"sanitizationResult": {}}),
+				false,
+			),
+			(
+				"missing invocationResult and filterMatchState",
+				json!({"sanitizationResult": {"filterResults": clean_filters}}),
+				false,
+			),
+			(
+				"partial invocation",
+				json!({"sanitizationResult": {
+					"filterMatchState": "NO_MATCH_FOUND",
+					"invocationResult": "PARTIAL",
+					"filterResults": skipped_filters
+				}}),
+				false,
+			),
+			(
+				"failed invocation",
+				json!({"sanitizationResult": {
+					"filterMatchState": "NO_MATCH_FOUND",
+					"invocationResult": "FAILURE",
+					"filterResults": skipped_filters
+				}}),
+				false,
+			),
+			(
+				"unspecified filterMatchState",
+				json!({"sanitizationResult": {
+					"filterMatchState": "FILTER_MATCH_STATE_UNSPECIFIED",
+					"invocationResult": "SUCCESS",
+					"filterResults": clean_filters
+				}}),
+				false,
+			),
+			(
+				"unknown filterMatchState",
+				json!({"sanitizationResult": {
+					"filterMatchState": "SOME_NEW_STATE",
+					"invocationResult": "SUCCESS",
+					"filterResults": clean_filters
+				}}),
+				false,
+			),
+			(
+				"unknown invocationResult",
+				json!({"sanitizationResult": {
+					"filterMatchState": "NO_MATCH_FOUND",
+					"invocationResult": "SOME_NEW_RESULT",
+					"filterResults": clean_filters
+				}}),
+				false,
+			),
+			(
+				"complete clean scan",
+				json!({"sanitizationResult": {
+					"filterMatchState": "NO_MATCH_FOUND",
+					"invocationResult": "SUCCESS",
+					"filterResults": clean_filters
+				}}),
+				true,
+			),
+			(
+				"definite match passes even if invocation partial",
+				json!({"sanitizationResult": {
+					"filterMatchState": "MATCH_FOUND",
+					"invocationResult": "PARTIAL",
+					"filterResults": {"rai": {"raiFilterResult": {"matchState": "MATCH_FOUND"}}}
+				}}),
+				true,
+			),
+		];
+		for (name, reply, expect_ok) in cases {
+			let response: SanitizeResponse = serde_json::from_value(reply).unwrap();
+			assert_eq!(
+				response.ensure_complete_scan().is_ok(),
+				expect_ok,
+				"case: {name}"
+			);
+		}
 	}
 
 	#[test]
