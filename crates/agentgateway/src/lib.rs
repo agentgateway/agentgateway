@@ -174,7 +174,7 @@ pub struct RawConfig {
 	model_catalog: Option<Vec<ModelCatalogSource>>,
 	/// Primary database used by local runtime features. Request logs are also stored here unless
 	/// `config.logging.database` sets its own `url` or `enabled: false`.
-	database: Option<database::DatabaseConfig>,
+	database: Option<database::RawDatabaseConfig>,
 	/// Controls whether UI-managed configuration is written to the config file or a DB overlay.
 	storage: Option<RawStorageConfig>,
 	/// Restricts which resource files configuration API validation and xDS backend TLS may use.
@@ -559,7 +559,7 @@ pub struct RawLogging {
 		"else" = {
 			"properties": {"url": {"pattern": "\\S"}, "maxConnections": {"minimum": 1}},
 			"if": {"properties": {"maxConnections": {"type": "integer"}}, "required": ["maxConnections"]},
-			"then": {"properties": {"url": {"type": "string"}}, "required": ["url"]}
+			"then": {"properties": {"url": {"type": ["string", "object"]}}, "required": ["url"]}
 		}
 	))
 )]
@@ -569,20 +569,30 @@ pub struct RawLoggingDatabase {
 	/// false, no request log store is started, even if `config.database` is set.
 	enabled: Option<bool>,
 	/// Connection URL for the request log database. A postgres:// or postgresql:// URL uses Postgres; any other value is treated as a SQLite database.
+	/// A file is read once at startup.
 	/// Defaults to `config.database`.
-	url: Option<String>,
+	url: Option<FileOrInline>,
+	/// Username for a Postgres `url` that does not contain credentials. Can only be set together with
+	/// `url`.
+	/// A file is read once at startup.
+	username: Option<FileOrInline>,
+	/// Password for `username`. Surrounding whitespace is trimmed.
+	/// A file is read once at startup.
+	password: Option<FileOrInline>,
 	/// Maximum number of connections to open in this database's connection pool. Defaults to 5.
 	/// Can only be set together with `url`. Without a `url`, the `config.database` pool and its limit
-	/// are used. With a `url`, the pool is shared only when both `url` and `maxConnections` match
+	/// are used. With a `url`, the pool is shared only when its connection settings match
 	/// `config.database`.
 	max_connections: Option<u32>,
 }
 
 impl RawLoggingDatabase {
 	/// The explicitly configured connection, if `url` is set.
-	fn connection(&self) -> Option<database::DatabaseConfig> {
-		self.url.as_ref().map(|url| database::DatabaseConfig {
+	fn connection(&self) -> Option<database::RawDatabaseConfig> {
+		self.url.as_ref().map(|url| database::RawDatabaseConfig {
 			url: url.clone(),
+			username: self.username.clone(),
+			password: self.password.clone(),
 			max_connections: self.max_connections,
 		})
 	}

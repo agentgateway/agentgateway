@@ -145,7 +145,11 @@ fn migrate_deprecated_frontend_policies(
 	}
 
 	let mut deprecated_config = serde_json::Map::new();
-	if let Some(logging) = deprecated_logging {
+	if let Some(mut logging) = deprecated_logging {
+		// The database is not migrated, and its settings may refer to files that do not exist here.
+		if let Some(logging) = logging.as_object_mut() {
+			logging.remove("database");
+		}
 		deprecated_config.insert("logging".to_string(), logging);
 	}
 	if let Some(tracing) = deprecated_tracing {

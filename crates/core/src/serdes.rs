@@ -381,7 +381,7 @@ where
 	Ok(SecretString::from(input))
 }
 
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(untagged)]
 pub enum FileOrInline {
@@ -390,6 +390,16 @@ pub enum FileOrInline {
 		file: PathBuf,
 	},
 	Inline(String),
+}
+
+// Inline values may be secrets.
+impl std::fmt::Debug for FileOrInline {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::File { file } => f.debug_struct("File").field("file", file).finish(),
+			Self::Inline(_) => f.write_str("Inline(<redacted>)"),
+		}
+	}
 }
 
 #[derive(Clone, Default, Debug)]

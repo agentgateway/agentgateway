@@ -160,7 +160,7 @@ mcp:
 {{- fail "config.config must be a YAML mapping" -}}
 {{- end -}}
 {{- if eq .Values.mode "database" -}}
-{{- $_ := set $config "database" (dict "url" .Values.database.postgres.url) -}}
+{{- $_ := set $config "database" (pick .Values.database.postgres "url" "username" "password") -}}
 {{- $_ := set $config "storage" (dict "mode" "hybrid") -}}
 {{- else -}}
 {{- $_ := set $config "storage" (dict "mode" "file") -}}
@@ -190,8 +190,8 @@ rendered configuration, plus config.modelCatalog, are reloaded without restartin
 {{- end -}}
 {{- $postgresUrl := .Values.database.postgres.url | default "" -}}
 {{- if eq $mode "database" -}}
-{{- if not (regexMatch "^(postgres(ql)?://|\\$)" $postgresUrl) -}}
-{{- fail "mode=database requires database.postgres.url to start with postgres:// or postgresql://, or to reference an environment variable" -}}
+{{- if not (or (kindIs "map" $postgresUrl) (regexMatch "^(postgres(ql)?://|\\$)" $postgresUrl)) -}}
+{{- fail "mode=database requires database.postgres.url to start with postgres:// or postgresql://, to reference an environment variable, or to be {file: path}" -}}
 {{- end -}}
 {{- else if $postgresUrl -}}
 {{- fail (printf "database.postgres.url is only supported when mode=database (got mode %q)" $mode) -}}

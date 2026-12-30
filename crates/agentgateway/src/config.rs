@@ -32,19 +32,68 @@ struct TracingEnvOverrides {
 	protocol: Option<trc::Protocol>,
 }
 
-/// Trims surrounding whitespace from the url and validates the settings.
+/// Reads a database setting inline or from its file, and trims surrounding whitespace.
+fn read_database_setting(field: &str, value: serdes::FileOrInline) -> anyhow::Result<String> {
+	let (value, source) = match value {
+		serdes::FileOrInline::Inline(value) => (value, String::new()),
+		serdes::FileOrInline::File { file } => {
+			let source = format!(" (from file {})", file.display());
+			let value =
+				fs_err::read_to_string(&file).with_context(|| format!("failed to read {field}{source}"))?;
+			(value, source)
+		},
+	};
+	let value = value.trim();
+	if value.is_empty() {
+		anyhow::bail!("{field} must not be empty{source}");
+	}
+	Ok(value.to_string())
+}
+
+/// Combines the url and credentials into one url and validates the settings.
 fn normalize_database_config(
 	field: &str,
-	mut database: crate::database::DatabaseConfig,
+	database: crate::database::RawDatabaseConfig,
 ) -> anyhow::Result<crate::database::DatabaseConfig> {
-	database.url = database.url.trim().to_string();
-	if database.url.is_empty() {
-		anyhow::bail!("{field}.url must not be empty");
+	let mut url = read_database_setting(&format!("{field}.url"), database.url)?;
+	let username = database
+		.username
+		.map(|username| read_database_setting(&format!("{field}.username"), username))
+		.transpose()?;
+	let password = database
+		.password
+		.map(|password| read_database_setting(&format!("{field}.password"), password))
+		.transpose()?;
+	if let Some(username) = username {
+		let mut parsed =
+			url::Url::parse(&url).with_context(|| format!("{field}.url is not a valid URL"))?;
+		if !parsed.username().is_empty()
+			|| parsed.password().is_some()
+			|| parsed
+				.query_pairs()
+				.any(|(key, _)| key == "user" || key == "password")
+		{
+			anyhow::bail!(
+				"{field}.username cannot be set when {field}.url contains a username or password"
+			);
+		}
+		// Not `Url::set_username`, which does not escape `%` and fails for urls without a host (Unix
+		// sockets).
+		parsed
+			.query_pairs_mut()
+			.append_pair("user", &username)
+			.extend_pairs(password.map(|password| ("password", password)));
+		url = parsed.into();
+	} else if password.is_some() {
+		anyhow::bail!("{field}.password requires {field}.username");
 	}
 	if database.max_connections == Some(0) {
 		anyhow::bail!("{field}.maxConnections must be greater than zero");
 	}
-	Ok(database)
+	Ok(crate::database::DatabaseConfig {
+		url,
+		max_connections: database.max_connections,
+	})
 }
 
 /// Resolves the request log database from `config.logging.database`, falling back to the primary
@@ -62,8 +111,14 @@ fn resolve_logging_database(
 		return Ok(None);
 	}
 	let Some(explicit) = logging.connection() else {
-		if logging.max_connections.is_some() {
-			anyhow::bail!("{FIELD}.maxConnections requires {FIELD}.url");
+		for (name, is_set) in [
+			("username", logging.username.is_some()),
+			("password", logging.password.is_some()),
+			("maxConnections", logging.max_connections.is_some()),
+		] {
+			if is_set {
+				anyhow::bail!("{FIELD}.{name} requires {FIELD}.url");
+			}
 		}
 		if logging.enabled == Some(true) && primary.is_none() {
 			anyhow::bail!("{FIELD}.enabled=true requires {FIELD}.url or config.database.url");
@@ -1786,6 +1841,10 @@ config:
 		r#"{logging: {database: {url: "sqlite::memory:"}}}"#,
 		Some(("sqlite::memory:", None))
 	)]
+	#[case::explicit_credentials(
+		r#"{logging: {database: {url: "postgres://logs.example/database", username: user, password: pw}}}"#,
+		Some(("postgres://logs.example/database?user=user&password=pw", None))
+	)]
 	// Without a url, the store falls back to the primary database, however the block is written.
 	#[case::fallback_missing(
 		r#"{database: {url: "postgres://config.example/database"}}"#,
@@ -1861,6 +1920,22 @@ config:
 		r#"{database: {url: "postgres://database.example/database", maxConnections: 1}, storage: {mode: hybrid}}"#,
 		"maxConnections must be at least 2 for PostgreSQL hybrid storage"
 	)]
+	#[case::username_without_url(
+		r#"{database: {url: "postgres://config.example/database"}, logging: {database: {username: secret}}}"#,
+		"config.logging.database.username requires config.logging.database.url"
+	)]
+	#[case::password_without_username(
+		r#"{database: {url: "postgres://config.example/database", password: secret}}"#,
+		"config.database.password requires config.database.username"
+	)]
+	#[case::credentials_with_url_username(
+		r#"{database: {url: "postgres://secret@config.example/database", username: secret}}"#,
+		"config.database.username cannot be set when config.database.url contains a username or password"
+	)]
+	#[case::credentials_with_url_query_password(
+		r#"{logging: {database: {url: "postgres://logs.example/database?sslmode=require&password=secret", username: secret}}}"#,
+		"config.logging.database.username cannot be set when config.logging.database.url contains a username or password"
+	)]
 	// maxConnections without a url would open a second pool to the primary database.
 	#[case::max_connections_without_url(
 		r#"{database: {url: "postgres://config.example/database"}, logging: {database: {maxConnections: 3}}}"#,
@@ -1889,6 +1964,86 @@ config:
 		let err = parse_config(format!("config: {config}"), None).expect_err("config should fail");
 		let err = format!("{err:#}");
 		assert!(err.contains(expected_err), "{err}");
+		assert!(!err.contains("secret"), "{err}");
+	}
+
+	#[test]
+	fn database_settings_from_files() {
+		let _env_lock = lock_env();
+		let credential = r#"a b+c@d/e#f%g:h?i&j=k%20'"\$[]{}|é"#;
+		let dir = tempfile::tempdir().unwrap();
+		let url_file = dir.path().join("url");
+		let credential_file = dir.path().join("credential");
+		fs_err::write(&url_file, " postgres://db.example/database\n").unwrap();
+		fs_err::write(&credential_file, format!("{credential}\n")).unwrap();
+		let config = parse_config(
+			format!(
+				"config: {{database: {{url: {{file: {url_file:?}}}, username: {{file: {credential_file:?}}}, password: {{file: {credential_file:?}}}}}, logging: {{database: {{enabled: true}}}}}}"
+			),
+			None,
+		)
+		.expect("config should parse");
+		// Request logs fall back to the resolved settings.
+		assert_eq!(config.logging.database, config.database);
+
+		let options: sqlx::postgres::PgConnectOptions = config.database.unwrap().url.parse().unwrap();
+		assert_eq!(options.get_host(), "db.example");
+		assert_eq!(options.get_username(), credential);
+		// sqlx has no password getter.
+		let url = sqlx::ConnectOptions::to_url_lossy(&options);
+		let password = percent_encoding::percent_decode_str(url.password().unwrap());
+		assert_eq!(password.decode_utf8().unwrap(), credential);
+	}
+
+	#[test]
+	fn database_username_for_unix_socket() {
+		let _env_lock = lock_env();
+		let config = parse_config(
+			r#"config: {database: {url: "postgres:///database?host=/run/postgresql", username: user}}"#
+				.to_string(),
+			None,
+		)
+		.expect("config should parse");
+		assert_eq!(
+			config.database.unwrap().url,
+			"postgres:///database?host=/run/postgresql&user=user"
+		);
+	}
+
+	#[rstest::rstest]
+	#[case::missing(None)]
+	#[case::blank(Some(" \n"))]
+	fn database_url_file_rejected(#[case] contents: Option<&str>) {
+		let _env_lock = lock_env();
+		let dir = tempfile::tempdir().unwrap();
+		let file = dir.path().join("url");
+		if let Some(contents) = contents {
+			fs_err::write(&file, contents).unwrap();
+		}
+		let err = parse_config(
+			format!("config: {{database: {{url: {{file: {file:?}}}}}}}"),
+			None,
+		)
+		.expect_err("config should fail")
+		.to_string();
+		assert!(err.contains("config.database.url"), "{err}");
+		assert!(err.contains(&file.display().to_string()), "{err}");
+	}
+
+	#[test]
+	fn database_credentials_are_redacted() {
+		let yaml = r#"config: {database: {url: "postgres://db.example/database", username: secret-user, password: secret-password}}"#;
+		let raw: NestedRawConfig = serdes::yaml::from_str(yaml).unwrap();
+		let _env_lock = lock_env();
+		let config = parse_config(yaml.to_string(), None).expect("config should parse");
+		assert!(config.database.as_ref().unwrap().url.contains("secret"));
+		for dumped in [
+			format!("{raw:?}"),
+			format!("{config:?}"),
+			serdes::yaml::to_string(&config).unwrap(),
+		] {
+			assert!(!dumped.contains("secret-"), "{dumped}");
+		}
 	}
 
 	#[test]

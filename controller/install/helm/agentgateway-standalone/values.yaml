@@ -165,8 +165,12 @@ secrets: {}
 # Postgres connection used by database mode.
 database:
   postgres:
-    # -- The PostgreSQL connection string, which the chart renders into the ConfigMap. Required in database mode. To keep a password out of the ConfigMap, store the connection string in 'secrets' and reference it here, such as 'url: ${DATABASE_URL}'.
+    # -- (string or object) The PostgreSQL connection string, which the chart renders into the ConfigMap. Required in database mode. To keep a password out of the ConfigMap, store the connection string in 'secrets' and reference it here, such as 'url: ${DATABASE_URL}', or read it from a file in the proxy container, such as 'url: {file: /vault/secrets/db-url}'. The chart does not mount the file, and the proxy reads it only at startup.
     url: ""
+    # -- (string or object) The PostgreSQL username, as a string or a file in the proxy container, such as 'username: {file: /vault/secrets/db-username}'. The 'url' must not contain credentials when this is set.
+    username: null
+    # -- (string or object) The PostgreSQL password, as a string or a file in the proxy container. Requires 'username'. Use a file to keep the password out of the ConfigMap.
+    password: null
 
 # OIDC secret that agentgateway uses to sign the Admin UI session cookie.
 oidc:
