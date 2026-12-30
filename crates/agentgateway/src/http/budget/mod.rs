@@ -291,7 +291,7 @@ pub struct BudgetSettlement {
 #[derive(Debug, thiserror::Error)]
 #[error("Budget exceeded")]
 pub struct BudgetExceeded {
-	/// Seconds until the budget resets, or `None` for a budget that never resets.
+	/// Seconds until all blocking budgets reset, or `None` if any never resets.
 	pub retry_after: Option<u64>,
 }
 
@@ -439,11 +439,14 @@ impl BudgetPolicy {
 		Ok(())
 	}
 
-	/// Refreshes each matched counter before a request, logs exceeded budgets, and returns the first
-	/// exceeded budget configured to block. Audit-only budgets never block the request.
-	fn check(&self, budgets: &MatchedBudgets) -> anyhow::Result<Option<BudgetExceeded>> {
-		let now = Utc::now();
-		let mut blocked = None;
+	/// Refreshes each matched counter before a request and logs exceeded budgets.
+	/// Only exhausted budgets configured to block contribute to the retry delay.
+	fn check(
+		&self,
+		budgets: &MatchedBudgets,
+		now: UnixDate,
+	) -> anyhow::Result<Option<BudgetExceeded>> {
+		let mut blocked: Option<BudgetExceeded> = None;
 		for budget in &budgets.budgets {
 			let budget_id = budget_id(&budgets.api_key_id, budget);
 			let (used, window_end, rolling) = {
@@ -479,10 +482,7 @@ impl BudgetPolicy {
 				);
 			}
 
-			if exceeded
-				&& matches!(budget.on_budget_exceeded, BudgetExceededAction::Block)
-				&& blocked.is_none()
-			{
+			if exceeded && matches!(budget.on_budget_exceeded, BudgetExceededAction::Block) {
 				// Retry-After is whole seconds, rounded up from the remaining window duration.
 				let retry_after = (rolling != UNBOUNDED_WINDOW).then(|| {
 					let remaining = (window_end - now).to_std().unwrap_or_default();
@@ -490,6 +490,11 @@ impl BudgetPolicy {
 						.as_secs()
 						.saturating_add(u64::from(remaining.subsec_nanos() != 0))
 				});
+				let retry_after = match blocked {
+					None => retry_after,
+					// None means "never resets", so both budgets must have a delay to send Retry-After.
+					Some(previous) => previous.retry_after.zip(retry_after).map(|(a, b)| a.max(b)),
+				};
 				blocked = Some(BudgetExceeded { retry_after });
 			}
 		}
@@ -502,7 +507,10 @@ impl BudgetPolicy {
 		log: &mut crate::telemetry::log::RequestLog,
 	) -> Result<(), ProxyError> {
 		for budgets in std::mem::take(&mut log.pending_budgets) {
-			if let Some(exceeded) = self.check(&budgets).map_err(ProxyError::Processing)? {
+			if let Some(exceeded) = self
+				.check(&budgets, Utc::now())
+				.map_err(ProxyError::Processing)?
+			{
 				return Err(ProxyError::BudgetExceeded(exceeded));
 			}
 			log.budget_settlements.push(BudgetSettlement {
@@ -571,6 +579,7 @@ mod postgres_tests;
 
 #[cfg(test)]
 mod tests {
+	use super::BudgetExceededAction::{Audit, Block};
 	use super::*;
 
 	fn definition(api_key: &str, budget: &Budget) -> BudgetDefinition {
@@ -579,6 +588,52 @@ mod tests {
 			budget: budget.clone(),
 			legacy_id: None,
 		}
+	}
+
+	#[rstest::rstest]
+	#[case::hourly_then_daily(Some(1), Some(24), Block, Some(30_000))]
+	#[case::daily_then_hourly(Some(24), Some(1), Block, Some(30_000))]
+	#[case::hourly_then_lifetime(Some(1), None, Block, None)]
+	#[case::lifetime_then_hourly(None, Some(1), Block, None)]
+	#[case::hourly_then_audit_lifetime(Some(1), None, Audit, Some(1_200))]
+	fn retry_after_for_exhausted_budgets(
+		#[case] first_hours: Option<u64>,
+		#[case] second_hours: Option<u64>,
+		#[case] second_action: BudgetExceededAction,
+		#[case] expected: Option<u64>,
+	) {
+		let now = "2026-01-01T15:40:00.250Z".parse::<UnixDate>().unwrap();
+		let budget = |name: &str, hours: Option<u64>, action| Budget {
+			name: name.to_owned(),
+			limit: BudgetLimit {
+				unit: BudgetLimitUnit::Tokens,
+				amount: BudgetAmount(Decimal::ONE),
+			},
+			window: hours.map(|hours| BudgetWindow {
+				rolling: Duration::from_hours(hours),
+			}),
+			on_budget_exceeded: action,
+		};
+		let budgets = MatchedBudgets {
+			api_key: "key".into(),
+			api_key_id: "id".into(),
+			budgets: vec![
+				budget("first", first_hours, Block),
+				budget("second", second_hours, second_action),
+			],
+		};
+		let policy = BudgetPolicy::default();
+		for budget in &budgets.budgets {
+			let mut counter =
+				BudgetCounter::configured(&definition(&budgets.api_key, budget), now).unwrap();
+			counter.amount = budget.limit.amount.decimal();
+			policy
+				.counters
+				.insert(budget_id(&budgets.api_key_id, budget), counter);
+		}
+
+		let exceeded = policy.check(&budgets, now).unwrap().unwrap();
+		assert_eq!(exceeded.retry_after, expected);
 	}
 
 	#[test]
