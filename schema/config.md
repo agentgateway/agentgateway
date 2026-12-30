@@ -8023,6 +8023,26 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.aws.region`|string||
 |`<BackendAuth>.aws.sessionToken`|string||
 |`<BackendAuth>.aws.serviceName`|string|AWS SigV4 signing service name (for example, "bedrock", "bedrock-agentcore", or "execute-api").|
+|`<BackendAuth>.aws.webIdentity`|object||
+|`<BackendAuth>.aws.webIdentity.roleArn`|string|AWS IAM role ARN to assume. Its trust policy names the IAM OIDC provider<br>for the token's issuer.|
+|`<BackendAuth>.aws.webIdentity.token`|object|The JWT to exchange.<br>Exactly one of request or substrate may be set.|
+|`<BackendAuth>.aws.webIdentity.token.request`|object|A JWT read from the incoming request. STS validates it; the gateway only<br>checks that it has not expired. Each distinct token is exchanged once.|
+|`<BackendAuth>.aws.webIdentity.token.request.source`|object|Where the token is read from in the incoming request. Defaults to the<br>Authorization Bearer header. A JWT authentication policy on the route<br>removes the token from its location unless it sets `preserveToken`.<br>Exactly one of header, queryParameter, cookie, or expression may be set.|
+|`<BackendAuth>.aws.webIdentity.token.request.source.header`|object|Read the credential from an HTTP header.|
+|`<BackendAuth>.aws.webIdentity.token.request.source.header.name`|string|Header name containing the credential.|
+|`<BackendAuth>.aws.webIdentity.token.request.source.header.prefix`|string|Text before the credential in the header value, such as `Bearer ` or `Basic `.|
+|`<BackendAuth>.aws.webIdentity.token.request.source.queryParameter`|object|Read the credential from a URL query parameter.|
+|`<BackendAuth>.aws.webIdentity.token.request.source.queryParameter.name`|string|Query parameter name containing the credential.|
+|`<BackendAuth>.aws.webIdentity.token.request.source.cookie`|object|Read the credential from a request cookie.|
+|`<BackendAuth>.aws.webIdentity.token.request.source.cookie.name`|string|Cookie name containing the credential.|
+|`<BackendAuth>.aws.webIdentity.token.request.source.expression`|string|Read the credential from a CEL expression evaluated against the incoming request.<br>CEL expression that returns the credential string. This location can extract credentials but cannot insert them.|
+|`<BackendAuth>.aws.webIdentity.token.substrate`|object|A JWT for the Substrate actor that sent the request, minted by the<br>route's substrateEgress policy. Credentials are cached per actor.|
+|`<BackendAuth>.aws.webIdentity.token.substrate.audiences`|[]string|Audiences of the actor JWT: the OIDC provider's client IDs.|
+|`<BackendAuth>.aws.webIdentity.sessionName`|string|Session name (RoleSessionName). Either a static string or<br>`{expression: ...}` with a CEL expression evaluated against each request,<br>where `jwt` holds the claims of the token being exchanged, for example<br>`jwt.sub.replace("/", ".")`. Max 64 chars, matching `[\w+=,.@-]`. If<br>unset, `request` names the session after the token's `sub`, and<br>`substrate` names it `<atespace>.<name>` after the actor.|
+|`<BackendAuth>.aws.webIdentity.sessionName.expression`|string|CEL expression evaluated against each request to produce the session<br>name, for example `jwt.sub` or `request.headers["x-team"]`. If the<br>expression does not produce a valid session name at request time, the<br>request is rejected.|
+|`<BackendAuth>.aws.webIdentity.duration`|string|Lifetime of the credentials STS issues (DurationSeconds), in whole seconds<br>from 15m to 12h, and at most the role's maximum session duration. If<br>unset, STS issues them for one hour.|
+|`<BackendAuth>.aws.serviceName`|string|AWS SigV4 signing service name (for example, "s3").|
+|`<BackendAuth>.aws.region`|string|AWS SigV4 signing region, also used for STS.|
 |`<BackendAuth>.aws.region`|string|AWS SigV4 signing region (for example, "us-east-1"). If unset, typed AWS<br>backends may provide this automatically; otherwise the ambient AWS region<br>is used.|
 |`<BackendAuth>.aws.assumeRole`|object|Optional AWS STS role to assume before signing requests.|
 |`<BackendAuth>.aws.assumeRole.roleArn`|string|AWS IAM role ARN to assume.|

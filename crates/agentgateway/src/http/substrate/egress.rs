@@ -179,6 +179,12 @@ impl RequestPolicyTrait for SubstrateEgress {
 					.as_ref()
 					.and_then(|rule| rule.effects.as_ref())
 			});
+		req.extensions_mut().insert(ActorJwtMinter {
+			target: self.target.clone(),
+			cache: self.header_credential_cache.clone(),
+			client: client.clone(),
+			identity: identity.clone(),
+		});
 		let binding = if served_by_gateway(req) {
 			// The gateway answers this request itself. It opens no connection to the authorized
 			// authority, so there is no dial target to record and no certificate to present.
@@ -331,77 +337,15 @@ impl SubstrateEgress {
 		source: &protos::ateapi::ActorJwtSource,
 		binding: Option<[u8; 32]>,
 	) -> Result<Vec<u8>, ProxyError> {
-		let key = if identity.actor_uid.is_some() {
-			let mut audiences = source.audiences.clone();
-			audiences.sort_unstable();
-			let thumbprint = binding
-				.map(|sha256| URL_SAFE_NO_PAD.encode(sha256))
-				.unwrap_or_default();
-			Some(CredentialCacheKey {
-				actor_identity: actor_spiffe_uri(&identity.atespace, &identity.actor_name),
-				actor_uid: identity.actor_uid.clone(),
-				uri: format!(
-					"actor-jwt:{}:{thumbprint}:{audiences:?}",
-					source.expiration_seconds
-				),
-			})
-		} else {
-			None
-		};
-		let ttl = Duration::from_secs(
-			u64::try_from(source.expiration_seconds)
-				.unwrap_or_default()
-				.saturating_mul(2)
-				/ 3,
-		);
-		if let Some(jwt) = key
-			.as_ref()
-			.and_then(|key| self.header_credential_cache.get(key, Instant::now()))
-		{
-			return Ok(jwt);
-		}
-
-		let policy_client =
-			client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Substrate);
-		let channel = self.target.grpc_channel(policy_client.clone());
-		let mut request = tonic::Request::new(protos::ateapi::MintActorJwtRequest {
-			actor: Some(protos::ateapi::ObjectRef {
-				atespace: identity.atespace.clone(),
-				name: identity.actor_name.clone(),
-			}),
-			audiences: source.audiences.clone(),
-			expiration_seconds: source.expiration_seconds,
-			client_certificate_sha256: binding.map_or_else(Vec::new, |sha256| sha256.to_vec()),
-		});
-		// TODO: Remove the opt-in when Substrate graduates EgressClientCertificates.
-		if binding.is_some() {
-			request.metadata_mut().insert(
-				PREVIEW_HEADER,
-				tonic::metadata::MetadataValue::from_static("true"),
-			);
-		}
-		let mut span = policy_client.start_grpc_span(
-			&mut request,
-			self.target.target.as_ref(),
-			MINT_ACTOR_JWT_RPC,
-		);
-		let mut control = protos::ateapi::control_client::ControlClient::new(channel);
-		let requested_at = Instant::now();
-		let response = tokio::time::timeout(CREDENTIAL_FETCH_TIMEOUT, control.mint_actor_jwt(request))
-			.await
-			.unwrap_or_else(|_| Err(tonic::Status::deadline_exceeded("MintActorJwt timed out")));
-		if let Some(span) = span.as_deref_mut() {
-			span.record_grpc_result(&response);
-		}
-		drop(span);
-		let response = response.map_err(actor_jwt_error)?.into_inner();
-		let jwt = credential_secret(response.actor_jwt.into_bytes())?;
-		if let Some(key) = key {
-			self
-				.header_credential_cache
-				.insert(key, jwt.clone(), requested_at, ttl);
-		}
-		Ok(jwt)
+		mint_actor_jwt(
+			&self.target,
+			&self.header_credential_cache,
+			client,
+			identity,
+			source,
+			binding,
+		)
+		.await
 	}
 
 	async fn token_exchange(
@@ -695,6 +639,119 @@ impl SubstrateEgress {
 			.ok_or_else(|| {
 				ProxyError::SubstrateEgressDenied(format!("no credential provider configured for {name}"))
 			})
+	}
+}
+
+/// Mints an actor JWT through ate-api-server, caching it per actor, audience set,
+/// lifetime, and certificate binding for two thirds of its lifetime.
+async fn mint_actor_jwt(
+	target: &SimpleBackendReferenceWithPolicies,
+	cache: &CredentialCache,
+	client: &PolicyClient,
+	identity: &ActorIdentity,
+	source: &protos::ateapi::ActorJwtSource,
+	binding: Option<[u8; 32]>,
+) -> Result<Vec<u8>, ProxyError> {
+	let key = if identity.actor_uid.is_some() {
+		let mut audiences = source.audiences.clone();
+		audiences.sort_unstable();
+		let thumbprint = binding
+			.map(|sha256| URL_SAFE_NO_PAD.encode(sha256))
+			.unwrap_or_default();
+		Some(CredentialCacheKey {
+			actor_identity: actor_spiffe_uri(&identity.atespace, &identity.actor_name),
+			actor_uid: identity.actor_uid.clone(),
+			uri: format!(
+				"actor-jwt:{}:{thumbprint}:{audiences:?}",
+				source.expiration_seconds
+			),
+		})
+	} else {
+		None
+	};
+	let ttl = Duration::from_secs(
+		u64::try_from(source.expiration_seconds)
+			.unwrap_or_default()
+			.saturating_mul(2)
+			/ 3,
+	);
+	if let Some(jwt) = key.as_ref().and_then(|key| cache.get(key, Instant::now())) {
+		return Ok(jwt);
+	}
+
+	let policy_client =
+		client.with_outbound(OutboundCallKind::Policy, OutboundCallSubtype::Substrate);
+	let channel = target.grpc_channel(policy_client.clone());
+	let mut request = tonic::Request::new(protos::ateapi::MintActorJwtRequest {
+		actor: Some(protos::ateapi::ObjectRef {
+			atespace: identity.atespace.clone(),
+			name: identity.actor_name.clone(),
+		}),
+		audiences: source.audiences.clone(),
+		expiration_seconds: source.expiration_seconds,
+		client_certificate_sha256: binding.map_or_else(Vec::new, |sha256| sha256.to_vec()),
+	});
+	// TODO: Remove the opt-in when Substrate graduates EgressClientCertificates.
+	if binding.is_some() {
+		request.metadata_mut().insert(
+			PREVIEW_HEADER,
+			tonic::metadata::MetadataValue::from_static("true"),
+		);
+	}
+	let mut span =
+		policy_client.start_grpc_span(&mut request, target.target.as_ref(), MINT_ACTOR_JWT_RPC);
+	let mut control = protos::ateapi::control_client::ControlClient::new(channel);
+	let requested_at = Instant::now();
+	let response = tokio::time::timeout(CREDENTIAL_FETCH_TIMEOUT, control.mint_actor_jwt(request))
+		.await
+		.unwrap_or_else(|_| Err(tonic::Status::deadline_exceeded("MintActorJwt timed out")));
+	if let Some(span) = span.as_deref_mut() {
+		span.record_grpc_result(&response);
+	}
+	drop(span);
+	let response = response.map_err(actor_jwt_error)?.into_inner();
+	let jwt = credential_secret(response.actor_jwt.into_bytes())?;
+	if let Some(key) = key {
+		cache.insert(key, jwt.clone(), requested_at, ttl);
+	}
+	Ok(jwt)
+}
+
+/// Mints JWTs for the request's actor, for policies that run after
+/// substrateEgress, such as AWS signing with the actor's web identity.
+#[derive(Clone)]
+pub(crate) struct ActorJwtMinter {
+	target: SimpleBackendReferenceWithPolicies,
+	cache: CredentialCache,
+	client: PolicyClient,
+	identity: ActorIdentity,
+}
+
+impl ActorJwtMinter {
+	pub(crate) fn identity(&self) -> &ActorIdentity {
+		&self.identity
+	}
+
+	pub(crate) async fn mint(
+		&self,
+		audiences: Vec<String>,
+		expiration_seconds: i64,
+	) -> Result<String, ProxyError> {
+		let source = protos::ateapi::ActorJwtSource {
+			audiences,
+			expiration_seconds,
+		};
+		let jwt = mint_actor_jwt(
+			&self.target,
+			&self.cache,
+			&self.client,
+			&self.identity,
+			&source,
+			None,
+		)
+		.await?;
+		String::from_utf8(jwt)
+			.map_err(|_| ProxyError::SubstrateEgressDenied("actor JWT is not UTF-8".to_owned()))
 	}
 }
 
@@ -1299,6 +1356,77 @@ mod tests {
 			assert_ne!(first, second);
 		}
 		assert_eq!(calls.load(Ordering::Relaxed), 7);
+	}
+
+	#[tokio::test]
+	async fn actor_jwt_minter_mints_for_its_actor_and_shares_the_cache() {
+		use std::sync::Mutex;
+
+		use protos::ateapi::{MintActorJwtRequest, MintActorJwtResponse};
+
+		struct Issuer(Arc<Mutex<Vec<MintActorJwtRequest>>>);
+
+		#[async_trait::async_trait]
+		impl ateapimock::Handler for Issuer {
+			async fn mint_actor_jwt(
+				&mut self,
+				req: &MintActorJwtRequest,
+			) -> Result<MintActorJwtResponse, tonic::Status> {
+				let mut requests = self.0.lock().unwrap();
+				requests.push(req.clone());
+				Ok(MintActorJwtResponse {
+					actor_jwt: format!("jwt-{}", requests.len()),
+				})
+			}
+		}
+
+		let requests = Arc::new(Mutex::new(Vec::new()));
+		let api = ateapimock::AteApiMock::new({
+			let requests = requests.clone();
+			move || Issuer(requests.clone())
+		})
+		.spawn()
+		.await;
+		let policy: SubstrateEgress = serde_json::from_value(serde_json::json!({
+			"host": api.address.to_string()
+		}))
+		.unwrap();
+		let client = policy_client();
+		let identity = ActorIdentity {
+			atespace: "demo".into(),
+			actor_name: "my-actor".into(),
+			actor_uid: Some("uid-1".into()),
+		};
+		let minter = ActorJwtMinter {
+			target: policy.target.clone(),
+			cache: policy.header_credential_cache.clone(),
+			client: client.clone(),
+			identity: identity.clone(),
+		};
+		let audiences = vec!["sts.amazonaws.com".to_owned()];
+		assert_eq!(minter.mint(audiences.clone(), 900).await.unwrap(), "jwt-1");
+		// replaceHeaders asking for the same JWT gets the cached one.
+		let source = protos::ateapi::ActorJwtSource {
+			audiences: audiences.clone(),
+			expiration_seconds: 900,
+		};
+		assert_eq!(
+			policy
+				.actor_jwt(&client, &identity, &source, None)
+				.await
+				.unwrap(),
+			b"jwt-1"
+		);
+		let requests = requests.lock().unwrap();
+		assert_eq!(requests.len(), 1);
+		let actor = requests[0].actor.as_ref().unwrap();
+		assert_eq!(
+			(actor.atespace.as_str(), actor.name.as_str()),
+			("demo", "my-actor")
+		);
+		assert_eq!(requests[0].audiences, audiences);
+		assert_eq!(requests[0].expiration_seconds, 900);
+		assert!(requests[0].client_certificate_sha256.is_empty());
 	}
 
 	#[tokio::test]
