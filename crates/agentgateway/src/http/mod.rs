@@ -56,47 +56,79 @@ pub(crate) fn mark_sensitive_headers(req: &mut Request, configured: &[HeaderName
 	}
 }
 
-pub(crate) fn iter_request_cookies<'a>(
-	req: &'a Request,
-) -> impl Iterator<Item = cookie::Cookie<'a>> + 'a {
+struct RequestCookie<'a> {
+	raw: &'a [u8],
+	name: &'a [u8],
+	value: Option<&'a [u8]>,
+}
+
+fn iter_request_cookies(req: &Request) -> impl Iterator<Item = RequestCookie<'_>> {
 	req
 		.headers()
 		.get_all(header::COOKIE)
 		.into_iter()
-		.filter_map(|value| value.to_str().ok())
-		.flat_map(move |header_value| {
-			cookie::Cookie::split_parse(Cow::Borrowed(header_value)).filter_map(Result::ok)
+		.flat_map(|value| value.as_bytes().split(|b| *b == b';'))
+		.map(|raw| raw.trim_ascii())
+		.filter(|raw| !raw.is_empty())
+		.map(|raw| {
+			let mut parts = raw.splitn(2, |b| *b == b'=');
+			RequestCookie {
+				raw,
+				name: parts.next().unwrap().trim_ascii_end(),
+				value: parts.next().map(<[u8]>::trim_ascii_start),
+			}
 		})
 }
 
 pub(crate) fn read_request_cookie<'a>(req: &'a Request, name: &str) -> Option<Cow<'a, str>> {
-	for cookie in iter_request_cookies(req) {
-		if cookie.name() == name {
-			return Some(Cow::Owned(cookie.value().to_owned()));
-		}
-	}
-	None
+	iter_request_cookies(req)
+		.filter(|cookie| cookie.name == name.as_bytes())
+		.find_map(|cookie| std::str::from_utf8(cookie.value?).ok().map(Cow::Borrowed))
 }
 
-pub(crate) fn strip_request_cookies_by_prefix(req: &mut Request, prefix: &str) {
-	if !req
+fn rewrite_request_cookies(
+	req: &mut Request,
+	remove: impl Fn(&[u8]) -> bool,
+	replacement: Option<&str>,
+) -> Result<(), header::InvalidHeaderValue> {
+	let mut changed = replacement.is_some();
+	let mut preserved = Vec::new();
+	for cookie in iter_request_cookies(req) {
+		if remove(cookie.name) {
+			changed = true;
+		} else {
+			preserved.push(cookie.raw);
+		}
+	}
+	if !changed {
+		return Ok(());
+	}
+	if let Some(value) = replacement {
+		preserved.push(value.as_bytes());
+	}
+	if preserved.is_empty() {
+		req.headers_mut().remove(header::COOKIE);
+	} else {
+		let mut value = HeaderValue::from_bytes(&preserved.join(b"; ".as_slice()))?;
+		value.set_sensitive(true);
+		req.headers_mut().insert(header::COOKIE, value);
+	}
+	Ok(())
+}
+
+pub(crate) fn strip_reserved_request_cookies(req: &mut Request) {
+	const PREFIX: &[u8] = oidc::RESERVED_COOKIE_PREFIX.as_bytes();
+	static FINDER: LazyLock<memchr::memmem::Finder<'static>> =
+		LazyLock::new(|| memchr::memmem::Finder::new(PREFIX));
+
+	if req
 		.headers()
 		.get_all(header::COOKIE)
 		.iter()
-		.any(|v| v.to_str().map_or(true, |v| v.contains(prefix)))
+		.any(|v| FINDER.find(v.as_bytes()).is_some())
 	{
-		return;
-	}
-	let preserved: Vec<String> = iter_request_cookies(req)
-		.filter(|cookie| !cookie.name().starts_with(prefix))
-		.map(|cookie| cookie.to_string())
-		.collect();
-
-	req.headers_mut().remove(header::COOKIE);
-	if !preserved.is_empty() {
-		let hv =
-			HeaderValue::from_str(&preserved.join("; ")).expect("re-joined cookie header is valid");
-		req.headers_mut().insert(header::COOKIE, hv);
+		rewrite_request_cookies(req, |name| name.starts_with(PREFIX), None)
+			.expect("re-joined cookie header is valid");
 	}
 }
 
@@ -244,6 +276,7 @@ impl RequestOrResponse<'_> {
 use std::borrow::Cow;
 use std::fmt::{Debug, Formatter};
 use std::str::FromStr;
+use std::sync::LazyLock;
 
 pub use ::http::uri::{Authority, Scheme};
 pub use ::http::{
@@ -1129,6 +1162,65 @@ mod tests {
 			.collect();
 		assert_eq!(cookies, ["upstream=1", "oidc=1", "transaction=1"]);
 		assert_eq!(dest.get(header::LOCATION).unwrap(), "/after-login");
+	}
+
+	fn strip_reserved_cookies(cookies: &[&str]) -> Vec<String> {
+		let mut req = ::http::Request::new(Body::empty());
+		for cookie in cookies {
+			req.headers_mut().append(
+				header::COOKIE,
+				HeaderValue::from_bytes(cookie.as_bytes()).unwrap(),
+			);
+		}
+		strip_reserved_request_cookies(&mut req);
+		req
+			.headers()
+			.get_all(header::COOKIE)
+			.iter()
+			.map(|value| String::from_utf8(value.as_bytes().to_vec()).unwrap())
+			.collect()
+	}
+
+	#[test]
+	fn strip_request_cookies_keeps_non_ascii_header_unchanged() {
+		let cookie = "session=abc; theme=体验";
+		assert_eq!(strip_reserved_cookies(&[cookie]), [cookie]);
+	}
+
+	#[test]
+	fn strip_request_cookies_removes_only_reserved_from_non_ascii_header() {
+		assert_eq!(
+			strip_reserved_cookies(&["agw_oidc_s_test=x; session=abc; theme=体验"]),
+			["session=abc; theme=体验"]
+		);
+	}
+
+	#[test]
+	fn strip_request_cookies_keeps_reserved_prefix_in_value() {
+		let cookie = "a=agw_oidc_x;b=2";
+		assert_eq!(strip_reserved_cookies(&[cookie]), [cookie]);
+	}
+
+	#[test]
+	fn strip_request_cookies_without_cookie_header() {
+		assert!(strip_reserved_cookies(&[]).is_empty());
+	}
+
+	#[test]
+	fn strip_request_cookies_removes_header_with_only_reserved() {
+		assert!(strip_reserved_cookies(&["agw_oidc_s_test=x; agw_oidc_t_test=y"]).is_empty());
+	}
+
+	#[test]
+	fn strip_request_cookies_with_multiple_headers() {
+		assert_eq!(
+			strip_reserved_cookies(&["a=1; b=2", "c=3"]),
+			["a=1; b=2", "c=3"]
+		);
+		assert_eq!(
+			strip_reserved_cookies(&["a=1; agw_oidc_s_test=x", "b=2"]),
+			["a=1; b=2"]
+		);
 	}
 
 	#[test]

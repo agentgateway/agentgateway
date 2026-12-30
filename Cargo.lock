@@ -318,6 +318,7 @@ dependencies = [
  "lazy_static",
  "libc",
  "mediatype",
+ "memchr",
  "multer",
  "notify",
  "notify-debouncer-full",

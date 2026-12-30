@@ -657,21 +657,9 @@ fn set_request_cookie(
 	name: &str,
 	value: Option<&str>,
 ) -> Result<(), ProxyError> {
-	let mut preserved: Vec<String> = crate::http::iter_request_cookies(req)
-		.filter(|cookie| cookie.name() != name)
-		.map(|cookie| cookie.to_string())
-		.collect();
-	if let Some(value) = value {
-		preserved.push(Cookie::new(name.to_string(), value.to_string()).to_string());
-	}
-	req.headers_mut().remove(http::header::COOKIE);
-	if !preserved.is_empty() {
-		let mut header_value =
-			HeaderValue::from_str(&preserved.join("; ")).map_err(|e| ProxyError::Processing(e.into()))?;
-		header_value.set_sensitive(true);
-		req.headers_mut().insert(http::header::COOKIE, header_value);
-	}
-	Ok(())
+	let replacement = value.map(|value| Cookie::new(name, value).to_string());
+	crate::http::rewrite_request_cookies(req, |key| key == name.as_bytes(), replacement.as_deref())
+		.map_err(|e| ProxyError::Processing(e.into()))
 }
 
 #[cfg(test)]

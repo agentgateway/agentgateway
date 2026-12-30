@@ -874,6 +874,29 @@ fn extract_subject_token_custom_sources_do_not_fall_back_to_claims(
 	assert_eq!(token, None);
 }
 
+#[test]
+fn cookie_auth_preserves_unrelated_bytes() {
+	let mut req = crate::http::Request::new(crate::http::Body::empty());
+	let auth = AuthorizationLocation::Cookie {
+		name: "token".into(),
+	};
+	req.headers_mut().insert(
+		http::header::COOKIE,
+		HeaderValue::from_bytes(b"other=\xff; token=abc==; theme=\xc3\xa9").unwrap(),
+	);
+	assert_eq!(auth.extract(&req).as_deref(), Some("abc=="));
+	auth.insert(&mut req, "new").unwrap();
+	assert_eq!(
+		req.headers()[http::header::COOKIE].as_bytes(),
+		b"other=\xff; theme=\xc3\xa9; token=new"
+	);
+	auth.remove(&mut req).unwrap();
+	assert_eq!(
+		req.headers()[http::header::COOKIE].as_bytes(),
+		b"other=\xff; theme=\xc3\xa9"
+	);
+}
+
 fn credential(name: &'static str, value: &str, prefix: Option<&str>) -> BackendAuthCredential {
 	BackendAuthCredential {
 		location: AuthorizationLocation::Header {
