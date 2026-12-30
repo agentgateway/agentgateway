@@ -225,7 +225,6 @@ sqlx = { version = "0.9.1", default-features = false, features = [
 sqlx-macros = { version = "0.9", default-features = false, features = ["derive", "migrate"] }
 stacker = "0.1"
 subtle = "2"
-sync_wrapper = "1"
 tempfile = "3.27"
 thiserror = "2.0"
 tiktoken = { version = "5.0.1", default-features = false, features = ["vocab-o200k_base"] }
@@ -327,6 +326,7 @@ debug = 0
 strip = "symbols"
 
 [profile.release]
+trim-paths = "object"
 codegen-units = 1
 lto = true
 

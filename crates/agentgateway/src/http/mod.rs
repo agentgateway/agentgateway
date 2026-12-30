@@ -387,6 +387,14 @@ impl TryFrom<&str> for HeaderOrPseudo {
 	}
 }
 
+impl FromStr for HeaderOrPseudo {
+	type Err = ::http::header::InvalidHeaderName;
+
+	fn from_str(value: &str) -> Result<Self, Self::Err> {
+		Self::try_from(value)
+	}
+}
+
 impl Serialize for HeaderOrPseudo {
 	fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
 	where
