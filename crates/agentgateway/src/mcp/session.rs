@@ -200,14 +200,7 @@ impl Session {
 			.send_internal(ctx, message)
 			.assert_size::<{ SEND_INTERNAL_FUTURE_SIZE }>()
 			.await;
-		match res {
-			// Modern requests are never part of a legacy session, so method-not-found can use its
-			// 404 status; on the legacy `send` path a 404 would signal session termination.
-			Err(UpstreamError::InvalidMethod(method)) if req_id.is_some() => {
-				Err(mcp::Error::MethodNotFound(req_id, method).into())
-			},
-			other => Self::handle_error(req_id, other, true).await,
-		}
+		Self::handle_error(req_id, res, true).await
 	}
 
 	/// Encodes the current upstream sessions into a session ID.
@@ -476,6 +469,9 @@ impl Session {
 				}
 				.into(),
 			),
+			Err(UpstreamError::InvalidMethod(method)) if req_id.is_some() => {
+				Err(mcp::Error::MethodNotFound(req_id, method, downstream_modern).into())
+			},
 			Err(UpstreamError::InvalidRequest(message)) if req_id.is_some() => {
 				Err(mcp::Error::InvalidParams(req_id, message).into())
 			},

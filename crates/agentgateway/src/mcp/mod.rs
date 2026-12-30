@@ -190,7 +190,7 @@ pub enum Error {
 	#[error("invalid MCP routing header: {1}")]
 	InvalidRoutingHeader(Option<RequestId>, &'static str),
 	#[error("method not found: {1}")]
-	MethodNotFound(Option<RequestId>, String),
+	MethodNotFound(Option<RequestId>, String, bool),
 	#[error("invalid request parameters: {1}")]
 	InvalidParams(Option<RequestId>, String),
 	#[error("failed to start stdio server: {0}")]
@@ -280,7 +280,7 @@ impl Error {
 			| Error::VersionMismatch(_)
 			| Error::HeaderBodyMismatch(_, _)
 			| Error::InvalidRoutingHeader(_, _)
-			| Error::MethodNotFound(_, _)
+			| Error::MethodNotFound(..)
 			| Error::InvalidParams(_, _) => return self.to_string().into(),
 			Error::PayloadTooLarge(_) => "request body too large",
 			Error::Unavailable(_, _) => "service unavailable",
@@ -385,7 +385,7 @@ impl Error {
 					Error::VersionMismatch(Some(id))
 					| Error::HeaderBodyMismatch(Some(id), _)
 					| Error::InvalidRoutingHeader(Some(id), _) => (id.clone(), ErrorCode::HEADER_MISMATCH),
-					Error::MethodNotFound(Some(id), _) => (id.clone(), ErrorCode::METHOD_NOT_FOUND),
+					Error::MethodNotFound(Some(id), ..) => (id.clone(), ErrorCode::METHOD_NOT_FOUND),
 					Error::InvalidParams(Some(id), _) => (id.clone(), ErrorCode::INVALID_PARAMS),
 					_ => return None,
 				};
