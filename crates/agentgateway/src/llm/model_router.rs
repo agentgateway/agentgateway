@@ -16,7 +16,7 @@ use crate::proxy::httpproxy::PolicyClient;
 use crate::types::agent::{
 	Authorization, BackendTrafficPolicy, HeaderMatch, RouteBackendReference,
 };
-use crate::{apply, cel, llm, schema_enum, schema_ser_schema};
+use crate::{apply, cel, llm, schema, schema_enum, schema_ser_schema};
 
 #[apply(schema_ser_schema!)]
 pub struct ModelRoute {
@@ -323,9 +323,54 @@ pub struct ConditionalTarget {
 	pub route: Option<strng::Strng>,
 }
 
+/// Chooses the model an LLM request is routed to with CEL, around the normal lookup by requested model.
+///
+/// Each expression returns the name of a model or virtual model, which may be internal. A `null` or
+/// empty result, or a failed evaluation, selects nothing. The caller must still be allowed to use the
+/// model it requested.
+#[apply(schema!)]
+#[derive(Default)]
+pub struct ModelRouting {
+	/// CEL expression evaluated before the model lookup. If it returns a model, that model is used
+	/// instead of the requested one; otherwise the request is routed normally. For example,
+	/// `jwt.tier == "free" ? "cheap-model" : null`.
+	#[serde(default, rename = "override", skip_serializing_if = "Option::is_none")]
+	pub override_model: Option<Arc<cel::Expression>>,
+	/// CEL expression evaluated when no model matches the request. If it returns a model, that model is
+	/// used; otherwise the request is rejected as usual.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub fallback: Option<Arc<cel::Expression>>,
+}
+
+/// Evaluates a `modelRouting` expression. Returns `None` if it does not pick a model.
+fn select_model(expr: Option<&cel::Expression>, req: &Request) -> Option<String> {
+	let expr = expr?;
+	let exec = cel::Executor::new_request(req);
+	let value = match exec.eval(expr) {
+		Ok(value) => value.always_materialize_owned(),
+		Err(err) => {
+			tracing::debug!(%err, "model routing expression failed");
+			return None;
+		},
+	};
+	match value {
+		cel::Value::Null => None,
+		cel::Value::String(model) => {
+			let model: &str = model.as_ref();
+			(!model.is_empty()).then(|| model.to_string())
+		},
+		_ => {
+			tracing::debug!("model routing expression did not return a string");
+			None
+		},
+	}
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelRouter {
+	#[serde(skip_serializing_if = "Option::is_none")]
+	routing: Option<ModelRouting>,
 	discovery: llm::discovery::Discovery,
 	#[serde(skip_serializing_if = "String::is_empty")]
 	path_prefix: String,
@@ -404,6 +449,7 @@ struct RequestedModel {
 	location: RequestedModelLocation,
 }
 
+#[derive(Clone, Copy)]
 enum RequestedModelLocation {
 	/// The parsed body is cached on the request as `ParsedJson`.
 	Body,
@@ -414,6 +460,7 @@ enum RequestedModelLocation {
 impl ModelRouter {
 	pub fn new(models: Vec<ModelRoute>, virtual_models: Vec<VirtualModelRoute>) -> Self {
 		Self {
+			routing: None,
 			path_prefix: String::new(),
 			discovery: Default::default(),
 			models,
@@ -422,6 +469,14 @@ impl ModelRouter {
 	}
 
 	pub fn register_expressions(&self, ctx: &mut cel::ContextBuilder) {
+		if let Some(routing) = &self.routing {
+			for expression in [&routing.override_model, &routing.fallback]
+				.into_iter()
+				.flatten()
+			{
+				ctx.register_expression(expression);
+			}
+		}
 		for authorization in self
 			.models
 			.iter()
@@ -450,6 +505,11 @@ impl ModelRouter {
 
 	pub fn with_discovery(mut self, discovery: llm::discovery::Discovery) -> Self {
 		self.discovery = discovery;
+		self
+	}
+
+	pub fn with_routing(mut self, routing: Option<ModelRouting>) -> Self {
+		self.routing = routing;
 		self
 	}
 
@@ -538,30 +598,74 @@ impl ModelRouter {
 		req
 			.extensions_mut()
 			.insert(OriginalModel(requested_model.model.clone()));
-		if let Some(virtual_model) = self
-			.virtual_models
-			.iter()
-			.find(|model| model.name == requested_model.model)
+
+		let RequestedModel {
+			mut model,
+			location,
+		} = requested_model;
+		let routing = self.routing.as_ref();
+		let mut selected = false;
+
+		// First, try the model override if its present
+		if let Some(target) = routing.and_then(|r| select_model(r.override_model.as_deref(), req)) {
+			tracing::debug!(requested_model = %model, target_model = %target, "model overridden");
+			if let Err(resp) = apply_selected_model(req, location, &target).await {
+				return ResolveResult::Rejected(ProxyResponseReason::InvalidRequest, *resp);
+			}
+			model = target;
+			selected = true;
+		}
+
+		// Next, lookup the model through the router stack.
+		if let Some(resolved) = self
+			.resolve_model(&model, location, selected, req, client)
+			.await
 		{
-			return self
-				.resolve_virtual_model(virtual_model, req, requested_model.location, client)
-				.await;
+			return resolved;
+		}
+
+		// Only if there is no model found, try the fallback and resolve it.
+		if let Some(target) = routing.and_then(|r| select_model(r.fallback.as_deref(), req)) {
+			tracing::debug!(requested_model = %model, target_model = %target, "no model matched, using fallback");
+			if let Err(resp) = apply_selected_model(req, location, &target).await {
+				return ResolveResult::Rejected(ProxyResponseReason::InvalidRequest, *resp);
+			}
+			if let Some(resolved) = self
+				.resolve_model(&target, location, true, req, client)
+				.await
+			{
+				return resolved;
+			}
+		}
+		ResolveResult::Rejected(ProxyResponseReason::NotFound, model_not_found_response())
+	}
+
+	/// Resolves a virtual or concrete model by name. Returns `None` if no model matches.
+	async fn resolve_model(
+		&self,
+		name: &str,
+		location: RequestedModelLocation,
+		allow_internal: bool,
+		req: &mut Request,
+		client: &PolicyClient,
+	) -> Option<ResolveResult> {
+		if let Some(virtual_model) = self.virtual_models.iter().find(|model| model.name == name) {
+			return Some(
+				Box::pin(self.resolve_virtual_model(virtual_model, req, location, client)).await,
+			);
 		}
 		tracing::trace!(
-			requested_model = %requested_model.model,
+			requested_model = %name,
 			virtual_model_count = self.virtual_models.len(),
 			"unable to find declared virtual model; trying concrete model routes",
 		);
 
-		match self.resolve_concrete_model(&requested_model.model, None, false, req) {
-			Ok(Some(route)) => ResolveResult::Backend(route),
-			Ok(None) => {
-				ResolveResult::Rejected(ProxyResponseReason::NotFound, model_not_found_response())
-			},
-			Err(()) => ResolveResult::Rejected(
+		match self.resolve_concrete_model(name, None, allow_internal, req) {
+			Ok(route) => route.map(ResolveResult::Backend),
+			Err(()) => Some(ResolveResult::Rejected(
 				ProxyResponseReason::Authorization,
 				model_authorization_denied_response(),
-			),
+			)),
 		}
 	}
 
@@ -1179,6 +1283,19 @@ async fn requested_model(req: &mut Request) -> RouterResult<RequestedModel> {
 		model,
 		location: RequestedModelLocation::Body,
 	})
+}
+
+/// Makes the request ask for `target`, a model selected by `modelRouting`, as if the client had.
+async fn apply_selected_model(
+	req: &mut Request,
+	location: RequestedModelLocation,
+	target: &str,
+) -> RouterResult<()> {
+	Box::pin(rewrite_request_model(req, location, target, vec![])).await?;
+	if let Some(model) = req.extensions_mut().get_mut::<cel::RequestModel>() {
+		model.request_model = strng::new(target);
+	}
+	Ok(())
 }
 
 async fn rewrite_request_model(

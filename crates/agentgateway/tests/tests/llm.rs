@@ -1425,6 +1425,87 @@ llm:
 }
 
 #[tokio::test]
+async fn llm_model_routing_override_and_fallback() {
+	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
+	let config = format!(
+		r#"
+llm:
+  port: 0
+  policies:
+    modelRouting:
+      override: request.headers["x-override"]
+      fallback: request.headers["x-fallback"]
+  models:
+  - name: public
+    provider: openAI
+    params:
+      baseUrl: http://{0}/v1
+  - name: denied
+    provider: openAI
+    params:
+      baseUrl: http://{0}/v1
+    authorization:
+      rules: ["false"]
+  - name: cheap
+    visibility: internal
+    provider: openAI
+    params:
+      baseUrl: http://{0}/v1
+  virtualModels:
+  - name: smart
+    routing:
+      weighted:
+        targets:
+        - model: cheap
+          weight: 1
+"#,
+		mock.address()
+	);
+	let t = setup_local_llm_config(&config).await;
+	let io = t.serve_http(strng::literal!("bind/0"));
+
+	for (model, headers, want) in [
+		// A missing header fails evaluation, which selects nothing.
+		("public", &[][..], Ok("public")),
+		("public", &[("x-override", "")][..], Ok("public")),
+		("public", &[("x-override", "cheap")][..], Ok("cheap")),
+		("public", &[("x-override", "smart")][..], Ok("cheap")),
+		("unknown", &[("x-override", "cheap")][..], Ok("cheap")),
+		("public", &[("x-override", "denied")][..], Err(403)),
+		(
+			"public",
+			&[("x-override", "unknown"), ("x-fallback", "cheap")][..],
+			Ok("cheap"),
+		),
+		("public", &[("x-fallback", "cheap")][..], Ok("public")),
+		("denied", &[("x-fallback", "cheap")][..], Err(403)),
+		("unknown", &[("x-fallback", "smart")][..], Ok("cheap")),
+		("unknown", &[][..], Err(404)),
+		("unknown", &[("x-fallback", "unknown2")][..], Err(404)),
+		// Clients cannot request an internal model themselves.
+		("cheap", &[][..], Err(404)),
+	] {
+		let before = mock.received_requests().await.unwrap().len();
+		let res = send_completions_with_model(io.clone(), model, headers).await;
+		let status = res.status().as_u16();
+		let _ = read_body_raw(res.into_body()).await;
+		let requests = mock.received_requests().await.unwrap();
+		let got = match requests.get(before) {
+			Some(request) => {
+				let body: Value = serde_json::from_slice(&request.body).unwrap();
+				Ok(body["model"].as_str().unwrap().to_string())
+			},
+			None => Err(status),
+		};
+		assert_eq!(
+			got,
+			want.map(ToString::to_string),
+			"model {model}, headers {headers:?}"
+		);
+	}
+}
+
+#[tokio::test]
 async fn llm_model_router_handles_multipart_audio_detect_request() {
 	let mock = body_mock(br#"{"text":"Hello world","usage":{"type":"duration","seconds":9}}"#).await;
 	let config = format!(

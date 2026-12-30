@@ -15268,6 +15268,17 @@
           ],
           "default": null
         },
+        "modelRouting": {
+          "description": "Choose the model for each request with CEL, instead of or in addition to the requested model.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelRouting"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "requireAuthentication": {
           "description": "Credentials the LLM routes accept; at least one must be present. An empty list allows\nunauthenticated requests.",
           "type": [
@@ -15278,6 +15289,35 @@
             "$ref": "#/$defs/AuthCredential"
           },
           "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "ModelRouting": {
+      "description": "Chooses the model an LLM request is routed to with CEL, around the normal lookup by requested model.\n\nEach expression returns the name of a model or virtual model, which may be internal. A `null` or\nempty result, or a failed evaluation, selects nothing. The caller must still be allowed to use the\nmodel it requested.",
+      "type": "object",
+      "properties": {
+        "override": {
+          "description": "CEL expression evaluated before the model lookup. If it returns a model, that model is used\ninstead of the requested one; otherwise the request is routed normally. For example,\n`jwt.tier == \"free\" ? \"cheap-model\" : null`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fallback": {
+          "description": "CEL expression evaluated when no model matches the request. If it returns a model, that model is\nused; otherwise the request is rejected as usual.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -15826,6 +15866,10 @@
         {
           "$ref": "#/$defs/LocalLLMPolicy/properties/retry",
           "title": "retry"
+        },
+        {
+          "$ref": "#/$defs/LocalLLMPolicy/properties/modelRouting",
+          "title": "modelRouting"
         },
         {
           "$ref": "#/$defs/LocalLLMPolicy/properties/requireAuthentication",
