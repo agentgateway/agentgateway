@@ -49,7 +49,7 @@ policies: []
 backends:
   - backend:
       host:
-        name: mcp//ns/name/bind/3000/listener-3000-0/default/route0/backend0/1
+        name: mcp//ns/name/bind/3000/listener-3000-0/default/route0/backend0/remote
         namespace: ""
         target: "example.com:443"
     inlinePolicies:
@@ -68,7 +68,7 @@ backends:
                   - "@modelcontextprotocol/server-everything"
             - mcp:
                 backend:
-                  backend: /mcp//ns/name/bind/3000/listener-3000-0/default/route0/backend0/1
+                  backend: /mcp//ns/name/bind/3000/listener-3000-0/default/route0/backend0/remote
                 path: /mcp
               name: remote
           stateful: true
