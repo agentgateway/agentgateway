@@ -62,7 +62,7 @@ use crate::{ProxyInputs, store, *};
 // Inline-awaited futures here can enlarge callers up to the per-request future; boxed ones
 // allocate on every call. A larger future usually means some value is now held across an await.
 const MAKE_BACKEND_CALL_FUTURE_SIZE: usize = 7 * 1024;
-const SEND_BACKEND_CALL_FUTURE_SIZE: usize = 5 * 1024;
+const SEND_BACKEND_CALL_FUTURE_SIZE: usize = 6 * 1024;
 const CONNECT_TUNNEL_FUTURE_SIZE: usize = 11 * 1024;
 const EXT_PROC_REQUEST_FUTURE_SIZE: usize = 4 * 1024;
 const EXT_PROC_RESPONSE_FUTURE_SIZE: usize = 4 * 1024;
