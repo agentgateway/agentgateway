@@ -7726,6 +7726,7 @@
 |`ui.clientSetup.mcp`|object|MCP client and playground defaults.|
 |`ui.clientSetup.mcp.baseUrl`|string|External MCP gateway URL, excluding the configured MCP endpoint path.|
 |`ui.gateways`|string|gateways attaches the UI and UI backend routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.<br>When omitted and a gateway named `default` exists, the UI routes attach to it.|
+|`ui.hostnames`|[]string|hostnames restricts which hostnames the UI is served on when attached to a gateway. Can include wildcards.<br>If unset, any hostname is served.|
 |`ui.policies`|object|policies defines route-level policies for the UI and required UI API routes.|
 |`ui.policies.cors`|object|Handle CORS preflight requests and append configured CORS headers to applicable requests.|
 |`ui.policies.cors.allowCredentials`|boolean|Add `Access-Control-Allow-Credentials: true` on allowed CORS responses.|

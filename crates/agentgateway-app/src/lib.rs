@@ -301,8 +301,10 @@ fn default_config_contents(dir: &std::path::Path) -> anyhow::Result<String> {
 	// Published container ports are only reachable when listening on all interfaces.
 	if !running_in_official_container() {
 		config["gateways"]["default"]["bindAddress"] = "127.0.0.1".into();
+		// Websites can reach loopback through DNS rebinding, but only under their own hostname.
+		config["ui"]["hostnames"] = vec!["localhost", "127.0.0.1", "[::1]"].into();
 		header.push_str(
-			"# Only this machine can connect. To accept other connections, remove bindAddress and secure the UI:\n\
+			"# Only this machine can connect. To accept other connections, remove bindAddress and ui.hostnames, and secure the UI:\n\
 			 # https://agentgateway.dev/docs/standalone/latest/documentation/setup/ui/secure-ui/\n",
 		);
 	}

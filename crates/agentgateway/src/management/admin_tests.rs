@@ -62,6 +62,25 @@ config:
 }
 
 #[tokio::test]
+async fn loopback_admin_rejects_websites() {
+	let (addr, _drain_tx) = spawn_admin("config:\n  adminAddr: localhost:0\n").await;
+	for (host, origin, expected) in [
+		("localhost:15000", "http://localhost:19000", 200),
+		("evil.example:15000", "http://evil.example:15000", 403),
+		("127.0.0.1:15000", "http://evil.example", 403),
+	] {
+		let resp = reqwest::Client::new()
+			.get(format!("http://{addr}/config_dump"))
+			.header("host", host)
+			.header("origin", origin)
+			.send()
+			.await
+			.unwrap();
+		assert_eq!(resp.status(), expected, "host={host} origin={origin}");
+	}
+}
+
+#[tokio::test]
 async fn trace_sse_stream_does_not_repoll_after_eof() {
 	let stream = trace_sse_stream(crate::proxy::dtrace::TraceReceiver::closed_for_test());
 	let mut body = crate::http::Body::from_stream(stream);
