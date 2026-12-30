@@ -8,6 +8,15 @@ This report will be privately reviewed by the Agentgateway security team.
 **Please do not report security vulnerabilities through public GitHub issues.**
 If you aren't sure if an issue is a security vulnerability, it's best to err on the side of caution and report it privately.
 
+### AI-assisted and automated scanning
+
+The purpose of this security policy is to secure the project for the people who use it.
+
+If you are using AI to scan random projects for clout, keep in mind that we already run many AI scanners ourselves.
+Almost everything you report is likely to be either invalid or a duplicate.
+
+**We do not give credit for duplicate reports**, including duplicates of issues we have already found internally.
+
 ## EU Cyber Resilience Act (CRA) Stewardship
 
 This project is supported under the Linux Foundation CRA stewardship framework, as described at https://www.linuxfoundation.org/security.
@@ -38,9 +47,6 @@ A CVE is not simply "anything with security impact." We want CVEs to remain a us
 
 Agentgateway supports sharing a Gateway and control plane between tenants, using Kubernetes namespaces, RBAC, and `ReferenceGrant` as the boundary.
 We treat this as a security boundary: a tenant should not be able to read another tenant's secrets, receive their traffic, or change their policies without authorization. Reports of this are generally considered vulnerabilities.
-
-Tenants on a shared Gateway also share its CPU, memory, and control plane.
-We limit how much one tenant can affect others and fix problems when we find them, but a tenant with permission to create configuration degrading or crashing a shared component is generally treated as a bug.
 
 Tenants on a shared Gateway also share its CPU and memory, and all tenants share the control plane.
 We validate configuration to limit how much one tenant can affect others, and fix problems when we find them.
