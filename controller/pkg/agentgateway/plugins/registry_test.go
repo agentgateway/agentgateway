@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/ir"

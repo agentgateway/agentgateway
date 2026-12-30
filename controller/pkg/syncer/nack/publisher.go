@@ -3,12 +3,12 @@ package nack
 import (
 	"time"
 
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kube"
+	"github.com/agentgateway/krt/kube/events"
 	"istio.io/istio/pkg/config/schema/gvr"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
-	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/record"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -44,12 +44,10 @@ type Publisher struct {
 func NewPublisher(client kube.Client) *Publisher {
 	eventBroadcaster := record.NewBroadcaster()
 	eventRecorder := eventBroadcaster.NewRecorder(
-		kube.IstioScheme,
+		client.Registry().Scheme,
 		corev1.EventSource{Component: wellknown.DefaultAgwControllerName},
 	)
-	eventBroadcaster.StartRecordingToSink(&typedcorev1.EventSinkImpl{
-		Interface: client.Kube().CoreV1().Events(""),
-	})
+	eventBroadcaster.StartRecordingToSink(events.Sink{Client: client})
 
 	filter := kclient.Filter{ObjectFilter: client.ObjectFilter()}
 	gatewayClient := kclient.NewFilteredDelayed[*gwv1.Gateway](client, gvr.KubernetesGateway, filter)

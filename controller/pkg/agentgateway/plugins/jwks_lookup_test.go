@@ -3,7 +3,7 @@ package plugins
 import (
 	"testing"
 
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/jwks"
 )

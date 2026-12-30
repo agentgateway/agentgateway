@@ -5,11 +5,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/agentgateway/krt"
 	"github.com/stretchr/testify/require"
 	networkingclient "istio.io/client-go/pkg/apis/networking/v1"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/test"
-	"istio.io/istio/pkg/util/sets"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -18,6 +17,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
 	"github.com/agentgateway/agentgateway/controller/pkg/reports"
+	"github.com/agentgateway/agentgateway/controller/pkg/util/sets"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 

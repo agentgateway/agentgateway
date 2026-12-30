@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"

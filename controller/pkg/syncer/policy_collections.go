@@ -1,8 +1,8 @@
 package syncer
 
 import (
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/ir"

@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/requestutils/curl"
 	"github.com/agentgateway/agentgateway/controller/test/e2e/base"
+	"github.com/agentgateway/agentgateway/controller/test/helpers"
 )
 
 var (
@@ -113,7 +114,7 @@ func TestModelCatalogCost(tt *testing.T) {
 
 		t.Apply(modelCatalogUpdatedManifest)
 
-		podClient := t.TestInstallation.ClusterContext.Client.Kube().CoreV1().Pods(modelCatalogNamespace)
+		podClient := t.E2EClusterContext().Pods(modelCatalogNamespace)
 		pods, err := podClient.List(t.Ctx, metav1.ListOptions{
 			LabelSelector: "gateway.networking.k8s.io/gateway-name=" + modelCatalogGatewayName,
 		})
@@ -185,7 +186,7 @@ func TestModelCatalogCost(tt *testing.T) {
 // can assert that a ConfigMap update took effect without a pod restart/rollout.
 func gatewayPodUIDs(t base.Test, gatewayName string) ([]string, error) {
 	cluster := t.TestInstallation.ClusterContext
-	pods, err := cluster.Client.Kube().CoreV1().Pods(modelCatalogNamespace).List(t.Ctx, metav1.ListOptions{
+	pods, err := cluster.Pods(modelCatalogNamespace).List(t.Ctx, metav1.ListOptions{
 		LabelSelector: "gateway.networking.k8s.io/gateway-name=" + gatewayName,
 	})
 	if err != nil {
@@ -201,7 +202,7 @@ func gatewayPodUIDs(t base.Test, gatewayName string) ([]string, error) {
 
 func gatewayAccessLogs(t base.Test, gatewayName string) (string, error) {
 	cluster := t.TestInstallation.ClusterContext
-	pods, err := cluster.Client.Kube().CoreV1().Pods(modelCatalogNamespace).List(t.Ctx, metav1.ListOptions{
+	pods, err := cluster.Pods(modelCatalogNamespace).List(t.Ctx, metav1.ListOptions{
 		LabelSelector: "gateway.networking.k8s.io/gateway-name=" + gatewayName,
 	})
 	if err != nil {
@@ -212,7 +213,7 @@ func gatewayAccessLogs(t base.Test, gatewayName string) (string, error) {
 	}
 	var sb strings.Builder
 	for _, pod := range pods.Items {
-		logs, err := cluster.Client.PodLogs(t.Ctx, pod.Name, modelCatalogNamespace, "agentgateway", false)
+		logs, err := helpers.PodLogs(t.Ctx, cluster.Client, modelCatalogNamespace, pod.Name, "agentgateway")
 		if err != nil {
 			return "", fmt.Errorf("failed to read logs for pod %s: %w", pod.Name, err)
 		}

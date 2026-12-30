@@ -7,9 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentgateway/krt"
 	"github.com/stretchr/testify/require"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/ptr"
 	"istio.io/istio/pkg/test"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -104,7 +103,7 @@ func TestFinalStatusCollectionsLifecycle(t *testing.T) {
 	extensionRoute := &gwv1.HTTPRoute{
 		Namespace: "default", Name: "extension-route",
 		Spec: gwv1.HTTPRouteSpec{CommonRouteSpec: gwv1.CommonRouteSpec{ParentRefs: []gwv1.ParentReference{{
-			Group: ptr.Of(gwv1.Group("test.example")), Kind: ptr.Of(gwv1.Kind("TestListenerResource")), Name: "extension", SectionName: ptr.Of(gwv1.SectionName("http")),
+			Group: new(gwv1.Group("test.example")), Kind: new(gwv1.Kind("TestListenerResource")), Name: "extension", SectionName: new(gwv1.SectionName("http")),
 		}}}},
 	}
 	gatewayRoute := &gwv1.HTTPRoute{
@@ -216,7 +215,7 @@ func TestFinalStatusCollectionsLifecycle(t *testing.T) {
 	routes.Reset([]*gwv1.HTTPRoute{extensionRoute, gatewayRoute})
 	check(finalizationTestStatus{AttachedRoutes: 1, Conflicts: 1, Rejected: 1})
 	otherGroupRoute := extensionRoute.DeepCopy()
-	otherGroupRoute.Spec.ParentRefs[0].Group = ptr.Of(gwv1.Group("other.example"))
+	otherGroupRoute.Spec.ParentRefs[0].Group = new(gwv1.Group("other.example"))
 	routes.Reset([]*gwv1.HTTPRoute{otherGroupRoute, gatewayRoute})
 	check(finalizationTestStatus{Conflicts: 1, Rejected: 1})
 	routes.Reset([]*gwv1.HTTPRoute{extensionRoute, gatewayRoute})

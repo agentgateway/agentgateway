@@ -1,49 +1,20 @@
 package apiclient
 
 import (
-	"istio.io/istio/pkg/cluster"
-	"istio.io/istio/pkg/kube"
-	"k8s.io/client-go/rest"
+	"os"
 
-	"github.com/agentgateway/agentgateway/controller/pkg/client/clientset/versioned"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kube"
+	"k8s.io/client-go/rest"
 )
 
-var _ Client = (*client)(nil)
+type Client = kube.Client
 
-type Client interface {
-	kube.Client
-	Core() kube.Client
-	Kgateway() versioned.Interface
-}
-
-type client struct {
-	kube.Client
-	kgateway versioned.Interface
-}
-
-func New(restConfig *rest.Config, clusterID string) (*client, error) {
-	restCfg := kube.NewClientConfigForRestConfig(restConfig)
-	kubeClient, err := kube.NewClient(restCfg, cluster.ID(clusterID))
+func New(restConfig *rest.Config, clusterID string) (Client, error) {
+	c, err := kube.NewClientWithOptions(restConfig, Registry, kube.Options{ClusterID: clusterID, WatchNamespace: os.Getenv("ISTIO_WATCH_NAMESPACE")})
 	if err != nil {
 		return nil, err
 	}
-	cli, err := versioned.NewForConfig(restConfig)
-	if err != nil {
-		return nil, err
-	}
-
-	RegisterTypes()
-	kube.EnableCrdWatcher(kubeClient)
-	return &client{
-		Client:   kubeClient,
-		kgateway: cli,
-	}, nil
-}
-
-func (c *client) Kgateway() versioned.Interface {
-	return c.kgateway
-}
-
-func (c *client) Core() kube.Client {
-	return c.Client
+	c.SetCrdWatcher(kclient.NewCrdWatcher(c, CRDFilter()))
+	return c, nil
 }

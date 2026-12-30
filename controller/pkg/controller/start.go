@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"

@@ -3,7 +3,7 @@ package krtutil
 import (
 	"fmt"
 
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
 )
 
 // UnnamedIndex creates a simple index, keyed by key K, over a collection for O. This is similar to

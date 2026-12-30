@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/agentgateway/krt/kclient"
 	"github.com/stretchr/testify/require"
-	"istio.io/istio/pkg/kube/kclient"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	inf "sigs.k8s.io/gateway-api-inference-extension/api/v1"

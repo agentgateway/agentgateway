@@ -5,9 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/slices"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/ir"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/testutils"
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 	"github.com/agentgateway/agentgateway/controller/pkg/syncer"
 )
 

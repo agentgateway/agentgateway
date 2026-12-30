@@ -3,8 +3,8 @@ package jwks_test
 import (
 	"testing"
 
+	"github.com/agentgateway/krt"
 	"github.com/stretchr/testify/require"
-	"istio.io/istio/pkg/kube/krt"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"

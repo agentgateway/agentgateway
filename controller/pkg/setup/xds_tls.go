@@ -22,9 +22,10 @@ import (
 	"sync"
 	"time"
 
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/kubetypes"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kube"
+	"github.com/agentgateway/krt/kube/kubetypes"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -267,7 +268,7 @@ func (m *xdsTLSMaterial) shouldRefresh(secret *corev1.Secret, lastRV string) boo
 }
 
 func ensureXdsSecret(ctx context.Context, cli apiclient.Client, ns, name string) (*corev1.Secret, error) {
-	secrets := cli.Kube().CoreV1().Secrets(ns)
+	secrets := kube.GetClient[*corev1.Secret, *corev1.SecretList](cli, ns)
 	s, err := secrets.Get(ctx, name, metav1.GetOptions{})
 	if err == nil {
 		return s, nil

@@ -3,12 +3,12 @@ package jwks
 import (
 	"cmp"
 
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/slices"
+	"github.com/agentgateway/krt"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/remotehttp"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 )
 
 var FetchKeyIndexCollectionFunc = krt.WithIndexCollectionFromString(func(s string) remotehttp.FetchKey {

@@ -3,11 +3,12 @@ package remotehttp
 import (
 	"strconv"
 
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
+	"github.com/agentgateway/krt"
 	"k8s.io/apimachinery/pkg/types"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 )
 
 func (r *defaultResolver) serviceTargetSectionMatcher(

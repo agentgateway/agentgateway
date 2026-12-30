@@ -10,15 +10,10 @@ import (
 	"slices"
 	"strings"
 
-	"istio.io/istio/pkg/test"
 	istioassert "istio.io/istio/pkg/test/util/assert"
-	"istio.io/istio/pkg/test/util/yml"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/serializer/yaml"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	apitests "github.com/agentgateway/agentgateway/controller/api/tests"
@@ -28,15 +23,13 @@ import (
 	"github.com/agentgateway/agentgateway/controller/test/testutils"
 )
 
-var decUnstructured = yaml.NewDecodingSerializer(unstructured.UnstructuredJSONScheme)
-
 func (s *Test) applyYAML(contents ...string) {
 	yaml := strings.Join(contents, "\n---\n")
 	done := func() {}
 	if len(contents) > 0 {
 		done = traceStep(s, "applied YAML %q", yaml)
 	}
-	err := s.TestInstallation.ClusterContext.Client.ApplyYAMLContents("", contents...)
+	err := s.E2EClusterContext().ApplyYAML(s.Ctx, contents...)
 	if err != nil {
 		istioassert.NoError(s, fmt.Errorf("failed to apply YAML %q: %w", yaml, err))
 	}
@@ -51,7 +44,7 @@ func (s *Test) applyManifests(manifests ...string) {
 	if len(manifests) > 0 {
 		done = traceStep(s, "applied manifests %v", manifestNames(manifests))
 	}
-	err := s.TestInstallation.ClusterContext.Client.ApplyYAMLFiles("", manifests...)
+	err := s.E2EClusterContext().ApplyYAMLFiles(s.Ctx, manifests...)
 	istioassert.NoError(s, err)
 	done()
 
@@ -157,25 +150,6 @@ func manifestNames(manifests []string) []string {
 	return names
 }
 
-func stripNamespaceResources(t test.Failer, contents ...string) string {
-	cfgs := []string{}
-	for _, data := range contents {
-		for _, yml := range yml.SplitString(data) {
-			obj := &unstructured.Unstructured{}
-			_, gvk, err := decUnstructured.Decode([]byte(yml), nil, obj)
-			if runtime.IsMissingKind(err) {
-				continue
-			}
-			istioassert.NoError(t, err)
-			if gvk.Kind != "Namespace" {
-				cfgs = append(cfgs, yml)
-			}
-		}
-	}
-
-	return strings.Join(cfgs, "\n---\n")
-}
-
 func (s *Test) deleteManifests(manifests ...string) {
 	manifests = interceptManifestFiles(s, s.TestInstallation.GeneratedFiles.TempDir, manifests...)
 	contents := []string{}
@@ -188,14 +162,7 @@ func (s *Test) deleteManifests(manifests ...string) {
 }
 
 func (s *Test) deleteYAML(contents ...string) {
-	nf := stripNamespaceResources(s, contents...)
-	if nf == "" {
-		return
-	}
-	fp := filepath.Join(s.TempDir(), "delete_manifests.yaml")
-	istioassert.NoError(s, os.WriteFile(fp, []byte(nf), 0o600))
-
-	err := s.TestInstallation.ClusterContext.Client.DeleteYAMLFiles("", fp)
+	err := s.E2EClusterContext().DeleteYAML(s.Ctx, contents...)
 	istioassert.NoError(s, err)
 }
 

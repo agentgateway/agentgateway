@@ -4,7 +4,6 @@ package e2e_test
 
 import (
 	"fmt"
-	"io"
 	"regexp"
 	"strings"
 	"testing"
@@ -18,6 +17,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/requestutils/curl"
 	"github.com/agentgateway/agentgateway/controller/test/e2e/base"
 	"github.com/agentgateway/agentgateway/controller/test/e2e/testutils/assertions"
+	"github.com/agentgateway/agentgateway/controller/test/helpers"
 )
 
 const (
@@ -230,13 +230,7 @@ func getGatewayLogs(t base.Test) (string, error) {
 			continue
 		}
 
-		podLogs, err := t.TestInstallation.ClusterContext.Client.PodLogs(
-			t.Ctx,
-			pod.Name,
-			base.Namespace,
-			"agentgateway",
-			false,
-		)
+		podLogs, err := helpers.PodLogs(t.Ctx, t.E2EClusterContext().Client, base.Namespace, pod.Name, "agentgateway")
 		if err != nil {
 			return "", err
 		}
@@ -397,20 +391,7 @@ func getCollectorLogs(t base.Test) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	stream, err := t.TestInstallation.ClusterContext.Client.Kube().CoreV1().
-		Pods(base.Namespace).
-		GetLogs(pod, &corev1.PodLogOptions{}).
-		Stream(t.Ctx)
-	if err != nil {
-		return "", err
-	}
-	defer stream.Close()
-
-	logs, err := io.ReadAll(stream)
-	if err != nil {
-		return "", err
-	}
-	return string(logs), nil
+	return helpers.PodLogs(t.Ctx, t.E2EClusterContext().Client, base.Namespace, pod, "")
 }
 
 func podReady(pod *corev1.Pod) bool {

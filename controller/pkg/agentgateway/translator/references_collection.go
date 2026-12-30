@@ -3,15 +3,15 @@ package translator
 import (
 	"fmt"
 
+	"github.com/agentgateway/krt"
 	"istio.io/istio/pkg/config"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
 	apisettings "github.com/agentgateway/agentgateway/controller/api/settings"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
+	"github.com/agentgateway/agentgateway/controller/pkg/util/sets"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 

@@ -9,13 +9,12 @@ import (
 	"math"
 	"slices"
 
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kube"
 	"istio.io/istio/pkg/config/schema/gvk"
 	"istio.io/istio/pkg/config/schema/gvr"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/ptr"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -35,6 +34,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/collections"
+	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
 	"github.com/agentgateway/agentgateway/controller/pkg/reports"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/kubeutils"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
@@ -200,7 +200,7 @@ func NewGatewayReconciler(
 	}
 
 	// Add a handler to reconcile the parent Gateway when child objects (Deployment, DaemonSet, Service, etc.)
-	parentHandler := controllers.ObjectHandler(controllers.EnqueueForParentHandler(r.queue, gvk.KubernetesGateway))
+	parentHandler := controllers.ObjectHandler(controllers.EnqueueForParentHandler(r.queue, gvk.KubernetesGateway.Kubernetes()))
 	r.deploymentClient.AddEventHandler(parentHandler)
 	r.daemonSetClient.AddEventHandler(parentHandler)
 	r.svcAccountClient.AddEventHandler(parentHandler)
@@ -212,7 +212,7 @@ func NewGatewayReconciler(
 	// this is necessary for two reasons:
 	// 1. we don't Fetch() the GatewayForDeployer, so we must reconcile to prevent a stale reference
 	// 2. if a ListenerSet adds a port to a GatewayForDeployer, we need to deploy the new ports
-	cfg.AgwCollections.GatewaysForDeployer.Register(func(o krt.Event[collections.GatewayForDeployer]) {
+	cfg.AgwCollections.GatewaysForDeployer.Register(func(_ context.Context, o krt.Event[collections.GatewayForDeployer]) {
 		gw := o.Latest()
 		ref := types.NamespacedName{Namespace: gw.Namespace, Name: gw.Name}
 		logger.Debug("explicitly reconciling Gateway for deployer due to GatewayForDeployer change", "ref", ref)

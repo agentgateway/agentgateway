@@ -3,8 +3,8 @@ package translator
 import (
 	"testing"
 
+	"github.com/agentgateway/krt"
 	"github.com/stretchr/testify/assert"
-	"istio.io/istio/pkg/kube/krt"
 	"k8s.io/apimachinery/pkg/types"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 

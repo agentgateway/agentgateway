@@ -5,12 +5,16 @@ package cluster
 import (
 	"os"
 
-	kubelib "istio.io/istio/pkg/kube"
+	"github.com/agentgateway/krt/kube"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/discovery/cached/memory"
+	"k8s.io/client-go/restmapper"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
+	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
 	"github.com/agentgateway/agentgateway/controller/pkg/schemes"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/kubeutils"
 	"github.com/agentgateway/agentgateway/controller/test/testutils"
@@ -43,16 +47,17 @@ func MustKindContextWithScheme(clusterName string, scheme *runtime.Scheme) *Cont
 		panic(err)
 	}
 
-	istio, err := kubelib.NewCLIClient(kubelib.NewClientConfigForRestConfig(restCfg))
+	cli, err := kube.NewClientWithOptions(restCfg, apiclient.Registry, kube.Options{ClusterID: clusterName})
 	if err != nil {
 		panic(err)
 	}
-	istio.SetDefaultApplyNamespace("default")
+	disco := memory.NewMemCacheClientWithContext(discovery.NewDiscoveryClient(cli.RawRESTClient()))
 
 	return &Context{
 		Name:             clusterName,
 		KubeContext:      kubeCtx,
 		ControllerClient: clt,
-		Client:           istio,
+		Client:           cli,
+		mapper:           restmapper.NewDeferredDiscoveryRESTMapperWithContext(disco),
 	}
 }

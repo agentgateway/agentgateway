@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentgateway/krt/kube"
 	"github.com/spf13/pflag"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -101,30 +102,25 @@ func runVirtualkeysToConfigMap(ctx context.Context, out, status io.Writer, kubeC
 }
 
 // virtualkeysDiscoverGVRs returns every namespaced resource served under virtualkeysAPIGroup, across all its versions.
-func virtualkeysDiscoverGVRs(kubeClient kubeutil.CLIClient) ([]schema.GroupVersionResource, error) {
-	groups, err := kubeClient.Kube().Discovery().ServerGroups()
-	if err != nil {
-		return nil, fmt.Errorf("failed to discover API groups: %w", err)
+func virtualkeysDiscoverGVRs(ctx context.Context, kubeClient kubeutil.CLIClient) ([]schema.GroupVersionResource, error) {
+	rc := kubeClient.RawRESTClient()
+	var group metav1.APIGroup
+	err := rc.Get().AbsPath("/apis", virtualkeysAPIGroup).Do(ctx).Into(&group)
+	if apierrors.IsNotFound(err) {
+		return nil, nil
 	}
-
+	if err != nil {
+		return nil, fmt.Errorf("failed to discover %s: %w", virtualkeysAPIGroup, err)
+	}
 	var gvrs []schema.GroupVersionResource
-	for _, group := range groups.Groups {
-		if group.Name != virtualkeysAPIGroup {
-			continue
+	for _, v := range group.Versions {
+		gv := schema.GroupVersion{Group: virtualkeysAPIGroup, Version: v.Version}
+		var resources metav1.APIResourceList
+		if err := rc.Get().AbsPath("/apis", gv.Group, gv.Version).Do(ctx).Into(&resources); err != nil {
+			return nil, fmt.Errorf("failed to discover resources for %s: %w", gv, err)
 		}
-		for _, v := range group.Versions {
-			gv, err := schema.ParseGroupVersion(v.GroupVersion)
-			if err != nil {
-				return nil, fmt.Errorf("invalid group version %q: %w", v.GroupVersion, err)
-			}
-			resources, err := kubeClient.Kube().Discovery().ServerResourcesForGroupVersion(v.GroupVersion)
-			if err != nil {
-				return nil, fmt.Errorf("failed to discover resources for %s: %w", v.GroupVersion, err)
-			}
-			for _, r := range resources.APIResources {
-				if !r.Namespaced || strings.Contains(r.Name, "/") { // skip cluster-scoped resources and subresources
-					continue
-				}
+		for _, r := range resources.APIResources {
+			if r.Namespaced && !strings.Contains(r.Name, "/") {
 				gvrs = append(gvrs, gv.WithResource(r.Name))
 			}
 		}
@@ -133,7 +129,7 @@ func virtualkeysDiscoverGVRs(kubeClient kubeutil.CLIClient) ([]schema.GroupVersi
 }
 
 func virtualkeysLoadCandidates(ctx context.Context, kubeClient kubeutil.CLIClient, namespace, name string) ([]virtualkeysCandidate, error) {
-	gvrs, err := virtualkeysDiscoverGVRs(kubeClient)
+	gvrs, err := virtualkeysDiscoverGVRs(ctx, kubeClient)
 	if err != nil {
 		return nil, err
 	}
@@ -181,6 +177,7 @@ func virtualkeysMigratePolicy(ctx context.Context, out, status io.Writer, kubeCl
 		return false, nil, nil
 	}
 
+	secrets := kube.GetClient[*corev1.Secret, *corev1.SecretList](kubeClient, policy.GetNamespace())
 	var secretNames []string
 	switch {
 	case ak.SecretRef != nil:
@@ -189,7 +186,7 @@ func virtualkeysMigratePolicy(ctx context.Context, out, status io.Writer, kubeCl
 		}
 		secretNames = []string{ak.SecretRef.Name}
 	case ak.SecretSelector != nil:
-		list, err := kubeClient.Kube().CoreV1().Secrets(policy.GetNamespace()).List(ctx, metav1.ListOptions{
+		list, err := secrets.List(ctx, metav1.ListOptions{
 			LabelSelector: metav1.FormatLabelSelector(&metav1.LabelSelector{MatchLabels: ak.SecretSelector.MatchLabels}),
 		})
 		if err != nil {
@@ -204,9 +201,10 @@ func virtualkeysMigratePolicy(ctx context.Context, out, status io.Writer, kubeCl
 	}
 
 	labels := map[string]string{virtualkeysMigratedLabelKey: policy.GetName()}
+	configMaps := kube.GetWriteClient[*corev1.ConfigMap](kubeClient, policy.GetNamespace())
 	var secretsToRemove []string
 	for _, secretName := range secretNames {
-		secret, err := kubeClient.Kube().CoreV1().Secrets(policy.GetNamespace()).Get(ctx, secretName, metav1.GetOptions{})
+		secret, err := secrets.Get(ctx, secretName, metav1.GetOptions{})
 		if err != nil {
 			return false, nil, fmt.Errorf("failed to get Secret %s/%s: %w", policy.GetNamespace(), secretName, err)
 		}
@@ -220,7 +218,7 @@ func virtualkeysMigratePolicy(ctx context.Context, out, status io.Writer, kubeCl
 			if err := printYAML(out, configMap); err != nil {
 				return false, nil, err
 			}
-		} else if _, err := kubeClient.Kube().CoreV1().ConfigMaps(policy.GetNamespace()).Create(ctx, configMap, metav1.CreateOptions{}); err != nil {
+		} else if _, err := configMaps.Create(ctx, configMap, metav1.CreateOptions{}); err != nil {
 			if !apierrors.IsAlreadyExists(err) {
 				return false, nil, fmt.Errorf("failed to create ConfigMap %s/%s: %w", configMap.Namespace, configMap.Name, err)
 			}

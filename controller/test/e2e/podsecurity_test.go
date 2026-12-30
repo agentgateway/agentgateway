@@ -87,5 +87,5 @@ metadata:
   labels:
     pod-security.kubernetes.io/enforce: restricted
 `, installation.InstallNamespace)
-	istioassert.NoError(t, installation.ClusterContext.Client.ApplyYAMLContents("", nsYaml))
+	istioassert.NoError(t, installation.ClusterContext.ApplyYAML(t.Context(), nsYaml))
 }

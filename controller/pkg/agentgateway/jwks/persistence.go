@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kube"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 

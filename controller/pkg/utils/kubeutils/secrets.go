@@ -6,11 +6,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/ptr"
+	"github.com/agentgateway/krt"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 

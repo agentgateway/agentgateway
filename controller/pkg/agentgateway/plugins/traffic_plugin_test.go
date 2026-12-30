@@ -4,11 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"istio.io/istio/pkg/slices"
-
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/ir"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/testutils"
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 )
 
 func TestTrafficPolicies(t *testing.T) {

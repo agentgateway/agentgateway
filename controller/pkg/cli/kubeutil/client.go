@@ -9,28 +9,26 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/agentgateway/krt/kube"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/kubernetes"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/portforward"
 	"k8s.io/client-go/transport/spdy"
 	"k8s.io/streaming/pkg/httpstream"
-	gatewayapiclient "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned"
+	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/cli/flag"
-	agentgatewayclient "github.com/agentgateway/agentgateway/controller/pkg/client/clientset/versioned"
 )
 
 const defaultLocalAddress = "localhost"
 
 type CLIClient interface {
-	Kube() kubernetes.Interface
-	GatewayAPI() gatewayapiclient.Interface
-	Agentgateway() agentgatewayclient.Interface
-	Dynamic() dynamic.Interface
+	kube.ClientGetter
+	RawRESTClient() rest.Interface
 	AgentgatewayRequest(ctx context.Context, podName, podNamespace, method, path string, port int) ([]byte, error)
 	NewPortForwarder(podName, namespace, localAddress string, localPort, podPort int) (PortForwarder, error)
 }
@@ -44,12 +42,25 @@ type PortForwarder interface {
 }
 
 type client struct {
-	restConfig   *rest.Config
-	kube         kubernetes.Interface
-	gatewayAPI   gatewayapiclient.Interface
-	agentgateway agentgatewayclient.Interface
-	dynamic      dynamic.Interface
-	http         *http.Client
+	kube.Client
+	restConfig *rest.Config
+	http       *http.Client
+}
+
+// NewRegistry registers the Kubernetes resources used by agctl and its test clients.
+func NewRegistry() *kube.Registry {
+	reg := kube.NewRegistry()
+	kube.Register[corev1.Pod, corev1.PodList](reg, corev1.SchemeGroupVersion.WithResource("pods"))
+	kube.Register[corev1.Service, corev1.ServiceList](reg, corev1.SchemeGroupVersion.WithResource("services"))
+	kube.Register[corev1.Secret, corev1.SecretList](reg, corev1.SchemeGroupVersion.WithResource("secrets"))
+	kube.Register[corev1.ConfigMap, corev1.ConfigMapList](reg, corev1.SchemeGroupVersion.WithResource("configmaps"))
+	kube.Register[appsv1.Deployment, appsv1.DeploymentList](reg, appsv1.SchemeGroupVersion.WithResource("deployments"))
+	kube.Register[appsv1.ReplicaSet, appsv1.ReplicaSetList](reg, appsv1.SchemeGroupVersion.WithResource("replicasets"))
+	kube.Register[appsv1.StatefulSet, appsv1.StatefulSetList](reg, appsv1.SchemeGroupVersion.WithResource("statefulsets"))
+	kube.Register[appsv1.DaemonSet, appsv1.DaemonSetList](reg, appsv1.SchemeGroupVersion.WithResource("daemonsets"))
+	kube.Register[gwv1.Gateway, gwv1.GatewayList](reg, schema.GroupVersion(gwv1.GroupVersion).WithResource("gateways"))
+	reg.Scheme.AddKnownTypes(corev1.SchemeGroupVersion, &corev1.PodLogOptions{})
+	return reg
 }
 
 func NewCLIClient() (CLIClient, error) {
@@ -65,47 +76,11 @@ func NewCLIClient() (CLIClient, error) {
 	restConfig.QPS = 50
 	restConfig.Burst = 100
 
-	kubeClient, err := kubernetes.NewForConfig(restConfig)
+	kubeClient, err := kube.NewClient(restConfig, NewRegistry())
 	if err != nil {
 		return nil, fmt.Errorf("failed to build Kubernetes client: %w", err)
 	}
-	gatewayClient, err := gatewayapiclient.NewForConfig(restConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to build Gateway API client: %w", err)
-	}
-	agentgatewayClient, err := agentgatewayclient.NewForConfig(restConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to build Agentgateway client: %w", err)
-	}
-	dynamicClient, err := dynamic.NewForConfig(restConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to build dynamic client: %w", err)
-	}
-
-	return &client{
-		restConfig:   restConfig,
-		kube:         kubeClient,
-		gatewayAPI:   gatewayClient,
-		agentgateway: agentgatewayClient,
-		dynamic:      dynamicClient,
-		http:         http.DefaultClient,
-	}, nil
-}
-
-func (c *client) Kube() kubernetes.Interface {
-	return c.kube
-}
-
-func (c *client) GatewayAPI() gatewayapiclient.Interface {
-	return c.gatewayAPI
-}
-
-func (c *client) Agentgateway() agentgatewayclient.Interface {
-	return c.agentgateway
-}
-
-func (c *client) Dynamic() dynamic.Interface {
-	return c.dynamic
+	return &client{Client: kubeClient, restConfig: restConfig, http: http.DefaultClient}, nil
 }
 
 func (c *client) AgentgatewayRequest(ctx context.Context, podName, podNamespace, method, path string, port int) ([]byte, error) {
@@ -155,7 +130,7 @@ func (c *client) NewPortForwarder(podName, namespace, localAddress string, local
 	return &forwarder{
 		stopCh:       make(chan struct{}),
 		restConfig:   c.restConfig,
-		kube:         c.kube,
+		kube:         c.Client,
 		podName:      podName,
 		namespace:    namespace,
 		localAddress: localAddress,
@@ -167,7 +142,7 @@ func (c *client) NewPortForwarder(podName, namespace, localAddress string, local
 type forwarder struct {
 	stopCh       chan struct{}
 	restConfig   *rest.Config
-	kube         kubernetes.Interface
+	kube         kube.ClientGetter
 	podName      string
 	namespace    string
 	localAddress string
@@ -232,7 +207,7 @@ func (f *forwarder) WaitForStop() {
 }
 
 func (f *forwarder) buildK8sPortForwarder(readyCh chan struct{}) (*portforward.PortForwarder, error) {
-	pod, err := f.kube.CoreV1().Pods(f.namespace).Get(context.Background(), f.podName, metav1.GetOptions{})
+	pod, err := kube.GetClient[*corev1.Pod, *corev1.PodList](f.kube, f.namespace).Get(context.Background(), f.podName, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("failed retrieving pod/%s in namespace %q: %w", f.podName, f.namespace, err)
 	}
@@ -240,7 +215,7 @@ func (f *forwarder) buildK8sPortForwarder(readyCh chan struct{}) (*portforward.P
 		return nil, fmt.Errorf("pod is not running. Status=%v", pod.Status.Phase)
 	}
 
-	req := f.kube.CoreV1().RESTClient().Post().Resource("pods").Namespace(f.namespace).Name(f.podName).SubResource("portforward")
+	req := f.kube.RESTClientFor(corev1.SchemeGroupVersion).Post().Resource("pods").Namespace(f.namespace).Name(f.podName).SubResource("portforward")
 	roundTripper, upgrader, err := spdy.RoundTripperFor(f.restConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failure creating roundtripper: %w", err)

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
 )
 
 type missingKeysetError struct {

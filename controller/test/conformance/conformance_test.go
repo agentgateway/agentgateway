@@ -13,31 +13,33 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentgateway/krt/kube"
 	corev1 "k8s.io/api/core/v1"
-	apiextensionsclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/config"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	"sigs.k8s.io/gateway-api/conformance"
 	"sigs.k8s.io/gateway-api/conformance/tests"
 	"sigs.k8s.io/gateway-api/conformance/utils/suite"
 	"sigs.k8s.io/gateway-api/pkg/features"
 	"sigs.k8s.io/yaml"
+
+	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
 )
 
 func TestConformance(t *testing.T) {
 	options := conformance.DefaultOptions(t)
+	cli, err := kube.NewClient(options.RestConfig, apiclient.Registry)
+	if err != nil {
+		t.Fatalf("Failed to create Kubernetes client: %v", err)
+	}
+	defer cli.Shutdown()
 
 	// Auto-detect the Gateway API channel by checking installed CRDs
-	channel, err := detectGatewayAPIChannel()
+	channel, err := detectGatewayAPIChannel(t.Context(), cli)
 	if err != nil {
 		t.Logf("Failed to detect Gateway API channel, defaulting to experimental: %v", err)
 		channel = features.FeatureChannelExperimental
@@ -51,7 +53,7 @@ func TestConformance(t *testing.T) {
 		profiles.Insert(suite.GatewayTLSConformanceProfileName)
 	}
 	options.ConformanceProfiles = profiles.UnsortedList()
-	sf, err := fetchGatewayClassSupportedFeatures(options.GatewayClassName)
+	sf, err := fetchGatewayClassSupportedFeatures(t.Context(), cli, options.GatewayClassName)
 	if err != nil {
 		t.Fatalf("Failed to fetch GatewayClass supported features: %v", err)
 	}
@@ -62,7 +64,7 @@ func TestConformance(t *testing.T) {
 		exemptExperimentalFeatures(&options)
 	}
 
-	ip, err := guessMetallbAddress()
+	ip, err := guessMetallbAddress(t.Context(), cli)
 	if err == nil {
 		options.UsableNetworkAddresses = []gwv1.GatewaySpecAddress{
 			{
@@ -112,21 +114,12 @@ func exemptExperimentalFeatures(options *suite.ConformanceOptions) {
 	}
 }
 
-func fetchGatewayClassSupportedFeatures(gatewayClassName string) (suite.FeaturesSet, error) {
-	cfg, err := config.GetConfig()
-	if err != nil {
-		return nil, err
-	}
-	client, err := client.New(cfg, client.Options{})
-	if err != nil {
-		return nil, err
-	}
-
+func fetchGatewayClassSupportedFeatures(ctx context.Context, cli kube.ClientGetter, gatewayClassName string) (suite.FeaturesSet, error) {
 	if gatewayClassName == "" {
 		return nil, fmt.Errorf("GatewayClass name must be provided to fetch supported features")
 	}
-	gwc := &gwv1.GatewayClass{}
-	if err := client.Get(context.TODO(), types.NamespacedName{Name: gatewayClassName}, gwc); err != nil {
+	gwc, err := kube.GetClient[*gwv1.GatewayClass, *gwv1.GatewayClassList](cli, "").Get(ctx, gatewayClassName, metav1.GetOptions{})
+	if err != nil {
 		return nil, fmt.Errorf("fetchGatewayClassSupportedFeatures(): %w", err)
 	}
 
@@ -148,19 +141,11 @@ func fetchGatewayClassSupportedFeatures(gatewayClassName string) (suite.Features
 }
 
 // detectGatewayAPIChannel checks which Gateway API CRDs are installed to determine the channel
-func detectGatewayAPIChannel() (string, error) {
-	cfg, err := config.GetConfig()
-	if err != nil {
-		return "", err
-	}
-	clientset, err := apiextensionsclient.NewForConfig(cfg)
-	if err != nil {
-		return "", err
-	}
-
+func detectGatewayAPIChannel(ctx context.Context, cli kube.ClientGetter) (string, error) {
 	// Check the gateway.networking.k8s.io/channel annotation on HTTPRoute CRD
-	crd, err := clientset.ApiextensionsV1().CustomResourceDefinitions().Get(
-		context.Background(),
+	crds := kube.GetClient[*apiextensionsv1.CustomResourceDefinition, *apiextensionsv1.CustomResourceDefinitionList](cli, "")
+	crd, err := crds.Get(
+		ctx,
 		"httproutes.gateway.networking.k8s.io",
 		metav1.GetOptions{},
 	)
@@ -189,20 +174,15 @@ func featureSetToCommaSeparatedString(featureSet sets.Set[features.Feature]) str
 // 1. IPAddressPool CRD (metallb.io/v1beta1) - newer format
 // 2. ConfigMap in metallb-system namespace - older format
 // Returns an IPv4 address from the end of the range/list, or an error if not found.
-func guessMetallbAddress() (string, error) {
-	cfg, err := config.GetConfig()
-	if err != nil {
-		return "", fmt.Errorf("failed to get kubeconfig: %w", err)
-	}
-
+func guessMetallbAddress(ctx context.Context, cli kube.ClientGetter) (string, error) {
 	// Try IPAddressPool CRD format first (newer format)
-	address, err := guessFromIPAddressPool(cfg)
+	address, err := guessFromIPAddressPool(ctx, cli)
 	if err == nil {
 		return address, nil
 	}
 
 	// Fall back to ConfigMap format (older format)
-	address, configMapErr := guessFromConfigMap(cfg)
+	address, configMapErr := guessFromConfigMap(ctx, cli)
 	if configMapErr != nil {
 		return "", fmt.Errorf("failed to guess address from both IPAddressPool and ConfigMap: %w", errors.Join(err, configMapErr))
 	}
@@ -211,24 +191,19 @@ func guessMetallbAddress() (string, error) {
 }
 
 // guessFromIPAddressPool tries to get an address from IPAddressPool CRD resources
-func guessFromIPAddressPool(cfg *rest.Config) (string, error) {
-	dynamicClient, err := dynamic.NewForConfig(cfg)
-	if err != nil {
-		return "", fmt.Errorf("failed to create dynamic client: %w", err)
-	}
-
+func guessFromIPAddressPool(ctx context.Context, cli kube.ClientGetter) (string, error) {
 	gvr := schema.GroupVersionResource{
 		Group:    "metallb.io",
 		Version:  "v1beta1",
 		Resource: "ipaddresspools",
 	}
 
-	poolList, err := dynamicClient.Resource(gvr).List(context.Background(), metav1.ListOptions{})
+	poolList, err := cli.Dynamic().Resource(gvr).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return "", fmt.Errorf("failed to list IPAddressPools: %w", err)
 	}
 
-	usedAddresses, err := usedLoadBalancerAddresses(cfg)
+	usedAddresses, err := usedLoadBalancerAddresses(ctx, cli)
 	if err != nil {
 		return "", fmt.Errorf("failed to list used LoadBalancer addresses: %w", err)
 	}
@@ -258,13 +233,8 @@ func guessFromIPAddressPool(cfg *rest.Config) (string, error) {
 }
 
 // guessFromConfigMap tries to get an address from the ConfigMap format
-func guessFromConfigMap(cfg *rest.Config) (string, error) {
-	clientset, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		return "", fmt.Errorf("failed to create clientset: %w", err)
-	}
-
-	cm, err := clientset.CoreV1().ConfigMaps("metallb-system").Get(context.Background(), "config", metav1.GetOptions{})
+func guessFromConfigMap(ctx context.Context, cli kube.ClientGetter) (string, error) {
+	cm, err := kube.GetClient[*corev1.ConfigMap, *corev1.ConfigMapList](cli, "metallb-system").Get(ctx, "config", metav1.GetOptions{})
 	if err != nil {
 		return "", fmt.Errorf("failed to get ConfigMap: %w", err)
 	}
@@ -301,7 +271,7 @@ func guessFromConfigMap(cfg *rest.Config) (string, error) {
 		return "", fmt.Errorf("no addresses found in ConfigMap")
 	}
 
-	usedAddresses, err := usedLoadBalancerAddresses(cfg)
+	usedAddresses, err := usedLoadBalancerAddresses(ctx, cli)
 	if err != nil {
 		return "", fmt.Errorf("failed to list used LoadBalancer addresses: %w", err)
 	}
@@ -430,12 +400,8 @@ func lastIPv4InPrefix(prefix netip.Prefix) (netip.Addr, bool) {
 	}), true
 }
 
-func usedLoadBalancerAddresses(cfg *rest.Config) (map[string]struct{}, error) {
-	clientset, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create clientset: %w", err)
-	}
-	services, err := clientset.CoreV1().Services("").List(context.Background(), metav1.ListOptions{})
+func usedLoadBalancerAddresses(ctx context.Context, cli kube.ClientGetter) (map[string]struct{}, error) {
+	services, err := kube.GetClient[*corev1.Service, *corev1.ServiceList](cli, metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}

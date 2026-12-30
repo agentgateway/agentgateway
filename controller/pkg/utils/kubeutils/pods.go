@@ -3,18 +3,19 @@ package kubeutils
 import (
 	"context"
 
+	"github.com/agentgateway/krt/kube"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/client-go/kubernetes"
 )
 
 // GetReadyPodsForDeployment gets all pods backing a deployment that are running and ready
 // This function should be preferred over GetPodsForDeployment
 func GetReadyPodsForDeployment(
 	ctx context.Context,
-	kubeClient *kubernetes.Clientset,
+	kubeClient kube.ClientGetter,
 	deploy metav1.ObjectMeta,
 ) ([]string, error) {
 	// This predicate will return true if and only if the pod is ready
@@ -33,11 +34,12 @@ func GetReadyPodsForDeployment(
 // GetPodsForDeploymentWithPredicate gets all pods backing a deployment that are running and satisfy the predicate function
 func GetPodsForDeploymentWithPredicate(
 	ctx context.Context,
-	kubeClient *kubernetes.Clientset,
+	kubeClient kube.ClientGetter,
 	deploy metav1.ObjectMeta,
 	predicate func(pod corev1.Pod) bool,
 ) ([]string, error) {
-	deployment, err := kubeClient.AppsV1().Deployments(deploy.GetNamespace()).Get(ctx, deploy.GetName(), metav1.GetOptions{})
+	deployments := kube.GetClient[*appsv1.Deployment, *appsv1.DeploymentList](kubeClient, deploy.GetNamespace())
+	deployment, err := deployments.Get(ctx, deploy.GetName(), metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +49,8 @@ func GetPodsForDeploymentWithPredicate(
 		FieldSelector: fields.Set{"status.phase": "Running"}.AsSelector().String(),
 	}
 
-	podList, err := kubeClient.CoreV1().Pods(deploy.GetNamespace()).List(ctx, listOptions)
+	pods := kube.GetClient[*corev1.Pod, *corev1.PodList](kubeClient, deploy.GetNamespace())
+	podList, err := pods.List(ctx, listOptions)
 	if err != nil {
 		return nil, err
 	}

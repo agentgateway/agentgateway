@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kube"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/test"
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
@@ -19,14 +19,13 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/kubernetes"
-	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/annotations"
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	agwplugins "github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
+	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient/fake"
 	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/collections"
@@ -815,7 +814,7 @@ const (
 	generatedSessionKey = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100"
 )
 
-func newTestSessionKeys(t *testing.T, cached []common.KubeObject, kube kubernetes.Interface) *SessionKeys {
+func newTestSessionKeys(t *testing.T, cached []common.KubeObject, kube kube.ClientGetter) *SessionKeys {
 	t.Helper()
 	sessionKeys := NewSessionKeys(newSyncedSecretClient(t, cached...), kube)
 	sessionKeys.SetGenerator(func() (string, error) {
@@ -853,7 +852,7 @@ func TestSessionKeysGet_CachedKey(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			secret := newTestSessionKeySecret(test.cachedKey, "gw-uid")
-			sessionKeys := newTestSessionKeys(t, []common.KubeObject{secret}, k8sfake.NewClientset())
+			sessionKeys := newTestSessionKeys(t, []common.KubeObject{secret}, kube.NewFakeClient(apiclient.Registry))
 			gw := &gwv1.Gateway{Name: "gw", Namespace: "default", UID: "gw-uid"}
 
 			key, err := sessionKeys.Get(context.Background(), gw)
@@ -868,8 +867,8 @@ func TestSessionKeysGet_CachedKey(t *testing.T) {
 }
 
 func TestSessionKeysGet_CreatesSecret(t *testing.T) {
-	kube := k8sfake.NewClientset()
-	sessionKeys := newTestSessionKeys(t, nil, kube)
+	cli := kube.NewFakeClient(apiclient.Registry)
+	sessionKeys := newTestSessionKeys(t, nil, cli)
 	gw := &gwv1.Gateway{
 		Name:      "gw",
 		Namespace: "default",
@@ -883,7 +882,7 @@ func TestSessionKeysGet_CreatesSecret(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, generatedSessionKey, key)
 
-	secret, err := kube.CoreV1().Secrets("default").Get(context.Background(), "gw-session-key", metav1.GetOptions{})
+	secret, err := kube.GetClient[*corev1.Secret, *corev1.SecretList](cli, "default").Get(context.Background(), "gw-session-key", metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, generatedSessionKey, string(secret.Data["key"]))
 	assert.Equal(t, corev1.SecretTypeOpaque, secret.Type)
@@ -897,30 +896,30 @@ func TestSessionKeysGet_CreatesSecret(t *testing.T) {
 // The cache can miss a Secret an earlier reconcile created. The existing key must
 // win over a newly generated one, or the proxy restarts with a different key.
 func TestSessionKeysGet_StaleCacheKeepsExistingKey(t *testing.T) {
-	kube := k8sfake.NewClientset(newTestSessionKeySecret(testSessionKey, "gw-uid"))
-	sessionKeys := newTestSessionKeys(t, nil, kube)
+	cli := kube.NewFakeClient(apiclient.Registry, newTestSessionKeySecret(testSessionKey, "gw-uid"))
+	sessionKeys := newTestSessionKeys(t, nil, cli)
 	gw := &gwv1.Gateway{Name: "gw", Namespace: "default", UID: "gw-uid"}
 
 	key, err := sessionKeys.Get(context.Background(), gw)
 	require.NoError(t, err)
 	assert.Equal(t, testSessionKey, key)
 
-	secret, err := kube.CoreV1().Secrets("default").Get(context.Background(), "gw-session-key", metav1.GetOptions{})
+	secret, err := kube.GetClient[*corev1.Secret, *corev1.SecretList](cli, "default").Get(context.Background(), "gw-session-key", metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, testSessionKey, string(secret.Data["key"]))
 }
 
 func TestSessionKeysGet_UpdatesStaleOwner(t *testing.T) {
 	secret := newTestSessionKeySecret(testSessionKey, "old-gw-uid")
-	kube := k8sfake.NewClientset(secret.DeepCopy())
-	sessionKeys := newTestSessionKeys(t, []common.KubeObject{secret}, kube)
+	cli := kube.NewFakeClient(apiclient.Registry, secret.DeepCopy())
+	sessionKeys := newTestSessionKeys(t, []common.KubeObject{secret}, cli)
 	gw := &gwv1.Gateway{Name: "gw", Namespace: "default", UID: "new-gw-uid"}
 
 	key, err := sessionKeys.Get(context.Background(), gw)
 	require.NoError(t, err)
 	assert.Equal(t, testSessionKey, key)
 
-	updated, err := kube.CoreV1().Secrets("default").Get(context.Background(), "gw-session-key", metav1.GetOptions{})
+	updated, err := kube.GetClient[*corev1.Secret, *corev1.SecretList](cli, "default").Get(context.Background(), "gw-session-key", metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, testSessionKey, string(updated.Data["key"]))
 	controller := metav1.GetControllerOf(updated)

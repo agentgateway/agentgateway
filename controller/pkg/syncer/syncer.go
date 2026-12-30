@@ -6,15 +6,10 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	securityclient "istio.io/client-go/pkg/apis/security/v1"
+	"github.com/agentgateway/krt"
 	"istio.io/istio/pilot/pkg/model"
-	"istio.io/istio/pilot/pkg/serviceregistry/ambient"
 	"istio.io/istio/pkg/cluster"
 	"istio.io/istio/pkg/config/mesh"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/maps"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
 	"istio.io/istio/pkg/workloadapi"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -28,11 +23,15 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/translator"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
+	"github.com/agentgateway/agentgateway/controller/pkg/ambient"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
 	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/deployer"
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
+	"github.com/agentgateway/agentgateway/controller/pkg/maps"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
+	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 	"github.com/agentgateway/agentgateway/controller/pkg/syncer/krtxds"
 	"github.com/agentgateway/agentgateway/controller/pkg/syncer/nack"
 	"github.com/agentgateway/agentgateway/controller/pkg/syncer/status"
@@ -885,62 +884,45 @@ func (s *Syncer) buildListenerFromGateway(obj *translator.GatewayListener) *agwi
 	}, translator.AgwListener{Listener: l}))
 }
 
-// defaultBuildAddressCollections is the default implementation for building address collections
-// using the istio ambient builder. It can be passed via WithBuildAddressCollections to the syncer.
+// defaultBuildAddressCollections builds xDS addresses from the ambient service and workload collections.
 func defaultBuildAddressCollections(cols *plugins.AgwCollections, krtopts krtutil.KrtOptions) (krt.Collection[Address], func() bool) {
-	opts := krtopts.WithPrefix("addresses").ToIstio()
+	opts := krt.NewOptionsBuilder(krtopts.Stop, "addresses", krtopts.Debugger)
 	clusterId := cluster.ID(cols.IstioClusterId)
-	Networks := ambient.BuildNetworkCollections(cols.Namespaces, cols.Gateways, ambient.Options{
+	networks := ambient.BuildNetworkCollections(cols.Namespaces, cols.Gateways, ambient.Options{
 		SystemNamespace: cols.IstioNamespace,
 		ClusterID:       clusterId,
 	}, opts)
 	builder := ambient.Builder{
 		DomainSuffix: kubeutils.GetClusterDomainName(),
 		ClusterID:    clusterId,
-		Networks:     Networks,
-		Flags: ambient.FeatureFlags{
-			EnableK8SServiceSelectWorkloadEntries: true,
-			EnableMtlsTransportProtocol:           true,
-		},
+		Networks:     networks,
 	}
 
 	meshConfig := cols.MeshConfig
 	if meshConfig == nil {
 		defaultConfig := ambient.MeshConfig{MeshConfig: mesh.DefaultMeshConfig()}
-		meshConfig = krt.NewStatic(&defaultConfig, true, krtopts.ToOptions("addresses/DefaultMeshConfig")...)
+		meshConfig = krt.NewStatic(&defaultConfig, true, opts.WithName("DefaultMeshConfig")...)
 	}
-	serviceEntryVisibility := model.ServiceEntryVisibilityCollection(meshConfig.AsCollection(), opts)
 
-	waypoints := builder.WaypointsCollection(cols.Gateways, cols.GatewayClasses, cols.Pods, opts)
+	waypoints := builder.WaypointsCollection(cols.Gateways, cols.GatewayClasses, opts)
 	services := builder.ServicesCollection(
 		cols.Services,
 		cols.ServiceEntries,
 		waypoints,
 		cols.Namespaces,
 		meshConfig,
-		serviceEntryVisibility,
 		opts,
-		true,
 	)
-	// Istio doesn't include InferencePools, but we need them; add our own after the Istio build
 	inferencePoolsInfo := krt.NewPointerCollection(cols.InferencePools, InferencePoolBuilder(),
-		krtopts.ToOptions("addresses/InferencePoolServices")...)
-	services = krt.JoinCollection([]krt.Collection[*model.ServiceInfo]{services, inferencePoolsInfo}, append(krtopts.ToOptions("addresses/ServicesWithInferencePools"), krt.WithJoinUnchecked())...)
+		opts.WithName("InferencePoolServices")...)
+	services = krt.JoinCollection([]krt.Collection[*model.ServiceInfo]{services, inferencePoolsInfo},
+		append(opts.WithName("ServicesWithInferencePools"), krt.WithJoinUnchecked())...)
 
 	nodeLocality := ambient.NodesCollection(cols.Nodes, opts.WithName("NodeLocality")...)
 	workloads := builder.WorkloadsCollection(
 		cols.Pods,
 		nodeLocality,
 		meshConfig,
-		// Authz/Authn are not use for agentgateway, ignore
-		krt.NewIndex(
-			krt.NewDisabledCollection[model.WorkloadAuthorization](krtopts.ToOptions("addresses/DisabledWorkloadAuthorization")...),
-			"byNS",
-			func(model.WorkloadAuthorization) []string { return nil },
-		),
-		krt.NewNamespaceIndex(
-			krt.NewDisabledCollection[*securityclient.PeerAuthentication](krtopts.ToOptions("addresses/DisabledPeerAuthentication")...),
-		),
 		waypoints,
 		services,
 		cols.WorkloadEntries,
@@ -952,12 +934,12 @@ func defaultBuildAddressCollections(cols *plugins.AgwCollections, krtopts krtuti
 
 	workloadAddresses := krt.MapCollection(workloads, func(t *model.WorkloadInfo) Address {
 		return Address{Workload: t}
-	}, krtopts.ToOptions("addresses/WorkloadAddresses")...)
+	}, opts.WithName("WorkloadAddresses")...)
 	svcAddresses := krt.MapCollection(services, func(t *model.ServiceInfo) Address {
 		return Address{Service: t}
-	}, krtopts.ToOptions("addresses/ServiceAddresses")...)
+	}, opts.WithName("ServiceAddresses")...)
 
-	adpAddresses := krt.JoinCollection([]krt.Collection[Address]{svcAddresses, workloadAddresses}, krtopts.ToOptions("addresses/All")...)
+	adpAddresses := krt.JoinCollection([]krt.Collection[Address]{svcAddresses, workloadAddresses}, opts.WithName("All")...)
 	return adpAddresses, func() bool { return true }
 }
 

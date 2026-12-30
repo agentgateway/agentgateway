@@ -1,11 +1,12 @@
 package remotehttp_test
 
 import (
+	"context"
 	"crypto/x509"
 	"testing"
 
+	"github.com/agentgateway/krt"
 	"github.com/stretchr/testify/require"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/test"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -149,7 +150,7 @@ func TestResolveClusterTrustBundleCAReactsToRotation(t *testing.T) {
 	}, krt.WithStop(stop))
 
 	hashes := make(chan resolvedCABundleHash, 2)
-	registration := resolved.Register(func(event krt.Event[resolvedCABundleHash]) {
+	registration := resolved.Register(func(_ context.Context, event krt.Event[resolvedCABundleHash]) {
 		hashes <- event.Latest()
 	})
 	t.Cleanup(registration.UnregisterHandler)

@@ -1,7 +1,7 @@
 package deployer
 
 import (
-	"istio.io/istio/pkg/kube"
+	"github.com/agentgateway/krt/kube"
 	"istio.io/istio/pkg/test"
 	"istio.io/istio/pkg/test/util/assert"
 
@@ -25,6 +25,7 @@ func NewAgwColsWithSettings(t test.Failer, settings apisettings.Settings, initOb
 	krtopts := krtutil.NewKrtOptions(ctx.Done(), nil)
 	clt := fake.NewClient(t, initObjs...)
 	c, err := plugins.NewAgwCollections(
+		ctx,
 		krtopts,
 		clt,
 		wellknown.DefaultAgwControllerName,

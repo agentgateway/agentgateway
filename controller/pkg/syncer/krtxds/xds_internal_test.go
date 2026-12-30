@@ -7,7 +7,6 @@ import (
 	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"istio.io/istio/pilot/pkg/model"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/metrics/metricstest"
 )
@@ -50,7 +49,7 @@ func TestDiagnosticFeedback(t *testing.T) {
 			xdsWarningsTotal.Reset()
 			xdsRejectsTotal.Add(0)
 			xdsWarningsTotal.Add(0)
-			con := &Connection{proxy: &Proxy{WatchedResources: map[string]*model.WatchedResource{
+			con := &Connection{proxy: &Proxy{WatchedResources: map[string]*WatchedResource{
 				typeURL: {TypeUrl: typeURL, NonceSent: "nonce", LastError: "previous error"},
 			}}}
 			req := &discovery.DeltaDiscoveryRequest{
@@ -88,8 +87,8 @@ func TestDiagnosticFeedback(t *testing.T) {
 func TestDiagnosticFeedbackWithoutWatch(t *testing.T) {
 	const typeURL = TargetTypeResourceUrl
 	server := &DiscoveryServer{}
-	unwatched := &Connection{proxy: &Proxy{WatchedResources: map[string]*model.WatchedResource{}}}
-	watching := &Connection{proxy: &Proxy{WatchedResources: map[string]*model.WatchedResource{
+	unwatched := &Connection{proxy: &Proxy{WatchedResources: map[string]*WatchedResource{}}}
+	watching := &Connection{proxy: &Proxy{WatchedResources: map[string]*WatchedResource{
 		typeURL: {TypeUrl: typeURL, NonceSent: "nonce", LastError: "previous error"},
 	}}}
 

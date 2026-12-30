@@ -5,14 +5,12 @@ import (
 	"math"
 	"time"
 
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/kclient"
 	"golang.org/x/time/rate"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/util/sets"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
@@ -20,6 +18,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/remotehttp"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
+	"github.com/agentgateway/agentgateway/controller/pkg/util/sets"
 )
 
 // ConfigMapController synchronizes persisted JWKS keysets to ConfigMaps.
@@ -35,7 +34,6 @@ type ConfigMapController struct {
 	store               *Store
 	deploymentNamespace string
 	storePrefix         string
-	reconcileCtx        context.Context
 	waitForSync         []cache.InformerSynced
 }
 
@@ -82,17 +80,15 @@ func (jcm *ConfigMapController) Init(ctx context.Context) {
 }
 
 func (jcm *ConfigMapController) Start(ctx context.Context) error {
-	jcm.reconcileCtx = ctx
-
 	cmLogger.Info("waiting for cache to sync")
-	jcm.apiClient.Core().WaitForCacheSync(
+	jcm.apiClient.WaitForCacheSync(
 		"kube jwks store ConfigMap syncer",
 		ctx.Done(),
 		jcm.waitForSync...,
 	)
 
 	cmLogger.Info("starting jwks store ConfigMap controller")
-	persistedRegistration := jcm.persistedEntries.entries.Register(func(event krt.Event[PersistedEntry]) {
+	persistedRegistration := jcm.persistedEntries.entries.Register(func(_ context.Context, event krt.Event[PersistedEntry]) {
 		jcm.enqueuePersistedEntry(event.Old)
 		jcm.enqueuePersistedEntry(event.New)
 	})
@@ -122,21 +118,17 @@ func (jcm *ConfigMapController) Start(ctx context.Context) error {
 
 func (jcm *ConfigMapController) Reconcile(req types.NamespacedName) error {
 	cmLogger.Debug("syncing jwks store to ConfigMap(s)")
-	ctx := jcm.reconcileCtx
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	requestKey := remotehttp.FetchKey(req.Name)
 	plan := planConfigMapSync(requestKey, jcm.persistedEntries.entriesForRequestKey(requestKey), jcm.storePrefix, jcm.store.JwksByRequestKey)
 
 	if plan.keyset != nil {
-		if err := jcm.upsertConfigMap(ctx, req.Namespace, plan.upsertName, *plan.keyset); err != nil {
+		if err := jcm.upsertConfigMap(plan.upsertName, *plan.keyset); err != nil {
 			return err
 		}
 	}
 	for _, deleteName := range plan.deleteNames {
 		cmLogger.Debug("deleting ConfigMap", "name", deleteName)
-		err := jcm.apiClient.Kube().CoreV1().ConfigMaps(req.Namespace).Delete(ctx, deleteName, metav1.DeleteOptions{})
+		err := jcm.cmClient.Delete(deleteName, jcm.deploymentNamespace)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return err
 		}
@@ -170,8 +162,8 @@ func (jcm *ConfigMapController) enqueuePersistedEntry(entry *PersistedEntry) {
 	jcm.eventQueue.Add(requestQueueKey(jcm.deploymentNamespace, requestKey))
 }
 
-func (jcm *ConfigMapController) upsertConfigMap(ctx context.Context, namespace, name string, keyset Keyset) error {
-	existingCm := jcm.cmClient.Get(name, namespace)
+func (jcm *ConfigMapController) upsertConfigMap(name string, keyset Keyset) error {
+	existingCm := jcm.cmClient.Get(name, jcm.deploymentNamespace).DeepCopy()
 	if existingCm == nil {
 		cmLogger.Debug("creating ConfigMap", "name", name)
 		newCm := jcm.newJwksStoreConfigMap(name)
@@ -180,7 +172,7 @@ func (jcm *ConfigMapController) upsertConfigMap(ctx context.Context, namespace, 
 			return err
 		}
 
-		if _, err := jcm.apiClient.Kube().CoreV1().ConfigMaps(namespace).Create(ctx, newCm, metav1.CreateOptions{}); err != nil {
+		if _, err := jcm.cmClient.Create(newCm); err != nil {
 			cmLogger.Error("error creating ConfigMap", "error", err)
 			return err
 		}
@@ -192,7 +184,7 @@ func (jcm *ConfigMapController) upsertConfigMap(ctx context.Context, namespace, 
 		cmLogger.Error("error updating ConfigMap", "error", err)
 		return err
 	}
-	if _, err := jcm.apiClient.Kube().CoreV1().ConfigMaps(namespace).Update(ctx, existingCm, metav1.UpdateOptions{}); err != nil {
+	if _, err := jcm.cmClient.Update(existingCm); err != nil {
 		cmLogger.Error("error updating jwks ConfigMap", "error", err)
 		return err
 	}

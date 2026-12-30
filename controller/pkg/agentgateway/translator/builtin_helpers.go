@@ -5,12 +5,12 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/types/known/durationpb"
-	"istio.io/istio/pkg/ptr"
 	infv1 "sigs.k8s.io/gateway-api-inference-extension/api/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/api"
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
 )
 
 // ApplyTimeouts applies timeouts to an agw route

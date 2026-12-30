@@ -10,13 +10,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/kclient"
 	"github.com/soheilhy/cmux"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/krt"
 	istiolog "istio.io/istio/pkg/log"
 	"istio.io/istio/pkg/security"
-	"istio.io/istio/pkg/util/sets"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -42,6 +40,7 @@ import (
 	_ "github.com/agentgateway/agentgateway/controller/pkg/schemes"
 	"github.com/agentgateway/agentgateway/controller/pkg/syncer"
 	"github.com/agentgateway/agentgateway/controller/pkg/syncer/krtxds"
+	"github.com/agentgateway/agentgateway/controller/pkg/util/sets"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/kubeutils"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/namespaces"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
@@ -140,7 +139,7 @@ func New(opts Options) (*setup, error) {
 	if s.CtrlMgrOptions == nil {
 		s.CtrlMgrOptions = func(context.Context) *ManagerOptions {
 			return &ManagerOptions{
-				Scheme:                  kube.IstioScheme,
+				Scheme:                  apiclient.Registry.Scheme,
 				HealthProbeBindAddress:  ":9093",
 				MetricsBindAddress:      ":9092",
 				LeaderElectionNamespace: namespaces.GetPodNamespace(),
@@ -177,7 +176,7 @@ func (s *setup) Start(ctx context.Context) error {
 	metrics.SetActive(opts.MetricsBindAddress != "" && opts.MetricsBindAddress != "0")
 
 	authenticators := []security.Authenticator{
-		NewKubeJWTAuthenticator(s.APIClient.Kube()),
+		NewKubeJWTAuthenticator(s.APIClient),
 	}
 
 	// Create shared certificate watcher if TLS is enabled. This watcher is used by both the xDS server
@@ -205,6 +204,7 @@ func (s *setup) Start(ctx context.Context) error {
 	krtOpts := krtutil.NewKrtOptions(ctx.Done(), setupOpts.KrtDebugger)
 
 	agwCollections, err := agwplugins.NewAgwCollections(
+		ctx,
 		krtOpts,
 		s.APIClient,
 		s.ControllerName,
@@ -443,7 +443,7 @@ func initDiscoveryNSFilter(
 	if err != nil {
 		return fmt.Errorf("error creating discovery namespace filter: %w", err)
 	}
-	kube.SetObjectFilter(cli.Core(), discoveryNamespacesFilter)
+	cli.SetObjectFilter(discoveryNamespacesFilter)
 	return nil
 }
 

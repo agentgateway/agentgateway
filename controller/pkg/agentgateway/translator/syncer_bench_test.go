@@ -2,6 +2,7 @@ package translator_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -17,11 +18,10 @@ import (
 	"time"
 
 	"github.com/Masterminds/sprig/v3"
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/krt"
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/kube"
 	istiolog "istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/slices"
 	"istio.io/istio/pkg/test"
 	corev1 "k8s.io/api/core/v1"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -29,7 +29,9 @@ import (
 	agwv1alpha1 "github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/testutils"
+	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 	"github.com/agentgateway/agentgateway/controller/pkg/syncer/krtxds"
 )
 
@@ -55,7 +57,7 @@ import (
 //	go test ./pkg/agentgateway/translator/ -run '^$' -bench 'BenchmarkSyncer/httproutes/refresh=httproute' -benchmem
 func BenchmarkSyncer(b *testing.B) {
 	// This does some lazy-loading, so load it upfront out of the benchmark
-	_ = kube.NewFakeClient()
+	_ = kube.NewFakeClient(apiclient.Registry)
 	gateways, gatewayConfigs := gatewayConfigs()
 
 	// Each app has a Service, a Pod, and an HTTPRoute attached directly to every gateway.
@@ -230,7 +232,7 @@ func benchRefresh(b *testing.B, templates map[string]*template.Template, configs
 
 	var xdsChanges atomic.Int64
 	for _, c := range ds.Collections {
-		c.(krtxds.CollectionGenerator).Col.RegisterBatch(func(events []krt.Event[krtxds.DiscoveryResource]) {
+		c.(krtxds.CollectionGenerator).Col.RegisterBatch(func(_ context.Context, events []krt.Event[krtxds.DiscoveryResource]) {
 			xdsChanges.Add(int64(len(events)))
 		}, false)
 	}
@@ -314,7 +316,7 @@ func renderInstance(t testing.TB, tmpl *template.Template, cfg benchConfig, inst
 		if isEmptyYAML(doc) {
 			continue
 		}
-		o, _, err := kube.IstioCodec.UniversalDeserializer().Decode([]byte(doc), nil, nil)
+		o, _, err := apiclient.Registry.Codecs.UniversalDeserializer().Decode([]byte(doc), nil, nil)
 		if err != nil {
 			t.Fatalf("decode %s: %v\n%s", cfg.Template, err, doc)
 		}

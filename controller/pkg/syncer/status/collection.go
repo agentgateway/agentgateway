@@ -1,13 +1,13 @@
 package status
 
 import (
+	"context"
 	"sync"
 
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/controllers"
 	"istio.io/istio/pkg/config"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/log"
-	"istio.io/istio/pkg/slices"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	inf "sigs.k8s.io/gateway-api-inference-extension/api/v1"
@@ -15,6 +15,7 @@ import (
 	gwxv1a1 "sigs.k8s.io/gateway-api/apisx/v1alpha1"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 
@@ -79,7 +80,7 @@ func (s *StatusCollections) SetQueue(queue WorkerQueue) []krt.Syncer {
 // It will then compare the live status to the desired status to determine whether to write or not.
 func RegisterStatus[I controllers.Object, IS any](s *StatusCollections, statusCol krt.StatusCollection[I, IS], getStatus func(I) IS) {
 	reg := func(statusWriter WorkerQueue) krt.HandlerRegistration {
-		h := statusCol.Register(func(o krt.Event[krt.ObjectWithStatus[I, IS]]) {
+		h := statusCol.Register(func(_ context.Context, o krt.Event[krt.ObjectWithStatus[I, IS]]) {
 			l := o.Latest()
 			liveStatus := getStatus(l.Obj)
 			if krt.Equal(liveStatus, l.Status) {

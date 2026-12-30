@@ -21,23 +21,24 @@ import (
 	"fmt"
 	"sync"
 
-	"istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/controllers"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/kubetypes"
-	"istio.io/istio/pkg/slices"
-	"istio.io/istio/pkg/util/sets"
+	"github.com/agentgateway/krt/controllers"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kube"
+	"github.com/agentgateway/krt/kube/kubetypes"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/sets"
+
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 )
 
 type discoveryNamespacesFilter struct {
 	lock                sync.RWMutex
 	namespaces          kclient.Client[*corev1.Namespace]
-	discoveryNamespaces sets.String
+	discoveryNamespaces sets.Set[string]
 	discoverySelectors  []labels.Selector // nil if discovery selectors are not specified, permits all namespaces for discovery
-	handlers            []func(added, removed sets.String)
+	handlers            []func(added, removed sets.Set[string])
 }
 
 // NewDiscoveryNamespacesFilter creates a new DynamicObjectFilter that filters namespaced objects based
@@ -87,7 +88,7 @@ func NewDiscoveryNamespacesFilter(
 			f.lock.Unlock()
 			if membershipChanged {
 				added := sets.New(newObj.Name)
-				var removed sets.String
+				var removed sets.Set[string]
 				if !namespaceAdded {
 					removed = added
 					added = nil
@@ -134,13 +135,13 @@ func (d *discoveryNamespacesFilter) Filter(obj any) bool {
 	}
 
 	// permit if object resides in a namespace labeled for discovery
-	return d.discoveryNamespaces.Contains(ns)
+	return d.discoveryNamespaces.Has(ns)
 }
 
 // AddHandler implements kubetypes.DynamicObjectFilter's AddHandler interface.
 // It registers a handler on namespace, which will be triggered when namespace selected or deselected.
 // If the namespaces have been synced, trigger the new added handler.
-func (d *discoveryNamespacesFilter) AddHandler(f func(added, removed sets.String)) {
+func (d *discoveryNamespacesFilter) AddHandler(f func(added, removed sets.Set[string])) {
 	d.lock.Lock()
 	defer d.lock.Unlock()
 	d.handlers = append(d.handlers, f)
@@ -158,7 +159,7 @@ func toSelectors(selectors []metav1.LabelSelector) ([]labels.Selector, error) {
 	return out, nil
 }
 
-func (d *discoveryNamespacesFilter) notifyHandlers(added sets.Set[string], removed sets.String) {
+func (d *discoveryNamespacesFilter) notifyHandlers(added sets.Set[string], removed sets.Set[string]) {
 	// Clone handlers; we handle dynamic handlers so they can change after the filter has started.
 	// Important: handlers are not called under the lock. If they are, then handlers which eventually call discoveryNamespacesFilter.Filter
 	// (as some do in the codebase currently, via kclient.List), will deadlock.
@@ -197,11 +198,11 @@ func (d *discoveryNamespacesFilter) namespaceCreatedLocked(ns metav1.ObjectMeta)
 
 // namespaceUpdatedLocked : if updated namespace was a member and no longer selected, or was not a member and now selected, update namespace membership
 func (d *discoveryNamespacesFilter) namespaceUpdatedLocked(oldNs, newNs metav1.ObjectMeta) (membershipChanged bool, namespaceAdded bool) {
-	if d.discoveryNamespaces.Contains(oldNs.Name) && !d.isSelectedLocked(newNs.Labels) {
+	if d.discoveryNamespaces.Has(oldNs.Name) && !d.isSelectedLocked(newNs.Labels) {
 		d.discoveryNamespaces.Delete(oldNs.Name)
 		return true, false
 	}
-	if !d.discoveryNamespaces.Contains(oldNs.Name) && d.isSelectedLocked(newNs.Labels) {
+	if !d.discoveryNamespaces.Has(oldNs.Name) && d.isSelectedLocked(newNs.Labels) {
 		d.discoveryNamespaces.Insert(oldNs.Name)
 		return true, true
 	}

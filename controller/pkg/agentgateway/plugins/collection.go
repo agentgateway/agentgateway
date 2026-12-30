@@ -1,15 +1,14 @@
 package plugins
 
 import (
+	"context"
+
+	"github.com/agentgateway/krt"
+	"github.com/agentgateway/krt/kclient"
+	"github.com/agentgateway/krt/kube"
+	"github.com/agentgateway/krt/kube/kubetypes"
 	networkingclient "istio.io/client-go/pkg/apis/networking/v1"
-	"istio.io/istio/pilot/pkg/serviceregistry/ambient"
 	"istio.io/istio/pkg/config/schema/gvr"
-	istiokube "istio.io/istio/pkg/kube"
-	"istio.io/istio/pkg/kube/kclient"
-	"istio.io/istio/pkg/kube/krt"
-	"istio.io/istio/pkg/kube/kubetypes"
-	"istio.io/istio/pkg/ptr"
-	"istio.io/istio/pkg/slices"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	discovery "k8s.io/api/discovery/v1"
@@ -21,20 +20,21 @@ import (
 
 	apisettings "github.com/agentgateway/agentgateway/controller/api/settings"
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/ambient"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
-	kgwversioned "github.com/agentgateway/agentgateway/controller/pkg/client/clientset/versioned"
 	"github.com/agentgateway/agentgateway/controller/pkg/meshconfig"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/collections"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
+	"github.com/agentgateway/agentgateway/controller/pkg/ptr"
+	"github.com/agentgateway/agentgateway/controller/pkg/slices"
 	krtpkg "github.com/agentgateway/agentgateway/controller/pkg/utils/krtutil"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 
 type AgwCollections struct {
-	OurClient kgwversioned.Interface
-	Client    apiclient.Client
-	KrtOpts   krtutil.KrtOptions
-	Settings  apisettings.Settings
+	Client   apiclient.Client
+	KrtOpts  krtutil.KrtOptions
+	Settings apisettings.Settings
 
 	GatewaysForDeployer krt.Collection[collections.GatewayForDeployer]
 
@@ -110,6 +110,7 @@ type AgwCollections struct {
 // Collections that rely on plugins aren't initialized here,
 // and InitPlugins must be called.
 func NewAgwCollections(
+	ctx context.Context,
 	krtOptions krtutil.KrtOptions,
 	client apiclient.Client,
 	agwControllerName string,
@@ -149,7 +150,7 @@ func NewAgwCollections(
 		krtOptions.ToOptions("informer/ConfigMaps")...,
 	)
 	var clusterTrustBundles krt.Collection[*certificatesv1.ClusterTrustBundle]
-	servesCTB, err := apiclient.ServesResource(client, wellknown.ClusterTrustBundleGVR)
+	servesCTB, err := kube.ServesResource(ctx, client, wellknown.ClusterTrustBundleGVR)
 	if err != nil {
 		logger.Warn("failed to discover ClusterTrustBundle API, disabling ClusterTrustBundle support", "err", err)
 	}
@@ -189,7 +190,7 @@ func NewAgwCollections(
 			ObjectFilter: client.ObjectFilter(),
 		}, krtOptions.ToOptions("informer/Nodes")...),
 		Pods: krt.NewFilteredInformer[*corev1.Pod](client, kclient.Filter{
-			ObjectTransform: istiokube.StripPodUnusedFields,
+			ObjectTransform: apiclient.StripPodUnusedFields,
 			ObjectFilter:    client.ObjectFilter(),
 		}, krtOptions.ToOptions("informer/Pods")...),
 
