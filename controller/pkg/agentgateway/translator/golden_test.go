@@ -132,6 +132,25 @@ func TestBackends(t *testing.T) {
 	})
 }
 
+// BackendTLSPolicy on targets no route reaches must still report status against the target (issue #4553).
+// Unlike TestBackends, no dummy ancestor routes are added here.
+func TestBackendTLSUnrouted(t *testing.T) {
+	testutils.RunForDirectory(t, "testdata/backendtls-unrouted", func(t *testing.T, ctx plugins.PolicyCtx) (any, []any) {
+		sq, ri := testutils.Syncer(t, ctx, "BackendTLSPolicy")
+		r := slices.SortBy(ri.Outputs.Resources.List(), func(a ir.AgwResource) string {
+			return a.ResourceName()
+		})
+		res := []any{}
+		for _, r := range r {
+			if r.Resource.GetBind() != nil || r.Resource.GetRoute() != nil || r.Resource.GetListener() != nil {
+				continue
+			}
+			res = append(res, r)
+		}
+		return sq.Dump(), res
+	})
+}
+
 // We will only include backends that are referenced by a Gateway. So we build the HTTPRoute our selves.
 func setupDummyAncestorMapping(ctx plugins.PolicyCtx) []*gwv1.HTTPRoute {
 	bes := []controllers.Object{}

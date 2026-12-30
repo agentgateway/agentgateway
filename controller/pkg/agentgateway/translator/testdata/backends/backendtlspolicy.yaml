@@ -132,6 +132,7 @@ status:
         group: gateway.networking.k8s.io
         kind: Gateway
         name: basic
+        namespace: default
       conditions:
       - lastTransitionTime: fake
         message: Configuration is valid
@@ -156,6 +157,7 @@ status:
         group: gateway.networking.k8s.io
         kind: Gateway
         name: basic
+        namespace: default
       conditions:
       - lastTransitionTime: fake
         message: 'certificate invalid: invalid ca.crt in ConfigMap default/ca-cert-1:

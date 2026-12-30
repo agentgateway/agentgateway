@@ -1,0 +1,23 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: unrouted-backend
+  namespace: agentgateway-base
+spec:
+  static:
+    host: example.com
+    port: 443
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: unrouted-tls-policy
+  namespace: agentgateway-base
+spec:
+  targetRefs:
+  - group: agentgateway.dev
+    kind: AgentgatewayBackend
+    name: unrouted-backend
+  validation:
+    hostname: "example.com"
+    wellKnownCACertificates: System
