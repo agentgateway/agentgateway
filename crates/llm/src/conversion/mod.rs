@@ -368,8 +368,8 @@ impl<T: crate::types::ResponseType> crate::types::ResponseType for ProviderRespo
 	}
 }
 
-/// A billed reply whose output is withheld: the client receives the error, while accounting and
-/// logs use the response.
+/// A billed reply whose output is withheld: the client receives the error, while accounting,
+/// guards and logs use the response.
 struct RejectedReply<T> {
 	response: T,
 	status: http::StatusCode,
@@ -382,21 +382,23 @@ impl<T: crate::types::ResponseType> crate::types::ResponseType for RejectedReply
 	}
 
 	fn to_webhook_choices(&self) -> Vec<crate::webhook::ResponseChoice> {
-		Vec::new()
+		self.response.to_webhook_choices()
 	}
 
 	fn set_webhook_choices(
 		&mut self,
-		_choices: Vec<crate::webhook::ResponseChoice>,
+		choices: Vec<crate::webhook::ResponseChoice>,
 	) -> anyhow::Result<()> {
-		anyhow::bail!("a rejected reply has no choices")
+		self.response.set_webhook_choices(choices)
 	}
 
 	fn serialize(&self) -> serde_json::Result<Vec<u8>> {
 		serde_json::to_vec(&self.error)
 	}
 
-	fn visit_text_mut(&mut self, _f: &mut dyn FnMut(crate::types::ResponseText, &mut String)) {}
+	fn visit_text_mut(&mut self, f: &mut dyn FnMut(crate::types::ResponseText, &mut String)) {
+		self.response.visit_text_mut(f)
+	}
 
 	fn error_status(&self) -> Option<http::StatusCode> {
 		Some(self.status)
