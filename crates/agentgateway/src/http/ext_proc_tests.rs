@@ -1522,6 +1522,149 @@ mod immediate_and_failure {
 	}
 
 	#[tokio::test]
+	async fn clean_stream_close_before_response_aborts_when_response_processing_required() {
+		let mock = body_mock(b"upstream-response").await;
+		let processing_options = json!({
+			"requestBodyMode": "fullDuplexStreamed",
+			"responseBodyMode": "fullDuplexStreamed",
+			"requestHeaderMode": "send",
+			"responseHeaderMode": "send",
+			"requestTrailerMode": "send",
+			"responseTrailerMode": "send",
+			"requireResponseProcessing": true,
+		});
+		let (_mock, _ext_proc, _bind, io) = setup_ext_proc_mock_with_processing_options(
+			mock,
+			ext_proc::FailureMode::FailClosed,
+			ExtProcMock::new(CleanCloseAfterRequestExtProc::default),
+			"{}",
+			Some(processing_options),
+		)
+		.await;
+
+		let res = send_request_body(io, Method::POST, "http://lo", b"request").await;
+		assert_eq!(res.status(), 500);
+		let body = read_body_raw(res.into_body()).await;
+		assert!(
+			!body
+				.windows(b"upstream-response".len())
+				.any(|w| w == b"upstream-response"),
+			"unprocessed upstream bytes must not reach the client"
+		);
+	}
+
+	#[tokio::test]
+	async fn completed_response_processing_passes_when_response_processing_required() {
+		let mock = body_mock(b"upstream-response").await;
+		let processing_options = json!({
+			"requestBodyMode": "none",
+			"responseBodyMode": "fullDuplexStreamed",
+			"requestHeaderMode": "send",
+			"responseHeaderMode": "send",
+			"requestTrailerMode": "send",
+			"responseTrailerMode": "send",
+			"requireResponseProcessing": true,
+		});
+		let (_mock, _ext_proc, _bind, io) = setup_ext_proc_mock_with_processing_options(
+			mock,
+			ext_proc::FailureMode::FailClosed,
+			ExtProcMock::new(CleanCloseAfterResponseChunksExtProc::complete),
+			"{}",
+			Some(processing_options),
+		)
+		.await;
+
+		let res = send_request(io, Method::GET, "http://lo").await;
+		assert_eq!(res.status(), 200);
+		let body = read_body_raw(res.into_body()).await;
+		assert_eq!(body.as_ref(), b"upstream-response");
+	}
+
+	async fn clean_close_mid_response(
+		require_response_processing: bool,
+	) -> (Vec<Bytes>, Option<String>) {
+		let ext_proc = ExtProcMock::new(|| CleanCloseAfterResponseChunksExtProc::after(1))
+			.spawn()
+			.await;
+		let processing_options = ext_proc::ProcessingOptions {
+			request_body_mode: ext_proc::BodySendMode::None,
+			response_body_mode: ext_proc::BodySendMode::FullDuplexStreamed,
+			request_header_mode: ext_proc::HeaderSendMode::Send,
+			response_header_mode: ext_proc::HeaderSendMode::Send,
+			request_trailer_mode: ext_proc::TrailerSendMode::Send,
+			response_trailer_mode: ext_proc::TrailerSendMode::Send,
+			require_response_processing,
+			..Default::default()
+		};
+		let mut ext_proc_request =
+			build_ext_proc_request_for_test(ext_proc.address, processing_options);
+
+		let (upstream_tx, upstream_rx) = mpsc::channel::<Result<Frame<Bytes>, Infallible>>(4);
+		upstream_tx
+			.send(Ok(Frame::data(Bytes::from_static(b"data: 1\n\n"))))
+			.await
+			.unwrap();
+		let mut resp = http::Response::new(Body::new(http_body_util::StreamBody::new(
+			tokio_stream::wrappers::ReceiverStream::new(upstream_rx),
+		)));
+		ext_proc_request
+			.mutate_response(&mut resp, None)
+			.await
+			.expect("response headers are processed before the processor closes");
+
+		let mut body = resp.into_body();
+		let mut chunks = Vec::new();
+		let first = tokio::time::timeout(Duration::from_secs(5), body.frame())
+			.await
+			.expect("first chunk")
+			.expect("body has a first frame")
+			.expect("first frame is not an error");
+		chunks.push(first.into_data().expect("data frame"));
+
+		// The processor has now closed its stream. Later upstream bytes are never processed.
+		let _ = upstream_tx
+			.send(Ok(Frame::data(Bytes::from_static(b"data: 2\n\n"))))
+			.await;
+		drop(upstream_tx);
+		let mut error = None;
+		loop {
+			match tokio::time::timeout(Duration::from_secs(5), body.frame())
+				.await
+				.expect("body should end or fail")
+			{
+				Some(Ok(frame)) => {
+					if let Ok(data) = frame.into_data() {
+						chunks.push(data);
+					}
+				},
+				Some(Err(e)) => {
+					error = Some(e.to_string());
+					break;
+				},
+				None => break,
+			}
+		}
+		(chunks, error)
+	}
+
+	#[tokio::test]
+	async fn clean_stream_close_mid_response_aborts_when_response_processing_required() {
+		let (chunks, error) = clean_close_mid_response(true).await;
+		assert_eq!(chunks, vec![Bytes::from_static(b"data: 1\n\n")]);
+		assert!(
+			error.is_some(),
+			"the response must end with an error, not as a complete response"
+		);
+	}
+
+	#[tokio::test]
+	async fn clean_stream_close_mid_response_ends_body_by_default() {
+		let (chunks, error) = clean_close_mid_response(false).await;
+		assert_eq!(chunks, vec![Bytes::from_static(b"data: 1\n\n")]);
+		assert!(error.is_none(), "default behavior ends the body cleanly");
+	}
+
+	#[tokio::test]
 	async fn immediate_response_request() {
 		let mock = simple_mock().await;
 		let (_mock, _ext_proc, _bind, io) = setup_ext_proc_mock(
@@ -3330,6 +3473,61 @@ impl Handler for CleanCloseAfterRequestExtProc {
 
 	fn close_stream(&self) -> bool {
 		self.request_complete
+	}
+}
+
+// Echoes response body chunks and closes the stream with an OK status after `close_after`
+// chunks, or after the last chunk when `close_after` is `None`.
+#[derive(Debug, Default)]
+struct CleanCloseAfterResponseChunksExtProc {
+	close_after: Option<usize>,
+	response_chunks: usize,
+	response_complete: bool,
+}
+
+impl CleanCloseAfterResponseChunksExtProc {
+	fn after(chunks: usize) -> Self {
+		Self {
+			close_after: Some(chunks),
+			..Default::default()
+		}
+	}
+
+	fn complete() -> Self {
+		Self::default()
+	}
+}
+
+#[async_trait::async_trait]
+impl Handler for CleanCloseAfterResponseChunksExtProc {
+	async fn handle_response_body(
+		&mut self,
+		body: &proto::HttpBody,
+		sender: &mpsc::Sender<Result<ProcessingResponse, Status>>,
+	) -> Result<(), Status> {
+		let _ = sender
+			.send(response_body_response(Some(CommonResponse {
+				body_mutation: Some(BodyMutation {
+					mutation: Some(body_mutation::Mutation::StreamedResponse(
+						proto::StreamedBodyResponse {
+							body: body.body.clone(),
+							end_of_stream: body.end_of_stream,
+						},
+					)),
+				}),
+				..Default::default()
+			})))
+			.await;
+		self.response_chunks += 1;
+		self.response_complete = body.end_of_stream;
+		Ok(())
+	}
+
+	fn close_stream(&self) -> bool {
+		match self.close_after {
+			Some(n) => self.response_chunks >= n,
+			None => self.response_complete,
+		}
 	}
 }
 
