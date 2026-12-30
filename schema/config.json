@@ -4521,6 +4521,17 @@
               "type": "null"
             }
           ]
+        },
+        "cache": {
+          "description": "Reuse signed tokens across requests with identical claims. When unset, every request\nsigns a new token. A token is reused for up to half of `ttl`, so the backend may\nreceive tokens with only half of their lifetime remaining.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JwtSignCacheConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -4538,6 +4549,19 @@
         "ES256",
         "ES384"
       ]
+    },
+    "JwtSignCacheConfig": {
+      "type": "object",
+      "properties": {
+        "maxEntries": {
+          "description": "Maximum number of signed tokens to keep in the cache. Defaults to 1024. Set to 0 to disable.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 1024
+        }
+      },
+      "additionalProperties": false
     },
     "OAuthTokenExchangeAuth": {
       "description": "Exchanges the incoming request's token for a backend access token at an OAuth 2.0 token\nendpoint, using RFC 8693 token exchange or an RFC 7523 JWT bearer grant. Responses are cached.",

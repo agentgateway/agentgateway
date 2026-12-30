@@ -1735,6 +1735,33 @@ async fn test_jwt_sign_deserializes() {
 	assert_eq!(exprs[0].original_expression, "request.path");
 }
 
+#[tokio::test]
+async fn test_jwt_sign_cache_reuses_tokens_only_for_identical_claims() {
+	let local: jwt_sign::LocalJwtSignAuth = serde_json::from_value(serde_json::json!({
+		"signingKey": TEST_JWT_SIGN_EC_KEY,
+		"alg": "ES256",
+		"claimExpressions": {"sub": "request.path"},
+		"cache": {}
+	}))
+	.expect("jwtSign auth should deserialize");
+	let auth = local
+		.try_into(&crate::resource_manager::ResourceFetcher::files_only())
+		.await
+		.expect("jwtSign auth should resolve");
+	let sign = |path: &str| {
+		let mut req = crate::http::Request::new(crate::http::Body::empty());
+		*req.uri_mut() = path.parse().unwrap();
+		auth.sign(&req).expect("request should sign")
+	};
+
+	let alice = sign("/alice");
+	let bob = sign("/bob");
+	// ECDSA signatures are randomized, so equal tokens can only come from the cache.
+	assert_eq!(sign("/alice"), alice);
+	assert_eq!(decode_jwt_parts(&alice).1["sub"], "/alice");
+	assert_eq!(decode_jwt_parts(&bob).1["sub"], "/bob");
+}
+
 #[test]
 fn test_jwt_sign_serialization_preserves_fractional_ttl() {
 	let auth = jwt_sign_auth(None, Some(std::time::Duration::from_millis(1500)), None);
