@@ -3306,3 +3306,29 @@ binds:
 	.expect_err("a listener named like a gateway should be rejected");
 	assert!(err.to_string().contains("listener name shared"), "{err}");
 }
+
+#[tokio::test]
+async fn test_llm_failover_rejects_conditioned_provider() {
+	let err = normalize_test_config(
+		r#"
+llm:
+  models:
+  - name: "team-*"
+    condition: "apiKey.group == 'eng'"
+    provider: openAI
+  virtualModels:
+  - name: smart
+    routing:
+      failover:
+        targets:
+        - model: team-fast
+          priority: 0
+"#,
+	)
+	.await
+	.expect_err("static failover cannot evaluate per-request provider conditions");
+	assert!(
+		err.to_string().contains("failover target team-fast"),
+		"{err:?}"
+	);
+}

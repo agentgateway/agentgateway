@@ -14497,6 +14497,16 @@
     "LocalLLMModels": {
       "type": "object",
       "properties": {
+        "condition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "description": "id is a stable identity for this model config entry. The name field remains the model match pattern.",
           "type": [

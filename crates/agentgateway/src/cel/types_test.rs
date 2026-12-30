@@ -79,6 +79,7 @@ fn build_test_request() -> crate::http::Request {
 		tls_info: None,
 		tls_handshake: None,
 		unverified_workload: None,
+		substrate: None,
 		connect_headers: http::HeaderMap::new(),
 	};
 	req.extensions_mut().insert(source);
@@ -675,6 +676,7 @@ fn test_extension_or_direct_serialization() {
 		tls_info: None,
 		tls_handshake: None,
 		unverified_workload: None,
+		substrate: None,
 		connect_headers: http::HeaderMap::new(),
 	};
 	let ext_or_direct: ExtensionOrDirect<SourceContext> = ExtensionOrDirect::Direct(Some(&value));
@@ -715,6 +717,7 @@ fn test_source_connect_headers() {
 		tls_info: None,
 		tls_handshake: None,
 		unverified_workload: None,
+		substrate: None,
 		connect_headers: headers,
 	};
 	let exec = ExecutorSerde {
@@ -737,6 +740,7 @@ fn test_source_connect_headers() {
 		tls_info: None,
 		tls_handshake: None,
 		unverified_workload: None,
+		substrate: None,
 		connect_headers: http::HeaderMap::new(),
 	};
 	let exec_empty = ExecutorSerde {
@@ -773,6 +777,7 @@ fn test_source_connect_headers_sensitive_redacted_in_debug() {
 		tls_info: None,
 		tls_handshake: None,
 		unverified_workload: None,
+		substrate: None,
 		connect_headers: headers,
 	};
 	let debug = format!("{src:?}");

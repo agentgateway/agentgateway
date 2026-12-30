@@ -969,6 +969,16 @@
     "ModelRoute": {
       "type": "object",
       "properties": {
+        "condition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "discovery": {
           "description": "Catalog provider and reverse transformation compiled during local config normalization.",
           "anyOf": [

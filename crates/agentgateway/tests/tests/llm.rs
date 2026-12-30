@@ -813,6 +813,17 @@ llm:
       model: llmRequest.model.stripPrefix("openai/")
   - name: local-model
     provider: openAI
+  - name: team-fast
+    visibility: internal
+    condition: "false"
+    provider: openAI
+    params:
+      model: gpt-5.5
+  - name: team-fast
+    visibility: internal
+    provider: openAI
+    params:
+      model: gpt-5-mini
   virtualModels:
   - name: blend
     metadata:
@@ -822,7 +833,7 @@ llm:
         targets:
         - model: gpt-5.5
           weight: 1
-        - model: fast
+        - model: team-fast
           weight: 1
   - name: resilient
     routing:
@@ -2814,4 +2825,70 @@ impl ratelimitmock::Handler for RecordingRateLimit {
 			.expect("rate limit request receiver should be open");
 		ratelimitmock::ok_response()
 	}
+}
+
+#[tokio::test]
+async fn concrete_models_select_provider_and_discovery_by_api_key_group() {
+	let mock = body_mock(llm_body!("response/completions/basic.json")).await;
+	let mut config = String::from(
+		r#"
+llm:
+  port: 0
+  policies:
+    apiKey:
+      mode: strict
+      keys:
+      - key: client-eng
+        metadata:
+          group: eng
+      - key: client-sales
+        metadata:
+          group: sales
+      - key: unassigned
+  models:
+"#,
+	);
+	for group in ["eng", "sales"] {
+		for name in ["shared", group] {
+			config.push_str(&format!(
+				r#"
+  - name: {name}
+    id: {group}-{name}
+    condition: "apiKey.group == '{group}'"
+    provider: openAI
+    params:
+      baseUrl: http://{}/v1
+      apiKey: provider-{group}
+"#,
+				mock.address()
+			));
+		}
+	}
+	let t = setup_local_llm_config(&config).await;
+	let io = t.serve_http(strng::literal!("bind/0"));
+	for group in ["eng", "sales"] {
+		let auth = format!("Bearer client-{group}");
+		let headers = [("authorization", auth.as_str())];
+		let mut names = list_models(io.clone(), &headers).await;
+		names.sort();
+		assert_eq!(names, vec![group, "shared"]);
+		let res = send_completions_with_model(io.clone(), "shared", &headers).await;
+		assert_eq!(res.status(), StatusCode::OK);
+		let requests = mock.received_requests().await.unwrap();
+		assert_eq!(
+			requests.last().unwrap().headers["authorization"]
+				.to_str()
+				.unwrap(),
+			format!("Bearer provider-{group}")
+		);
+	}
+	let headers = [("authorization", "Bearer unassigned")];
+	assert!(list_models(io.clone(), &headers).await.is_empty());
+	assert_eq!(
+		send_completions_with_model(io, "shared", &headers)
+			.await
+			.status(),
+		StatusCode::FORBIDDEN
+	);
+	assert_eq!(mock.received_requests().await.unwrap().len(), 2);
 }

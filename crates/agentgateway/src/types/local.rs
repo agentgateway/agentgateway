@@ -888,6 +888,8 @@ impl<T> LocalPolicyList<T> {
 
 #[apply(schema_de!)]
 pub struct LocalLLMModels {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	condition: Option<Arc<cel::Expression>>,
 	/// id is a stable identity for this model config entry. The name field remains the model match pattern.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	id: Option<String>,
@@ -4904,6 +4906,7 @@ async fn convert_attached_ui(
 
 #[derive(Clone)]
 struct ResolvedLLMModelTarget {
+	conditioned: bool,
 	name: String,
 	provider: NamedAIProvider,
 	inline_policies: Vec<BackendTrafficPolicy>,
@@ -5524,12 +5527,14 @@ async fn convert_llm_config(
 		};
 		all_backends.push(backend_with_policies);
 		resolved_models.push(ResolvedLLMModelTarget {
+			conditioned: model_config.condition.is_some(),
 			name: model_config.name.clone(),
 			provider: resolved_provider,
 			inline_policies: resolved_inline_policies,
 		});
 
 		router_models.push(llm::model_router::ModelRoute {
+			condition: model_config.condition,
 			discovery,
 			id: model_config.id.clone(),
 			metadata: model_config
@@ -5611,6 +5616,12 @@ async fn convert_llm_config(
 						targets
 							.map(|target| {
 								let resolved = resolved_models.resolve(&target.model)?;
+								if resolved.conditioned {
+									bail!(
+										"failover target {} cannot use a per-request model condition",
+										target.model
+									);
+								}
 								let mut provider = resolved.provider.clone();
 								provider.name = strng::new(&target.model);
 								ensure_ai_provider_model(&mut provider.provider, &target.model);

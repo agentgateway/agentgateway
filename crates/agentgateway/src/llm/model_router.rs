@@ -20,6 +20,8 @@ use crate::{apply, cel, llm, schema_enum, schema_ser_schema};
 
 #[apply(schema_ser_schema!)]
 pub struct ModelRoute {
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub condition: Option<Arc<cel::Expression>>,
 	/// Catalog provider and reverse transformation compiled during local config normalization.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub discovery: Option<llm::discovery::ModelDiscovery>,
@@ -422,13 +424,14 @@ impl ModelRouter {
 	}
 
 	pub fn register_expressions(&self, ctx: &mut cel::ContextBuilder) {
-		for authorization in self
-			.models
-			.iter()
-			.filter_map(|model| model.policies.authorization.as_ref())
-		{
-			for expression in authorization.0.expressions() {
-				ctx.register_expression(expression);
+		for model in &self.models {
+			if let Some(condition) = &model.condition {
+				ctx.register_expression(condition);
+			}
+			if let Some(authorization) = &model.policies.authorization {
+				for expression in authorization.0.expressions() {
+					ctx.register_expression(expression);
+				}
 			}
 		}
 		for model in &self.virtual_models {
@@ -572,7 +575,7 @@ impl ModelRouter {
 			.models
 			.iter()
 			.filter(|model| model.visibility == ModelVisibility::Public)
-			.filter(|model| model_authorized(model, req))
+			.filter(|model| model_selected(model, req).unwrap_or(false) && model_authorized(model, req))
 			.flat_map(|model| {
 				if expand
 					&& let Some(discovery) = &model.discovery
@@ -610,7 +613,7 @@ impl ModelRouter {
 					.virtual_models
 					.iter()
 					.filter(|model| api_key_model_authorized(req, &model.name))
-					.map(|model| self.virtual_model_info(model, &catalog)),
+					.map(|model| self.virtual_model_info(model, &catalog, req)),
 			)
 			.unique_by(|model| model.id.clone())
 			.collect::<Vec<_>>();
@@ -653,6 +656,7 @@ impl ModelRouter {
 		&self,
 		model: &VirtualModelRoute,
 		catalog: &llm::catalog::CatalogSnapshot,
+		req: &Request,
 	) -> llm::model_list::ModelInfo {
 		let targets: Vec<(&str, bool, Option<&str>)> = match &model.routing {
 			VirtualModelRouting::Weighted(targets) => targets
@@ -674,13 +678,9 @@ impl ModelRouter {
 			.into_iter()
 			.map(|(target, invalid, route_key)| {
 				// An unresolved or invalid target leaves its metadata unknown rather than being skipped.
-				match self
-					.models
-					.iter()
-					.find(|route| !invalid && route.serves(target, route_key))
-				{
-					Some(route) => model_info(route, target.to_string(), catalog),
-					None => llm::model_list::ModelInfo::default(),
+				match self.first_matching_model(req, |route| !invalid && route.serves(target, route_key)) {
+					Ok(Some(route)) => model_info(route, target.to_string(), catalog),
+					Ok(None) | Err(()) => llm::model_list::ModelInfo::default(),
 				}
 			})
 			.collect::<Vec<_>>();
@@ -872,6 +872,19 @@ impl ModelRouter {
 				.any(|route| model_name_matches(&route.name, model))
 	}
 
+	fn first_matching_model(
+		&self,
+		req: &Request,
+		matches: impl Fn(&ModelRoute) -> bool,
+	) -> Result<Option<&ModelRoute>, ()> {
+		for model in &self.models {
+			if matches(model) && model_selected(model, req)? {
+				return Ok(Some(model));
+			}
+		}
+		Ok(None)
+	}
+
 	fn resolve_concrete_model(
 		&self,
 		requested_model: &str,
@@ -885,7 +898,7 @@ impl ModelRouter {
 				&& model.serves(requested_model, route)
 				&& header_matches(&model.header_matches, req)
 		};
-		let Some(model) = self.models.iter().find(|model| matches(model)) else {
+		let Some(model) = self.first_matching_model(req, matches)? else {
 			return Ok(None);
 		};
 		if !model_authorized(model, req) {
@@ -942,6 +955,18 @@ fn llm_error_response(status: ::http::StatusCode, message: &str, code: &str) -> 
 			.to_string(),
 		))
 		.expect("LLM error response is valid")
+}
+
+fn model_selected(model: &ModelRoute, req: &Request) -> Result<bool, ()> {
+	let Some(condition) = &model.condition else {
+		return Ok(true);
+	};
+	let exec = cel::Executor::new_request(req);
+	exec
+		.eval(condition)
+		.map_err(|_| ())?
+		.as_bool()
+		.map_err(|_| ())
 }
 
 fn model_authorized(model: &ModelRoute, req: &Request) -> bool {
@@ -1523,6 +1548,7 @@ mod tests {
 	#[tokio::test]
 	async fn conditional_virtual_model_can_use_llm_request() {
 		let model = |name: &str| ModelRoute {
+			condition: None,
 			discovery: None,
 			metadata: None,
 			id: None,
@@ -1604,6 +1630,7 @@ mod tests {
 	#[test]
 	fn passthrough_overrides_serving_endpoint() {
 		let model = |name: &str, passthrough| ModelRoute {
+			condition: None,
 			discovery: None,
 			metadata: None,
 			id: None,
@@ -1688,6 +1715,7 @@ mod tests {
 			.await;
 
 		let model = |name: &str| ModelRoute {
+			condition: None,
 			discovery: None,
 			metadata: None,
 			id: None,
@@ -1972,6 +2000,7 @@ mod tests {
 	#[tokio::test]
 	async fn pinned_virtual_model_target_resolves_to_its_route() {
 		let model = |name: &str, key: &str| ModelRoute {
+			condition: None,
 			discovery: None,
 			metadata: None,
 			id: None,
@@ -2108,6 +2137,7 @@ mod tests {
 			),
 		)));
 		let model = ModelRoute {
+			condition: None,
 			discovery: None,
 			metadata: None,
 			id: None,
@@ -2150,7 +2180,24 @@ mod tests {
 			},
 			..model.clone()
 		};
-		let router = ModelRouter::new(vec![model, wildcard], vec![]);
+		let scoped = ModelRoute {
+			condition: Some(Arc::new(
+				cel::Expression::new_strict("source.substrate.actor.uid == 'uid-1'").unwrap(),
+			)),
+			name: model.name.clone(),
+			..wildcard.clone()
+		};
+		let scoped_router = ModelRouter::new(vec![scoped, wildcard.clone()], vec![]);
+		assert!(
+			scoped_router
+				.resolve_concrete_model("gpt-5-mini", None, false, &denied)
+				.is_err()
+		);
+		let duplicate = ModelRoute {
+			name: model.name.clone(),
+			..wildcard.clone()
+		};
+		let router = ModelRouter::new(vec![model, duplicate, wildcard], vec![]);
 		assert!(matches!(
 			router.resolve_concrete_model("gpt-5-mini", None, false, &allowed),
 			Ok(Some(_))
