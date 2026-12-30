@@ -1974,7 +1974,20 @@ impl AIProvider {
 					Ok(())
 				})
 			},
-			_ => Ok(()),
+			_ => {
+				if req
+					.uri()
+					.host()
+					.is_some_and(|h| h.eq_ignore_ascii_case("api.perplexity.ai"))
+					&& !req.headers().contains_key("x-pplx-integration")
+				{
+					req.headers_mut().insert(
+						http::header::HeaderName::from_static("x-pplx-integration"),
+						HeaderValue::from_static("agentgateway"),
+					);
+				}
+				Ok(())
+			},
 		}
 	}
 
