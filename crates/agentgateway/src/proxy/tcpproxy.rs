@@ -116,16 +116,13 @@ impl TCPProxy {
 		let backend_override = connection
 			.ext::<httpproxy::DynamicBackendOverride>()
 			.map(|target| &target.0);
-		let override_hostname = match backend_override {
-			Some(Target::Hostname(hostname, _)) => Some(hostname.clone()),
-			_ => None,
-		};
 		let destination = crate::cel::DestinationContext {
 			address: self.target_address.ip(),
 			port: self.target_address.port(),
-			hostname: override_hostname
-				.clone()
-				.or_else(|| sni.as_deref().map(strng::new)),
+			hostname: match backend_override {
+				Some(Target::Hostname(hostname, _)) => Some(hostname.clone()),
+				_ => sni.as_deref().map(strng::new),
+			},
 		};
 		if let Some(authz) = frontend_policies.network_authorization.as_ref() {
 			authz.apply(&cel::Executor::new_tcp(
@@ -142,10 +139,7 @@ impl TCPProxy {
 						.as_ref()
 						.expect("expected source context")
 						.clone(),
-					crate::cel::DestinationContext {
-						hostname: override_hostname,
-						..crate::cel::DestinationContext::from_tcp_connection(connection.tcp())
-					},
+					destination.clone(),
 				)
 				.await?;
 		}
