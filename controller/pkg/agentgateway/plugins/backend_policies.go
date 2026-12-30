@@ -2023,8 +2023,8 @@ func buildGcp(ctx PolicyCtx, auth *agentgateway.GcpAuth, namespace string) (*api
 func validateGcpSecretCredential(raw string) error {
 	var cred map[string]any
 	if err := json.Unmarshal([]byte(raw), &cred); err != nil {
-		// Malformed credentials are reported by the proxy.
-		return nil
+		// The parse error can quote parts of the credential, so it is not included.
+		return errors.New("GCP credential is not valid JSON")
 	}
 	for cred != nil {
 		if source, ok := cred["credential_source"].(map[string]any); ok {
