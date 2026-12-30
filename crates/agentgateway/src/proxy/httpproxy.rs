@@ -30,7 +30,7 @@ use crate::http::ext_proc::{ExtProcRequest, InferenceRoutingDestinationMode};
 use crate::http::filters::{AutoHostname, BackendRequestTimeout};
 use crate::http::substrate::{ActorIdentity, EgressRequestProtocol};
 use crate::http::transformation_cel::Transformation;
-use crate::http::x_headers::TRACEPARENT;
+use crate::http::x_headers::{TRACEPARENT, TRACESTATE};
 use crate::http::{
 	Authority, HeaderName, HeaderValue, Request, Response, Scheme, StatusCode, Uri, auth, filters,
 	merge_in_headers, retry,
@@ -54,6 +54,7 @@ use crate::telemetry::semconv::OtelAttributeNames;
 use crate::telemetry::trc::TraceParent;
 use crate::telemetry::{log, semconv};
 use crate::transport::stream::{Extension, Socket, TCPConnectionInfo, TLSConnectionInfo};
+use crate::types::agent::TracingPolicy;
 use crate::types::local::InternalBackend;
 use crate::types::{backend, frontend};
 use crate::{ProxyInputs, store, *};
@@ -136,24 +137,26 @@ async fn set_protocol_cel_context(
 async fn set_mcp_cel_context(req: &mut Request, backend: &McpBackend) {
 	// Clear first so a failed parse below leaves no MCP context rather than a stale one.
 	req.extensions_mut().remove::<mcp::MCPInfo>();
-	// CachedRequest is cleared when the body is replaced, so a hit means the body is unchanged.
-	let message = match req.body().extension::<mcp::CachedRequest>() {
-		Some(cached) => cached.0.clone(),
-		None => {
-			let Ok(http::BodyInspection::Complete(body)) = http::inspect_body(req).await else {
-				return;
-			};
-			let Ok(message) = serde_json::from_slice::<rmcp::model::ClientJsonRpcMessage>(&body) else {
-				return;
-			};
-			req
-				.body_mut()
-				.insert_extension(mcp::CachedRequest(message.clone()));
-			message
-		},
+	cache_mcp_message(req).await;
+	let Some(cached) = req.body().extension::<mcp::CachedRequest>() else {
+		return;
 	};
-	let info = mcp::MCPInfo::from_request(req.headers(), &message, backend);
+	let info = mcp::MCPInfo::from_request(req.headers(), &cached.0, backend);
 	req.extensions_mut().insert(info);
+}
+
+async fn cache_mcp_message(req: &mut Request) {
+	// CachedRequest is cleared when the body is replaced, so a hit means the body is unchanged.
+	if req.body().extension::<mcp::CachedRequest>().is_some() {
+		return;
+	}
+	let Ok(http::BodyInspection::Complete(body)) = http::inspect_body(req).await else {
+		return;
+	};
+	let Ok(message) = serde_json::from_slice::<rmcp::model::ClientJsonRpcMessage>(&body) else {
+		return;
+	};
+	req.body_mut().insert_extension(mcp::CachedRequest(message));
 }
 
 fn select_route_chain(
@@ -939,7 +942,7 @@ impl HTTPProxy {
 		let selected_listener = selected_listener
 			.or_else(|| bind.listeners.best_match_http(&host))
 			.ok_or(ProxyError::ListenerNotFound);
-		let selected_listener = match selected_listener {
+		let (selected_listener, tracing_policy) = match selected_listener {
 			Ok(l) => {
 				debug!(bind=%bind_name, listener=%l.key, "selected listener");
 				log.listener_name = Some(l.name.clone());
@@ -981,7 +984,7 @@ impl HTTPProxy {
 						frontend::ConnectMode::Route => {},
 					}
 				}
-				l
+				(l, frontend_policies.tracing.clone())
 			},
 			Err(e) => {
 				let frontend_policies = inputs
@@ -1129,6 +1132,11 @@ impl HTTPProxy {
 			set_protocol_cel_context(&mut req, request_protocol, backend, log.cel.ctx())
 				.await
 				.snapshot_on_err(log, &mut req)?;
+			if request_protocol == RequestProtocol::Mcp
+				&& let Some(tracing) = tracing_policy.as_deref()
+			{
+				Box::pin(self.adopt_mcp_trace_context(tracing, log, &mut req)).await;
+			}
 		}
 
 		let policy_client = self.policy_client().with_parent(&req);
@@ -1524,19 +1532,15 @@ impl HTTPProxy {
 				});
 		}
 
-		let mut sampler = TraceSampler::default();
 		if let Some(tp) = frontend_policies.tracing.as_deref() {
 			// Apply sampling overrides if present
 			if let Some(rs) = &tp.config.random_sampling {
-				sampler.random_sampling = Some(rs.clone());
 				log.cel.cel_context.register_expression(rs.as_ref());
 			}
 			if let Some(cs) = &tp.config.client_sampling {
-				sampler.client_sampling = Some(cs.clone());
 				log.cel.cel_context.register_expression(cs.as_ref());
 			}
 			if let Some(pns) = &tp.config.parent_not_sampled {
-				sampler.parent_not_sampled = Some(pns.clone());
 				log.cel.cel_context.register_expression(pns.as_ref());
 			}
 			if let Some(f) = &tp.config.filter {
@@ -1544,16 +1548,28 @@ impl HTTPProxy {
 			}
 		}
 
-		let trace_parent = trc::TraceParent::from_request(req);
 		// Recorded even when unsampled so the access log can still correlate by trace id
-		log.incoming_span = trace_parent.clone();
+		log.incoming_span = trc::TraceParent::from_request(req);
 		log.cel.ctx().maybe_buffer_request_body(req).await?;
-		let (trace_sampled, trace_decision) = sampler.trace_sampled(req, trace_parent.as_ref());
+		self.start_trace(frontend_policies.tracing.as_deref(), log, req, None);
+		normalized
+	}
+
+	/// `span_id` reuses an existing span id, so spans already recorded under it keep their parent.
+	fn start_trace(
+		&self,
+		tracing: Option<&TracingPolicy>,
+		log: &mut RequestLog,
+		req: &mut Request,
+		span_id: Option<u64>,
+	) {
+		let sampler = TraceSampler::from_policy(tracing);
+		let (trace_sampled, trace_decision) = sampler.trace_sampled(req, log.incoming_span.as_ref());
 		dtrace::trace(|trace| trace.trace_sampling(trace_decision));
 
 		// Use dynamic tracer from frontend policy if available, otherwise use static tracer
 		if trace_sampled {
-			log.tracer = if let Some(tp) = frontend_policies.tracing.as_deref() {
+			log.tracer = if let Some(tp) = tracing {
 				debug!(
 					resources_count=%tp.config.resources.len(),
 					attrs_count=%tp.config.attributes.len(),
@@ -1575,18 +1591,56 @@ impl HTTPProxy {
 			}
 
 			// Now create outgoing span with the correct tracer already set
-			let mut ns = match &trace_parent {
+			let mut ns = match &log.incoming_span {
 				// Build a new span off the existing trace
 				Some(tp) => tp.new_span(),
 				// Build an entirely new trace
 				None => TraceParent::new(),
 			};
+			if let Some(span_id) = span_id {
+				ns.span_id = span_id;
+			}
 			ns.set_sampled(true);
 			ns.insert_header(req);
 			log.outgoing_span = Some(ns);
 		}
 		log.insert_span_writer(req.extensions_mut());
-		normalized
+	}
+
+	/// Re-parents the request span on `params._meta.traceparent` (SEP-414), as the OpenTelemetry
+	/// MCP semantic conventions recommend. The HTTP context becomes a span link.
+	async fn adopt_mcp_trace_context(
+		&self,
+		tracing: &TracingPolicy,
+		log: &mut RequestLog,
+		req: &mut Request,
+	) {
+		cache_mcp_message(req).await;
+		let Some((parent, tracestate)) = req
+			.body()
+			.extension::<mcp::CachedRequest>()
+			.and_then(|cached| mcp::meta_trace_context(&cached.0))
+		else {
+			return;
+		};
+		let tracestate = tracestate.and_then(|ts| HeaderValue::from_str(ts).ok());
+		if log.incoming_span.as_ref() == Some(&parent) {
+			return;
+		}
+		// Restart tracing as if the client had sent the `_meta` context as headers.
+		let span_id = log.outgoing_span.take().map(|s| s.span_id);
+		log.transport_span = log.incoming_span.replace(parent.clone());
+		log.tracer = None;
+		req.extensions_mut().remove::<SpanWriter>();
+		parent.insert_header(req);
+		match tracestate {
+			Some(ts) => req.headers_mut().insert(TRACESTATE, ts),
+			None => req.headers_mut().remove(TRACESTATE),
+		};
+		self.start_trace(Some(tracing), log, req, span_id);
+		if let Some(span) = &log.outgoing_span {
+			log.move_trace_spans(span.trace_id);
+		}
 	}
 
 	fn detect_misdirected(

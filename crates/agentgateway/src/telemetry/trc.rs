@@ -4,7 +4,7 @@ use std::sync::Arc;
 use agent_core::telemetry::ValueBag;
 use itertools::Itertools;
 use once_cell::sync::OnceCell;
-use opentelemetry::trace::{SpanContext, SpanId, SpanKind, Status, TraceId, TraceState};
+use opentelemetry::trace::{Link, SpanContext, SpanId, SpanKind, Status, TraceId, TraceState};
 use opentelemetry::{InstrumentationScope, Key, KeyValue, TraceFlags};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::{SdkTracerProvider, SpanData, SpanEvents, SpanLinks, SpanProcessor};
@@ -299,7 +299,7 @@ impl Tracer {
 		});
 		let status = request_span_status(request, &mut attributes);
 
-		self.processor.emit(trace_span_data(
+		let mut span = trace_span_data(
 			span_name,
 			SpanKind::Server,
 			out_span,
@@ -308,7 +308,19 @@ impl Tracer {
 			end,
 			attributes,
 			status,
-		));
+		);
+		// Per the OpenTelemetry MCP semantic conventions, link the transport context when `_meta` is
+		// the parent.
+		if let Some(transport) = &request.transport_span {
+			span.links.links.push(Link::with_context(SpanContext::new(
+				TraceId::from(transport.trace_id),
+				SpanId::from(transport.span_id),
+				TraceFlags::new(transport.flags),
+				true,
+				TraceState::default(),
+			)));
+		}
+		self.processor.emit(span);
 	}
 }
 
@@ -741,6 +753,55 @@ mod tests {
 		assert_eq!(span.parent_span_id, incoming.span_id.into());
 		assert!(span.parent_span_is_remote);
 		assert!(span.links.iter().next().is_none());
+	}
+
+	#[test]
+	fn send_links_transport_span() {
+		let (tracer, exporter) = test_tracer();
+		let mut request = test_request_log();
+		request.method = Some(http::Method::POST);
+		request.path_match = Some(strng::new("/mcp"));
+
+		let mut incoming = TraceParent::new();
+		incoming.flags = 1;
+		let mut transport = TraceParent::new();
+		transport.flags = 1;
+		let outgoing = incoming.new_span();
+		request.incoming_span = Some(incoming.clone());
+		request.outgoing_span = Some(outgoing.clone());
+		request.transport_span = Some(transport.clone());
+
+		let filter = None;
+		let fields = LoggingFields::default();
+		let otlp_filter = None;
+		let otlp_fields = LoggingFields::default();
+		let metric_fields = Arc::new(MetricFields::default());
+		let database_fields = LoggingFields::default();
+		let standard_attributes = LoggingFields::default();
+		let cel_exec = CelLoggingExecutor {
+			executor: crate::cel::Executor::new_empty(),
+			filter: &filter,
+			fields: &fields,
+			otlp_filter: &otlp_filter,
+			otlp_fields: &otlp_fields,
+			metric_fields: &metric_fields,
+			standard_attributes: &standard_attributes,
+			database_fields: &database_fields,
+		};
+
+		tracer.send(&request, &Timestamp::now(), &cel_exec, None, &[]);
+		let _ = tracer.provider.force_flush();
+
+		let spans = exporter.finished_spans();
+		assert_eq!(spans.len(), 1);
+		let span = &spans[0];
+		assert_eq!(span.span_context.trace_id(), incoming.trace_id.into());
+		assert_eq!(span.parent_span_id, incoming.span_id.into());
+		let links = span.links.iter().collect::<Vec<_>>();
+		assert_eq!(links.len(), 1);
+		assert_eq!(links[0].span_context.trace_id(), transport.trace_id.into());
+		assert_eq!(links[0].span_context.span_id(), transport.span_id.into());
+		assert!(links[0].span_context.is_remote());
 	}
 
 	/// A span forced by `parentNotSampled` reflects that decision in its own flags, and stays a
