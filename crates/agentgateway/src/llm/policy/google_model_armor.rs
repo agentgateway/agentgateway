@@ -55,6 +55,17 @@ pub enum MatchState {
 	Unknown,
 }
 
+/// Whether all configured filters ran successfully
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum InvocationResult {
+	Success,
+	Partial,
+	Failure,
+	#[serde(other)]
+	Unknown,
+}
+
 // note: model armor responses are all camelCase
 
 /// RAI (Responsible AI) filter result
@@ -121,6 +132,8 @@ pub struct FilterResultEntry {
 	pub rai_filter_result: Option<RaiFilterResult>,
 	pub pi_and_jailbreak_filter_result: Option<PiAndJailbreakFilterResult>,
 	pub malicious_uri_filter_result: Option<MaliciousUriFilterResult>,
+	// The REST API uses "csamFilterFilterResult" (doubled "Filter").
+	#[serde(alias = "csamFilterFilterResult")]
 	pub csam_filter_result: Option<CsamFilterResult>,
 	pub virus_scan_filter_result: Option<VirusScanFilterResult>,
 	pub sdp_filter_result: Option<SdpFilterResult>,
@@ -156,6 +169,8 @@ impl FilterResults {
 #[serde(rename_all = "camelCase", default)]
 pub struct SanitizationResult {
 	pub filter_results: FilterResults,
+	pub filter_match_state: Option<MatchState>,
+	pub invocation_result: Option<InvocationResult>,
 }
 
 /// Response from Model Armor sanitize APIs
@@ -167,6 +182,26 @@ pub struct SanitizeResponse {
 }
 
 impl SanitizeResponse {
+	/// Errors unless the scan is complete and clean, or a filter definitely matched.
+	/// The caller's failureMode then decides whether an incomplete scan passes.
+	pub fn ensure_complete_scan(&self) -> anyhow::Result<()> {
+		if self.is_blocked() {
+			return Ok(());
+		}
+		if let Some(result) = &self.sanitization_result
+			&& result.invocation_result == Some(InvocationResult::Success)
+			&& result.filter_match_state == Some(MatchState::NoMatchFound)
+		{
+			return Ok(());
+		}
+		let result = self.sanitization_result.as_ref();
+		anyhow::bail!(
+			"Model Armor scan incomplete: invocationResult={:?}, filterMatchState={:?}",
+			result.and_then(|r| r.invocation_result.as_ref()),
+			result.and_then(|r| r.filter_match_state.as_ref()),
+		)
+	}
+
 	/// Returns true if any filter found a match indicating content should be blocked
 	pub fn is_blocked(&self) -> bool {
 		!self.matched_filters().is_empty()
@@ -210,7 +245,7 @@ impl SanitizeResponse {
 					.csam_filter_result
 					.as_ref()
 					.and_then(|f| f.match_state.as_ref()),
-				"csamFilterResult",
+				"csamFilterFilterResult",
 			);
 			found(
 				entry
@@ -235,6 +270,10 @@ impl SanitizeResponse {
 					"sdpFilterResult",
 				);
 			}
+		}
+		// Block on the overall state even when the matching filter key is unknown to us.
+		if result.filter_match_state == Some(MatchState::MatchFound) && matched.is_empty() {
+			matched.push("filterMatchState");
 		}
 		matched
 	}
@@ -398,5 +437,6 @@ async fn send_model_armor_request<T: Serialize>(
 		anyhow::bail!("Model Armor API error: status={}", resp.status());
 	}
 	let resp: SanitizeResponse = json::from_response_body(resp).await?;
+	resp.ensure_complete_scan()?;
 	Ok(resp)
 }
