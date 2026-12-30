@@ -121,6 +121,7 @@ impl ModelDiscovery {
 						ProviderFormat::Decisions => Some("/decisions"),
 						ProviderFormat::SystemOne if custom => Some("/systemone"),
 						ProviderFormat::AnthropicTokenCount if custom => Some("/messages/count_tokens"),
+						ProviderFormat::ResponsesTokenCount if custom => Some("/responses/input_tokens"),
 						ProviderFormat::GeminiCountTokens if custom => Some("/models/{model}:countTokens"),
 						format => format.detect_path(),
 					}),

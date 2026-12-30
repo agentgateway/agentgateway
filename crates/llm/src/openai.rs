@@ -67,6 +67,7 @@ pub const DEFAULT_BASE_PATH: &str = "/v1";
 pub fn path_suffix(route: RouteType) -> &'static str {
 	match route {
 		RouteType::Responses => "/responses",
+		RouteType::ResponsesTokenCount => "/responses/input_tokens",
 		RouteType::Embeddings => "/embeddings",
 		RouteType::Rerank => "/rerank",
 		RouteType::Decisions => "/decisions",

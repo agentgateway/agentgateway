@@ -232,6 +232,7 @@ fn llm_response() -> llm::LLMResponse {
 		cache_creation_12h_input_tokens: Some(1),
 		cached_input_tokens: Some(1),
 		pages: Some(1),
+		count_tokens: Some(1),
 		provider_model: Some(strng::literal!("model")),
 		response_id: Some(strng::literal!("id")),
 		finish_reasons: Some(vec![strng::literal!("stop")]),
