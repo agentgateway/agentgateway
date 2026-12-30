@@ -3613,6 +3613,14 @@ impl TryFrom<&str> for Target {
 	}
 }
 
+impl std::str::FromStr for Target {
+	type Err = anyhow::Error;
+
+	fn from_str(value: &str) -> Result<Self, Self::Err> {
+		Self::try_from(value)
+	}
+}
+
 impl Display for Target {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
