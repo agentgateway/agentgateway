@@ -17,6 +17,7 @@ use crate::mcp::handler::RelayInputs;
 use crate::mcp::session::SessionManager;
 use crate::mcp::{REMOVED_METHODS_2026_07_28, is_modern_version};
 use crate::proxy::ProxyError;
+use crate::proxy::activation::ContinuedSession;
 use crate::*;
 
 // Every streamable HTTP POST boxes this future and holds it until the response is ready.
@@ -182,6 +183,7 @@ impl StreamableHttpService {
 				return mcp::Error::UnknownSession.into();
 			};
 
+			ctx.extensions_mut().insert(ContinuedSession);
 			return Box::pin(session.send(ctx, message)).await;
 		}
 
@@ -250,17 +252,15 @@ impl StreamableHttpService {
 				.await;
 		}
 		let cleanup_part = part.request.clone().into_parts().0;
-		let response =
-			Box::pin(session.stateless_send_and_initialize(part, message, initialize_upstream)).await;
-
 		let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+		let cleanup_session = session.clone();
 		tokio::task::spawn(async move {
-			// Wait until the response is actually completed.
 			let _ = rx.await;
 			trace!("cleaning up stateless session");
-			// Clean up upstream resources (e.g., stdio processes)
-			let _ = session.delete_session(cleanup_part).await;
+			let _ = cleanup_session.delete_session(cleanup_part).await;
 		});
+		let response =
+			Box::pin(session.stateless_send_and_initialize(part, message, initialize_upstream)).await;
 		response.map(|r| r.map(|body| body.with_drop_guard(tx)))
 	}
 
@@ -281,7 +281,7 @@ impl StreamableHttpService {
 			return mcp::Error::InvalidAcceptGet.into();
 		}
 
-		let (parts, _) = request.into_parts();
+		let (mut parts, _) = request.into_parts();
 		let Some(session_id) = session_id_header(&parts.headers)? else {
 			return mcp::Error::SessionIdRequired.into();
 		};
@@ -294,6 +294,7 @@ impl StreamableHttpService {
 			return mcp::Error::UnknownSession.into();
 		};
 
+		parts.extensions.insert(ContinuedSession);
 		session.get_stream(parts).await
 	}
 

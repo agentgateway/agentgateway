@@ -27,7 +27,7 @@ use crate::http::backendtls::{
 };
 use crate::http::buffer::Buffer;
 use crate::http::ext_proc::{ExtProcRequest, InferenceRoutingDestinationMode};
-use crate::http::filters::{AutoHostname, BackendRequestTimeout, RequestDeadline};
+use crate::http::filters::{AutoHostname, BackendRequestTimeout};
 use crate::http::substrate::{ActorIdentity, EgressRequestProtocol};
 use crate::http::transformation_cel::Transformation;
 use crate::http::x_headers::TRACEPARENT;
@@ -2633,7 +2633,7 @@ async fn build_simple_backend_call(
 				gate.map(|g| &g.policy),
 				svc,
 				*port,
-				req.extensions().get::<RequestDeadline>().copied(),
+				req.extensions(),
 			)
 			.await?;
 			// If user explicitly set auto hostname, we support it for Service.
@@ -3573,6 +3573,13 @@ async fn send_backend_call(
 	dtrace::snapshot!(Request, "final request", &req);
 	let request_body_limit = crate::http::buffer_limit(&req);
 	let req = req.map(|b| dtrace::TracingBody::maybe_wrap("final request", b, request_body_limit));
+	let policy_client_call = log.is_none();
+	let pinned_endpoint = match (backend, &backend_call.target) {
+		(Backend::Service(_, _), Target::Address(addr)) if policy_client_call => {
+			Some(client::PinnedServiceEndpoint(*addr))
+		},
+		_ => None,
+	};
 	let mut call = client::Call {
 		req,
 		target: backend_call.target,
@@ -3687,6 +3694,9 @@ async fn send_backend_call(
 	// or replaces its body. CONNECT tunnels take a separate path above.
 	let mut resp =
 		http::timeout::apply_response_idle_timeout(resp?, response_policies.timeout.as_ref());
+	if let Some(pinned) = pinned_endpoint {
+		resp.extensions_mut().insert(pinned);
+	}
 	if let Some(log) = log.as_ref() {
 		resp
 			.extensions_mut()
@@ -3818,7 +3828,7 @@ async fn build_connect_backend_call(
 				gate.map(|g| &g.policy),
 				svc,
 				*port,
-				req.extensions().get::<RequestDeadline>().copied(),
+				req.extensions(),
 			)
 			.await?;
 			let mut maybe_log = Some(log);
@@ -5963,6 +5973,13 @@ impl PolicyClient {
 		) {
 			req.extensions_mut().insert(Callout);
 		}
+		let eligibility = match self.outbound() {
+			Some(OutboundCallLabels {
+				kind: OutboundCallKind::Primary,
+				subtype: OutboundCallSubtype::Mcp,
+			}) => HoldEligibility::Eligible,
+			_ => HoldEligibility::Ineligible,
+		};
 		let mut req = Some(req);
 		Box::pin(async move {
 			let mut response_policies = Default::default();
@@ -5980,7 +5997,7 @@ impl PolicyClient {
 					None,
 					&mut response_policies,
 					&mut substrate_state,
-					HoldEligibility::Ineligible,
+					eligibility,
 				)
 				.assert_size::<{ MAKE_BACKEND_CALL_FUTURE_SIZE }>(),
 			);

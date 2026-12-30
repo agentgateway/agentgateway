@@ -70,6 +70,22 @@ pub(crate) enum HoldEligibility {
 	Ineligible,
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ActivationStart(Arc<Mutex<HashMap<NamespacedHostname, Instant>>>);
+
+impl ActivationStart {
+	fn start_for(&self, key: &NamespacedHostname, now: Instant) -> Instant {
+		let mut starts = self.0.lock().expect("activation starts poisoned");
+		*starts.entry(key.clone()).or_insert(now)
+	}
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ContinuedSession;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ResumedSession;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ActivationOutcome {
 	Dispatched,
@@ -266,13 +282,24 @@ pub(crate) async fn resolve_service(
 	policy: Option<&Policy>,
 	svc: &Arc<Service>,
 	port: u16,
-	request_deadline: Option<RequestDeadline>,
+	extensions: &::http::Extensions,
 ) -> Result<(Arc<Service>, Option<GaugeGuard>), ProxyError> {
 	let Some(policy) = policy else {
 		return Ok((svc.clone(), None));
 	};
 	let key = svc.namespaced_hostname();
 	let backend = strng::format!("{}:{}", svc.hostname, port);
+	if extensions.get::<ResumedSession>().is_some() {
+		let current = inputs
+			.stores
+			.read_discovery()
+			.services
+			.get_by_namespaced_host(&key)
+			.ok_or(ProxyError::NoHealthyEndpoints)?;
+		let demand = demand_guard(&inputs.metrics.activation, backend);
+		return Ok((current, Some(demand)));
+	}
+	let request_deadline = extensions.get::<RequestDeadline>().copied();
 	let start = Instant::now();
 	if let Ok(Some(current)) = current_service(inputs, &key, port) {
 		if request_deadline.is_some_and(|d| Instant::now() >= Instant::from_std(d.0)) {
@@ -281,13 +308,16 @@ pub(crate) async fn resolve_service(
 		let demand = demand_guard(&inputs.metrics.activation, backend);
 		return Ok((current, Some(demand)));
 	}
+	let wait_start = extensions
+		.get::<ActivationStart>()
+		.map_or(start, |shared| shared.start_for(&key, start));
 	let hold = Box::pin(hold(
 		inputs,
 		policy,
 		key,
 		port,
 		backend,
-		start,
+		wait_start,
 		request_deadline,
 	));
 	hold.await.map(|(svc, demand)| (svc, Some(demand)))
@@ -299,10 +329,10 @@ async fn hold(
 	key: NamespacedHostname,
 	port: u16,
 	backend: Strng,
-	start: Instant,
+	wait_start: Instant,
 	request_deadline: Option<RequestDeadline>,
 ) -> Result<(Arc<Service>, GaugeGuard), ProxyError> {
-	let max_wait = start + policy.max_wait;
+	let max_wait = wait_start + policy.max_wait;
 	let (deadline, expired) = match request_deadline.map(|d| Instant::from_std(d.0)) {
 		Some(route) if route <= max_wait => (route, ActivationOutcome::RequestDeadline),
 		_ => (max_wait, ActivationOutcome::MaxWait),
@@ -310,7 +340,7 @@ async fn hold(
 	let mut record = HoldRecord {
 		metrics: &inputs.metrics.activation,
 		backend: backend.clone(),
-		start,
+		start: Instant::now(),
 		deadline,
 		expired,
 		held: false,

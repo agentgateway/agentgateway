@@ -214,8 +214,14 @@ pub struct EndpointSet<T> {
 	// Readers don't take it — they just load_full the ArcSwap.
 	action_mutex: Arc<Mutex<()>>,
 }
-fn contains_target_port(ep: &Endpoint, wanted_target: u16) -> bool {
+fn contains_target_port(
+	ep: &Endpoint,
+	svc_port: u16,
+	target_port: u16,
+	wanted_target: u16,
+) -> bool {
 	ep.port.values().any(|tp| *tp == wanted_target)
+		|| (target_port == wanted_target && !ep.port.contains_key(&svc_port))
 }
 struct Candidate {
 	endpoint: Arc<Endpoint>,
@@ -258,7 +264,7 @@ impl EndpointSet<Endpoint> {
 		};
 
 		let c = match override_dest {
-			Some(o) => self.select_override(workloads, o)?,
+			Some(o) => self.select_override(workloads, svc_port, target_port, o)?,
 			None => {
 				let (endpoint, info, workload) = self.select(affinity_key, |ewi, _| {
 					let workload = viable(workloads, target_port, svc_port, &ewi.endpoint)?;
@@ -291,9 +297,15 @@ impl EndpointSet<Endpoint> {
 
 	/// Explicit destination bypasses bucketing and health — search every endpoint
 	/// (active + rejected) so an evicted-but-explicitly-targeted backend is still reachable.
-	fn select_override(&self, workloads: &store::WorkloadStore, o: SocketAddr) -> Option<Candidate> {
+	fn select_override(
+		&self,
+		workloads: &store::WorkloadStore,
+		svc_port: u16,
+		target_port: u16,
+		o: SocketAddr,
+	) -> Option<Candidate> {
 		self.find_endpoint(|ep, info| {
-			if !contains_target_port(ep, o.port()) {
+			if !contains_target_port(ep, svc_port, target_port, o.port()) {
 				return None;
 			}
 			let Some(wl) = workloads.find_uid(&ep.workload_uid) else {

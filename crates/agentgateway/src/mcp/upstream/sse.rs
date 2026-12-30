@@ -11,12 +11,14 @@ use rmcp::model::{
 use rmcp::transport::common::http_header::EVENT_STREAM_MIME_TYPE;
 use sse_stream::{Sse, SseStream};
 
-use crate::client::ResolvedDestination;
+use crate::client::{PinnedServiceEndpoint, ResolvedDestination};
 use crate::mcp::ClientError;
 use crate::mcp::mergestream::Messages;
 use crate::mcp::streamablehttp::StreamableHttpPostResponse;
 use crate::mcp::upstream::stdio::Process;
 use crate::mcp::upstream::{IncomingRequestContext, UpstreamError};
+use crate::proxy::ProxyError;
+use crate::proxy::activation::ResumedSession;
 use crate::*;
 
 type BoxedSseStream = BoxStream<'static, Result<Sse, sse_stream::Error>>;
@@ -31,7 +33,20 @@ struct ClientCore {
 pub struct Client {
 	client: ClientCore,
 
-	active_stream: Arc<tokio::sync::Mutex<Option<Arc<super::stdio::Process>>>>,
+	stream: Arc<std::sync::Mutex<StreamState>>,
+}
+
+#[derive(Debug, Default)]
+struct StreamState {
+	active: Option<ActiveStream>,
+	stops: u64,
+	changed: tokio::sync::watch::Sender<()>,
+}
+
+#[derive(Debug)]
+struct ActiveStream {
+	process: Arc<Process>,
+	endpoint: Option<PinnedServiceEndpoint>,
 }
 
 struct SseClient {
@@ -100,6 +115,7 @@ impl ClientCore {
 			.map_err(ClientError::new)?;
 
 		ctx.apply(&mut req).map_err(ClientError::new)?;
+		req.extensions_mut().insert(ResumedSession);
 
 		let resp = self.http_client.call(req).await?;
 
@@ -114,7 +130,7 @@ impl ClientCore {
 	async fn establish_sse(
 		&self,
 		ctx: &IncomingRequestContext,
-	) -> Result<StreamableHttpPostResponse, ClientError> {
+	) -> Result<(StreamableHttpPostResponse, Option<PinnedServiceEndpoint>), ClientError> {
 		let mut req = ::http::Request::builder()
 			.uri(&self.uri)
 			.method(http::Method::GET)
@@ -124,7 +140,7 @@ impl ClientCore {
 
 		ctx.apply(&mut req).map_err(ClientError::new)?;
 
-		let resp = self.http_client.call(req).await?;
+		let resp = self.http_client.call_deferred_pin(req).await?;
 
 		if resp.status() == http::StatusCode::ACCEPTED {
 			return Err(ClientError::new(anyhow!("expected an SSE stream")));
@@ -134,6 +150,7 @@ impl ClientCore {
 			return Err(ClientError::Status(Box::new(resp)));
 		}
 
+		let endpoint = resp.extensions().get::<PinnedServiceEndpoint>().copied();
 		let content_type = resp.headers().get(CONTENT_TYPE);
 
 		match content_type {
@@ -143,7 +160,10 @@ impl ClientCore {
 					crate::http::compression::decompress_body(resp.into_body(), content_encoding.as_ref())
 						.map_err(ClientError::new)?;
 				let event_stream = SseStream::from_bytes_stream(body.into_data_stream()).boxed();
-				Ok(StreamableHttpPostResponse::Sse(event_stream, None))
+				Ok((
+					StreamableHttpPostResponse::Sse(event_stream, None),
+					endpoint,
+				))
 			},
 			_ => Err(ClientError::new(anyhow!(
 				"establish sse: unexpected content type: {:?}",
@@ -158,13 +178,13 @@ impl Client {
 		let uri = format!("http://{}{}", hp, path).parse()?;
 		Ok(Self {
 			client: ClientCore { http_client, uri },
-			active_stream: Default::default(),
+			stream: Default::default(),
 		})
 	}
 
 	/// Shares `prev`'s open stream and pinned endpoint.
 	pub fn adopt(&mut self, prev: &Client) {
-		self.active_stream = prev.active_stream.clone();
+		self.stream = prev.stream.clone();
 		self.client.http_client.adopt(&prev.client.http_client);
 	}
 
@@ -194,34 +214,64 @@ impl Client {
 	}
 
 	pub async fn stop(&self) -> Result<(), UpstreamError> {
-		let mut stream = self.active_stream.lock().await;
-		if let Some(s) = stream.as_ref() {
-			s.stop().await?;
+		let active = {
+			let mut state = self.stream.lock().unwrap();
+			state.stops += 1;
+			state.changed.send_replace(());
+			state.active.take()
+		};
+		if let Some(active) = active {
+			active.process.stop().await?;
 		}
-		*stream = None;
 		Ok(())
 	}
-	async fn get_stream(&self, ctx: &IncomingRequestContext) -> Result<Arc<Process>, UpstreamError> {
-		let mut stream = self.active_stream.lock().await;
-		if let Some(s) = stream.clone() {
-			return Ok(s);
+	fn join(&self, active: &ActiveStream) -> Arc<Process> {
+		let http_client = &self.client.http_client;
+		if http_client.captures_pin()
+			&& let Some(endpoint) = active.endpoint
+		{
+			http_client.pin_backend(ResolvedDestination(endpoint.0));
 		}
+		active.process.clone()
+	}
+	async fn get_stream(&self, ctx: &IncomingRequestContext) -> Result<Arc<Process>, UpstreamError> {
+		let (stops, mut changed) = {
+			let state = self.stream.lock().unwrap();
+			if let Some(active) = &state.active {
+				return Ok(self.join(active));
+			}
+			(state.stops, state.changed.subscribe())
+		};
 
-		let (post_uri, sse) = self.establish_sse(ctx).await?;
+		let established = tokio::select! {
+			established = self.establish_sse(ctx) => established.map_err(UpstreamError::from),
+			_ = changed.changed() => Err(ProxyError::MCP(crate::mcp::Error::UnknownSession).into()),
+		};
+		let mut state = self.stream.lock().unwrap();
+		if state.stops != stops {
+			return Err(ProxyError::MCP(crate::mcp::Error::UnknownSession).into());
+		}
+		if let Some(active) = &state.active {
+			return Ok(self.join(active));
+		}
+		let (post_uri, sse, endpoint) = established?;
 		let transport = SseClient {
 			uri: post_uri,
 			events: sse,
 		};
 
-		let proc = Arc::new(Process::new(transport));
-		*stream = Some(proc.clone());
-		Ok(proc)
+		state.changed.send_replace(());
+		let active = state.active.insert(ActiveStream {
+			process: Arc::new(Process::new(transport)),
+			endpoint,
+		});
+		Ok(self.join(active))
 	}
 	async fn establish_sse(
 		&self,
 		ctx: &IncomingRequestContext,
-	) -> Result<(Uri, BoxedSseStream), ClientError> {
-		let res = Box::pin(self.client.establish_sse(ctx)).await?;
+	) -> Result<(Uri, BoxedSseStream, Option<PinnedServiceEndpoint>), ClientError> {
+		let (res, endpoint) = Box::pin(self.client.establish_sse(ctx)).await?;
 		let mut s = match res {
 			StreamableHttpPostResponse::Sse(s, _) => s,
 			_ => return Err(ClientError::new(anyhow!("unexpected return typ"))),
@@ -238,7 +288,7 @@ impl Client {
 			let parsed = message_endpoint(self.client.uri.clone(), ep).map_err(ClientError::new)?;
 			break parsed;
 		};
-		Ok((parsed, s))
+		Ok((parsed, s, endpoint))
 	}
 	pub async fn connect_to_event_stream(
 		&self,

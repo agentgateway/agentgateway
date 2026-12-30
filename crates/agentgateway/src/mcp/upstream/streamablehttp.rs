@@ -17,6 +17,7 @@ use crate::http::Request;
 use crate::mcp::ClientError;
 use crate::mcp::streamablehttp::{StreamableHttpPostResponse, emit_standard_headers};
 use crate::mcp::upstream::IncomingRequestContext;
+use crate::proxy::activation::ResumedSession;
 use crate::*;
 
 #[derive(Clone, Debug)]
@@ -233,6 +234,7 @@ impl Client {
 				HEADER_SESSION_ID,
 				session_id.as_ref().parse().map_err(ClientError::new)?,
 			);
+			req.extensions_mut().insert(ResumedSession);
 		}
 		Ok(())
 	}

@@ -3387,9 +3387,10 @@ pub struct FilterOrPolicy {
 	#[cfg_attr(feature = "schema", schemars(with = "Option<BackendAuthCompat>"))]
 	backend_auth: Option<LocalBackendAuth>,
 	/// Hold requests while the targeted Service has no endpoints, giving an external autoscaler
-	/// time to scale it up from zero. Applies only to HTTP and gRPC traffic, and only to `service`
-	/// and route targets. Services behind an AI provider or using inference routing are not held.
-	/// Not supported in `mcp` policies.
+	/// time to scale it up from zero. Applies only to HTTP, gRPC, and MCP traffic, and only to
+	/// `service` and route targets. Services behind an AI provider or using inference routing are not
+	/// held, and neither are MCP requests that continue a session or fetch authorization metadata.
+	/// MCP list responses from the Service are not cached. Not supported in `mcp` policies.
 	#[serde(default)]
 	activation: Option<crate::proxy::activation::Policy>,
 	/// Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.

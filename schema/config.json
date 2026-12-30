@@ -2489,7 +2489,7 @@
           ]
         },
         "activation": {
-          "description": "Hold requests while the targeted Service has no endpoints, giving an external autoscaler\ntime to scale it up from zero. Applies only to HTTP and gRPC traffic, and only to `service`\nand route targets. Services behind an AI provider or using inference routing are not held.\nNot supported in `mcp` policies.",
+          "description": "Hold requests while the targeted Service has no endpoints, giving an external autoscaler\ntime to scale it up from zero. Applies only to HTTP, gRPC, and MCP traffic, and only to\n`service` and route targets. Services behind an AI provider or using inference routing are not\nheld, and neither are MCP requests that continue a session or fetch authorization metadata.\nMCP list responses from the Service are not cached. Not supported in `mcp` policies.",
           "anyOf": [
             {
               "$ref": "#/$defs/ActivationPolicy"

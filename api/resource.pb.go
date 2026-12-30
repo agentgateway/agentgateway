@@ -16139,8 +16139,9 @@ func (x *BackendPolicySpec_McpGuardrails) GetProcessors() []*BackendPolicySpec_M
 
 // Holds requests for a Service that has no endpoints until an endpoint
 // appears. Only valid when the policy targets a Service, an HTTPRoute, or a
-// GRPCRoute. It affects only HTTP and gRPC traffic. MCP, TCP, TLS, AI
-// provider, and inference-routed Services never wait.
+// GRPCRoute. It affects only HTTP, gRPC, and MCP traffic. TCP, TLS, AI
+// provider, and inference-routed Services never wait. MCP requests that
+// continue a session or fetch authorization metadata also never wait.
 type BackendPolicySpec_Activation struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Maximum time a request waits for an endpoint. Required, from 1ms to 2m

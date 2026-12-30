@@ -168,7 +168,7 @@ async fn pending_demand_is_released_before_upstream_call(#[case] cancel: bool) {
 }
 
 #[tokio::test]
-async fn policy_client_calls_fail_fast() {
+async fn callouts_and_resumed_mcp_sessions_fail_fast() {
 	let h = Harness::new(policy(LONG, 4)).await;
 	let backend = SimpleBackendReference::Service {
 		name: service_key(),
@@ -180,10 +180,13 @@ async fn policy_client_calls_fail_fast() {
 		(OutboundCallKind::Primary, OutboundCallSubtype::Mcp),
 	] {
 		let client = PolicyClient::new(h.inputs()).with_outbound(kind, subtype);
-		let req = ::http::Request::builder()
+		let mut req = ::http::Request::builder()
 			.uri("http://checkout/")
 			.body(Body::empty())
 			.unwrap();
+		if subtype == OutboundCallSubtype::Mcp {
+			req.extensions_mut().insert(ResumedSession);
+		}
 		let call = client.call_reference(req, &backend);
 		let res = tokio::time::timeout(Duration::from_secs(5), call)
 			.await
@@ -264,7 +267,8 @@ async fn inference_pool_service_is_not_held() {
 	};
 	let backend = Backend::Service(cold.clone(), PORT);
 	let gate = gate_policy(&backend, &policies, HoldEligibility::Eligible);
-	let (svc, demand) = resolve_service(&inputs, gate.as_ref(), &cold, PORT, None)
+	let extensions = Default::default();
+	let (svc, demand) = resolve_service(&inputs, gate.as_ref(), &cold, PORT, &extensions)
 		.now_or_never()
 		.expect("must not hold")
 		.unwrap();

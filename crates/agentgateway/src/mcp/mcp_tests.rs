@@ -10893,3 +10893,6 @@ async fn upstream_calls_proxy_grpc_policy() {
 		"application/grpc"
 	);
 }
+
+#[path = "activation_tests.rs"]
+mod activation_tests;

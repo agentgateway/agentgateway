@@ -69,6 +69,7 @@ impl ListCache {
 		let BackendPolicies {
 			authorization,
 			ext_authz,
+			activation,
 			backend_tls: _,
 			backend_auth: _,
 			a2a: _,
@@ -93,9 +94,8 @@ impl ListCache {
 			session_affinity: _,
 			health: _,
 			override_dest: _,
-			activation: _,
 		} = policies;
-		authorization.as_ref().is_none() && ext_authz.as_ref().is_none()
+		authorization.as_ref().is_none() && ext_authz.as_ref().is_none() && activation.is_none()
 	}
 
 	/// Drops the cached pages that a `list_changed` notification from the target invalidates.

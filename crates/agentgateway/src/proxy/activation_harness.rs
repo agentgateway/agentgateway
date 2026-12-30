@@ -33,7 +33,7 @@ mod handoff_tests;
 
 const NAMESPACE: &str = "apps";
 const HOSTNAME: &str = "checkout.apps.svc.cluster.local";
-const PORT: u16 = 80;
+pub(crate) const PORT: u16 = 80;
 const BACKEND: &str = "checkout.apps.svc.cluster.local:80";
 
 const ALL_OUTCOMES: [ActivationOutcome; 7] = [
@@ -46,14 +46,14 @@ const ALL_OUTCOMES: [ActivationOutcome; 7] = [
 	ActivationOutcome::Draining,
 ];
 
-fn service_key() -> NamespacedHostname {
+pub(crate) fn service_key() -> NamespacedHostname {
 	NamespacedHostname {
 		namespace: NAMESPACE.into(),
 		hostname: HOSTNAME.into(),
 	}
 }
 
-fn policy(max_wait: Duration, max_pending_requests: u32) -> Policy {
+pub(crate) fn policy(max_wait: Duration, max_pending_requests: u32) -> Policy {
 	Policy {
 		max_wait,
 		max_pending_requests: NonZeroU32::new(max_pending_requests).unwrap(),
@@ -67,8 +67,11 @@ async fn hold_for_endpoints(
 	port: u16,
 	deadline: Option<std::time::Instant>,
 ) -> Result<(Arc<Service>, GaugeGuard), ProxyError> {
-	let deadline = deadline.map(RequestDeadline);
-	resolve_service(inputs, Some(&policy), svc, port, deadline)
+	let mut extensions = ::http::Extensions::new();
+	if let Some(deadline) = deadline {
+		extensions.insert(RequestDeadline(deadline));
+	}
+	resolve_service(inputs, Some(&policy), svc, port, &extensions)
 		.await
 		.map(|(svc, demand)| (svc, demand.expect("activation applies")))
 }
@@ -87,7 +90,7 @@ async fn read_http_head(stream: &mut tokio::net::TcpStream) -> String {
 	String::from_utf8_lossy(&buf).into_owned()
 }
 
-fn service() -> Service {
+pub(crate) fn service() -> Service {
 	Service {
 		name: "checkout".into(),
 		namespace: NAMESPACE.into(),
@@ -97,7 +100,7 @@ fn service() -> Service {
 	}
 }
 
-fn workload(name: &str, port: u16, addr: SocketAddr) -> LocalWorkload {
+pub(crate) fn workload(name: &str, port: u16, addr: SocketAddr) -> LocalWorkload {
 	LocalWorkload {
 		workload: Workload {
 			uid: name.into(),
@@ -113,7 +116,7 @@ fn workload(name: &str, port: u16, addr: SocketAddr) -> LocalWorkload {
 	}
 }
 
-fn service_target(port: Option<u16>) -> PolicyTarget {
+pub(crate) fn service_target(port: Option<u16>) -> PolicyTarget {
 	PolicyTarget::Backend(BackendTarget::Service {
 		hostname: HOSTNAME.into(),
 		namespace: NAMESPACE.into(),
@@ -121,7 +124,11 @@ fn service_target(port: Option<u16>) -> PolicyTarget {
 	})
 }
 
-fn backend_policy(key: &str, target: PolicyTarget, policy: BackendTrafficPolicy) -> TargetedPolicy {
+pub(crate) fn backend_policy(
+	key: &str,
+	target: PolicyTarget,
+	policy: BackendTrafficPolicy,
+) -> TargetedPolicy {
 	TargetedPolicy {
 		key: key.into(),
 		name: None,
@@ -132,15 +139,19 @@ fn backend_policy(key: &str, target: PolicyTarget, policy: BackendTrafficPolicy)
 	}
 }
 
-fn activation_policy(policy: Policy) -> TargetedPolicy {
+pub(crate) fn activation_policy(policy: Policy) -> TargetedPolicy {
 	targeted_activation_policy("activation", service_target(Some(PORT)), policy)
 }
 
-fn targeted_activation_policy(key: &str, target: PolicyTarget, policy: Policy) -> TargetedPolicy {
+pub(crate) fn targeted_activation_policy(
+	key: &str,
+	target: PolicyTarget,
+	policy: Policy,
+) -> TargetedPolicy {
 	backend_policy(key, target, BackendTrafficPolicy::Activation(policy))
 }
 
-fn rebuilt_service() -> Service {
+pub(crate) fn rebuilt_service() -> Service {
 	Service {
 		load_balancer: Some(LoadBalancer {
 			routing_preferences: vec![],
@@ -174,26 +185,26 @@ fn outcome_count(inputs: &ProxyInputs, backend: &str, outcome: ActivationOutcome
 		.get()
 }
 
-struct Gate {
+pub(crate) struct Gate {
 	reached: tokio::sync::mpsc::UnboundedReceiver<()>,
 	release: Arc<tokio::sync::Semaphore>,
 }
 
 #[derive(Clone)]
-struct GateHandle {
+pub(crate) struct GateHandle {
 	reached: tokio::sync::mpsc::UnboundedSender<()>,
 	release: Arc<tokio::sync::Semaphore>,
 }
 
 impl GateHandle {
-	async fn park(&self) {
+	pub(crate) async fn park(&self) {
 		let _ = self.reached.send(());
 		self.release.acquire().await.unwrap().forget();
 	}
 }
 
 impl Gate {
-	fn new() -> (Self, GateHandle) {
+	pub(crate) fn new() -> (Self, GateHandle) {
 		let (reached_tx, reached) = tokio::sync::mpsc::unbounded_channel();
 		let release = Arc::new(tokio::sync::Semaphore::new(0));
 		(
@@ -208,7 +219,7 @@ impl Gate {
 		)
 	}
 
-	async fn wait_reached(&mut self, msg: &str) {
+	pub(crate) async fn wait_reached(&mut self, msg: &str) {
 		tokio::time::timeout(Duration::from_secs(5), self.reached.recv())
 			.await
 			.expect(msg)
@@ -219,20 +230,20 @@ impl Gate {
 		self.reached.try_recv().is_err()
 	}
 
-	fn release_one(&self) {
+	pub(crate) fn release_one(&self) {
 		self.release.add_permits(1);
 	}
 }
 
-async fn serve_upstream(router: axum::Router) -> SocketAddr {
+pub(crate) async fn serve_upstream(router: axum::Router) -> SocketAddr {
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let addr = listener.local_addr().unwrap();
 	tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 	addr
 }
 
-struct Harness {
-	t: TestBind,
+pub(crate) struct Harness {
+	pub(crate) t: TestBind,
 	prev: DiscoveryPreviousState,
 	mock: Option<MockServer>,
 	upstream: SocketAddr,
@@ -249,7 +260,7 @@ impl Harness {
 		h
 	}
 
-	fn with_upstream(policies: Vec<TargetedPolicy>, upstream: SocketAddr) -> Self {
+	pub(crate) fn with_upstream(policies: Vec<TargetedPolicy>, upstream: SocketAddr) -> Self {
 		let mut route = basic_named_route("unused".into());
 		route.backends[0].target = BackendReference::Service {
 			name: service_key(),
@@ -278,7 +289,7 @@ impl Harness {
 		h
 	}
 
-	fn inputs(&self) -> Arc<ProxyInputs> {
+	pub(crate) fn inputs(&self) -> Arc<ProxyInputs> {
 		self.t.inputs()
 	}
 
@@ -286,7 +297,7 @@ impl Harness {
 		self.mock.as_ref().expect("the harness has a mock upstream")
 	}
 
-	fn service(&self) -> Arc<Service> {
+	pub(crate) fn service(&self) -> Arc<Service> {
 		self
 			.inputs()
 			.stores
@@ -296,7 +307,7 @@ impl Harness {
 			.expect("service exists")
 	}
 
-	fn sync(&mut self, with_endpoint: bool) {
+	pub(crate) fn sync(&mut self, with_endpoint: bool) {
 		self.sync_service(service(), with_endpoint);
 	}
 
@@ -305,7 +316,7 @@ impl Harness {
 		self.sync_discovery(vec![svc], workloads.into_iter().collect());
 	}
 
-	fn sync_discovery(&mut self, services: Vec<Service>, workloads: Vec<LocalWorkload>) {
+	pub(crate) fn sync_discovery(&mut self, services: Vec<Service>, workloads: Vec<LocalWorkload>) {
 		let prev = std::mem::take(&mut self.prev);
 		let discovery = &self.inputs().stores.discovery;
 		self.prev = discovery.sync_local(services, workloads, prev).unwrap();
@@ -315,7 +326,7 @@ impl Harness {
 		self.t.serve_http(BIND_KEY)
 	}
 
-	fn pending(&self) -> i64 {
+	pub(crate) fn pending(&self) -> i64 {
 		pending_count(&self.inputs(), BACKEND)
 	}
 
@@ -330,18 +341,18 @@ impl Harness {
 			.get()
 	}
 
-	fn outcomes(&self, outcome: ActivationOutcome) -> u64 {
+	pub(crate) fn outcomes(&self, outcome: ActivationOutcome) -> u64 {
 		outcome_count(&self.inputs(), BACKEND, outcome)
 	}
 
-	fn assert_only_outcome(&self, want: ActivationOutcome, count: u64) {
+	pub(crate) fn assert_only_outcome(&self, want: ActivationOutcome, count: u64) {
 		for outcome in ALL_OUTCOMES {
 			let expected = if outcome == want { count } else { 0 };
 			assert_eq!(self.outcomes(outcome), expected, "{}", outcome.as_str());
 		}
 	}
 
-	fn held(&self) -> u32 {
+	pub(crate) fn held(&self) -> u32 {
 		let inputs = self.inputs();
 		let services = inputs.activation.services.lock().unwrap();
 		services.get(&service_key()).copied().unwrap_or(0)
@@ -353,7 +364,7 @@ impl Harness {
 		}
 	}
 
-	async fn wait_for(&self, what: &str, mut f: impl FnMut(&Self) -> bool) {
+	pub(crate) async fn wait_for(&self, what: &str, mut f: impl FnMut(&Self) -> bool) {
 		tokio::time::timeout(Duration::from_secs(5), async {
 			while !f(self) {
 				tokio::time::sleep(Duration::from_millis(2)).await;
@@ -363,7 +374,7 @@ impl Harness {
 		.unwrap_or_else(|_| panic!("{what} never happened"));
 	}
 
-	async fn wait_for_pending(&self, want: i64) {
+	pub(crate) async fn wait_for_pending(&self, want: i64) {
 		self
 			.wait_for(&format!("pending gauge to reach {want}"), |h| {
 				h.pending() == want

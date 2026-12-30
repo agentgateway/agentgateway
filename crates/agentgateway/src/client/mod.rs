@@ -307,6 +307,9 @@ impl agent_pool::pool::Key for PoolKey {
 #[derive(Debug, Clone, Copy)]
 pub struct ResolvedDestination(pub SocketAddr);
 
+#[derive(Debug, Clone, Copy)]
+pub struct PinnedServiceEndpoint(pub SocketAddr);
+
 impl Transport {
 	pub fn scheme(&self) -> Scheme {
 		match *self.application() {
