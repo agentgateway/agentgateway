@@ -15,7 +15,6 @@ mod write;
 mod write_stream;
 
 pub use read_stream::StreamReader;
-pub use write::mark_incomplete;
 pub use write_stream::StreamWriter;
 
 /// Clients may omit `content` on replay, so `encrypted_content` carries the complete

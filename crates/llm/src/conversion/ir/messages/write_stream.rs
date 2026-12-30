@@ -102,18 +102,18 @@ impl WriteEvents for StreamWriter {
 			// A signature on its own can represent withheld reasoning.
 			Event::Signature(signature) => {
 				if self.thinking.is_some() || self.next_block == 0 || self.after_signature {
-					let index = self.open_thinking();
-					self.delta(
-						index,
-						Delta::SignatureDelta {
-							signature: &signature,
-						},
-					);
-					self.close_thinking();
-					self.after_signature = true;
+					self.sign_thinking(&signature);
 				} else {
 					drops.unsupported("reasoning signature");
 				}
+				false
+			},
+			Event::SignatureOnly(signature) => {
+				self.sign_thinking(&signature);
+				false
+			},
+			Event::ReasoningDone => {
+				self.close_thinking();
 				false
 			},
 			Event::RedactedReasoning(data) => {
@@ -191,6 +191,7 @@ impl WriteEvents for StreamWriter {
 				output_tokens: Some(usage.as_ref().map_or(0, |u| u.output_tokens)),
 				cache_creation_input_tokens: usage.as_ref().and_then(|u| u.cache_creation_input_tokens),
 				cache_read_input_tokens: usage.as_ref().and_then(|u| u.cache_read_input_tokens),
+				cache_creation: usage.and_then(|u| u.cache_creation),
 				..Default::default()
 			},
 		});
@@ -240,6 +241,13 @@ impl StreamWriter {
 		index
 	}
 
+	fn sign_thinking(&mut self, signature: &str) {
+		let index = self.open_thinking();
+		self.delta(index, Delta::SignatureDelta { signature });
+		self.close_thinking();
+		self.after_signature = true;
+	}
+
 	fn open_text(&mut self) -> usize {
 		if let Some(index) = self.text {
 			return index;
@@ -270,6 +278,7 @@ impl StreamWriter {
 		let arguments = arguments.unwrap_or_default();
 		self.tool_bytes += arguments.len();
 		tool.arguments.push_str(&arguments);
+		let was_open = tool.opened.is_some();
 		// Gemini needs the signature back with the call, so it goes to the client in a thinking block.
 		let mut signature_block = None;
 		if let Some(opened) = &tool.opened {
@@ -316,7 +325,9 @@ impl StreamWriter {
 			});
 		}
 		let has_unsent = tool.sent < tool.arguments.len();
-		let held = tool.sent == 0 && may_mean_no_input(&tool.arguments);
+		// Whitespace cannot change whether an already open call is waiting for input.
+		let held = tool.sent == 0
+			&& ((was_open && arguments.trim().is_empty()) || may_mean_no_input(&tool.arguments));
 		if let Some((index, signature)) = signature_block {
 			self.signature_block(index, &signature);
 		}
@@ -495,6 +506,9 @@ enum Delta<'a> {
 
 #[cfg(test)]
 mod tests {
+	use std::time::Instant;
+
+	use rstest::rstest;
 	use serde_json::json;
 
 	use super::*;
@@ -531,5 +545,48 @@ mod tests {
 					"content_block": {"type": "text", "text": ""}}),
 			]
 		);
+	}
+
+	fn tool_delta(name: Option<&str>, arguments: &'static str) -> Event<'static> {
+		Event::ToolDelta {
+			index: 0,
+			id: None,
+			name: name.map(str::to_string),
+			arguments: Some(arguments.into()),
+			signature: None,
+		}
+	}
+
+	#[rstest]
+	#[case::inside_null([tool_delta(Some("f"), "n"), tool_delta(None, " "), tool_delta(None, "ull")], "n ull")]
+	#[case::with_a_late_name([tool_delta(None, "{"), tool_delta(None, "}"), tool_delta(Some("f"), " ")], "{} ")]
+	fn blank_fragments_reach_the_client_with_the_arguments(
+		#[case] fragments: [Event<'static>; 3],
+		#[case] sent: &str,
+	) {
+		let mut writer = StreamWriter::new();
+		let mut drops = Drops::when_logged();
+		let wrote = fragments.map(|fragment| writer.write(fragment, &mut drops));
+		assert_eq!(wrote, [false, false, true]);
+		let output = String::from_utf8(writer.output().to_vec()).unwrap();
+		let (_, delta) = output.trim_end().rsplit_once("data: ").unwrap();
+		let delta: Value = serde_json::from_str(delta).unwrap();
+		assert_eq!(delta["delta"]["partial_json"], sent);
+	}
+
+	#[test]
+	fn blank_fragments_cost_no_more_than_sent_ones() {
+		let time = |fragment| {
+			let mut writer = StreamWriter::new();
+			let mut drops = Drops::when_logged();
+			writer.write(tool_delta(Some("f"), ""), &mut drops);
+			let start = Instant::now();
+			for _ in 0..20_000 {
+				writer.write(tool_delta(None, fragment), &mut drops);
+			}
+			start.elapsed()
+		};
+		let (blank, sent) = (time(" "), time("1"));
+		assert!(blank < sent * 3, "blank {blank:?}, sent {sent:?}");
 	}
 }

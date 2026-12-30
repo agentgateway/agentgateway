@@ -64,6 +64,7 @@ impl From<&completions::Usage> for ir::Usage {
 			cache_write_tokens: prompt_details
 				.and_then(|d| d.cache_write_tokens)
 				.or(usage.cache_creation_input_tokens),
+			cache_write_lifetimes: None,
 			total_tokens: Some(u64::from(usage.total_tokens)),
 		}
 	}
@@ -77,6 +78,7 @@ impl From<ir::Usage> for completions::Usage {
 			output_tokens,
 			cache_read_tokens,
 			cache_write_tokens,
+			cache_write_lifetimes: _,
 			reasoning_tokens,
 			input_audio_tokens,
 			output_audio_tokens,

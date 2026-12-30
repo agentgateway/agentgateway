@@ -79,10 +79,11 @@ fn counts_cache_tokens_as_input() {
 			output_tokens: 9,
 			cache_read_tokens: Some(15),
 			cache_write_tokens: Some(2387),
+			cache_write_lifetimes: None,
 			reasoning_tokens: None,
 			input_audio_tokens: None,
 			output_audio_tokens: None,
-			total_tokens: None,
+			total_tokens: Some(2427),
 		})
 	);
 }

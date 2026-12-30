@@ -200,6 +200,7 @@ impl From<ir::Usage> for messages::Usage {
 			output_tokens,
 			cache_read_tokens,
 			cache_write_tokens,
+			cache_write_lifetimes,
 			reasoning_tokens: _,
 			input_audio_tokens: _,
 			output_audio_tokens: _,
@@ -214,6 +215,10 @@ impl From<ir::Usage> for messages::Usage {
 			output_tokens: token_count(output_tokens),
 			cache_creation_input_tokens: cache_write_tokens.map(token_count),
 			cache_read_input_tokens: cache_read_tokens.map(token_count),
+			cache_creation: cache_write_lifetimes.map(|written| messages::CacheCreation {
+				ephemeral_5m_input_tokens: Some(token_count(written.five_minutes)),
+				ephemeral_1h_input_tokens: Some(token_count(written.one_hour)),
+			}),
 			..Default::default()
 		}
 	}

@@ -5,8 +5,8 @@ use agent_core::strng::Strng;
 use bytes::{BufMut, BytesMut};
 
 use super::write::{
-	incomplete_details, is_interrupted_call, response_usage, schema_enforcement_error,
-	write_service_tier,
+	incomplete_details, is_interrupted_call, mark_incomplete, response_usage,
+	schema_enforcement_error, write_service_tier,
 };
 use super::{ReasoningCarrier, item_id};
 use crate::conversion::ir::stream::{Ending, Event, Start, WriteEvents};
@@ -29,6 +29,8 @@ use crate::types::responses::typed::{
 /// Queue closing events by index to avoid buffering several copies of the same content.
 pub struct StreamWriter {
 	response: Option<ResponseBuilder>,
+	/// The model to name if the provider fails before it starts the reply.
+	requested_model: String,
 	namespaces: Option<Arc<NamespaceToolMap>>,
 	sequence_number: u64,
 	next_output_index: u32,
@@ -62,6 +64,8 @@ struct Reasoning {
 	item_id: String,
 	index: u32,
 	text: String,
+	/// Whether the provider finished this reasoning, so more of it starts a new item.
+	done: bool,
 }
 
 struct Call {
@@ -103,6 +107,7 @@ impl StreamWriter {
 	pub fn new(namespaces: Option<Arc<NamespaceToolMap>>) -> Self {
 		Self {
 			response: None,
+			requested_model: String::new(),
 			namespaces,
 			sequence_number: 0,
 			next_output_index: 0,
@@ -118,6 +123,12 @@ impl StreamWriter {
 			ended_as: None,
 			output: BytesMut::new(),
 		}
+	}
+
+	#[must_use]
+	pub fn with_requested_model(mut self, model: &str) -> Self {
+		self.requested_model = model.to_string();
+		self
 	}
 }
 
@@ -244,14 +255,21 @@ impl WriteEvents for StreamWriter {
 				false
 			},
 			// A signature delta ends the reasoning block even when the provider sends an empty signature.
-			Event::Signature(signature) if signature.is_empty() => {
+			Event::Signature(signature) | Event::SignatureOnly(signature) if signature.is_empty() => {
 				self.end_reasoning(None);
 				false
 			},
-			Event::Signature(signature) => {
+			Event::Signature(signature) | Event::SignatureOnly(signature) => {
 				self.ensure_response_open();
 				self.open_reasoning();
 				self.end_reasoning(Some(&signature));
+				false
+			},
+			// The item stays open in case the reply was cut off here and has to end as incomplete.
+			Event::ReasoningDone => {
+				if let Some(reasoning) = &mut self.reasoning {
+					reasoning.done = true;
+				}
 				false
 			},
 			// Later text can still join the message, as a new part.
@@ -443,12 +461,17 @@ impl StreamWriter {
 	// A missing or out-of-order message_start must still produce a response.created event.
 	fn ensure_response_open(&mut self) {
 		if self.response.is_none() {
-			self.open_response(ResponseBuilder::new(item_id("resp"), String::new()));
+			self.open_response(ResponseBuilder::new(
+				item_id("resp"),
+				self.requested_model.clone(),
+			));
 		}
 	}
 
 	fn open_reasoning(&mut self) -> (String, u32) {
-		if let Some(reasoning) = &self.reasoning {
+		if let Some(reasoning) = &self.reasoning
+			&& !reasoning.done
+		{
 			return (reasoning.item_id.clone(), reasoning.index);
 		}
 		self.finish_open(OutputStatus::Completed);
@@ -469,6 +492,7 @@ impl StreamWriter {
 			item_id: id.clone(),
 			index,
 			text: String::new(),
+			done: false,
 		});
 		(id, index)
 	}
@@ -586,6 +610,7 @@ impl StreamWriter {
 			item_id,
 			index,
 			text,
+			..
 		}) = self.reasoning.take()
 		else {
 			return;
@@ -739,7 +764,7 @@ impl StreamWriter {
 	fn mark_interrupted_items(&mut self) {
 		for (index, item) in &mut self.finished_items {
 			if self.open_item == Some(*index) || is_interrupted_call(item) {
-				super::mark_incomplete(item);
+				mark_incomplete(item);
 			}
 		}
 	}

@@ -4,7 +4,9 @@ use serde::Deserialize;
 use super::decode::{read_stop_reason, service_tier};
 use crate::conversion::completions::{build_output_messages, finalize_streaming_tool_calls};
 use crate::conversion::generate_content::join_tool_call_id;
-use crate::conversion::ir::stream::{Ending, Event, Progress, ReadEvents, Start, StreamState};
+use crate::conversion::ir::stream::{
+	Ending, Event, Progress, ReadEvents, SseDecoder, Start, StreamState,
+};
 use crate::conversion::ir::{self, ProviderError, ProviderErrorKind, StopReason};
 use crate::types::gemini::GoogleError;
 use crate::types::generate_content::typed::{GenerateContentResponse, Part};
@@ -57,6 +59,8 @@ impl StreamReader {
 }
 
 impl ReadEvents for StreamReader {
+	type Frames = SseDecoder;
+
 	fn read(
 		&mut self,
 		data: &[u8],

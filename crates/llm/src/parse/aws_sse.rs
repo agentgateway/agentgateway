@@ -3,10 +3,7 @@ use aws_smithy_eventstream::frame::{DecodedFrame, MessageFrameDecoder};
 pub use aws_smithy_types::event_stream::Message;
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
-use serde::Serialize;
-use tokio_util::codec::{BytesCodec, Decoder};
-
-use super::transform::{TransformEvent, parser as transform_parser};
+use tokio_util::codec::Decoder;
 
 /// Error type for EventStream decoding.
 ///
@@ -135,47 +132,6 @@ impl Decoder for EventStreamCodec {
 	}
 }
 
-pub fn transform<O: Serialize>(
-	b: Body,
-	buffer_limit: usize,
-	mut f: impl FnMut(Message) -> Option<O> + Send + 'static,
-) -> Body {
-	let decoder = EventStreamCodec::with_max_size(buffer_limit);
-	let encoder = BytesCodec::new();
-
-	transform_parser(b, decoder, encoder, move |event| {
-		let TransformEvent::Item(o) = event else {
-			return None;
-		};
-		let transformed = f(o)?;
-		let json_bytes = serde_json::to_vec(&transformed).ok()?;
-		Some(crate::parse::encode_sse_event("", Bytes::from(json_bytes)))
-	})
-}
-
-pub fn transform_multi<O: Serialize>(
-	b: Body,
-	buffer_limit: usize,
-	mut f: impl FnMut(Message) -> Vec<(&'static str, O)> + Send + 'static,
-) -> Body {
-	let decoder = EventStreamCodec::with_max_size(buffer_limit);
-	let encoder = BytesCodec::new();
-
-	transform_parser(b, decoder, encoder, move |event| {
-		let TransformEvent::Item(msg) = event else {
-			return Vec::new();
-		};
-		f(msg)
-			.into_iter()
-			.filter_map(|(event_name, event)| {
-				serde_json::to_vec(&event)
-					.ok()
-					.map(|json_bytes| crate::parse::encode_sse_event(event_name, Bytes::from(json_bytes)))
-			})
-			.collect::<Vec<_>>()
-	})
-}
-
 pub fn inspect(b: Body, buffer_limit: usize, mut f: impl FnMut(Message) + Send + 'static) -> Body {
 	// Safety: each original data chunk is returned unchanged and  in order.
 	b.dangerous_wrap_stream_preserving_content(|b| {
@@ -214,8 +170,6 @@ pub fn inspect(b: Body, buffer_limit: usize, mut f: impl FnMut(Message) + Send +
 
 #[cfg(test)]
 mod tests {
-	use std::sync::{Arc, Mutex};
-
 	use aws_smithy_eventstream::frame::write_message_to;
 	use http_body_util::BodyExt;
 	use tokio_util::codec::Decoder;
@@ -292,43 +246,5 @@ mod tests {
 
 		let output = body.collect().await.unwrap().to_bytes();
 		assert_eq!(output, input);
-	}
-
-	#[tokio::test]
-	async fn transform_decodes_frame_split_across_body_chunks() {
-		// End-to-end analogue of the production failure: a single event-stream frame
-		// delivered in two body chunks, split immediately after the prelude. Before the
-		// fix the transformed body aborted with `FrameTooLarge` ("error from user's Body
-		// stream") because the post-prelude bytes were misread as a frame length.
-		let payload = vec![0xFFu8; 64];
-		let message = Message::new(Bytes::from(payload.clone()));
-		let mut encoded = BytesMut::new();
-		write_message_to(&message, &mut encoded).expect("message should encode");
-
-		let body = Body::new(http_body_util::StreamBody::new(futures_util::stream::iter(
-			vec![
-				Ok::<_, std::convert::Infallible>(http_body::Frame::data(Bytes::copy_from_slice(
-					&encoded[..EVENTSTREAM_PRELUDE_LEN],
-				))),
-				Ok::<_, std::convert::Infallible>(http_body::Frame::data(Bytes::copy_from_slice(
-					&encoded[EVENTSTREAM_PRELUDE_LEN..],
-				))),
-			],
-		)));
-
-		let decoded = Arc::new(Mutex::new(vec![]));
-		let decoded_clone = decoded.clone();
-		// `buffer_limit` far above the real ~48-byte frame, but below the multi-gigabyte
-		// length the old guard computed from the 0xFF payload bytes.
-		let out = transform(body, 1024, move |msg: Message| {
-			decoded_clone.lock().unwrap().push(msg.payload().to_vec());
-			Some(msg.payload().len())
-		});
-
-		out
-			.collect()
-			.await
-			.expect("transformed body must complete without error");
-		assert_eq!(decoded.lock().unwrap().clone(), vec![payload]);
 	}
 }

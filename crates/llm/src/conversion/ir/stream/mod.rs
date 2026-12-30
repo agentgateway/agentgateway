@@ -4,23 +4,25 @@
 //! borrow from the provider frame. After client output ends, the reader can still collect
 //! provider usage.
 
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::time::Instant;
 
 use agent_core::strng::Strng;
 use bytes::{Bytes, BytesMut};
-use tokio_util::codec::Decoder;
 
 use super::{Drops, ProviderError, ProviderErrorKind, Speed, StopReason, Usage};
-use crate::parse::sse_decoder::{SseDecoder, SseFrame};
 use crate::parse::transform::MAX_BATCH_BYTES;
 use crate::{LogBudget, StreamingUsageGuard};
 
+mod frames;
 mod serve;
 #[cfg(test)]
 mod tests;
 
+pub use frames::{EventStream, Framed, Frames};
 pub use serve::serve;
+
+pub use crate::parse::sse_decoder::SseDecoder;
 
 pub enum Event<'a> {
 	Start(Start),
@@ -37,6 +39,10 @@ pub enum Event<'a> {
 	Reasoning(Cow<'a, str>),
 	/// The signature of the reasoning sent so far.
 	Signature(Cow<'a, str>),
+	/// The signature of a reasoning block that has no text, apart from any reasoning sent so far.
+	SignatureOnly(Cow<'a, str>),
+	/// The provider finished the reasoning it was sending. Reasoning after this starts a new block.
+	ReasoningDone,
 	/// Reasoning the provider withheld, as data the client sends back unchanged.
 	RedactedReasoning(String),
 	ToolDelta {
@@ -63,10 +69,13 @@ pub struct Start {
 
 /// Translates provider events and logs provider-specific metadata.
 pub trait ReadEvents {
-	/// Emit events while their deltas can still borrow from `data`.
+	/// How the provider frames its events.
+	type Frames: Frames;
+
+	/// Emit events while their deltas can still borrow from `frame`.
 	fn read(
 		&mut self,
-		data: &[u8],
+		frame: &<Self::Frames as Frames>::Frame,
 		state: &mut StreamState,
 		emit: impl FnMut(Event<'_>, &mut StreamState),
 	) -> Result<Progress, ProviderError>;
@@ -79,6 +88,15 @@ pub trait ReadEvents {
 	) -> bool {
 		false
 	}
+
+	/// Bytes held across events, such as reasoning the provider sends in fragments. Together with what
+	/// the writer holds, past the event size limit, the reply fails.
+	fn held_bytes(&self) -> usize {
+		0
+	}
+
+	/// Release buffered content when client output ends while the reader can still collect usage.
+	fn discard_held(&mut self) {}
 
 	/// Whether EOF without a reply ending should emit a client error.
 	fn incomplete_is_error(&self) -> bool {
@@ -165,8 +183,8 @@ impl StreamState {
 	}
 }
 
-struct Translation<R, W> {
-	frames: SseDecoder,
+struct Translation<R: ReadEvents, W> {
+	frames: R::Frames,
 	buffer_limit: usize,
 	input: BytesMut,
 	reader: R,
@@ -185,10 +203,10 @@ enum Phase {
 }
 
 impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
-	/// `buffer_limit` bounds each provider event, and what the writer holds across events.
+	/// `buffer_limit` bounds each provider event, and what the reader and writer hold across events.
 	fn new(buffer_limit: usize, reader: R, writer: W) -> Self {
 		Self {
-			frames: SseDecoder::new(buffer_limit),
+			frames: R::Frames::new(buffer_limit),
 			buffer_limit,
 			input: BytesMut::new(),
 			reader,
@@ -223,14 +241,16 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 				continue;
 			}
 			match self.frames.decode(&mut self.input) {
-				Ok(Some(SseFrame::Event(data))) => self.read(&data, telemetry),
-				Ok(Some(SseFrame::TooLarge)) => {
-					self.fail(invalid("SSE event exceeds the size limit"));
+				Ok(Some(Framed::Event(frame))) => self.read(frame.borrow(), telemetry),
+				Ok(Some(Framed::TooLarge)) => {
+					self.fail(invalid(<R::Frames as Frames>::TOO_LARGE));
 				},
 				Ok(None) => return,
 				Err(error) => {
+					// The decoder cannot find the next event, so nothing after this is read.
 					self.fail(invalid(error.to_string()));
-					return;
+					self.input.clear();
+					self.state.phase = Phase::Closed;
 				},
 			}
 		}
@@ -241,9 +261,9 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 			return;
 		}
 		match self.frames.decode_eof(&mut self.input) {
-			Ok(Some(SseFrame::Event(data))) => self.read(&data, telemetry),
-			Ok(Some(SseFrame::TooLarge)) => {
-				self.fail(invalid("SSE event exceeds the size limit"));
+			Ok(Some(Framed::Event(frame))) => self.read(frame.borrow(), telemetry),
+			Ok(Some(Framed::TooLarge)) => {
+				self.fail(invalid(<R::Frames as Frames>::TOO_LARGE));
 			},
 			Ok(None) => {},
 			Err(_) => self.fail(invalid("Stream ended inside an event")),
@@ -270,12 +290,18 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 		std::mem::take(self.writer.output()).freeze()
 	}
 
-	fn read(&mut self, frame: &[u8], telemetry: &mut Telemetry) {
+	fn read(&mut self, frame: &<R::Frames as Frames>::Frame, telemetry: &mut Telemetry) {
 		let result = self.reader.read(
 			frame,
 			&mut self.state,
 			Self::emitter(telemetry, &mut self.writer, self.buffer_limit),
 		);
+		if !self.state.finished()
+			&& self.reader.held_bytes() + self.writer.held_bytes() > self.buffer_limit
+		{
+			self.writer.fail_too_large();
+			self.state.phase = Phase::Finished;
+		}
 		match result {
 			Ok(Progress::More) => {},
 			Ok(Progress::Ended) => self.end(),
@@ -284,6 +310,9 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 				self.state.phase = Phase::Closed;
 			},
 			Err(error) => self.fail(error),
+		}
+		if self.state.finished() && self.reader.held_bytes() > 0 {
+			self.reader.discard_held();
 		}
 		self.reader.log_read(&telemetry.log);
 	}
@@ -322,6 +351,7 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 
 	fn fail(&mut self, error: ProviderError) {
 		if self.state.phase == Phase::Streaming {
+			self.reader.discard_held();
 			self.writer.fail(error, self.state.usage);
 			self.state.phase = Phase::Finished;
 		}
@@ -363,6 +393,8 @@ impl Telemetry {
 			| Event::TextDone
 			| Event::Reasoning(_)
 			| Event::Signature(_)
+			| Event::SignatureOnly(_)
+			| Event::ReasoningDone
 			| Event::RedactedReasoning(_)
 			| Event::ToolDelta { .. }
 			| Event::ToolDone { .. } => {},

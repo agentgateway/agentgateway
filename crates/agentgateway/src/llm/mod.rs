@@ -897,7 +897,6 @@ impl ChatTranslation {
 					})
 				},
 				InputFormat::Messages => {
-					let msg = conversion::bedrock::message_id(&resp);
 					let tool_name_map = ctx.tool_name_map.clone();
 					resp.map(move |b| {
 						conversion::bedrock::from_messages::translate_stream(
@@ -905,14 +904,12 @@ impl ChatTranslation {
 							ctx.buffer_limit,
 							ctx.logger,
 							&ctx.model,
-							&msg,
 							ctx.log_content,
 							tool_name_map,
 						)
 					})
 				},
 				InputFormat::Responses => {
-					let msg = conversion::bedrock::message_id(&resp);
 					let tool_name_map = ctx.tool_name_map.clone();
 					resp.map(move |b| {
 						conversion::bedrock::from_responses::translate_stream(
@@ -920,7 +917,6 @@ impl ChatTranslation {
 							ctx.buffer_limit,
 							ctx.logger,
 							&ctx.model,
-							&msg,
 							ctx.log_content,
 							tool_name_map,
 							ctx.namespaces,

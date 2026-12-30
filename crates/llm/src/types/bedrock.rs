@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 #[derive(Copy, Clone, Deserialize, Serialize, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -483,190 +483,12 @@ pub enum ToolInputSchema {
 	Json(serde_json::Value),
 }
 
-// This is NOT deserialized directly, see the associated method
-#[derive(Clone, Debug)]
-pub enum ConverseStreamOutput {
-	/// The messages output content block delta.
-	ContentBlockDelta(ContentBlockDeltaEvent),
-	/// Start information for a content block.
-	#[allow(unused)]
-	ContentBlockStart(ContentBlockStartEvent),
-	/// Stop information for a content block.
-	#[allow(unused)]
-	ContentBlockStop(ContentBlockStopEvent),
-	/// Message start information.
-	MessageStart(MessageStartEvent),
-	/// Message stop information.
-	MessageStop(MessageStopEvent),
-	/// Metadata for the converse output stream.
-	Metadata(ConverseStreamMetadataEvent),
-}
-
-impl ConverseStreamOutput {
-	pub fn deserialize(m: crate::parse::aws_sse::Message) -> anyhow::Result<Self> {
-		// Helper to extract a string header value by name
-		let get_header = |name: &str| -> Option<String> {
-			m.headers()
-				.iter()
-				.find(|h| h.name().as_str() == name)
-				.and_then(|h| h.value().as_string().ok())
-				.map(|s| s.as_str().to_owned())
-		};
-
-		// Check for exception messages first - AWS EventStream uses :message-type header
-		// to distinguish between normal events and exceptions
-		let message_type = get_header(":message-type");
-		if message_type.as_deref() == Some("exception") {
-			let exception_type = get_header(":exception-type").unwrap_or_else(|| "unknown".to_owned());
-			let error_message = String::from_utf8_lossy(m.payload()).to_string();
-			anyhow::bail!("{exception_type}: {error_message}");
-		}
-
-		let Some(event_type) = get_header(":event-type") else {
-			anyhow::bail!("no event type header")
-		};
-
-		let payload = m.payload();
-		Ok(match event_type.as_str() {
-			"contentBlockDelta" => ConverseStreamOutput::ContentBlockDelta(serde_json::from_slice::<
-				ContentBlockDeltaEvent,
-			>(payload)?),
-			"contentBlockStart" => ConverseStreamOutput::ContentBlockStart(serde_json::from_slice::<
-				ContentBlockStartEvent,
-			>(payload)?),
-			"contentBlockStop" => ConverseStreamOutput::ContentBlockStop(serde_json::from_slice::<
-				ContentBlockStopEvent,
-			>(payload)?),
-			"messageStart" => {
-				ConverseStreamOutput::MessageStart(serde_json::from_slice::<MessageStartEvent>(payload)?)
-			},
-			"messageStop" => {
-				ConverseStreamOutput::MessageStop(serde_json::from_slice::<MessageStopEvent>(payload)?)
-			},
-			"metadata" => ConverseStreamOutput::Metadata(serde_json::from_slice::<
-				ConverseStreamMetadataEvent,
-			>(payload)?),
-			other => anyhow::bail!("unexpected event type: {other}"),
-		})
-	}
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContentBlockDeltaEvent {
-	/// The delta for a content block delta event.
-	pub delta: Option<ContentBlockDelta>,
-	/// The block index for a content block delta event.
-	#[allow(dead_code)]
-	pub content_block_index: i32,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[allow(unused)]
-pub struct ContentBlockStartEvent {
-	/// Start information about a content block start event.
-	pub start: Option<ContentBlockStart>,
-	/// The index for a content block start event.
-	pub content_block_index: i32,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-#[allow(unused)]
-pub struct ContentBlockStopEvent {
-	/// The index for a content block.
-	pub content_block_index: i32,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MessageStartEvent {
-	/// The role for the message.
-	pub role: Role,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MessageStopEvent {
-	/// The reason why the model stopped generating output.
-	pub stop_reason: StopReason,
-	/// The additional model response fields.
-	#[allow(dead_code)]
-	pub additional_model_response_fields: Option<serde_json::Value>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConverseStreamMetadataEvent {
-	/// Usage information for the conversation stream event.
-	pub usage: Option<TokenUsage>,
-	/// The metrics for the conversation stream metadata event.
-	#[allow(dead_code)]
-	pub metrics: Option<ConverseMetrics>,
-	/// Model performance configuration metadata for the conversation stream event.
-	#[allow(dead_code)]
-	pub performance_config: Option<PerformanceConfiguration>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ContentBlockDelta {
-	ReasoningContent(ReasoningContentBlockDelta),
-	Text(String),
-	ToolUse(#[allow(unused)] ToolUseBlockDelta),
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ToolUseBlockDelta {
-	#[allow(unused)]
-	pub input: String,
-}
-
-fn deserialize_base64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
-	use base64::Engine;
-	let s = String::deserialize(deserializer)?;
-	base64::prelude::BASE64_STANDARD
-		.decode(s)
-		.map_err(serde::de::Error::custom)
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub enum ReasoningContentBlockDelta {
-	// Bedrock blobs are base64 encoded; fragments must be decoded before they can be joined.
-	#[serde(rename = "redactedContent", deserialize_with = "deserialize_base64")]
-	RedactedContent(Vec<u8>),
-	#[serde(rename = "signature")]
-	Signature(#[allow(unused)] String),
-	#[serde(rename = "text")]
-	Text(String),
-	#[non_exhaustive]
-	Unknown,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ContentBlockStart {
-	/// Information about a tool that the model is requesting to use.
-	#[allow(dead_code)]
-	ToolUse(ToolUseBlockStart),
-	/// Reasoning/thinking content block start
-	#[allow(dead_code)]
-	ReasoningContent,
-	/// Text content block start
-	#[allow(dead_code)]
-	Text,
-}
-
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolUseBlockStart {
 	/// The ID for the tool request.
-	#[allow(dead_code)]
 	pub tool_use_id: String,
 	/// The name of the tool that the model is requesting to use.
-	#[allow(dead_code)]
 	pub name: String,
 }
 

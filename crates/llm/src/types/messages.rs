@@ -1537,7 +1537,6 @@ pub mod typed {
 
 	impl MessagesStreamEvent {
 		/// Get the SSE event name for this event type
-		#[allow(dead_code)] // Used by Bedrock streaming translation
 		pub fn event_name(&self) -> &'static str {
 			match self {
 				Self::MessageStart { .. } => "message_start",
@@ -1550,16 +1549,7 @@ pub mod typed {
 				Self::Error { .. } => "error",
 			}
 		}
-
-		/// Convert to (event_name, self) tuple for transform_multi
-		#[allow(dead_code)] // Used by Bedrock streaming translation
-		pub fn into_sse_tuple(self) -> (&'static str, Self) {
-			let name = self.event_name();
-			(name, self)
-		}
 	}
-
-	// Note: event_name() and into_sse_tuple() are used by Bedrock streaming translation
 
 	#[derive(Clone, Serialize, Deserialize, Debug, Eq, PartialEq)]
 	#[serde(rename_all = "snake_case", tag = "type")]

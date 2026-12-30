@@ -81,10 +81,18 @@ pub struct Usage {
 	/// `None` when the provider did not say, which is not the same as zero.
 	pub cache_read_tokens: Option<u64>,
 	pub cache_write_tokens: Option<u64>,
+	/// `cache_write_tokens` by how long the cache keeps them, when the provider said.
+	pub cache_write_lifetimes: Option<CacheWriteLifetimes>,
 	pub input_audio_tokens: Option<u64>,
 	pub output_audio_tokens: Option<u64>,
 	/// The provider's total, which can count more than input plus output. `None` means their sum.
 	pub total_tokens: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CacheWriteLifetimes {
+	pub five_minutes: u64,
+	pub one_hour: u64,
 }
 
 /// An error the provider sent in place of a reply, or partway through a streamed one.

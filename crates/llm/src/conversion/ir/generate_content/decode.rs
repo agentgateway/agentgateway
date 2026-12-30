@@ -187,6 +187,7 @@ impl From<&generate_content::UsageMetadata> for ir::Usage {
 			output_tokens,
 			cache_read_tokens: metadata.cached_content_token_count,
 			cache_write_tokens: None,
+			cache_write_lifetimes: None,
 			reasoning_tokens: metadata.thoughts_token_count,
 			input_audio_tokens: None,
 			output_audio_tokens: None,

@@ -1,57 +1,12 @@
-use std::io;
-
 use agent_core::strng;
 use bytes::Bytes;
 use http::HeaderMap;
-use http_body_util::BodyExt;
 use serde_json::json;
 
 use super::*;
 use crate::bedrock::Provider;
+use crate::conversion::ir;
 use crate::types::{self, messages};
-
-#[tokio::test]
-async fn test_append_done_on_success_omits_done_after_error() {
-	let mut body = crate::parse::sse::append_done_on_success(agent_http::Body::from_stream(
-		futures_util::stream::iter(vec![
-			Ok::<_, axum_core::Error>(Bytes::from_static(b"data: chunk\n\n")),
-			Err(axum_core::Error::new(io::Error::other("boom"))),
-		]),
-	));
-
-	let first = body
-		.frame()
-		.await
-		.expect("first frame should be present")
-		.expect("first frame should succeed")
-		.into_data()
-		.expect("first frame should contain data");
-	assert_eq!(first, Bytes::from_static(b"data: chunk\n\n"));
-
-	let second = body.frame().await.expect("error frame should be present");
-	assert!(second.is_err(), "upstream error should be forwarded");
-	assert!(
-		body.frame().await.is_none(),
-		"stream must terminate after an upstream error without appending [DONE]"
-	);
-}
-
-#[tokio::test]
-async fn test_append_done_on_success_does_not_repoll_after_eof() {
-	let mut body = crate::parse::sse::append_done_on_success(agent_http::Body::from_stream(
-		futures_util::stream::iter(vec![Ok::<_, axum_core::Error>(Bytes::from_static(
-			b"data: chunk\n\n",
-		))]),
-	));
-
-	assert!(body.frame().await.is_some(), "data frame should be present");
-	assert!(
-		body.frame().await.is_some(),
-		"[DONE] frame should be present"
-	);
-	assert!(body.frame().await.is_none(), "stream should report EOF");
-	assert!(body.frame().await.is_none(), "stream must remain at EOF");
-}
 
 #[test]
 fn test_converse_betas_variants() {
@@ -1922,6 +1877,38 @@ fn test_embeddings_response_translation_nova() {
 	assert_eq!(openai_resp["usage"]["total_tokens"], 7);
 }
 
+#[rstest::rstest]
+#[case::text(json!({"text": "a"}), "incomplete")]
+#[case::call(json!({"toolUse": {"toolUseId": "t2", "name": "f", "input": {}}}), "incomplete")]
+#[case::unsigned_reasoning(json!({"reasoningContent": {"reasoningText": {"text": "r"}}}), "incomplete")]
+#[case::signed_reasoning(
+	json!({"reasoningContent": {"reasoningText": {"text": "r", "signature": "s"}}}),
+	"completed"
+)]
+fn test_responses_preserves_finished_items_when_cut(
+	#[case] last: serde_json::Value,
+	#[case] expected: &str,
+) {
+	let body = json!({
+		"output": {"message": {"role": "assistant", "content": [
+			{"text": "a"},
+			{"toolUse": {"toolUseId": "t1", "name": "f", "input": {"q": 1}}},
+			last,
+		]}},
+		"stopReason": "max_tokens",
+		"usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+	});
+	let reply =
+		from_responses::translate_response(&Bytes::from(body.to_string()), "m", None, None).unwrap();
+	let reply: serde_json::Value = serde_json::from_slice(&reply.serialize().unwrap()).unwrap();
+	assert_eq!(reply["status"], "incomplete");
+	let output = reply["output"].as_array().unwrap();
+	let statuses: Vec<_> = output.iter().map(|item| &item["status"]).collect();
+	assert_eq!(statuses, ["completed", "completed", expected]);
+	assert_eq!(output[1]["id"], "t1");
+	assert_eq!(output[1]["call_id"], "t1");
+}
+
 #[test]
 fn test_messages_cache_creation_has_both_ttl_counts() {
 	for (details, expected) in [
@@ -1943,13 +1930,14 @@ fn test_messages_cache_creation_has_both_ttl_counts() {
 			json!({"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 0}),
 		),
 	] {
-		let usage = serde_json::from_value(json!({
+		let usage: bedrock::TokenUsage = serde_json::from_value(json!({
 			"inputTokens": 3, "outputTokens": 1, "totalTokens": 4,
 			"cacheDetails": details,
 		}))
 		.unwrap();
 		assert_eq!(
-			serde_json::to_value(helpers::cache_creation(&usage)).unwrap(),
+			serde_json::to_value(messages::typed::Usage::from(ir::Usage::from(&usage)).cache_creation)
+				.unwrap(),
 			expected
 		);
 	}

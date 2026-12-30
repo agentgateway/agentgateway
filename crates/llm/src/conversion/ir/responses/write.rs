@@ -227,6 +227,7 @@ pub(super) fn response_usage(usage: &Usage) -> responses::ResponseUsage {
 		output_tokens,
 		cache_read_tokens,
 		cache_write_tokens,
+		cache_write_lifetimes: _,
 		reasoning_tokens,
 		input_audio_tokens: _,
 		output_audio_tokens: _,
@@ -258,7 +259,7 @@ pub(super) fn is_interrupted_call(item: &responses::OutputItem) -> bool {
 			|| serde_json::from_str::<serde::de::IgnoredAny>(&call.arguments).is_err())
 }
 
-pub fn mark_incomplete(item: &mut responses::OutputItem) {
+pub(super) fn mark_incomplete(item: &mut responses::OutputItem) {
 	let incomplete = responses::OutputStatus::Incomplete;
 	match item {
 		responses::OutputItem::Message(message) => message.status = incomplete,

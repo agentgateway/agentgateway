@@ -8,10 +8,11 @@ use agent_http::Body;
 use bytes::{Bytes, BytesMut};
 use http_body_util::BodyExt;
 use rstest::rstest;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tokio_util::codec::Decoder;
 
 use super::sse_decoder::{SseDecoder, SseFrame};
+use super::transform::MAX_BATCH_BYTES;
 use super::{passthrough, sse};
 
 #[tokio::test]
@@ -134,108 +135,6 @@ async fn test_full_passthrough_parser_flushes_decoder_on_eof() {
 }
 
 #[tokio::test]
-async fn test_sse_json_transform() {
-	let msg1 = r#"data: {"msg": 1, "type": "input"}
-
-"#;
-	let msg2 = r#"data: {"msg": 2, "type": "input"}
-
-"#;
-	let msg3 = "data: [DONE]\n\n";
-	let trailers = HeaderMap::try_from(&HashMap::from([("k".to_string(), "v".to_string())])).unwrap();
-	let body = Body::new(http_body_util::StreamBody::new(futures_util::stream::iter(
-		vec![
-			Ok::<_, std::io::Error>(http_body::Frame::data(Bytes::copy_from_slice(
-				msg1.as_bytes(),
-			))),
-			Ok::<_, std::io::Error>(http_body::Frame::data(Bytes::copy_from_slice(
-				msg2.as_bytes(),
-			))),
-			Ok::<_, std::io::Error>(http_body::Frame::data(Bytes::copy_from_slice(
-				msg3.as_bytes(),
-			))),
-			Ok::<_, std::io::Error>(http_body::Frame::trailers(trailers.clone())),
-		],
-	)));
-
-	#[derive(Deserialize)]
-	struct Input {
-		msg: u8,
-		#[serde(rename = "type")]
-		type_: String,
-	}
-
-	#[derive(Serialize)]
-	struct Output {
-		message: u8,
-		error: String,
-		status: String,
-	}
-
-	let transformed_body = sse::json_transform::<Input, Output>(body, 1024, |input| match input {
-		Ok(input) => Some(Output {
-			message: input.msg,
-			error: "".to_string(),
-			status: format!("processed_{}", input.type_),
-		}),
-		Err(e) => Some(Output {
-			message: 0,
-			error: e.to_string(),
-			status: "error".to_string(),
-		}),
-	});
-
-	let result = transformed_body.collect().await.unwrap();
-	assert_eq!(Some(&trailers), result.trailers());
-
-	let result_str = String::from_utf8_lossy(&result.to_bytes()).to_string();
-	assert_eq!(
-		result_str,
-		r#"data: {"message":1,"error":"","status":"processed_input"}
-
-data: {"message":2,"error":"","status":"processed_input"}
-
-data: [DONE]
-
-"#
-	);
-}
-
-/// One large read is sent as several frames, each of whole events, so guardrails and clients never
-/// see part of an event in a frame.
-#[tokio::test]
-async fn test_sse_json_transform_sends_large_output_in_frames_of_whole_events() {
-	#[derive(Serialize)]
-	struct Padded {
-		padding: String,
-	}
-
-	// Many small events in one read, then events each larger than the batch.
-	for (events, padding) in [(1024, 1024), (4, 100 * 1024)] {
-		let body = Body::from("data: {\"msg\":1}\n\n".repeat(events));
-		let mut transformed = sse::json_transform::<Test, Padded>(body, 1024, move |_| {
-			Some(Padded {
-				padding: "x".repeat(padding),
-			})
-		});
-		let event = format!("data: {{\"padding\":\"{}\"}}\n\n", "x".repeat(padding));
-
-		let mut frames = 0;
-		let mut sent = 0;
-		while let Some(frame) = transformed.frame().await {
-			let frame = frame.unwrap().into_data().unwrap();
-			let whole = frame.len() / event.len();
-			assert_eq!(frame, event.repeat(whole), "frame of {} bytes", frame.len());
-			assert!(frame.len() < 64 * 1024 + event.len());
-			frames += 1;
-			sent += whole;
-		}
-		assert!(frames > 1);
-		assert_eq!(sent, events);
-	}
-}
-
-#[tokio::test]
 async fn test_sse_json_passthrough_unterminated_final_event() {
 	for done in ["data: [DONE]", "data: [DONE]\n", "data: [DONE]\r\n"] {
 		let input = format!("data: {{\"msg\":1}}\n\n{done}");
@@ -315,4 +214,32 @@ async fn test_sse_to_json_array(#[case] chunks: &[&'static str], #[case] want: &
 		.unwrap()
 		.to_bytes();
 	assert_eq!(std::str::from_utf8(&got).unwrap(), want);
+}
+
+/// One large read is sent as several frames, each of whole events, so guardrails and clients never
+/// see part of an event in a frame.
+#[tokio::test]
+async fn test_sse_to_json_array_sends_large_output_in_frames_of_whole_events() {
+	// Many small events in one read, then events each larger than the batch.
+	for (events, padding) in [(1024, 1024), (4, 100 * 1024)] {
+		let item = format!(r#""{}""#, "x".repeat(padding));
+		let body = Body::from(format!("data: {item}\n\n").repeat(events));
+		let mut array = sse::to_json_array(body, item.len() + 1024);
+		let mut output = Vec::new();
+		let mut frames = 0;
+		while let Some(frame) = array.frame().await {
+			let frame = frame.unwrap().into_data().unwrap();
+			assert!(frame.len() < MAX_BATCH_BYTES + item.len() + 3);
+			if frame != "]" {
+				assert!(frame.ends_with(b"\""));
+				frames += 1;
+			}
+			output.extend_from_slice(&frame);
+		}
+		assert!(frames > 1);
+		assert_eq!(
+			output,
+			format!("[{}]", vec![item; events].join(",\r\n")).as_bytes()
+		);
+	}
 }

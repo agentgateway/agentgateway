@@ -109,7 +109,7 @@ fn read_parts(
 }
 
 /// Converse does not say which stop sequence matched.
-const fn read_stop_reason(reason: bedrock::StopReason) -> ir::StopReason {
+pub(super) const fn read_stop_reason(reason: bedrock::StopReason) -> ir::StopReason {
 	match reason {
 		bedrock::StopReason::EndTurn => ir::StopReason::Completed,
 		bedrock::StopReason::ToolUse => ir::StopReason::ToolUse,
@@ -134,10 +134,17 @@ impl From<&bedrock::TokenUsage> for ir::Usage {
 			output_tokens: usage.output_tokens as u64,
 			cache_read_tokens,
 			cache_write_tokens,
+			cache_write_lifetimes: (!usage.cache_details.is_empty()).then(|| {
+				let written = |ttl| usage.cache_write_input_tokens_for(ttl).unwrap_or_default() as u64;
+				ir::CacheWriteLifetimes {
+					five_minutes: written("5m"),
+					one_hour: written("1h"),
+				}
+			}),
 			reasoning_tokens: None,
 			input_audio_tokens: None,
 			output_audio_tokens: None,
-			total_tokens: None,
+			total_tokens: Some(usage.total_tokens as u64),
 		}
 	}
 }
