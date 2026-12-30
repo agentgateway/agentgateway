@@ -281,46 +281,62 @@ pub struct BackendInfo {
 	pub inputs: Arc<ProxyInputs>,
 }
 
-pub fn apply_tunnel_auth(auth: &BackendAuth) -> Result<HeaderValue, ProxyError> {
+/// Resolves the `Proxy-Authorization` value for a tunnel proxy.
+///
+/// `req` is the request being tunneled. It must still carry the caller's credentials, so this runs
+/// before the destination's own backend auth. Returns `None` if a key expression produced no value.
+pub async fn tunnel_auth_header(
+	inputs: &Arc<ProxyInputs>,
+	auth: &BackendAuth,
+	req: &mut Request,
+) -> Result<Option<HeaderValue>, ProxyError> {
 	if !auth.credentials.is_empty() {
 		return Err(ProcessingString(
 			"backendAuth.credentials is not supported on tunnel-bound backends".to_string(),
 		));
 	}
-	match auth.kind.as_ref() {
-		Some(BackendAuthKind::Key {
-			value: BackendAuthValue::Static(key),
-			location,
-		}) => {
-			let resolved = location.as_ref().unwrap_or(&DEFAULT_AUTHORIZATION_LOCATION);
-			match resolved {
-				AuthorizationLocation::Header { name: _, prefix } => {
-					let value = key.expose_secret();
-					let value = match prefix {
-						Some(prefix) => Cow::Owned(format!("{prefix}{value}")),
-						None => Cow::Borrowed(value),
-					};
-					let mut header_value =
-						HeaderValue::from_str(&value).map_err(|e| ProxyError::Processing(e.into()))?;
-					header_value.set_sensitive(true);
-					Ok(header_value)
-				},
-				_ => Err(ProcessingString(
-					"only header auth is supported in tunnel".to_string(),
-				)),
-			}
+	let token;
+	let (value, location) = match auth.kind.as_ref() {
+		Some(BackendAuthKind::Key { value, location }) => {
+			let Some(value) = value.resolve(req) else {
+				return Ok(None);
+			};
+			(value, location.as_ref())
 		},
-		Some(BackendAuthKind::Key {
-			value: BackendAuthValue::Expression { .. },
-			..
-		}) => Err(ProcessingString(
-			"key expression is not supported on tunnel-bound backends".to_string(),
-		)),
-		_ => Err(ProcessingString(
-			"only key auth is supported in tunnel".to_string(),
-		)),
-	}
+		Some(BackendAuthKind::JwtSign(cfg)) => {
+			let token = cfg.sign(req).map_err(BackendAuthError::local)?;
+			(Cow::Owned(token), cfg.location())
+		},
+		Some(BackendAuthKind::OAuthTokenExchange(cfg)) => {
+			token = oauth::exchange_token(inputs, cfg, req).await?;
+			(
+				Cow::Borrowed(token.expose_secret()),
+				Some(cfg.authorization_location()),
+			)
+		},
+		_ => {
+			return Err(ProcessingString(
+				"only key, jwtSign, and oauthTokenExchange auth are supported in tunnel".to_string(),
+			));
+		},
+	};
+	let AuthorizationLocation::Header { name: _, prefix } =
+		location.unwrap_or(&DEFAULT_AUTHORIZATION_LOCATION)
+	else {
+		return Err(ProcessingString(
+			"only header auth is supported in tunnel".to_string(),
+		));
+	};
+	let value = match prefix {
+		Some(prefix) => Cow::Owned(format!("{prefix}{value}")),
+		None => value,
+	};
+	let mut header_value =
+		HeaderValue::from_str(&value).map_err(|e| ProxyError::Processing(e.into()))?;
+	header_value.set_sensitive(true);
+	Ok(Some(header_value))
 }
+
 pub async fn apply_backend_auth(
 	backend_info: &BackendInfo,
 	auth: &BackendAuth,

@@ -384,6 +384,13 @@ impl BackendPolicies {
 				ctx.register_expression(expr);
 			}
 		}
+		for policy in self.tunnel.iter().flat_map(|tunnel| &tunnel.policies) {
+			if let BackendTrafficPolicy::BackendAuth(auth) = policy {
+				for expr in auth.cel_expressions() {
+					ctx.register_expression(expr);
+				}
+			}
+		}
 		if let Some(llm) = self.llm.as_ref() {
 			for expr in llm.expressions() {
 				ctx.register_expression(expr);

@@ -430,7 +430,7 @@ async fn apply_backend_policies(
 	req: &mut Request,
 	log: &mut Option<&mut RequestLog>,
 	rp: &mut ResponsePolicies,
-) -> Result<(), ProxyError> {
+) -> Result<Option<Box<ResolvedTunnel>>, ProxyError> {
 	let BackendPolicies {
 		backend_tls: _,
 		backend_auth,
@@ -438,8 +438,7 @@ async fn apply_backend_policies(
 		http,
 		// Applied by the upstream connector.
 		tcp: _,
-		// Applied elsewhere
-		tunnel: _,
+		tunnel,
 		// Applied elsewhere
 		llm_provider: _,
 		// Applied elsewhere
@@ -478,6 +477,25 @@ async fn apply_backend_policies(
 		.apply("backend ext authz", &client, log, req, rp.headers())
 		.await?;
 
+	// Backend auth replaces the caller's credentials, which the tunnel's auth may be derived from.
+	let resolved_tunnel = if let Some(tunnel) = tunnel {
+		let inputs = &backend_info.inputs;
+		let backend = super::resolve_tunnel_backend(&tunnel.proxy, inputs)?;
+		let policies =
+			crate::proxy::tcpproxy::get_backend_policies(inputs, &backend, &tunnel.policies, None);
+		let token = match &policies.backend_auth {
+			Some(auth) => Box::pin(auth::tunnel_auth_header(inputs, auth, req)).await?,
+			None => None,
+		};
+		Some(Box::new(ResolvedTunnel {
+			backend: backend.backend,
+			policies,
+			mode: tunnel.mode.clone(),
+			token,
+		}))
+	} else {
+		None
+	};
 	if let Some(auth) = backend_auth {
 		auth::apply_backend_auth(&backend_info, auth, req).await?;
 		dtrace::snapshot!(Request, "backend auth", &req);
@@ -529,7 +547,7 @@ async fn apply_backend_policies(
 		.apply(req, backend_call.http_version_override);
 
 	crate::http::mark_sensitive_headers(req, &client.inputs.cfg.sensitive_headers);
-	Ok(())
+	Ok(resolved_tunnel)
 }
 
 #[allow(clippy::result_large_err)]
@@ -1419,7 +1437,7 @@ impl HTTPProxy {
 		response_policies: &mut ResponsePolicies,
 		req: &mut Request,
 	) -> Result<Response, ProxyError> {
-		let backend_call = build_connect_backend_call(
+		let mut backend_call = build_connect_backend_call(
 			self.inputs.as_ref(),
 			&selected_backend.backend.backend,
 			backend_policies,
@@ -1436,7 +1454,7 @@ impl HTTPProxy {
 			Some(&log),
 			backend_call.static_target.then_some(&backend_call.target),
 		);
-		{
+		let tunnel = {
 			let mut maybe_log = Some(&mut *log);
 			apply_backend_policies(
 				backend_info,
@@ -1446,7 +1464,23 @@ impl HTTPProxy {
 				&mut maybe_log,
 				response_policies,
 			)
-			.await?;
+			.await?
+		};
+		if let Some(tunnel) = tunnel {
+			let proxy = TCPProxy::build_backend_call(
+				&mut None,
+				None,
+				&self.inputs,
+				&tunnel.backend,
+				tunnel.policies,
+				None,
+			)?;
+			backend_call.tunnel = Some(Box::new(TunnelCall {
+				proxy,
+				mode: tunnel.mode,
+				token: tunnel.token,
+				headers: vec![],
+			}));
 		}
 		log.endpoint = Some(backend_call.target.clone());
 		log.request_snapshot = snapshot_connect_request(log, req).map(Arc::new);
@@ -2007,7 +2041,6 @@ pub async fn build_transport(
 	backend_call: &BackendCall,
 	hbone_source: Option<HboneSourceRole>,
 	backend_tls: Option<BackendTLS>,
-	backend_tunnel: Option<&backend::Tunnel>,
 	backend_http_version_override: Option<::http::Version>,
 ) -> Result<Transport, ProxyError> {
 	let backend_tls = backend_tls
@@ -2018,39 +2051,19 @@ pub async fn build_transport(
 	} else {
 		ApplicationTransport::Plaintext
 	};
-	if let Some(tun) = backend_tunnel {
-		let resolved;
-		let call = if let Some(call) = backend_call.tunnel_proxy.as_deref() {
-			call
-		} else {
-			let backend: BackendWithPolicies =
-				super::resolve_simple_backend_with_policies(&tun.proxy, inputs)?.into();
-			let pols =
-				crate::proxy::tcpproxy::get_backend_policies(inputs, &backend, &tun.policies, None);
-			resolved =
-				TCPProxy::build_backend_call(&mut None, None, inputs, &backend.backend, pols, None)?;
-			&resolved
-		};
-		let tunnel_backend_tls = call.backend_policies.backend_tls.clone();
-		let tunnel_auth = call.backend_policies.backend_auth.clone();
-		// This is a bounded recursion; this code is only called when backend_tunnel is set, and in this call
-		// we never set it.
+	if let Some(tunnel) = backend_call.tunnel.as_deref() {
+		let call = &tunnel.proxy;
+		// This is a bounded recursion; the proxy's own call never has a tunnel.
 		let transport = Box::pin(build_transport(
 			inputs,
 			call,
 			hbone_source,
-			tunnel_backend_tls,
-			None,
+			call.backend_policies.backend_tls.clone(),
 			// Currently we only support HTTP/1.1
 			Some(::http::Version::HTTP_11),
 		))
 		.await?;
 		trace!("built tunnel to {:?}", call.target);
-		let token = if let Some(auth) = tunnel_auth {
-			Some(auth::apply_tunnel_auth(&auth)?)
-		} else {
-			None
-		};
 		let tc = client::TunnelConfig {
 			connection: Box::new(client::ConnectionConfig {
 				transport,
@@ -2059,9 +2072,9 @@ pub async fn build_transport(
 				backend: None,
 			}),
 			target: call.target.clone(),
-			token,
-			connect_headers: backend_call.connect_headers.clone(),
-			connect: tun.mode == backend::TunnelMode::Connect,
+			token: tunnel.token.clone(),
+			connect_headers: tunnel.headers.clone(),
+			connect: tunnel.mode == backend::TunnelMode::Connect,
 			dynamic_backend: call.dynamic_backend,
 		};
 		return Ok(Transport::Tunnel(app_transport, tc));
@@ -2181,23 +2194,15 @@ async fn build_backend_transport(
 			.and_then(|http| http.version)
 			.or(backend_call.http_version_override);
 		let tls = resolve_backend_tls(inputs, tls.clone(), version)?;
-		return build_transport(
-			inputs,
-			backend_call,
-			hbone_source,
-			None,
-			backend_call.backend_policies.tunnel.as_ref(),
-			version,
-		)
-		.await
-		.map(|transport| replace_application_tls(transport, certificate.apply_to(&tls)));
+		return build_transport(inputs, backend_call, hbone_source, None, version)
+			.await
+			.map(|transport| replace_application_tls(transport, certificate.apply_to(&tls)));
 	}
 	build_transport(
 		inputs,
 		backend_call,
 		hbone_source,
 		backend_call.backend_policies.backend_tls.clone(),
-		backend_call.backend_policies.tunnel.as_ref(),
 		backend_call
 			.backend_policies
 			.http
@@ -2376,15 +2381,13 @@ fn evaluate_dynamic_backend_target(
 	}
 }
 
-fn resolve_tunnel_backend_call(
+fn build_tunnel_backend_call(
 	inputs: &ProxyInputs,
-	tunnel: &backend::Tunnel,
+	backend: &Backend,
+	policies: BackendPolicies,
 	req: &Request,
 ) -> Result<BackendCall, ProxyError> {
-	let backend = super::resolve_tunnel_backend(&tunnel.proxy, inputs)?;
-	let policies =
-		crate::proxy::tcpproxy::get_backend_policies(inputs, &backend, &tunnel.policies, None);
-	if let Backend::Dynamic(_, expr) = &backend.backend {
+	if let Backend::Dynamic(_, expr) = backend {
 		let executor = crate::cel::Executor::new_request(req);
 		let target = resolve_dynamic_backend_target(
 			req.extensions().get::<DynamicBackendOverride>(),
@@ -2396,17 +2399,15 @@ fn resolve_tunnel_backend_call(
 		call.dynamic_backend = true;
 		return Ok(call);
 	}
-	TCPProxy::build_backend_call(&mut None, None, inputs, &backend.backend, policies, None)
+	TCPProxy::build_backend_call(&mut None, None, inputs, backend, policies, None)
 }
 
 fn configure_tunnel_backend_call(
 	inputs: &ProxyInputs,
-	req: &mut Request,
+	req: &Request,
+	tunnel: ResolvedTunnel,
 	backend_call: &mut BackendCall,
 ) -> Result<(), ProxyError> {
-	let Some(tunnel) = backend_call.backend_policies.tunnel.clone() else {
-		return Ok(());
-	};
 	if let Some(state) = req
 		.extensions()
 		.get::<http::substrate::SubstrateRequestState>()
@@ -2417,16 +2418,23 @@ fn configure_tunnel_backend_call(
 				ProxyError::ProcessingString(format!("invalid Substrate CONNECT authority: {error}"))
 			})?;
 	}
-	if let Some(state) = req
+	let headers = req
 		.extensions()
 		.get::<http::substrate::SubstrateRequestState>()
-	{
-		backend_call.connect_headers = vec![(
-			HeaderName::from_static("ate-target-actor"),
-			state.target_actor_header(),
-		)];
-	}
-	backend_call.set_tunnel_proxy(resolve_tunnel_backend_call(inputs, &tunnel, req)?);
+		.map(|state| {
+			(
+				HeaderName::from_static("ate-target-actor"),
+				state.target_actor_header(),
+			)
+		})
+		.into_iter()
+		.collect();
+	backend_call.tunnel = Some(Box::new(TunnelCall {
+		proxy: build_tunnel_backend_call(inputs, &tunnel.backend, tunnel.policies, req)?,
+		mode: tunnel.mode,
+		token: tunnel.token,
+		headers,
+	}));
 	Ok(())
 }
 
@@ -3066,7 +3074,7 @@ async fn make_backend_call(
 		call_target: backend_call.target.clone(),
 		inputs: inputs.clone(),
 	};
-	apply_backend_policies(
+	let tunnel = apply_backend_policies(
 		backend_info.clone(),
 		policy_client.clone(),
 		&backend_call,
@@ -3081,6 +3089,7 @@ async fn make_backend_call(
 		route_policies,
 		backend,
 		backend_call,
+		tunnel,
 		maybe_inference,
 		req,
 		log,
@@ -3100,6 +3109,7 @@ async fn send_backend_call(
 	route_policies: Arc<store::LLMRequestPolicies>,
 	backend: &Backend,
 	mut backend_call: BackendCall,
+	tunnel: Option<Box<ResolvedTunnel>>,
 	mut maybe_inference: Option<Box<http::ext_proc::InferencePoolRouter>>,
 	mut req: MustSnapshot<'_>,
 	mut log: Option<&mut RequestLog>,
@@ -3123,7 +3133,9 @@ async fn send_backend_call(
 			|| target_from_request(&req),
 		)?;
 	}
-	configure_tunnel_backend_call(&inputs, &mut req, &mut backend_call)?;
+	if let Some(tunnel) = tunnel {
+		configure_tunnel_backend_call(&inputs, &req, *tunnel, &mut backend_call)?;
+	}
 
 	log.add(|l| {
 		l.endpoint = Some(backend_call.target.clone());
@@ -3714,10 +3726,9 @@ pub fn build_service_call(
 			http_version_override,
 			transport_override: None,
 			hbone_port: agent_hbone::DEFAULT_HBONE_PORT,
-			connect_headers: vec![],
 			advanced_routing: None,
 			backend_policies,
-			tunnel_proxy: None,
+			tunnel: None,
 			dynamic_backend: false,
 		});
 	}
@@ -3900,10 +3911,9 @@ pub fn build_service_call(
 		http_version_override,
 		transport_override,
 		hbone_port,
-		connect_headers: vec![],
 		advanced_routing: BackendCallAdvancedRouting::new(network_gateway, waypoint),
 		backend_policies,
-		tunnel_proxy: None,
+		tunnel: None,
 		dynamic_backend: false,
 	})
 }
@@ -5207,6 +5217,24 @@ fn apply_internal_path(req: &mut Request, internal: &InternalBackend) -> Result<
 	})
 }
 
+/// A backend tunnel whose proxy target is not known yet, since it may depend on the final request.
+struct ResolvedTunnel {
+	backend: Backend,
+	policies: BackendPolicies,
+	mode: backend::TunnelMode,
+	token: Option<HeaderValue>,
+}
+
+/// How to reach a backend through a tunnel proxy.
+pub(super) struct TunnelCall {
+	pub(super) proxy: BackendCall,
+	pub(super) mode: backend::TunnelMode,
+	/// `Proxy-Authorization` value.
+	pub(super) token: Option<HeaderValue>,
+	/// Additional headers for the CONNECT request.
+	pub(super) headers: Vec<(HeaderName, HeaderValue)>,
+}
+
 pub struct BackendCall {
 	static_target: bool,
 	pub target: Target,
@@ -5214,10 +5242,10 @@ pub struct BackendCall {
 	pub http_version_override: Option<::http::Version>,
 	pub transport_override: Option<(InboundProtocol, Vec<Identity>)>,
 	pub hbone_port: u16,
-	connect_headers: Vec<(HeaderName, HeaderValue)>,
 	advanced_routing: Option<Box<BackendCallAdvancedRouting>>,
 	pub backend_policies: Arc<BackendPolicies>,
-	tunnel_proxy: Option<Box<BackendCall>>,
+	/// Proxy to connect through, if any.
+	pub(super) tunnel: Option<Box<TunnelCall>>,
 	/// The target came from a dynamic backend, so loopback destinations are rejected unless allowed.
 	pub(super) dynamic_backend: bool,
 }
@@ -5239,16 +5267,11 @@ impl BackendCall {
 			http_version_override: None,
 			transport_override: None,
 			hbone_port: agent_hbone::DEFAULT_HBONE_PORT,
-			connect_headers: vec![],
 			advanced_routing: None,
 			backend_policies,
-			tunnel_proxy: None,
+			tunnel: None,
 			dynamic_backend: false,
 		}
-	}
-
-	pub(super) fn set_tunnel_proxy(&mut self, call: BackendCall) {
-		self.tunnel_proxy = Some(Box::new(call));
 	}
 
 	pub(crate) fn network_gateway(&self) -> Option<&(GatewayAddress, Vec<Identity>)> {

@@ -220,12 +220,22 @@ impl TCPProxy {
 			)?
 		};
 		if let Some(tunnel) = backend_call.backend_policies.tunnel.clone() {
-			backend_call.set_tunnel_proxy(resolve_tunnel_backend_call(
-				&mut Some(log),
-				Some(&destination),
-				&inputs,
-				&tunnel,
-			)?);
+			let proxy =
+				resolve_tunnel_backend_call(&mut Some(log), Some(&destination), &inputs, &tunnel)?;
+			let token = match &proxy.backend_policies.backend_auth {
+				Some(auth) => {
+					// There is no HTTP request here, so only auth that does not depend on one can succeed.
+					let mut req = http::Request::new(http::Body::empty());
+					Box::pin(http::auth::tunnel_auth_header(&inputs, auth, &mut req)).await?
+				},
+				None => None,
+			};
+			backend_call.tunnel = Some(Box::new(httpproxy::TunnelCall {
+				proxy,
+				mode: tunnel.mode,
+				token,
+				headers: vec![],
+			}));
 		}
 
 		let bi = selected_backend.backend.backend.backend_info();
@@ -237,7 +247,6 @@ impl TCPProxy {
 			&backend_call,
 			hbone_source,
 			backend_call.backend_policies.backend_tls.clone(),
-			backend_call.backend_policies.tunnel.as_ref(),
 			// TODO: for TCP we should actually probably do something here: telling it to not use ALPN at all?
 			None,
 		)

@@ -630,7 +630,7 @@ async fn ingress_use_waypoint_build_transport_falls_back_without_ca() {
 	assert!(backend_call.waypoint().is_some());
 
 	// build_transport with no CA should fall back to plain transport
-	let transport = httpproxy::build_transport(&t.pi, &backend_call, None, None, None, None)
+	let transport = httpproxy::build_transport(&t.pi, &backend_call, None, None, None)
 		.await
 		.expect("build_transport should succeed");
 	// Without CA, it falls back to Plain

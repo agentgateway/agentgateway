@@ -375,6 +375,10 @@ impl OAuthTokenExchangeAuth {
 		Ok(auth)
 	}
 
+	pub(super) fn authorization_location(&self) -> &AuthorizationLocation {
+		&self.authorization_location
+	}
+
 	fn requested_token_type_param(&self) -> Option<OAuthTokenType> {
 		match self.grant_type {
 			OAuthGrantType::TokenExchange => self.requested_token_type.clone(),
@@ -901,17 +905,24 @@ impl TokenExchangeClient {
 	}
 }
 
+/// Exchanges the request's subject token without modifying the request.
+pub(super) async fn exchange_token(
+	inputs: &Arc<crate::ProxyInputs>,
+	auth: &OAuthTokenExchangeAuth,
+	req: &mut Request,
+) -> Result<SecretString, ProxyError> {
+	let client = PolicyClient::new(inputs.clone()).with_parent(req);
+	fetch_token(&client, auth, auth.build_exchange_request(req)?)
+		.await
+		.map_err(FetchError::into_proxy_error)
+}
+
 pub(super) async fn apply_token_exchange(
 	inputs: &Arc<crate::ProxyInputs>,
 	auth: &OAuthTokenExchangeAuth,
 	req: &mut Request,
 ) -> Result<bool, ProxyError> {
-	let client = PolicyClient::new(inputs.clone()).with_parent(req);
-
-	let access_token = fetch_token(&client, auth, auth.build_exchange_request(req)?)
-		.await
-		.map_err(FetchError::into_proxy_error)?;
-
+	let access_token = exchange_token(inputs, auth, req).await?;
 	let explicit = auth.insert_exchanged_token(req, access_token.expose_secret())?;
 	trace!("attached oauth exchanged access token");
 	Ok(explicit)

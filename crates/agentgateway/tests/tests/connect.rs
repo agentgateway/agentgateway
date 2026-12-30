@@ -137,6 +137,120 @@ async fn tunnel_connect() {
 	tunnel.abort();
 }
 
+/// The proxy credential is derived from the caller, even though the destination has its own backend
+/// auth, and callers with different credentials never share a tunnel.
+#[tokio::test]
+async fn tunnel_connect_auth_is_per_caller() {
+	use base64::Engine;
+	use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+
+	let sts = MockServer::start().await;
+	Mock::given(wiremock::matchers::method("POST"))
+		.respond_with(|req: &wiremock::Request| {
+			let subject = url::form_urlencoded::parse(&req.body)
+				.find(|(k, _)| k == "subject_token")
+				.map(|(_, v)| v.into_owned())
+				.unwrap();
+			ResponseTemplate::new(200).set_body_json(json!({
+				"access_token": format!("exchanged-{subject}"),
+				"issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+				"token_type": "Bearer",
+				"expires_in": 300
+			}))
+		})
+		.mount(&sts)
+		.await;
+
+	let jwt_sign = json!({
+		"jwtSign": {
+			"signingKey": crate::tests::auth::TEST_PRIVATE_KEY_PEM,
+			"alg": "ES256",
+			"claimExpressions": {"sub": "request.headers.authorization"}
+		}
+	});
+	let exchange = json!({"oauthTokenExchange": {"host": sts.address()}});
+	let jwt_sub = |token: &str| {
+		let payload = token.split('.').nth(1).expect("expected a JWT");
+		let claims: Value =
+			serde_json::from_slice(&BASE64_URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
+		claims["sub"].as_str().unwrap().to_string()
+	};
+	let opaque = |token: &str| token.to_string();
+
+	let cases: [(Value, &dyn Fn(&str) -> String, [&str; 2]); 2] = [
+		(jwt_sign, &jwt_sub, ["Bearer alice", "Bearer bob"]),
+		(exchange, &opaque, ["exchanged-alice", "exchanged-bob"]),
+	];
+	for (proxy_auth, identity, expected) in cases {
+		let mock = simple_mock().await;
+		let upstream_addr = *mock.address();
+		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let proxy_addr = listener.local_addr().unwrap();
+		let (connect_tx, mut connect_rx) = tokio::sync::mpsc::unbounded_channel();
+		let proxy = tokio::spawn(async move {
+			loop {
+				let (mut downstream, _) = listener.accept().await.unwrap();
+				let connect_tx = connect_tx.clone();
+				tokio::spawn(async move {
+					let mut buf = Vec::new();
+					while !buf.ends_with(b"\r\n\r\n") {
+						buf.push(downstream.read_u8().await.unwrap());
+					}
+					connect_tx.send(String::from_utf8(buf).unwrap()).unwrap();
+					let mut upstream = TcpStream::connect(upstream_addr).await.unwrap();
+					downstream
+						.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+						.await
+						.unwrap();
+					let _ = tokio::io::copy_bidirectional(&mut downstream, &mut upstream).await;
+				});
+			}
+		});
+
+		let mut bind = base_gateway(&mock);
+		bind
+			.attached_backend_policy(
+				mock.address(),
+				json!({
+					"backendAuth": {"key": "provider-key"},
+					"backendTunnel": {
+						"proxy": {"host": proxy_addr},
+						"mode": "connect",
+						"policies": {"backendAuth": proxy_auth}
+					}
+				}),
+			)
+			.await;
+		let io = bind.serve_http(BIND_KEY);
+
+		for (user, expected) in ["alice", "bob"].into_iter().zip(expected) {
+			let auth = format!("Bearer {user}");
+			let res = send_request_headers(
+				io.clone(),
+				Method::GET,
+				"http://lo/foo",
+				&[("authorization", &auth)],
+			)
+			.await;
+			assert_eq!(res.status(), 200);
+			let body = read_body(res.into_body()).await;
+			assert_eq!(
+				body.headers.get("authorization").unwrap(),
+				"Bearer provider-key"
+			);
+			assert!(body.headers.get("proxy-authorization").is_none());
+
+			let connect = connect_rx.try_recv().expect("each caller needs a CONNECT");
+			let token = connect
+				.lines()
+				.find_map(|line| line.strip_prefix("Proxy-Authorization: Bearer "))
+				.expect("CONNECT must carry the proxy credential");
+			assert_eq!(identity(token), expected);
+		}
+		proxy.abort();
+	}
+}
+
 #[tokio::test]
 async fn incoming_connect_dynamic_forward_proxy() {
 	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -1245,8 +1245,8 @@ async fn test_invalid_backend_auth_rejects_without_changing_request() {
 	assert!(req.headers().get("x-extra").is_none());
 }
 
-#[test]
-fn test_apply_tunnel_auth_rejects_credentials() {
+#[tokio::test]
+async fn test_tunnel_auth_rejects_credentials() {
 	let auth = BackendAuth {
 		kind: Some(BackendAuthKind::Key {
 			value: SecretString::new("primary".into()).into(),
@@ -1254,7 +1254,11 @@ fn test_apply_tunnel_auth_rejects_credentials() {
 		}),
 		credentials: vec![credential("x-extra", "v", None)],
 	};
-	let err = apply_tunnel_auth(&auth).expect_err("tunnel must reject credentials");
+	let t = setup_proxy_test("{}").expect("setup proxy inputs");
+	let mut req = crate::http::Request::new(crate::http::Body::empty());
+	let err = tunnel_auth_header(&t.inputs(), &auth, &mut req)
+		.await
+		.expect_err("tunnel must reject credentials");
 	let msg = format!("{err}");
 	assert!(
 		msg.contains("backendAuth.credentials"),
