@@ -465,6 +465,12 @@ pub struct LocalLLMConfig {
 	/// The prefix is removed before model routing.
 	#[serde(default)]
 	path_prefix: String,
+	/// unknownPaths controls requests to paths that are not recognized LLM endpoints. Defaults to `passthrough`.
+	/// With `passthrough`, any path is forwarded with the provider credential, as long as the request names an allowed model.
+	/// LLM policies do not apply to these requests.
+	/// With `reject`, native provider paths are only served by models that set `passthrough`.
+	#[serde(default)]
+	unknown_paths: llm::model_router::UnknownPaths,
 	/// gateways attaches the LLM routes to named gateways. This can take the form of `<gateway-name>` or `<gateway-name>/<listener-name>` to attach to a specific listener within a gateway.
 	/// When omitted and a gateway named `default` exists, the LLM API routes attach to it unless `port` is set.
 	#[serde(default, deserialize_with = "de_gateway_refs")]
@@ -5207,6 +5213,7 @@ async fn convert_llm_config(
 	let LocalLLMConfig {
 		discovery,
 		path_prefix,
+		unknown_paths,
 		gateways: _,
 		port,
 		tls,
@@ -5661,6 +5668,7 @@ async fn convert_llm_config(
 
 	let router = llm::model_router::ModelRouter::new(router_models, router_virtual_models)
 		.with_path_prefix(path_prefix.to_string())
+		.with_unknown_paths(unknown_paths)
 		.with_discovery(discovery);
 	let router_backend_key = strng::new("llm:router");
 	all_backends.push(BackendWithPolicies {

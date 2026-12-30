@@ -73,6 +73,17 @@ impl ModelVisibility {
 	}
 }
 
+/// Handling for requests to paths that are not recognized LLM endpoints.
+#[apply(schema_enum!)]
+#[derive(Default)]
+pub enum UnknownPaths {
+	/// Reject the request with a 404, unless the selected model sets `passthrough`.
+	Reject,
+	/// Forward the request to the provider with its path unmodified.
+	#[default]
+	Passthrough,
+}
+
 enum EndpointMatch {
 	Exact(strng::Strng),
 	Regex(regex::Regex),
@@ -329,6 +340,8 @@ pub struct ModelRouter {
 	discovery: llm::discovery::Discovery,
 	#[serde(skip_serializing_if = "String::is_empty")]
 	path_prefix: String,
+	#[serde(skip_serializing_if = "crate::serdes::is_default")]
+	unknown_paths: UnknownPaths,
 	models: Vec<ModelRoute>,
 	virtual_models: Vec<VirtualModelRoute>,
 }
@@ -415,6 +428,7 @@ impl ModelRouter {
 	pub fn new(models: Vec<ModelRoute>, virtual_models: Vec<VirtualModelRoute>) -> Self {
 		Self {
 			path_prefix: String::new(),
+			unknown_paths: UnknownPaths::Reject,
 			discovery: Default::default(),
 			models,
 			virtual_models,
@@ -455,6 +469,11 @@ impl ModelRouter {
 
 	pub fn with_path_prefix(mut self, path_prefix: String) -> Self {
 		self.path_prefix = path_prefix;
+		self
+	}
+
+	pub fn with_unknown_paths(mut self, unknown_paths: UnknownPaths) -> Self {
+		self.unknown_paths = unknown_paths;
 		self
 	}
 
@@ -558,10 +577,7 @@ impl ModelRouter {
 			Ok(None) => {
 				ResolveResult::Rejected(ProxyResponseReason::NotFound, model_not_found_response())
 			},
-			Err(()) => ResolveResult::Rejected(
-				ProxyResponseReason::Authorization,
-				model_authorization_denied_response(),
-			),
+			Err(rejection) => rejection.into(),
 		}
 	}
 
@@ -732,9 +748,13 @@ impl ModelRouter {
 					{
 						return ResolveResult::Rejected(ProxyResponseReason::InvalidRequest, *resp);
 					}
+					let route_type = match self.route_type(None, req) {
+						Ok(route_type) => route_type,
+						Err(rejection) => return rejection.into(),
+					};
 					return ResolveResult::Backend(ResolvedBackend {
 						backend: backend.clone(),
-						route_type: classify_route(req.uri().path()).unwrap_or(llm::RouteType::Passthrough),
+						route_type,
 						llm_policy: virtual_model.llm_policy.clone(),
 					});
 				},
@@ -857,10 +877,7 @@ impl ModelRouter {
 					),
 				)
 			},
-			Err(()) => ResolveResult::Rejected(
-				ProxyResponseReason::Authorization,
-				model_authorization_denied_response(),
-			),
+			Err(rejection) => rejection.into(),
 		}
 	}
 
@@ -878,7 +895,7 @@ impl ModelRouter {
 		route: Option<&str>,
 		allow_internal: bool,
 		req: &Request,
-	) -> Result<Option<ResolvedBackend>, ()> {
+	) -> Result<Option<ResolvedBackend>, ModelRejection> {
 		// `models` can store things like `provider/*`. The concrete `requested_model` will be like `provider/real-model`.
 		let matches = |model: &ModelRoute| {
 			(allow_internal || model.visibility == ModelVisibility::Public)
@@ -889,17 +906,58 @@ impl ModelRouter {
 			return Ok(None);
 		};
 		if !model_authorized(model, req) {
-			return Err(());
+			return Err(ModelRejection::Unauthorized);
 		}
 		Ok(Some(ResolvedBackend {
 			backend: model.backend.clone(),
-			route_type: model
-				.policies
-				.passthrough
-				.or_else(|| classify_route(req.uri().path()))
-				.unwrap_or(llm::RouteType::Passthrough),
+			route_type: self.route_type(model.policies.passthrough, req)?,
 			llm_policy: model.policies.llm.clone(),
 		}))
+	}
+
+	fn route_type(
+		&self,
+		passthrough: Option<llm::RouteType>,
+		req: &Request,
+	) -> Result<llm::RouteType, ModelRejection> {
+		let path = req.uri().path();
+		match (
+			passthrough.or_else(|| classify_route(path)),
+			self.unknown_paths,
+		) {
+			(Some(route_type), _) => Ok(route_type),
+			(None, UnknownPaths::Passthrough) => Ok(llm::RouteType::Passthrough),
+			(None, UnknownPaths::Reject) => {
+				tracing::debug!(path, "rejecting request to unknown LLM path");
+				Err(ModelRejection::UnknownPath)
+			},
+		}
+	}
+}
+
+/// Why a request that matched a model cannot be served by it.
+#[derive(Debug, PartialEq, Eq)]
+enum ModelRejection {
+	Unauthorized,
+	UnknownPath,
+}
+
+impl From<ModelRejection> for ResolveResult {
+	fn from(rejection: ModelRejection) -> Self {
+		match rejection {
+			ModelRejection::Unauthorized => Self::Rejected(
+				ProxyResponseReason::Authorization,
+				model_authorization_denied_response(),
+			),
+			ModelRejection::UnknownPath => Self::Rejected(
+				ProxyResponseReason::NotFound,
+				llm_error_response(
+					::http::StatusCode::NOT_FOUND,
+					"Request path is not a supported LLM endpoint",
+					"unknown_path",
+				),
+			),
+		}
 	}
 }
 
@@ -1655,6 +1713,83 @@ mod tests {
 			route_type("opaque", "/v1/audio/speech"),
 			llm::RouteType::Passthrough
 		);
+	}
+
+	#[tokio::test]
+	async fn unknown_paths() {
+		let backend = RouteBackendReference {
+			weight: 1,
+			target: RouteBackendTarget::Invalid,
+			inline_policies: vec![],
+		};
+		let model = |name: &str, passthrough| ModelRoute {
+			discovery: None,
+			metadata: None,
+			id: None,
+			route_key: None,
+			name: name.to_string(),
+			created: 0,
+			visibility: ModelVisibility::Public,
+			header_matches: vec![],
+			backend: backend.clone(),
+			policies: ModelRoutePolicies {
+				passthrough,
+				llm: Arc::default(),
+				authorization: None,
+			},
+			backend_policies: vec![],
+		};
+		let router = ModelRouter::new(
+			vec![
+				model("default", None),
+				model("opaque", Some(llm::RouteType::Passthrough)),
+			],
+			vec![VirtualModelRoute {
+				name: "failover".to_string(),
+				metadata: None,
+				created: 0,
+				llm_policy: Arc::default(),
+				routing: VirtualModelRouting::Failover {
+					backend: backend.clone(),
+					targets: vec![],
+				},
+			}],
+		);
+		let permissive = router.clone().with_unknown_paths(UnknownPaths::Passthrough);
+		let unknown = "/openai/deployments/other/chat/completions";
+		let known = "/v1/chat/completions";
+		let passthrough = Ok(llm::RouteType::Passthrough);
+		let completions = Ok(llm::RouteType::Completions);
+		let rejected = Err(::http::StatusCode::NOT_FOUND);
+		for (router, name, path, expected) in [
+			(&router, "default", unknown, rejected),
+			(&router, "failover", unknown, rejected),
+			(&router, "opaque", unknown, passthrough),
+			(&router, "default", known, completions),
+			(&router, "failover", known, completions),
+			(&permissive, "default", unknown, passthrough),
+			(&permissive, "failover", unknown, passthrough),
+			(&permissive, "default", known, completions),
+		] {
+			let mut req = ::http::Request::builder()
+				.method(::http::Method::POST)
+				.uri(path)
+				.body(http::Body::from(format!(r#"{{"model":"{name}"}}"#)))
+				.expect("valid request");
+			let resolved = router
+				.resolve(
+					&mut req,
+					&llm::catalog::ModelCatalog::default(),
+					&crate::test_helpers::policy_client(),
+				)
+				.await;
+			let actual = match resolved {
+				ResolveResult::Backend(backend) => Ok(backend.route_type),
+				ResolveResult::Rejected(_, resp) => Err(resp.status()),
+				_ => panic!("unexpected result for {name} on {path}"),
+			};
+			assert_eq!(actual, expected, "{name} on {path}");
+		}
 	}
 
 	#[tokio::test]
@@ -2757,8 +2892,8 @@ mod tests {
 			classify("/v1/chat/completions"),
 			llm::RouteType::Completions
 		);
-		assert_eq!(classify("/v1/anything/else"), llm::RouteType::Passthrough);
 		for path in [
+			"/v1/anything/else",
 			"/other/v1/messages",
 			"/other/v1/chat/completions",
 			"/other/v1beta/models/gemini:generateContent",
