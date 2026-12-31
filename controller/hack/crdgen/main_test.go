@@ -1,6 +1,7 @@
 package main
 
 import (
+	"runtime/debug"
 	"slices"
 	"testing"
 
@@ -333,4 +334,50 @@ func TestApplyPostSchemaMarkersToCRDOverrideXValidationMatchesSideEffectLoadedIn
 	require.NotNil(t, items)
 	require.NotNil(t, items.Schema)
 	require.Equal(t, policiesSchema.XValidations, items.Schema.XValidations)
+}
+
+func TestAddAttributionUsesControllerToolsVersion(t *testing.T) {
+	bi, ok := debug.ReadBuildInfo()
+	require.True(t, ok)
+	var want string
+	for _, dep := range bi.Deps {
+		if dep.Path == "sigs.k8s.io/controller-tools" {
+			want = dep.Version
+			break
+		}
+	}
+	require.NotEmpty(t, want)
+
+	out := &apiextensionsv1.CustomResourceDefinition{}
+	addAttribution(out)
+	require.Equal(t, want, out.Annotations["controller-gen.kubebuilder.io/version"])
+}
+
+func TestControllerToolsVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		bi   *debug.BuildInfo
+		want string
+	}{
+		{name: "nil build info", bi: nil, want: "unknown"},
+		{name: "missing dependency", bi: &debug.BuildInfo{}, want: "unknown"},
+		{
+			name: "module version",
+			bi:   &debug.BuildInfo{Deps: []*debug.Module{{Path: "sigs.k8s.io/controller-tools", Version: "v0.23.0"}}},
+			want: "v0.23.0",
+		},
+		{
+			name: "replaced module",
+			bi: &debug.BuildInfo{Deps: []*debug.Module{{
+				Path:    "sigs.k8s.io/controller-tools",
+				Version: "v0.22.0",
+				Replace: &debug.Module{Path: "example.com/controller-tools", Version: "v0.23.1"},
+			}}},
+			want: "v0.23.1",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, controllerToolsVersion(tc.bi))
+		})
+	}
 }
