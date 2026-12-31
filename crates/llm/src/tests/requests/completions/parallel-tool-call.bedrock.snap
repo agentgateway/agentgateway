@@ -41,22 +41,10 @@ info:
         "role": "assistant",
         "content": [
           {
-            "toolUse": {
-              "toolUseId": "call_1",
-              "name": "get_weather",
-              "input": {
-                "location": "Columbus, OH"
-              }
-            }
+            "text": "tool call get_weather (id call_1): {\"location\":\"Columbus, OH\"}"
           },
           {
-            "toolUse": {
-              "toolUseId": "call_2",
-              "name": "get_weather",
-              "input": {
-                "location": "New York, NY"
-              }
-            }
+            "text": "tool call get_weather (id call_2): {\"location\":\"New York, NY\"}"
           }
         ]
       },
@@ -64,47 +52,16 @@ info:
         "role": "user",
         "content": [
           {
-            "toolResult": {
-              "toolUseId": "call_1",
-              "content": [
-                {
-                  "text": "{ \"temperature\": 15, \"condition\": \"Cloudy\" }"
-                }
-              ],
-              "status": null
-            }
+            "text": "tool result (id call_1): { \"temperature\": 15, \"condition\": \"Cloudy\" }"
           },
           {
-            "toolResult": {
-              "toolUseId": "call_2",
-              "content": [
-                {
-                  "text": "{ \"temperature\": 22, \"condition\": \"Sunny\" }"
-                }
-              ],
-              "status": null
-            }
+            "text": "tool result (id call_2): { \"temperature\": 22, \"condition\": \"Sunny\" }"
           }
         ]
       }
     ],
     "inferenceConfig": {
       "maxTokens": 4096
-    },
-    "toolConfig": {
-      "tools": [
-        {
-          "toolSpec": {
-            "name": "agentgateway_dummy_do_not_call",
-            "description": null,
-            "inputSchema": {
-              "json": {
-                "type": "object"
-              }
-            }
-          }
-        }
-      ]
     }
   },
   "parsed": {

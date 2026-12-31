@@ -50,31 +50,13 @@ info:
         "role": "assistant",
         "content": [
           {
-            "toolUse": {
-              "toolUseId": "call_1",
-              "name": "get_weather",
-              "input": {
-                "city": "Paris"
-              }
-            }
+            "text": "tool call get_weather (id call_1): {\"city\":\"Paris\"}"
           },
           {
-            "toolUse": {
-              "toolUseId": "call_2",
-              "name": "get_weather",
-              "input": {
-                "city": "Oslo"
-              }
-            }
+            "text": "tool call get_weather (id call_2): {\"city\":\"Oslo\"}"
           },
           {
-            "toolUse": {
-              "toolUseId": "call_3",
-              "name": "get_weather",
-              "input": {
-                "city": "Rome"
-              }
-            }
+            "text": "tool call get_weather (id call_3): {\"city\":\"Rome\"}"
           }
         ]
       },
@@ -82,37 +64,13 @@ info:
         "role": "user",
         "content": [
           {
-            "toolResult": {
-              "toolUseId": "call_1",
-              "content": [
-                {
-                  "text": "sunny"
-                }
-              ],
-              "status": null
-            }
+            "text": "tool result (id call_1): sunny"
           },
           {
-            "toolResult": {
-              "toolUseId": "call_2",
-              "content": [
-                {
-                  "text": "snow"
-                }
-              ],
-              "status": null
-            }
+            "text": "tool result (id call_2): snow"
           },
           {
-            "toolResult": {
-              "toolUseId": "call_3",
-              "content": [
-                {
-                  "text": "rain"
-                }
-              ],
-              "status": null
-            }
+            "text": "tool result (id call_3): rain"
           },
           {
             "text": "<system-reminder>\nAnswer in one sentence.\n</system-reminder>"
@@ -128,21 +86,6 @@ info:
     ],
     "inferenceConfig": {
       "maxTokens": 4096
-    },
-    "toolConfig": {
-      "tools": [
-        {
-          "toolSpec": {
-            "name": "agentgateway_dummy_do_not_call",
-            "description": null,
-            "inputSchema": {
-              "json": {
-                "type": "object"
-              }
-            }
-          }
-        }
-      ]
     }
   },
   "parsed": {

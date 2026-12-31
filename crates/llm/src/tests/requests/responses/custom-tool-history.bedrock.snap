@@ -41,13 +41,7 @@ info:
         "role": "assistant",
         "content": [
           {
-            "toolUse": {
-              "toolUseId": "call_patch_1",
-              "name": "apply_patch",
-              "input": {
-                "input": "*** Begin Patch\n*** Update File: main.py\n-foo\n+bar\n*** End Patch"
-              }
-            }
+            "text": "tool call apply_patch (id call_patch_1): {\"input\":\"*** Begin Patch\\n*** Update File: main.py\\n-foo\\n+bar\\n*** End Patch\"}"
           }
         ]
       },
@@ -55,36 +49,13 @@ info:
         "role": "user",
         "content": [
           {
-            "toolResult": {
-              "toolUseId": "call_patch_1",
-              "content": [
-                {
-                  "text": "Done."
-                }
-              ],
-              "status": null
-            }
+            "text": "tool result (id call_patch_1): Done."
           }
         ]
       }
     ],
     "inferenceConfig": {
       "maxTokens": 256
-    },
-    "toolConfig": {
-      "tools": [
-        {
-          "toolSpec": {
-            "name": "agentgateway_dummy_do_not_call",
-            "description": null,
-            "inputSchema": {
-              "json": {
-                "type": "object"
-              }
-            }
-          }
-        }
-      ]
     }
   },
   "parsed": {
