@@ -1,5 +1,3 @@
-use super::parse_data_url;
-
 mod context_overflow {
 	use bytes::Bytes;
 	use http::StatusCode;
@@ -136,44 +134,6 @@ mod context_overflow {
 }
 
 #[test]
-fn plain_base64_data_url() {
-	assert_eq!(
-		parse_data_url("data:application/pdf;base64,JVBERi0xLjQK"),
-		Some(("application/pdf", "JVBERi0xLjQK"))
-	);
-}
-
-#[test]
-fn media_type_parameters_are_dropped() {
-	// RFC 2397 permits parameters before the encoding marker. Rejecting these used to
-	// push callers onto their raw-base64 fallback, sending the header as payload.
-	assert_eq!(
-		parse_data_url("data:text/plain;charset=utf-8;base64,dGVzdA=="),
-		Some(("text/plain", "dGVzdA=="))
-	);
-}
-
-#[test]
-fn empty_media_type_is_preserved() {
-	assert_eq!(
-		parse_data_url("data:;base64,dGVzdA=="),
-		Some(("", "dGVzdA=="))
-	);
-}
-
-#[test]
-fn non_base64_encodings_are_rejected() {
-	assert_eq!(parse_data_url("data:image/png,iVBORw0KGgo="), None);
-	assert_eq!(parse_data_url("data:text/plain;charset=utf-8,hi"), None);
-}
-
-#[test]
-fn non_data_urls_are_rejected() {
-	assert_eq!(parse_data_url("https://example.com/cat.png"), None);
-	assert_eq!(parse_data_url("data:no-comma"), None);
-}
-
-#[test]
 fn gemini_thought_signature_round_trips_through_messages_thinking_block() {
 	use bytes::Bytes;
 	use serde_json::{Value, json};
@@ -181,7 +141,7 @@ fn gemini_thought_signature_round_trips_through_messages_thinking_block() {
 	let signature = "CqUBAbc123def456GHI789jklMNOpqrSTUvwxYZ0123456789+/aBcDeFgHiJkLmNoPqRsTuVwXyZ==";
 	let second_signature = "sequential-step-signature";
 	let second_carrier =
-		crate::conversion::GeminiThoughtSignature::encode("call_step_2", second_signature);
+		crate::conversion::ir::ToolCallSignatureCarrier::encode("call_step_2", second_signature);
 	let mut upstream: Value = serde_json::from_slice(include_bytes!(
 		"../tests/response/completions/tool_call.json"
 	))
@@ -279,7 +239,8 @@ fn messages_stop_sequences_are_forwarded_as_chat_completions_stop() {
 }
 
 mod stop_sequence_reporting {
-	use super::super::from_messages::{choice_stop_sequence, translate_response_internal};
+	use super::super::from_messages::translate_response_internal;
+	use crate::conversion::ir::completions::choice_stop_sequence;
 	use crate::types::completions::typed as completions;
 	use crate::types::messages::typed as messages;
 
@@ -315,6 +276,14 @@ mod stop_sequence_reporting {
 		assert_eq!(seq(r#","stop_reason":"""#), None);
 		assert_eq!(
 			seq(r#","stop_reason":"","matched_stop":"END""#),
+			Some("END".into())
+		);
+		assert_eq!(
+			seq(r#","stop_reason":"FIRST","matched_stop":"SECOND""#),
+			Some("FIRST".into())
+		);
+		assert_eq!(
+			seq(r#","stop_reason":128001,"matched_stop":"END""#),
 			Some("END".into())
 		);
 	}
@@ -369,8 +338,21 @@ mod stop_sequence_reporting {
 	}
 }
 
+#[test]
+fn chat_response_without_choices_is_rejected_for_messages() {
+	let body = bytes::Bytes::from_static(
+		br#"{"id":"chatcmpl-empty","object":"chat.completion","created":0,"model":"m","choices":[]}"#,
+	);
+	let err = super::from_messages::translate_response(&body, "input-model")
+		.err()
+		.expect("empty choices must be rejected");
+	let crate::AIError::InvalidResponse(message) = &err else {
+		panic!("expected InvalidResponse, got {err:?}");
+	};
+	assert_eq!(message.as_str(), "chat response missing choices");
+}
+
 mod stop_sequence_reporting_streaming {
-	use super::super::from_messages::stop_sequence_from_fields;
 	use crate::types::completions::typed as completions;
 
 	#[test]
@@ -392,22 +374,6 @@ mod stop_sequence_reporting_streaming {
 		.unwrap();
 		let out = serde_json::to_value(&plain).unwrap();
 		assert!(out["choices"][0].get("rest").is_none());
-	}
-
-	#[test]
-	fn precedence_and_type_rules_are_shared_with_the_buffered_path() {
-		let v = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
-		let (a, b, c) = (v(r#""F""#), v("128001"), v(r#""GREEN""#));
-		assert_eq!(
-			stop_sequence_from_fields([Some(&a), None, None]),
-			Some("F".into())
-		);
-		assert_eq!(
-			stop_sequence_from_fields([Some(&b), None, Some(&c)]),
-			Some("GREEN".into())
-		);
-		assert_eq!(stop_sequence_from_fields([Some(&b), None, None]), None);
-		assert_eq!(stop_sequence_from_fields([None, None, None]), None);
 	}
 }
 
@@ -485,7 +451,8 @@ mod thinking_round_trip {
 		assert!(msgs[3].get("content").is_none());
 	}
 
-	/// The same rule on the response path, where the single-block case is the `thinking` golden.
+	/// The same signature rule on the response path, where the single-block case is the `thinking`
+	/// golden. The blocks are joined back to back, as a streamed reply sends them.
 	#[test]
 	fn several_thinking_blocks_are_joined_in_a_response() {
 		let body = json!({
@@ -503,7 +470,7 @@ mod thinking_round_trip {
 				.unwrap();
 		let translated: Value = serde_json::from_slice(&translated.serialize().unwrap()).unwrap();
 		let message = &translated["choices"][0]["message"];
-		assert_eq!(message["reasoning_content"], "one\n\ntwo");
+		assert_eq!(message["reasoning_content"], "onetwo");
 		assert!(message.get("reasoning_signature").is_none());
 		assert_eq!(message["content"], "answer");
 	}

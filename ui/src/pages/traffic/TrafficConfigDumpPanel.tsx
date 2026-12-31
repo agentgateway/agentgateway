@@ -1,7 +1,8 @@
 import { Link } from '@tanstack/react-router';
-import { Alert, Button, Table, Tag } from 'antd';
+import { Alert, Button, Tag } from 'antd';
 import { Eye } from 'lucide-react';
 
+import { DataTable } from '@/components/DataTable';
 import {
 	Drawer,
 	EmptyState,
@@ -200,7 +201,7 @@ export function TrafficDumpRoutesView(props: {
 					description="No routes are present in the active gateway dump."
 				/>
 			) : (
-				<Table<DumpRouteRow>
+				<DataTable<DumpRouteRow>
 					size="middle"
 					rowKey={row => `${row.source}-${row.type}-${row.route.key}`}
 					dataSource={inventory.routes}
@@ -235,13 +236,16 @@ export function TrafficDumpRoutesView(props: {
 							key: 'actions',
 							align: 'right',
 							render: (_, row) => (
-								<Tooltip content="View route">
-									<Button
-										aria-label={`View ${routeDisplayName(row.route)}`}
-										icon={<Eye size={16} />}
-										onClick={() => setSelectedRouteKey(row.route.key)}
-									/>
-								</Tooltip>
+								<div className="row-actions">
+									<Tooltip content="View route">
+										<Button
+											type="text"
+											aria-label={`View ${routeDisplayName(row.route)}`}
+											icon={<Eye size={16} />}
+											onClick={() => setSelectedRouteKey(row.route.key)}
+										/>
+									</Tooltip>
+								</div>
 							)
 						}
 					]}
@@ -265,7 +269,7 @@ function RuntimeListenerTable(props: {
 	onSelect: (listener: DumpListener) => void;
 }) {
 	return (
-		<Table<RuntimeDumpListenerRow>
+		<DataTable<RuntimeDumpListenerRow>
 			size="middle"
 			rowKey={row => row.listener.key}
 			dataSource={props.rows}
@@ -306,13 +310,16 @@ function RuntimeListenerTable(props: {
 					key: 'actions',
 					align: 'right',
 					render: (_, { listener }) => (
-						<Tooltip content="View listener">
-							<Button
-								aria-label={`View ${qualifiedListenerDisplayName(listener)}`}
-								icon={<Eye size={16} />}
-								onClick={() => props.onSelect(listener)}
-							/>
-						</Tooltip>
+						<div className="row-actions">
+							<Tooltip content="View listener">
+								<Button
+									type="text"
+									aria-label={`View ${qualifiedListenerDisplayName(listener)}`}
+									icon={<Eye size={16} />}
+									onClick={() => props.onSelect(listener)}
+								/>
+							</Tooltip>
+						</div>
 					)
 				}
 			]}

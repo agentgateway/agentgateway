@@ -65,6 +65,15 @@ impl<K: Eq + Hash + Clone, V: Clone> ExpiringCache<K, V> {
 		lookup
 	}
 
+	pub fn remove(&self, key: &K) {
+		self.0.remove(key);
+	}
+
+	/// Removes every entry for which `f` returns false.
+	pub fn retain(&self, f: impl Fn(&K, &V) -> bool) {
+		self.0.retain(|key, entry| f(key, &entry.value));
+	}
+
 	pub fn insert(&self, key: K, value: V, ttl: Duration) {
 		self.0.insert(key, new_entry(value, ttl));
 	}

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,9 +24,10 @@ import (
 const defaultAddress = "http://localhost:15000"
 
 // kinds is in dependency order; apply writes kinds in this order so that references
-// (e.g. a model's provider, or API keys requiring llm.policy/apiKey) already exist.
+// (e.g. a model's provider, or llm.apiKey requiring llm.policy/apiKey) already exist.
 var kinds = []string{
 	"modelCatalog",
+	"identity.apiKey",
 	"llm.provider",
 	"llm.model",
 	"llm.virtualModel",
@@ -38,6 +41,7 @@ var kinds = []string{
 	"traffic.route",
 	"traffic.tcpRoute",
 	"ui.policy",
+	"ui.settings",
 	"frontend.policy",
 }
 
@@ -58,7 +62,19 @@ type resource struct {
 	CreatedAt string          `json:"createdAt,omitempty" yaml:"createdAt,omitempty"`
 	UpdatedAt string          `json:"updatedAt,omitempty" yaml:"updatedAt,omitempty"`
 	// Result is set on write responses: created, updated, or unchanged.
-	Result string `json:"result,omitempty" yaml:"result,omitempty"`
+	Result string                     `json:"result,omitempty" yaml:"result,omitempty"`
+	Extra  map[string]json.RawMessage `json:",embed"`
+}
+
+// Keep the v1 JSON behavior used by the CLI's JSON and YAML codecs.
+type resourceFields resource
+
+func (r *resource) UnmarshalJSON(data []byte) error {
+	return jsonv2.Unmarshal(data, (*resourceFields)(r), json.DefaultOptionsV1())
+}
+
+func (r resource) MarshalJSON() ([]byte, error) {
+	return jsonv2.Marshal(resourceFields(r), json.DefaultOptionsV1())
 }
 
 func (r resource) configSource() string {
@@ -205,6 +221,7 @@ func getCommand(c *client) *cobra.Command {
 					result.Resources[i].Revision = nil
 					result.Resources[i].CreatedAt = ""
 					result.Resources[i].UpdatedAt = ""
+					result.Resources[i].Result = ""
 				}
 			}
 			return printResources(cmd.OutOrStdout(), result, output)
@@ -259,17 +276,15 @@ Each resource has a kind and value, for example:
 					continue
 				}
 				body := struct {
-					Resources []struct {
-						Value json.RawMessage `json:"value"`
-					} `json:"resources"`
+					Resources []map[string]json.RawMessage `json:"resources"`
 				}{}
 				var results []resource
 				for _, r := range byKind[kind] {
+					item := make(map[string]json.RawMessage, len(r.Extra)+1)
+					maps.Copy(item, r.Extra)
+					item["value"] = r.Value
 					if r.ID != "" && identifiedByID(kind) {
 						var result resourceList
-						item := struct {
-							Value json.RawMessage `json:"value"`
-						}{Value: r.Value}
 						path := "/api/config/resources/" + url.PathEscape(kind) + "/" + url.PathEscape(r.ID)
 						if err := c.do(cmd.Context(), http.MethodPut, path, item, &result); err != nil {
 							return err
@@ -277,9 +292,7 @@ Each resource has a kind and value, for example:
 						results = append(results, result.Resources...)
 						continue
 					}
-					body.Resources = append(body.Resources, struct {
-						Value json.RawMessage `json:"value"`
-					}{Value: r.Value})
+					body.Resources = append(body.Resources, item)
 				}
 				if len(body.Resources) > 0 {
 					var result resourceList
@@ -544,7 +557,7 @@ func printResources(w io.Writer, result resourceList, output string) error {
 // identifiedByID reports whether a kind's ID is not derived from its value. Updates to these
 // must target the existing ID; the kind-level PUT would create a new API key.
 func identifiedByID(kind string) bool {
-	return kind == "llm.apiKey" || strings.HasSuffix(kind, ".policy")
+	return kind == "llm.apiKey" || kind == "identity.apiKey" || strings.HasSuffix(kind, ".policy")
 }
 
 func requireKind(input string, allowAll bool) (string, error) {
@@ -616,7 +629,7 @@ func resourceName(r resource) string {
 		if value.ID != "" {
 			return value.ID
 		}
-		// llm.apiKey resources keep their name in metadata.
+		// API key resources keep their name in metadata.
 		if value.Metadata.Name != "" {
 			return value.Metadata.Name
 		}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/types"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,6 +23,8 @@ import (
 	"sigs.k8s.io/controller-tools/pkg/loader"
 	"sigs.k8s.io/controller-tools/pkg/markers"
 	"sigs.k8s.io/yaml"
+
+	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 )
 
 const (
@@ -146,6 +149,17 @@ func generateCRDs(paths []string, outputDir string, maxDescLen int, crdVersion s
 	}
 
 	crd.AddKnownTypes(parser)
+	parser.PackageOverrides["k8s.io/apimachinery/pkg/api/resource"] = func(p *crd.Parser, pkg *loader.Package) {
+		p.Schemata[crd.TypeIdent{Name: "Quantity", Package: pkg}] = apiextensionsv1.JSONSchemaProps{
+			XIntOrString: true,
+			AnyOf: []apiextensionsv1.JSONSchemaProps{
+				{Type: "integer"},
+				{Type: "string"},
+			},
+			Pattern: agentgateway.QuantityPattern,
+		}
+	}
+	boundIntegers(parser, roots)
 	for _, root := range roots {
 		parser.NeedPackage(root)
 	}
@@ -207,6 +221,133 @@ func generateCRDs(paths []string, outputDir string, maxDescLen int, crdVersion s
 	}
 
 	return nil
+}
+
+// boundIntegers wraps the loading of every package reachable from roots so that each unsigned or
+// narrow signed integer field and named type gets Minimum/Maximum markers matching the range the
+// Go type can decode. Markers written in the source take precedence.
+func boundIntegers(parser *crd.Parser, roots []*loader.Package) {
+	rootSet := make(map[*loader.Package]bool, len(roots))
+	for _, root := range roots {
+		rootSet[root] = true
+	}
+	visited := make(map[string]bool)
+	var visit func(pkg *loader.Package)
+	visit = func(pkg *loader.Package) {
+		path := loader.NonVendorPath(pkg.PkgPath)
+		if visited[path] {
+			return
+		}
+		visited[path] = true
+		load := parser.PackageOverrides[path]
+		parser.PackageOverrides[path] = func(p *crd.Parser, pkg *loader.Package) {
+			if load != nil {
+				load(p, pkg)
+			} else {
+				p.AddPackage(pkg)
+			}
+			addIntegerBounds(p, pkg, rootSet[pkg])
+		}
+		for _, imported := range pkg.Imports() {
+			visit(imported)
+		}
+	}
+	for _, root := range roots {
+		visit(root)
+	}
+}
+
+func addIntegerBounds(parser *crd.Parser, pkg *loader.Package, isRoot bool) {
+	pkg.NeedTypesInfo()
+	for _, name := range pkg.Types.Scope().Names() {
+		info := parser.LookupType(pkg, name)
+		if info == nil {
+			continue
+		}
+		// Fields typed with an alias are bounded directly, as derefUnalias resolves the alias.
+		if !info.RawSpec.Assign.IsValid() {
+			setIntegerBounds(&info.Markers, pkg.TypesInfo.TypeOf(info.RawSpec.Type))
+		}
+		for i := range info.Fields {
+			field := &info.Fields[i]
+			typ := derefUnalias(pkg.TypesInfo.TypeOf(field.RawField.Type))
+			setIntegerBounds(&field.Markers, typ)
+			if isRoot && hasBoundedElement(typ) {
+				pkg.AddError(loader.ErrFromNode(fmt.Errorf("%s.%s: integer elements cannot be bounded; use a named integer type for the element", name, field.Name), field.RawField))
+			}
+		}
+	}
+}
+
+func derefUnalias(typ types.Type) types.Type {
+	typ = types.Unalias(typ)
+	if ptr, ok := typ.(*types.Pointer); ok {
+		return types.Unalias(ptr.Elem())
+	}
+	return typ
+}
+
+// integerRange returns the range the typed client can decode for an unnamed unsigned or narrow
+// signed integer type. A zero maximum means only the minimum is bounded.
+func integerRange(typ types.Type) (minimum, maximum float64, ok bool) {
+	basic, ok := types.Unalias(typ).(*types.Basic)
+	if !ok {
+		return 0, 0, false
+	}
+	switch basic.Kind() {
+	case types.Int8:
+		return math.MinInt8, math.MaxInt8, true
+	case types.Int16:
+		return math.MinInt16, math.MaxInt16, true
+	case types.Int32:
+		// Older API servers do not enforce format: int32.
+		return math.MinInt32, math.MaxInt32, true
+	case types.Uint8:
+		return 0, math.MaxUint8, true
+	case types.Uint16:
+		return 0, math.MaxUint16, true
+	case types.Uint32:
+		// controller-tools emits format: int32 for uint32.
+		return 0, math.MaxInt32, true
+	}
+	return 0, 0, basic.Info()&types.IsUnsigned != 0
+}
+
+// setIntegerBounds adds bounds when typ is an unnamed unsigned or narrow signed integer type.
+// Named types are bounded by their own schema.
+func setIntegerBounds(vals *markers.MarkerValues, typ types.Type) {
+	minimum, maximum, ok := integerRange(typ)
+	if !ok {
+		return
+	}
+	if *vals == nil {
+		*vals = markers.MarkerValues{}
+	}
+	if _, ok := (*vals)["kubebuilder:validation:Minimum"]; !ok {
+		(*vals)["kubebuilder:validation:Minimum"] = []any{crdmarkers.Minimum(minimum)}
+	}
+	if _, ok := (*vals)["kubebuilder:validation:Maximum"]; !ok && maximum != 0 {
+		(*vals)["kubebuilder:validation:Maximum"] = []any{crdmarkers.Maximum(maximum)}
+	}
+}
+
+// hasBoundedElement reports whether a slice, array or map has unnamed elements or keys that need
+// integer bounds, which field markers cannot add. []byte is serialized as a base64 string.
+func hasBoundedElement(typ types.Type) bool {
+	isBounded := func(t types.Type) bool {
+		_, _, ok := integerRange(derefUnalias(t))
+		return ok
+	}
+	switch t := typ.(type) {
+	case *types.Slice:
+		basic, ok := types.Unalias(t.Elem()).(*types.Basic)
+		return isBounded(t.Elem()) && !(ok && basic.Kind() == types.Uint8)
+	case *types.Array:
+		return isBounded(t.Elem())
+	case *types.Map:
+		return isBounded(t.Key()) || isBounded(t.Elem())
+	}
+	return false
 }
 
 func fixIntOrStringSchemas(crdObj *apiextensionsv1.CustomResourceDefinition) {
@@ -603,7 +744,12 @@ func applyPostSchemaMarkersForType(
 			continue
 		}
 
-		fieldType, ok := typeIdentForExpr(parser, typ.Package, field.RawField.Type)
+		expr := field.RawField.Type
+		list, isList := expr.(*ast.ArrayType)
+		if isList {
+			expr = list.Elt
+		}
+		fieldType, ok := typeIdentForExpr(parser, typ.Package, expr)
 		if !ok {
 			continue
 		}
@@ -619,7 +765,15 @@ func applyPostSchemaMarkersForType(
 		if !ok {
 			continue
 		}
-		if err := applyPostSchemaMarkersForType(parser, fieldType, &fieldSchema, inProgress); err != nil {
+		// Markers on a list's element type apply to the item schema.
+		target := &fieldSchema
+		if isList {
+			if fieldSchema.Items == nil || fieldSchema.Items.Schema == nil {
+				continue
+			}
+			target = fieldSchema.Items.Schema
+		}
+		if err := applyPostSchemaMarkersForType(parser, fieldType, target, inProgress); err != nil {
 			return err
 		}
 		schema.Properties[fieldName] = fieldSchema
@@ -931,31 +1085,31 @@ var importedDescriptionOverrides = []importedDescriptionOverride{
 	{
 		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
 		typeName: "HTTPHeaderName",
-		doc:      "Name of an HTTP header. HTTP/2 pseudo-headers (names beginning with `:`) are not supported",
+		doc:      "HTTP header name; HTTP/2 pseudo-headers (`:name`) are not supported",
 	},
 	{
 		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
 		typeName: "BackendObjectReference",
 		field:    "Group",
-		doc:      "Group of the referent, for example `gateway.networking.k8s.io`. Empty selects the core API group",
+		doc:      "API group of the referent; empty selects the core API group",
 	},
 	{
 		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
 		typeName: "BackendObjectReference",
 		field:    "Kind",
-		doc:      "Kubernetes resource kind of the referent, for example `Service`. Defaults to `Service`",
+		doc:      "Kind of the referent. Defaults to `Service`",
 	},
 	{
 		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
 		typeName: "BackendObjectReference",
 		field:    "Namespace",
-		doc:      "Namespace of the referent. Defaults to the local namespace. A cross-namespace reference requires a ReferenceGrant in the referent namespace",
+		doc:      "Namespace of the referent; defaults to the local namespace. Cross-namespace references require a ReferenceGrant in the target namespace",
 	},
 	{
 		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
 		typeName: "BackendObjectReference",
 		field:    "Port",
-		doc:      "Destination port number. Required when the referent is a Kubernetes `Service`",
+		doc:      "Destination port; required when the referent is a `Service`",
 	},
 	{
 		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
@@ -967,7 +1121,7 @@ var importedDescriptionOverrides = []importedDescriptionOverride{
 		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
 		typeName: "HTTPHeaderMatch",
 		field:    "Name",
-		doc:      "Name of the HTTP header to match, case-insensitive. When names are equivalent, only the first matching entry is used",
+		doc:      "Header name, case-insensitive; for duplicate names only the first entry is used",
 	},
 	{
 		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
@@ -1027,7 +1181,7 @@ var importedDescriptionOverrides = []importedDescriptionOverride{
 		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
 		typeName: "ParentReference",
 		field:    "Namespace",
-		doc:      "Namespace of the referent. Defaults to the Route's local namespace. Cross-namespace references must be explicitly allowed, for example via ReferenceGrant. Support: Core",
+		doc:      "Namespace of the referent. Defaults to the Route's local namespace. Cross-namespace references must be explicitly allowed, for example by a Gateway listener's `allowedRoutes`. Support: Core",
 	},
 	{
 		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
@@ -1057,6 +1211,140 @@ var importedDescriptionOverrides = []importedDescriptionOverride{
 		typeName: "PolicyStatus",
 		field:    "Ancestors",
 		doc:      "Ancestor resources (usually Gateways) associated with the policy, with the policy's status for each. At most 16 entries; an empty list means the policy is not relevant to any ancestor",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "BackendObjectReference",
+		field:    "Name",
+		doc:      "Name of the referent",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "RouteParentStatus",
+		field:    "Conditions",
+		doc:      "Conditions describing the route's status for this parent, such as `Accepted` and `ResolvedRefs`",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "RouteParentStatus",
+		field:    "ControllerName",
+		doc:      "Controller that wrote this status, as `DOMAIN/PATH`; matches the GatewayClass `controllerName`",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "PolicyAncestorStatus",
+		field:    "ControllerName",
+		doc:      "Controller that wrote this status, as `DOMAIN/PATH`; matches the GatewayClass `controllerName`",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "HTTPHeaderFilter",
+		field:    "Remove",
+		doc:      "Header names to remove, case-insensitive",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "HTTPHeaderFilter",
+		field:    "Add",
+		doc:      "Headers to add; values are appended to any existing values of the same header",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "HTTPHeaderFilter",
+		field:    "Set",
+		doc:      "Headers to set, replacing any existing values",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "HTTPHeader",
+		doc:      "HTTP header name and value",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "HTTPHeaderMatch",
+		doc:      "Matches an HTTP header by name and value",
+	},
+	{
+		pkgPath:  "k8s.io/apimachinery/pkg/apis/meta/v1",
+		typeName: "Condition",
+		field:    "Reason",
+		doc:      "Programmatic CamelCase identifier for the reason of the last transition",
+	},
+	{
+		pkgPath:  "k8s.io/apimachinery/pkg/apis/meta/v1",
+		typeName: "Condition",
+		field:    "ObservedGeneration",
+		doc:      "`.metadata.generation` the condition was set based on",
+	},
+	{
+		pkgPath:  "k8s.io/apimachinery/pkg/apis/meta/v1",
+		typeName: "Condition",
+		field:    "LastTransitionTime",
+		doc:      "Last time the condition changed status",
+	},
+	{
+		pkgPath:  "k8s.io/apimachinery/pkg/apis/meta/v1",
+		typeName: "Condition",
+		field:    "Message",
+		doc:      "Human-readable details about the transition; may be empty",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "ParentReference",
+		doc:      "Reference to a parent object, usually a Gateway",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "ParentReference",
+		field:    "Kind",
+		doc:      "Kind of the parent. Defaults to `Gateway`",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "ParentReference",
+		field:    "Group",
+		doc:      "API group of the parent. Defaults to `gateway.networking.k8s.io`; set to \"\" for the core group",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "HTTPCORSFilter",
+		field:    "MaxAge",
+		doc:      "Seconds a client may cache preflight results (`Access-Control-Max-Age`). Defaults to 5",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "HTTPCORSFilter",
+		field:    "AllowCredentials",
+		doc:      "Whether cross-origin requests may include credentials (`Access-Control-Allow-Credentials: true`)",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "HTTPRouteRetryStatusCode",
+		doc:      "HTTP status code to retry (400-599). Retry 4xx codes with care",
+	},
+	{
+		pkgPath:  "sigs.k8s.io/gateway-api/apis/v1",
+		typeName: "HTTPRouteRetry",
+		field:    "Attempts",
+		doc:      "Maximum retries per request, in addition to the initial attempt",
+	},
+	{
+		pkgPath:  "k8s.io/api/core/v1",
+		typeName: "EnvVar",
+		field:    "Value",
+		doc:      "Variable value. `$(VAR_NAME)` references to previously defined variables are expanded; `$$` escapes them. Defaults to \"\"",
+	},
+	{
+		pkgPath:  "k8s.io/apimachinery/pkg/apis/meta/v1",
+		typeName: "LabelSelector",
+		field:    "MatchLabels",
+		doc:      "Map of label key/value pairs, each equivalent to an `In` requirement with a single value. Requirements are ANDed",
+	},
+	{
+		pkgPath:  "k8s.io/apimachinery/pkg/apis/meta/v1",
+		typeName: "LabelSelectorRequirement",
+		field:    "Values",
+		doc:      "Values for the operator: non-empty for In and NotIn, empty for Exists and DoesNotExist",
 	},
 }
 

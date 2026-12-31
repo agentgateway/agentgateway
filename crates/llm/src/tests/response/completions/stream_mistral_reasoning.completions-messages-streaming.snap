@@ -37,5 +37,8 @@ data: {"type":"message_stop"}
   "response_id": "80db9e9b223d4508bf239cb67b524ce4",
   "finish_reasons": [
     "stop"
+  ],
+  "completion": [
+    "Hi there! How can I help you?"
   ]
 }

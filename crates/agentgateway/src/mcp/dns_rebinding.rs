@@ -46,6 +46,29 @@ fn has_localhost_authority(req: &Request) -> bool {
 	req.uri().host().is_some_and(is_localhost_host)
 }
 
+/// Checks the raw `Host` and `Origin` headers. Either may be missing, as non-browser clients often
+/// don't send `Origin`.
+pub(crate) fn is_localhost_headers(headers: &::http::HeaderMap) -> bool {
+	if let Some(host) = headers.get(header::HOST) {
+		let Ok(host) = host.to_str() else {
+			return false;
+		};
+		// Host is `name:port`; adding a scheme makes it parse like an Origin.
+		if !is_localhost_origin(&format!("http://{host}")) {
+			return false;
+		}
+	}
+	if let Some(origin) = headers.get(header::ORIGIN) {
+		let Ok(origin) = origin.to_str() else {
+			return false;
+		};
+		if !is_localhost_origin(origin) {
+			return false;
+		}
+	}
+	true
+}
+
 fn is_localhost_origin(origin: &str) -> bool {
 	// `null` is a real browser Origin for opaque origins, not an absent header.
 	// It is deliberately rejected by this localhost-only policy.

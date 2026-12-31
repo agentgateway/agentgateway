@@ -94,11 +94,14 @@ pub async fn run_with_ui_assets(
 		.map(|ca| agent_hbone::pool::WorkloadHBONEPool::new(config.hbone.clone(), ca));
 	// Build metrics and then the upstream client with metrics wired in
 	let sub_registry = metrics::sub_registry(&mut registry);
-	let metrics_handle = Arc::new(crate::metrics::Metrics::new(
-		sub_registry,
-		config.metrics.excluded_metrics.clone(),
-		config.histograms,
-	));
+	let metrics_handle = Arc::new(
+		crate::metrics::Metrics::new(
+			sub_registry,
+			config.metrics.excluded_metrics.clone(),
+			config.histograms,
+		)
+		.with_label_value_limit(config.metrics.label_value_limit),
+	);
 	let client = client::Client::new_with_h2_config(
 		&config.dns,
 		pool,
@@ -158,8 +161,15 @@ pub async fn run_with_ui_assets(
 	)
 	.await
 	.context("admin server starts")?;
-	if !ui_assets.entries().is_empty() {
-		info!("serving UI at {}", ui_url(config.as_ref()).await);
+	if !ui_assets.entries().is_empty()
+		&& let Some((url, open)) = ui_url(config.as_ref()).await
+	{
+		info!("serving UI at {url}");
+		if open {
+			warn!(
+				"the UI has no authentication and is reachable from other machines; set `ui.policies`, or set `bindAddress: 127.0.0.1` on its gateway and `ui.hostnames: [localhost]`"
+			);
+		}
 	}
 
 	let metrics_server = crate::management::metrics_server::Server::new(
@@ -187,6 +197,9 @@ pub async fn run_with_ui_assets(
 
 	let gw = proxy::Gateway::new(Arc::new(pi), drain_rx.clone());
 
+	// Wait for telemetry to flush before shutting down
+	let (telemetry_flushed, wait_telemetry_flushed) = tokio::sync::oneshot::channel::<()>();
+
 	// Run the agentgateway in the data plane worker pool.
 	let mut xds_rx_for_proxy = xds_rx.clone();
 	data_plane_pool.send(DataPlaneTask {
@@ -196,6 +209,7 @@ pub async fn run_with_ui_assets(
 			let _ = xds_rx_for_proxy.changed().await;
 			// Now run
 			gw.run().in_current_span().await;
+			let _ = wait_telemetry_flushed.await;
 			Ok(())
 		}),
 	})?;
@@ -212,11 +226,17 @@ pub async fn run_with_ui_assets(
 		shutdown,
 		stores,
 		ready,
+		telemetry_flushed,
 	})
 }
 
-async fn ui_url(config: &Config) -> String {
-	let admin_url = || format!("http://{}/ui", config.admin_addr);
+/// The URL of the UI, and whether it is served beyond this machine with no authentication configured.
+async fn ui_url(config: &Config) -> Option<(String, bool)> {
+	let admin_url = || {
+		config
+			.admin_ui_enabled
+			.then(|| (format!("http://{}/ui", config.admin_addr), false))
+	};
 	let Some(local_config) = &config.xds.local_config else {
 		return admin_url();
 	};
@@ -285,7 +305,32 @@ async fn ui_url(config: &Config) -> String {
 	} else {
 		"http"
 	};
-	format!("{scheme}://{hostname}:{port}/ui")
+	let loopback = gateway
+		.get("bindAddress")
+		.and_then(serde_json::Value::as_str)
+		.and_then(|address| address.parse::<std::net::IpAddr>().ok())
+		.is_some_and(|address| address.is_loopback());
+	// Gateway policies also apply to the UI.
+	let authenticated = [local.pointer("/ui/policies"), Some(endpoint)]
+		.into_iter()
+		.flatten()
+		.any(|policies| {
+			[
+				"requireAuthentication",
+				"oidc",
+				"jwtAuth",
+				"basicAuth",
+				"apiKey",
+				"authorization",
+				"extAuthz",
+			]
+			.iter()
+			.any(|policy| policies.get(policy).is_some())
+		});
+	Some((
+		format!("{scheme}://{hostname}:{port}/ui"),
+		!loopback && !authenticated,
+	))
 }
 
 pub struct Bound {
@@ -293,6 +338,7 @@ pub struct Bound {
 	drain_tx: drain::DrainTrigger,
 	ready: readiness::Ready,
 	stores: crate::store::Stores,
+	telemetry_flushed: tokio::sync::oneshot::Sender<()>,
 }
 
 impl Bound {
@@ -300,21 +346,13 @@ impl Bound {
 		self.ready.clone()
 	}
 
-	pub fn bind_addresses(&self) -> Vec<std::net::SocketAddr> {
-		self.stores.binds.read().bind_addresses()
+	pub fn bind_address(&self, key: &str) -> Option<std::net::SocketAddr> {
+		self.stores.binds.read().bind_address(key)
 	}
 
 	pub async fn wait_termination(self) -> anyhow::Result<()> {
 		// Wait for a signal to shutdown from explicit admin shutdown or signal
 		self.shutdown.wait().await;
-
-		let sdp = {
-			let b = self.stores.binds.read();
-			b.all_shutdown_policies()
-		};
-		for p in sdp {
-			p();
-		}
 
 		// Start a drain; this will attempt to end all connections
 		// or itself be interrupted by a stronger TERM signal, whichever comes first.
@@ -322,6 +360,24 @@ impl Bound {
 			.drain_tx
 			.start_drain_and_wait(drain::DrainMode::Graceful)
 			.await;
+
+		// Shut down telemetry after the drain, since draining requests still emit logs and spans.
+		// Shutdown blocks on a final export that runs on this runtime, so keep it off a worker.
+		let sdp = {
+			let b = self.stores.binds.read();
+			b.all_shutdown_policies()
+		};
+		let mut flushes = JoinSet::new();
+		for p in sdp {
+			flushes.spawn_blocking(p);
+		}
+		// Exporters of replaced configurations may still be sending their queues.
+		tokio::join!(
+			async { while flushes.join_next().await.is_some() {} },
+			crate::telemetry::otlp::wait_exporters(std::time::Duration::from_secs(5)),
+		);
+
+		drop(self.telemetry_flushed);
 
 		Ok(())
 	}

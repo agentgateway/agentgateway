@@ -5,7 +5,7 @@ use nom::bytes::complete::tag;
 use nom::character::complete::char;
 use nom::combinator::{map, opt};
 use nom::multi::many1;
-use nom::number::complete::double;
+use nom::number::complete::recognize_float_or_exceptions;
 
 /// Parses a duration string into a [`Duration`]. Duration strings support the
 /// following grammar:
@@ -31,9 +31,19 @@ pub fn parse_duration(i: &str) -> IResult<&str, Duration> {
 	if i == "0" {
 		return Ok((i, Duration::zero()));
 	}
-	let (i, duration) = many1(parse_number_unit)(i)
-		.map(|(i, d)| (i, d.iter().fold(Duration::zero(), |acc, next| acc + *next)))?;
+	let (i, components) = many1(parse_number_unit)(i)?;
+	let mut duration = Duration::zero();
+	for component in components {
+		duration = match duration.checked_add(&component) {
+			Some(duration) => duration,
+			None => return Err(too_large(i)),
+		};
+	}
 	Ok((i, duration * if neg.is_some() { -1 } else { 1 }))
+}
+
+fn too_large(i: &str) -> nom::Err<nom::error::Error<&str>> {
+	nom::Err::Failure(nom::error::Error::new(i, nom::error::ErrorKind::TooLarge))
 }
 
 enum Unit {
@@ -46,23 +56,29 @@ enum Unit {
 }
 
 impl Unit {
-	fn nanos(&self) -> i64 {
+	/// The unit in nanoseconds, as `(factor, power)`: `factor * 10^power`.
+	fn nanos(&self) -> (u8, i64) {
 		match self {
-			Unit::Nanosecond => 1,
-			Unit::Microsecond => 1_000,
-			Unit::Millisecond => 1_000_000,
-			Unit::Second => 1_000_000_000,
-			Unit::Minute => 60 * 1_000_000_000,
-			Unit::Hour => 60 * 60 * 1_000_000_000,
+			Unit::Nanosecond => (1, 0),
+			Unit::Microsecond => (1, 3),
+			Unit::Millisecond => (1, 6),
+			Unit::Second => (1, 9),
+			Unit::Minute => (6, 10),
+			Unit::Hour => (36, 11),
 		}
 	}
 }
 
+/// A number and its unit. The number is any float `nom` recognizes, as
+/// `nom::number::complete::double` does, so the syntax accepted is that of
+/// `double`, but its value is converted exactly.
 fn parse_number_unit(i: &str) -> IResult<&str, Duration> {
-	let (i, num) = double(i)?;
+	let (i, number) = recognize_float_or_exceptions(i)?;
 	let (i, unit) = parse_unit(i)?;
-	let duration = to_duration(num, unit);
-	Ok((i, duration))
+	match to_duration(number, unit) {
+		Some(duration) => Ok((i, duration)),
+		None => Err(too_large(i)),
+	}
 }
 
 fn parse_negative(i: &str) -> IResult<&str, ()> {
@@ -81,8 +97,105 @@ fn parse_unit(i: &str) -> IResult<&str, Unit> {
 	))(i)
 }
 
-fn to_duration(num: f64, unit: Unit) -> Duration {
-	Duration::nanoseconds((num * unit.nanos() as f64).trunc() as i64)
+/// `number` of `unit`, truncated toward zero to whole nanoseconds; `None` for
+/// `nan`. A component past the range of a duration, `inf` included, is
+/// clamped to `Duration::MAX`/`MIN` so the caller reports it as out of range.
+fn to_duration(number: &str, unit: Unit) -> Option<Duration> {
+	let (negative, magnitude) = match number.as_bytes().first() {
+		Some(b'-') => (true, &number[1..]),
+		Some(b'+') => (false, &number[1..]),
+		_ => (false, number),
+	};
+	if magnitude.eq_ignore_ascii_case("nan") {
+		return None;
+	}
+	let is_infinite =
+		magnitude.eq_ignore_ascii_case("inf") || magnitude.eq_ignore_ascii_case("infinity");
+	let nanos = if is_infinite {
+		None
+	} else {
+		whole_nanos(magnitude, unit)
+	};
+	let past = if negative {
+		Duration::MIN
+	} else {
+		Duration::MAX
+	};
+	let Some(nanos) = nanos.map(|n| if negative { -n } else { n }) else {
+		return Some(past);
+	};
+	if !(MIN_NANOS..=MAX_NANOS).contains(&nanos) {
+		return Some(past);
+	}
+	Some(
+		Duration::seconds((nanos / 1_000_000_000) as i64)
+			+ Duration::nanoseconds((nanos % 1_000_000_000) as i64),
+	)
+}
+
+/// The whole nanoseconds in `magnitude` of `unit`, truncated toward zero, or
+/// `None` past what an `i128` holds. `magnitude` is an unsigned decimal, with
+/// an optional fraction and exponent: `12`, `1.5`, `.5`, `5.`, `1e-3`.
+fn whole_nanos(magnitude: &str, unit: Unit) -> Option<i128> {
+	let (mantissa, exponent) = match magnitude.find(['e', 'E']) {
+		Some(at) => (&magnitude[..at], &magnitude[at + 1..]),
+		None => (magnitude, ""),
+	};
+	let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+	// `number = digits * 10^-fraction.len() * 10^exponent`, and
+	// `unit = factor * 10^power` nanoseconds.
+	let mut digits: Vec<u8> = integer
+		.bytes()
+		.chain(fraction.bytes())
+		.map(|b| b - b'0')
+		.collect();
+	if digits.iter().all(|&d| d == 0) {
+		return Some(0);
+	}
+	let exponent = match exponent.parse::<i64>() {
+		Ok(exponent) => exponent,
+		Err(_) if exponent.is_empty() => 0,
+		// Too many digits for an `i64`: far past any range, or far below a
+		// nanosecond.
+		Err(_) if exponent.starts_with('-') => return Some(0),
+		Err(_) => return None,
+	};
+	let (factor, power) = unit.nanos();
+	// `digits * factor`, as decimal digits.
+	let mut carry = 0u32;
+	for digit in digits.iter_mut().rev() {
+		let product = u32::from(*digit) * u32::from(factor) + carry;
+		*digit = (product % 10) as u8;
+		carry = product / 10;
+	}
+	while carry > 0 {
+		digits.insert(0, (carry % 10) as u8);
+		carry /= 10;
+	}
+	// Then shifted by `10^shift`: the digits before the decimal point.
+	let shift = exponent
+		.saturating_add(power)
+		.saturating_sub(fraction.len() as i64);
+	let whole = (digits.len() as i64).saturating_add(shift).max(0);
+	// Past the digits, each `0` multiplies a non-zero `nanos` by ten, so this
+	// overflows, and ends, within 39 of them.
+	let mut nanos = 0i128;
+	let digits = digits.iter().copied().chain(std::iter::repeat(0));
+	for digit in digits.take(usize::try_from(whole).unwrap_or(usize::MAX)) {
+		nanos = nanos.checked_mul(10)?.checked_add(i128::from(digit))?;
+	}
+	Some(nanos)
+}
+
+/// The largest duration, in nanoseconds: the range of `google.protobuf.Duration`, about 10,000 years.
+pub(crate) const MAX_NANOS: i128 = 315_576_000_000_999_999_999;
+/// The most negative duration, in nanoseconds.
+pub(crate) const MIN_NANOS: i128 = -MAX_NANOS;
+
+/// Whether `d` is outside the range of a CEL duration, [`MIN_NANOS`] to [`MAX_NANOS`].
+pub(crate) fn out_of_range(d: &Duration) -> bool {
+	let nanos = i128::from(d.num_seconds()) * 1_000_000_000 + i128::from(d.subsec_nanos());
+	!(MIN_NANOS..=MAX_NANOS).contains(&nanos)
 }
 
 /// Formats a [`Duration`] according to the CEL string conversion and protobuf
@@ -179,6 +292,7 @@ mod tests {
 			"1ns" => Duration::nanoseconds(1),
 			"1.1ns" => Duration::nanoseconds(1),
 			"1.123us" => Duration::microseconds(1) + Duration::nanoseconds(123),
+			"4.02us" => Duration::nanoseconds(4020),
 			"0s" => Duration::zero(),
 			"0h0m0s" => Duration::zero(),
 			"0h0m1s" => Duration::seconds(1),

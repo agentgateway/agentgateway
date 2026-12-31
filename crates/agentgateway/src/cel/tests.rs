@@ -146,7 +146,7 @@ async fn log_only_request_body_records_without_buffering() {
 		.extensions_mut()
 		.insert(crate::http::BufferLimit::new(5));
 
-	cb.maybe_buffer_request_body(&mut req).await;
+	cb.maybe_buffer_request_body(&mut req).await.unwrap();
 
 	assert!(req.body().inspection().is_none());
 	assert!(req.body().recorded().is_some());
@@ -182,7 +182,7 @@ async fn request_body_expression_buffers_before_log() {
 		.extensions_mut()
 		.insert(crate::http::BufferLimit::new(5));
 
-	cb.maybe_buffer_request_body(&mut req).await;
+	cb.maybe_buffer_request_body(&mut req).await.unwrap();
 
 	assert!(req.body().known_bytes().is_some());
 	assert!(req.body().recorded().is_none());
@@ -210,7 +210,7 @@ async fn request_body_expression_fails_when_body_exceeds_buffer_limit() {
 		.extensions_mut()
 		.insert(crate::http::BufferLimit::new(4));
 
-	cb.maybe_buffer_request_body(&mut req).await;
+	cb.maybe_buffer_request_body(&mut req).await.unwrap();
 
 	assert!(matches!(
 		req.body().inspection(),
@@ -219,6 +219,32 @@ async fn request_body_expression_fails_when_body_exceeds_buffer_limit() {
 	assert!(Executor::new_request(&req).eval(&exp).is_err());
 	let sent = req.into_body().collect().await.unwrap().to_bytes();
 	assert_eq!(sent, bytes::Bytes::from_static(b"hello"));
+}
+
+#[tokio::test]
+async fn request_body_expression_fails_when_body_read_fails() {
+	let exp = Expression::new_strict("request.body").unwrap();
+	let mut cb = ContextBuilder::new();
+	cb.register_expression(&exp);
+	let mut req = ::http::Request::builder()
+		.method(Method::POST)
+		.uri("http://example.com")
+		.body(Body::from_stream(tokio_stream::iter([
+			Ok("hel"),
+			Err(std::io::Error::other("body stream broke")),
+		])))
+		.unwrap();
+
+	let err = cb.maybe_buffer_request_body(&mut req).await.unwrap_err();
+
+	assert!(
+		matches!(err, crate::proxy::ProxyError::RequestBodyReadFailed(_)),
+		"expected RequestBodyReadFailed, got {err:?}"
+	);
+	assert_eq!(
+		err.as_reason(),
+		crate::proxy::ProxyResponseReason::RequestBodyReadFailed
+	);
 }
 
 #[tokio::test]
@@ -238,7 +264,7 @@ async fn request_body_prefix_is_available_when_body_exceeds_buffer_limit() {
 		.extensions_mut()
 		.insert(crate::http::BufferLimit::new(4));
 
-	cb.maybe_buffer_request_body(&mut req).await;
+	cb.maybe_buffer_request_body(&mut req).await.unwrap();
 
 	assert_eq!(
 		helpers::value_as_byte_or_json(Executor::new_request(&req).eval(&exp).unwrap()).unwrap(),
@@ -275,6 +301,29 @@ async fn log_only_response_body_records_without_buffering() {
 	assert_eq!(
 		helpers::value_as_byte_or_json(exec.eval(&exp).unwrap()).unwrap(),
 		bytes::Bytes::from_static(b"world")
+	);
+}
+
+#[tokio::test]
+async fn log_only_response_body_captures_stream_replacing_buffered_body() {
+	let exp = Expression::new_strict("response.body").unwrap();
+	let mut cb = ContextBuilder::new();
+	cb.register_log_expression(&exp);
+	let mut resp = ::http::Response::new(Body::from("original"));
+	cb.maybe_buffer_response_body(&mut resp).await;
+
+	// ext_proc replaces the buffered response with a stream before the log snapshot.
+	resp
+		.body_mut()
+		.replace_content(Body::from("processed").into_boxed().into());
+	let snapshot = cb.maybe_snapshot_response(&mut resp).unwrap();
+	let sent = resp.into_body().collect().await.unwrap().to_bytes();
+	assert_eq!(sent, "processed");
+
+	let exec = Executor::new_logger(None, Some(&snapshot), None, None, None, None, None);
+	assert_eq!(
+		helpers::value_as_byte_or_json(exec.eval(&exp).unwrap()).unwrap(),
+		sent
 	);
 }
 
@@ -528,6 +577,52 @@ mod headers {
 				.map(|v| v.as_static());
 			assert_eq!(a.ok(), b.ok(), "optimizations changed behavior ({expr})");
 		}
+	}
+
+	#[test]
+	fn non_utf8_values() {
+		let req = || {
+			let mut req = ::http::Request::new(crate::http::Body::empty());
+			for (name, value) in [
+				("bad", b"\xff".as_slice()),
+				("bad-last", b"1"),
+				("bad-last", b"\xff"),
+				("bad-first", b"\xff"),
+				("bad-first", b"1"),
+				("cookie", b"=x; junk; a=\xff; session=abc"),
+				("cookie", b"theme=light"),
+			] {
+				req.headers_mut().append(
+					http::HeaderName::from_static(name),
+					http::HeaderValue::from_bytes(value).unwrap(),
+				);
+			}
+			req
+		};
+		for expr in [
+			r#""bad" in request.headers"#,
+			r#""bad-last" in request.headers"#,
+			r#""bad-first" in request.headers"#,
+			"request.headers.bad == '\u{fffd}'",
+			"request.headers['bad-last'] == ['1', '\u{fffd}']",
+			"request.headers['bad-first'] == ['\u{fffd}', '1']",
+			"request.headers.join()['bad-last'] == '1,\u{fffd}'",
+			"request.headers.raw().bad == ['\u{fffd}']",
+			"request.headers.split()['bad-first'] == ['\u{fffd}', '1']",
+			r#"!request.headers.all(k, k != "bad")"#,
+			"request.headers.filterKeys(k, k != 'cookie') == {'bad': '\u{fffd}', 'bad-last': ['1', '\u{fffd}'], 'bad-first': ['\u{fffd}', '1']}",
+			"request.headers.cookie('a') == '\u{fffd}'",
+			r#"request.headers.cookie("session") == "abc""#,
+			r#"request.headers.cookie("theme") == "light""#,
+		] {
+			assert_eq!(
+				Value::Bool(true),
+				eval_request(expr, req()).unwrap(),
+				"{expr}"
+			);
+		}
+		let err = eval_request(r#"request.headers.cookie("junk")"#, req()).unwrap_err();
+		assert!(err.to_string().contains("No such key: junk"));
 	}
 
 	#[test]

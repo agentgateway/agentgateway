@@ -140,7 +140,7 @@ info:
     }
   },
   "parsed": {
-    "input_format": "Gemini",
+    "input_format": "GenerateContent",
     "cache_convention": "InputIncludesCache",
     "request_model": "",
     "provider": "gemini-native",

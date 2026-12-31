@@ -1,15 +1,19 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
+use std::marker::PhantomData;
 use std::net::TcpListener as StdTcpListener;
-use std::sync::Arc;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use ::http::HeaderValue;
 use agent_xds::{RejectedConfig, XdsUpdate};
 use anyhow::Context;
+use arc_swap::ArcSwap;
 use futures_core::Stream;
 use hashbrown::{Equivalent, HashMap as HbHashMap};
-use itertools::{Either, Itertools};
-use tokio::sync::watch;
+use itertools::Itertools;
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, watch};
 use tracing::{Level, instrument, warn};
 
 use crate::cel::ContextBuilder;
@@ -27,10 +31,10 @@ use crate::proxy::httpproxy::PolicyClient;
 use crate::store::{BackendPolicy, HasExpressions, PolicyExpressions, RequestPolicy};
 use crate::types::agent::{
 	A2aPolicy, Backend, BackendKey, BackendTargetRef, BackendTrafficPolicy, BackendWithPolicies,
-	Bind, BindKey, BindSnapshot, FrontendPolicy, JwtAuthentication, Listener, ListenerKey,
-	ListenerName, ListenerSet, McpAuthentication, PolicyInheritance, PolicyKey, PolicyTarget, Route,
-	RouteBackendReference, RouteGroupKey, RouteKey, RouteName, RouteSet, TCPRoute, TCPRouteSet,
-	TargetedPolicy, TrafficPolicy,
+	Bind, BindKey, BindProtocol, BindSnapshot, FrontendPolicy, JwtAuthentication, Listener,
+	ListenerKey, ListenerName, ListenerSet, McpAuthentication, PolicyInheritance, PolicyKey,
+	PolicyTarget, Route, RouteBackendReference, RouteGroupKey, RouteKey, RouteName, RouteSet,
+	TCPRoute, TCPRouteSet, TargetedPolicy, TrafficPolicy, UDPRoute,
 };
 use crate::types::agent_xds::Diagnostics;
 use crate::types::discovery::NamespacedHostname;
@@ -42,12 +46,13 @@ use crate::types::proto::agent::{
 use crate::types::{agent, frontend};
 use crate::*;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum ResourceKind {
 	Policy(PolicyKey),
 	Bind(BindKey),
 	Route(RouteKey),
 	TcpRoute(RouteKey),
+	UdpRoute(RouteKey),
 	ModelRoute(RouteKey),
 	ModelRouter(RouteKey),
 	Listener(ListenerKey),
@@ -60,6 +65,7 @@ fn xds_resource_kind(resource: &ADPResource) -> &'static str {
 		Some(XdsKind::Listener(_)) => "listener",
 		Some(XdsKind::Route(_)) => "route",
 		Some(XdsKind::TcpRoute(_)) => "tcp_route",
+		Some(XdsKind::UdpRoute(_)) => "udp_route",
 		Some(XdsKind::ModelRoute(_)) => "model_route",
 		Some(XdsKind::Backend(_)) => "backend",
 		Some(XdsKind::Policy(_)) => "policy",
@@ -106,16 +112,18 @@ impl<'a> From<&'a RouteTarget> for RouteTargetRef<'a> {
 	}
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Store {
 	ipv6_enabled: bool,
 	core_ids: Option<Vec<core_affinity::CoreId>>,
 	dynamic_ca_cert_cache: crate::DynamicCaCertCacheConfig,
+	oidc_cookie_encoder: Option<crate::http::sessionpersistence::Encoder>,
 	binds: HashMap<BindKey, Arc<Bind>>,
 	resources: HashMap<Strng, ResourceKind>,
 
 	policies_by_key: HashMap<PolicyKey, Arc<TargetedPolicy>>,
-	policies_by_target: hashbrown::HashMap<PolicyTarget, BTreeSet<PolicyKey>>,
+	/// Policies attached to each target, oldest first.
+	policies_by_target: hashbrown::HashMap<PolicyTarget, Vec<Arc<TargetedPolicy>>>,
 
 	backends: HashMap<BackendKey, Arc<BackendWithPolicies>>,
 	model_routes: HashMap<RouteKey, (ListenerKey, agent::ModelRoute)>,
@@ -124,11 +132,26 @@ pub struct Store {
 	listeners: HashMap<BindKey, Arc<ListenerSet>>,
 	http_routes: HbHashMap<RouteTarget, Arc<RouteSet>>,
 	tcp_routes: HbHashMap<RouteTarget, Arc<TCPRouteSet>>,
+	// Ordered by key, so the first route is the oldest.
+	udp_routes: HashMap<ListenerKey, BTreeMap<RouteKey, Arc<UDPRoute>>>,
 	listener_change_tx: watch::Sender<u64>,
 	listener_change_rx: watch::Receiver<u64>,
 
-	tx: tokio::sync::mpsc::UnboundedSender<BindEvent>,
-	rx: Option<tokio::sync::mpsc::UnboundedReceiver<BindEvent>>,
+	pending: PendingEvents,
+}
+
+/// Events for changes that are not published yet. They belong to the store that was changed, so a
+/// clone starts without any.
+#[derive(Debug, Default)]
+struct PendingEvents {
+	binds: Vec<BindEvent>,
+	listener_changed: bool,
+}
+
+impl Clone for PendingEvents {
+	fn clone(&self) -> Self {
+		Self::default()
+	}
 }
 
 #[derive(Debug)]
@@ -142,12 +165,17 @@ pub enum BindEvent {
 pub enum BindListeners {
 	Single(StdTcpListener),
 	PerCore(HashMap<core_affinity::CoreId, StdTcpListener>),
+	Udp(Vec<std::net::UdpSocket>),
 }
 
 impl BindListeners {
 	fn local_port(&self) -> Option<u16> {
 		match self {
 			Self::Single(l) => l.local_addr().ok().map(|a| a.port()),
+			Self::Udp(s) => s
+				.first()
+				.and_then(|s| s.local_addr().ok())
+				.map(|a| a.port()),
 			Self::PerCore(m) => m
 				.values()
 				.next()
@@ -397,13 +425,14 @@ impl BackendPolicies {
 #[serde(rename_all = "camelCase")]
 pub struct RoutePolicies {
 	pub local_rate_limit: RequestPolicy<http::localratelimit::RateLimits>,
+	pub concurrency_limit: RequestPolicy<http::concurrencylimit::ConcurrencyLimits>,
 	pub remote_rate_limit: RequestPolicy<remoteratelimit::RemoteRateLimit>,
 	pub authorization: RequestPolicy<HTTPAuthorizationSet>,
+	pub require_authentication: RequestPolicy<http::require_authentication::RequireAuthentication>,
 	pub jwt: RequestPolicy<JwtAuthentication>,
-	pub oidc: RequestPolicy<oidc::OidcPolicy>,
+	pub oidc: RequestPolicy<oidc::OidcAuthentication>,
 	pub basic_auth: RequestPolicy<http::basicauth::BasicAuthentication>,
 	pub api_key: RequestPolicy<http::apikey::APIKeyAuthentication>,
-	pub budget: RequestPolicy<http::budget::BudgetPolicy>,
 	pub ext_authz: RequestPolicy<ext_authz::ExtAuthz>,
 	pub substrate_egress: RequestPolicy<substrate::SubstrateEgress>,
 	pub substrate_ingress: RequestPolicy<substrate::SubstrateIngress>,
@@ -433,14 +462,14 @@ pub struct RoutePolicies {
 pub struct GatewayPolicies {
 	pub cors: RequestPolicy<http::cors::Cors>,
 	pub ext_proc: RequestPolicy<ext_proc::ExtProc>,
-	pub oidc: RequestPolicy<oidc::OidcPolicy>,
+	pub oidc: RequestPolicy<oidc::OidcAuthentication>,
 	pub jwt: RequestPolicy<JwtAuthentication>,
 	pub authorization: RequestPolicy<HTTPAuthorizationSet>,
+	pub require_authentication: RequestPolicy<http::require_authentication::RequireAuthentication>,
 	pub ext_authz: RequestPolicy<ext_authz::ExtAuthz>,
 	pub transformation: RequestPolicy<http::transformation_cel::Transformation>,
 	pub basic_auth: RequestPolicy<http::basicauth::BasicAuthentication>,
 	pub api_key: RequestPolicy<http::apikey::APIKeyAuthentication>,
-	pub budget: RequestPolicy<http::budget::BudgetPolicy>,
 	pub buffer: RequestPolicy<http::buffer::Buffer>,
 }
 
@@ -452,11 +481,11 @@ impl GatewayPolicies {
 			&self.oidc as &dyn PolicyExpressions,
 			&self.jwt as &dyn PolicyExpressions,
 			&self.authorization as &dyn PolicyExpressions,
+			&self.require_authentication as &dyn PolicyExpressions,
 			&self.ext_authz as &dyn PolicyExpressions,
 			&self.transformation as &dyn PolicyExpressions,
 			&self.basic_auth as &dyn PolicyExpressions,
 			&self.api_key as &dyn PolicyExpressions,
-			&self.budget as &dyn PolicyExpressions,
 		]
 		.into_iter()
 	}
@@ -472,13 +501,14 @@ impl RoutePolicies {
 	pub fn iter(&self) -> impl Iterator<Item = &dyn PolicyExpressions> {
 		[
 			&self.local_rate_limit as &dyn PolicyExpressions,
+			&self.concurrency_limit as &dyn PolicyExpressions,
 			&self.remote_rate_limit as &dyn PolicyExpressions,
 			&self.authorization as &dyn PolicyExpressions,
+			&self.require_authentication as &dyn PolicyExpressions,
 			&self.jwt as &dyn PolicyExpressions,
 			&self.oidc as &dyn PolicyExpressions,
 			&self.basic_auth as &dyn PolicyExpressions,
 			&self.api_key as &dyn PolicyExpressions,
-			&self.budget as &dyn PolicyExpressions,
 			&self.ext_authz as &dyn PolicyExpressions,
 			&self.substrate_egress as &dyn PolicyExpressions,
 			&self.substrate_ingress as &dyn PolicyExpressions,
@@ -652,7 +682,48 @@ impl Store {
 		Ok(listeners)
 	}
 
-	fn bind_listeners(&self, address: std::net::SocketAddr) -> anyhow::Result<BindListeners> {
+	/// Opens one UDP socket per CPU on the same port. The kernel hashes each client address to
+	/// one socket, so all of a session's datagrams arrive on the same receive loop.
+	fn bind_udp_sockets(
+		mut address: std::net::SocketAddr,
+	) -> anyhow::Result<Vec<std::net::UdpSocket>> {
+		let count = if cfg!(target_family = "unix") {
+			std::thread::available_parallelism().map_or(1, |n| n.get())
+		} else {
+			1
+		};
+		let mut sockets = Vec::with_capacity(count);
+		for _ in 0..count {
+			let socket = socket2::Socket::new(
+				socket2::Domain::for_address(address),
+				socket2::Type::DGRAM,
+				None,
+			)
+			.with_context(|| format!("create udp socket for {address}"))?;
+			#[cfg(target_family = "unix")]
+			socket.set_reuse_port(true)?;
+			socket
+				.bind(&address.into())
+				.with_context(|| format!("bind udp socket for {address}"))?;
+			socket
+				.set_nonblocking(true)
+				.with_context(|| format!("set nonblocking on {address}"))?;
+			let socket: std::net::UdpSocket = socket.into();
+			// With port 0, the remaining sockets must join the port the first one was given.
+			address.set_port(socket.local_addr()?.port());
+			sockets.push(socket);
+		}
+		Ok(sockets)
+	}
+
+	fn bind_listeners(
+		&self,
+		address: std::net::SocketAddr,
+		protocol: BindProtocol,
+	) -> anyhow::Result<BindListeners> {
+		if protocol == BindProtocol::udp {
+			return Ok(BindListeners::Udp(Self::bind_udp_sockets(address)?));
+		}
 		match self.core_ids.as_deref() {
 			Some(core_ids) => Ok(BindListeners::PerCore(Self::bind_listener_per_core(
 				core_ids, address,
@@ -666,6 +737,7 @@ impl Store {
 			ipv6_enabled,
 			crate::ThreadingMode::Multithreaded,
 			Default::default(),
+			None,
 		)
 	}
 
@@ -673,12 +745,13 @@ impl Store {
 		ipv6_enabled: bool,
 		threading_mode: crate::ThreadingMode,
 		dynamic_ca_cert_cache: crate::DynamicCaCertCacheConfig,
+		oidc_cookie_encoder: Option<crate::http::sessionpersistence::Encoder>,
 	) -> Self {
-		let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
 		let (listener_change_tx, listener_change_rx) = watch::channel(0);
 		Self {
 			ipv6_enabled,
 			dynamic_ca_cert_cache,
+			oidc_cookie_encoder,
 			core_ids: match threading_mode {
 				crate::ThreadingMode::Multithreaded => None,
 				crate::ThreadingMode::ThreadPerCore => {
@@ -695,10 +768,10 @@ impl Store {
 			listeners: Default::default(),
 			http_routes: Default::default(),
 			tcp_routes: Default::default(),
+			udp_routes: Default::default(),
 			listener_change_tx,
 			listener_change_rx,
-			tx,
-			rx: Some(rx),
+			pending: Default::default(),
 		}
 	}
 
@@ -731,6 +804,14 @@ impl Store {
 			.cloned()
 	}
 
+	pub fn get_listener_udp_route(&self, listener: &ListenerKey) -> Option<Arc<UDPRoute>> {
+		self
+			.udp_routes
+			.get(listener)
+			.and_then(|routes| routes.values().next())
+			.cloned()
+	}
+
 	pub fn subscribe_listener_changes(&self) -> watch::Receiver<u64> {
 		self.listener_change_rx.clone()
 	}
@@ -740,12 +821,6 @@ impl Store {
 			.listeners
 			.get(bind)
 			.and_then(|listeners| listeners.inner.get(listener).cloned())
-	}
-
-	fn notify_listener_changed(&self) {
-		self
-			.listener_change_tx
-			.send_modify(|epoch| *epoch = epoch.saturating_add(1));
 	}
 
 	fn serving_listener_changed(old: &ListenerSet, new: &ListenerSet) -> bool {
@@ -893,9 +968,11 @@ impl Store {
 			.as_deref()
 			.is_some_and(|old| old.mode != agent::BindMode::Internal)
 			&& bind.mode == agent::BindMode::Internal;
-		let address_changed = old_bind
-			.as_deref()
-			.is_some_and(|old| old.address != bind.address);
+		// UDP binds use a different socket type, so moving to or from UDP replaces the socket.
+		let address_changed = old_bind.as_deref().is_some_and(|old| {
+			old.address != bind.address
+				|| (old.protocol == BindProtocol::udp) != (bind.protocol == BindProtocol::udp)
+		});
 		let active_config_changed = old_bind.as_deref().is_some_and(|old| {
 			old.mode == agent::BindMode::Standard
 				&& bind.mode == agent::BindMode::Standard
@@ -908,7 +985,7 @@ impl Store {
 		// Gateway's listener task running. Address changes with a stable key likewise need
 		// to replace the old socket.
 		if transitioning_to_internal || (address_changed && !was_internal) {
-			let _ = self.tx.send(BindEvent::Remove(key.clone()));
+			self.pending.binds.push(BindEvent::Remove(key.clone()));
 		}
 
 		let listeners = if bind.mode == agent::BindMode::Internal {
@@ -921,7 +998,7 @@ impl Store {
 		} else if old_bind.is_some() && !was_internal && !address_changed {
 			None
 		} else {
-			match self.bind_listeners(bind.address) {
+			match self.bind_listeners(bind.address, bind.protocol) {
 				Ok(listeners) => {
 					// When port 0 is used, update the address with the actual bound port.
 					if bind.address.port() == 0
@@ -939,19 +1016,14 @@ impl Store {
 		};
 		self.binds.insert(key.clone(), Arc::new(bind.clone()));
 		if let Some(listeners) = listeners {
-			let _ = self.tx.send(BindEvent::Add(bind, listeners));
+			self.pending.binds.push(BindEvent::Add(bind, listeners));
 		} else if active_config_changed {
-			let _ = self.tx.send(BindEvent::Update(bind));
+			self.pending.binds.push(BindEvent::Update(bind));
 		}
 		if let Some(err) = bind_error {
 			return Err(err.context(format!("bind {key}")));
 		}
 		Ok(())
-	}
-
-	pub fn subscribe(&mut self) -> impl Stream<Item = BindEvent> + use<> {
-		let sub = self.rx.take().expect("bind subscriber already taken");
-		tokio_stream::wrappers::UnboundedReceiverStream::new(sub)
 	}
 
 	/// Returns policies oldest first for consumers where the first policy wins.
@@ -962,26 +1034,7 @@ impl Store {
 	where
 		Q: Hash + Equivalent<PolicyTarget> + ?Sized,
 	{
-		let keys = self.policies_by_target.get(target);
-		if keys.is_none_or(|keys| keys.len() <= 1) {
-			return Either::Left(
-				keys
-					.into_iter()
-					.flatten()
-					.filter_map(|key| self.policies_by_key.get(key)),
-			);
-		}
-		let mut policies = keys
-			.into_iter()
-			.flatten()
-			.filter_map(|key| self.policies_by_key.get(key))
-			.collect_vec();
-		policies.sort_unstable_by(|a, b| {
-			a.creation_timestamp
-				.cmp(&b.creation_timestamp)
-				.then_with(|| a.key.cmp(&b.key))
-		});
-		Either::Right(policies.into_iter())
+		self.policies_by_target.get(target).into_iter().flatten()
 	}
 
 	/// Returns policies newest first for route merging, where later policies overwrite earlier ones.
@@ -993,6 +1046,31 @@ impl Store {
 		Q: Hash + Equivalent<PolicyTarget> + ?Sized,
 	{
 		self.policies_for_target_oldest_first(target).rev()
+	}
+
+	/// Returns policies attached to a listener and its parents, most specific level first
+	/// (listener, ListenerSet listener, ListenerSet, Gateway port, Gateway) and oldest first
+	/// within each level.
+	fn listener_policies_oldest_first<'a>(
+		&'a self,
+		name: &'a ListenerName,
+		port: Option<u16>,
+	) -> impl DoubleEndedIterator<Item = &'a Arc<TargetedPolicy>> {
+		[
+			Some(name.as_listener_target_ref()),
+			name.as_listenerset_listener_target_ref(),
+			name.as_listenerset_target_ref(),
+			port.map(|port| PolicyTargetRef::Gateway {
+				gateway_name: name.gateway_name.as_ref(),
+				gateway_namespace: name.gateway_namespace.as_ref(),
+				listener_name: None,
+				port: Some(port),
+			}),
+			Some(name.as_gateway_target_ref()),
+		]
+		.into_iter()
+		.flatten()
+		.flat_map(move |target| self.policies_for_target_oldest_first(&target))
 	}
 
 	pub fn route_policies(&self, path: &RoutePath<'_>) -> RoutePolicies {
@@ -1027,20 +1105,8 @@ impl Store {
 
 		let shared_rules =
 			self
-				.policies_for_target_newest_first(&listener_name.as_gateway_target_ref())
-				.chain(
-					listener_name
-						.as_listenerset_target_ref()
-						.into_iter()
-						.flat_map(|target| self.policies_for_target_newest_first(&target)),
-				)
-				.chain(
-					listener_name
-						.as_listenerset_listener_target_ref()
-						.into_iter()
-						.flat_map(|target| self.policies_for_target_newest_first(&target)),
-				)
-				.chain(self.policies_for_target_newest_first(&listener_name.as_listener_target_ref()))
+				.listener_policies_oldest_first(listener_name, None)
+				.rev()
 				.chain(path.service.into_iter().flat_map(|service| {
 					self.policies_for_target_newest_first(&service.as_policy_target_ref())
 				}))
@@ -1061,6 +1127,11 @@ impl Store {
 				TrafficPolicy::LocalRateLimit(p) => {
 					pol
 						.local_rate_limit
+						.merge_with_inheritance(p, lock_inheritance);
+				},
+				TrafficPolicy::ConcurrencyLimit(p) => {
+					pol
+						.concurrency_limit
 						.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::ExtAuthz(p) => {
@@ -1086,9 +1157,6 @@ impl Store {
 				TrafficPolicy::APIKey(p) => {
 					pol.api_key.merge_with_inheritance(p, lock_inheritance);
 				},
-				TrafficPolicy::Budget(p) => {
-					pol.budget.merge_with_inheritance(p, lock_inheritance);
-				},
 				TrafficPolicy::Transformation(p) => {
 					pol
 						.transformation
@@ -1107,6 +1175,11 @@ impl Store {
 				},
 				TrafficPolicy::Csrf(p) => {
 					pol.csrf.merge_with_inheritance(p, lock_inheritance);
+				},
+				TrafficPolicy::RequireAuthentication(p) => {
+					pol
+						.require_authentication
+						.merge_with_inheritance(p, lock_inheritance);
 				},
 
 				TrafficPolicy::Timeout(p) => {
@@ -1198,60 +1271,61 @@ impl Store {
 		let inline = current
 			.as_deref()
 			.map_or(&listener.inline_policies, |l| &l.inline_policies);
-		// Gateway policy fields use first-writer-wins semantics. Visit policies at each
-		// attachment level oldest first so the oldest policy wins. Listener inline policies
-		// take precedence over policies attached to the listener.
+		// Gateway policy fields are merged with last-writer-wins semantics, walking from the least
+		// specific attachment level to the most specific one, and newest first within each level so
+		// the oldest policy wins. Listener inline policies are applied last.
 		let attached = self
-			.policies_for_target_oldest_first(&name.as_listener_target_ref())
-			.chain(
-				name
-					.as_listenerset_listener_target_ref()
-					.into_iter()
-					.flat_map(|target| self.policies_for_target_oldest_first(&target)),
-			)
-			.chain(
-				name
-					.as_listenerset_target_ref()
-					.into_iter()
-					.flat_map(|target| self.policies_for_target_oldest_first(&target)),
-			)
-			.chain(self.policies_for_target_oldest_first(&name.as_gateway_target_ref()))
-			.filter_map(|p| p.policy.as_traffic_gateway_phase());
-		let rules = inline.iter().chain(attached);
+			.listener_policies_oldest_first(name, None)
+			.rev()
+			.filter_map(|p| {
+				p.policy
+					.as_traffic_gateway_phase()
+					.map(|inner| (p.inheritance, inner))
+			});
+		let rules = attached.chain(inline.iter().map(|p| (PolicyInheritance::Default, p)));
 
 		let mut authz = Vec::new();
+		let mut authz_locked = false;
 		let mut pol = GatewayPolicies::default();
-		for rule in rules {
+		for (inheritance, rule) in rules {
+			let lock_inheritance = inheritance == PolicyInheritance::Override;
 			match rule {
 				TrafficPolicy::CORS(p) => {
-					pol.cors.set_if_unset(p);
+					pol.cors.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::Oidc(p) => {
-					pol.oidc.set_if_unset(p);
+					pol.oidc.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::JwtAuth(p) => {
-					pol.jwt.set_if_unset(p);
+					pol.jwt.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::BasicAuth(p) => {
-					pol.basic_auth.set_if_unset(p);
+					pol.basic_auth.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::APIKey(p) => {
-					pol.api_key.set_if_unset(p);
+					pol.api_key.merge_with_inheritance(p, lock_inheritance);
 				},
-				TrafficPolicy::Budget(p) => {
-					pol.budget.set_if_unset(p);
+				TrafficPolicy::RequireAuthentication(p) => {
+					pol
+						.require_authentication
+						.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::Authorization(p) => {
-					authz.push(p.clone().0);
+					if !authz_locked {
+						authz.push(p.clone().0);
+						authz_locked = lock_inheritance;
+					}
 				},
 				TrafficPolicy::ExtAuthz(p) => {
-					pol.ext_authz.set_if_unset(p);
+					pol.ext_authz.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::ExtProc(p) => {
-					pol.ext_proc.set_if_unset(p);
+					pol.ext_proc.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::Transformation(p) => {
-					pol.transformation.set_if_unset(p);
+					pol
+						.transformation
+						.merge_with_inheritance(p, lock_inheritance);
 				},
 				other => {
 					warn!("unexpected gateway policy: {:?}", other);
@@ -1354,24 +1428,22 @@ impl Store {
 				.extend(self.policies_for_target_oldest_first(&route.as_route_target_ref()));
 		}
 
-		// Route chain (child->parent) > SubBackend > Backend/Service > Gateway
-		let rules =
-			route_based_policies
-				.into_iter()
-				.chain(sub_backend.into_iter().flat_map(|target| {
-					self.policies_for_target_oldest_first(&PolicyTargetRef::Backend(target))
-				}))
-				.chain(backend.into_iter().flat_map(|target| {
-					self.policies_for_target_oldest_first(&PolicyTargetRef::Backend(target))
-				}))
-				.chain(gateway.into_iter().flat_map(|target| {
-					self.policies_for_target_oldest_first(&target.as_listener_target_ref())
-				}))
-				.chain(gateway.into_iter().flat_map(|target| {
-					self.policies_for_target_oldest_first(&target.as_gateway_target_ref())
-				}))
-				.unique_by(|policy| policy.key.clone())
-				.filter_map(|p| p.policy.as_backend());
+		// Route chain (child->parent) > SubBackend > Backend/Service > Listener and its parents
+		let rules = route_based_policies
+			.into_iter()
+			.chain(sub_backend.into_iter().flat_map(|target| {
+				self.policies_for_target_oldest_first(&PolicyTargetRef::Backend(target))
+			}))
+			.chain(backend.into_iter().flat_map(|target| {
+				self.policies_for_target_oldest_first(&PolicyTargetRef::Backend(target))
+			}))
+			.chain(
+				gateway
+					.into_iter()
+					.flat_map(|name| self.listener_policies_oldest_first(name, None)),
+			)
+			.unique_by(|policy| Arc::as_ptr(policy))
+			.filter_map(|p| p.policy.as_backend());
 		let rules = inline_policies
 			.iter()
 			.rev()
@@ -1539,34 +1611,10 @@ impl Store {
 		port: Option<u16>,
 		service: Option<PolicyTargetRef>,
 	) -> FrontendPolices {
-		let gateway_port = port.map(|port| PolicyTargetRef::Gateway {
-			gateway_name: name.gateway_name.as_ref(),
-			gateway_namespace: name.gateway_namespace.as_ref(),
-			listener_name: None,
-			port: Some(port),
-		});
 		let rules = service
 			.into_iter()
 			.flat_map(|target| self.policies_for_target_oldest_first(&target))
-			.chain(self.policies_for_target_oldest_first(&name.as_listener_target_ref()))
-			.chain(
-				name
-					.as_listenerset_listener_target_ref()
-					.into_iter()
-					.flat_map(|target| self.policies_for_target_oldest_first(&target)),
-			)
-			.chain(
-				name
-					.as_listenerset_target_ref()
-					.into_iter()
-					.flat_map(|target| self.policies_for_target_oldest_first(&target)),
-			)
-			.chain(
-				gateway_port
-					.into_iter()
-					.flat_map(|target| self.policies_for_target_oldest_first(&target)),
-			)
-			.chain(self.policies_for_target_oldest_first(&name.as_gateway_target_ref()))
+			.chain(self.listener_policies_oldest_first(name, port))
 			.filter_map(|p| p.policy.as_frontend());
 		let mut pol = FrontendPolices::default();
 		rules.for_each(|r| pol.set_if_empty(r));
@@ -1590,8 +1638,8 @@ impl Store {
 			.map(|bind| self.bind_snapshot(bind))
 	}
 
-	pub fn bind_addresses(&self) -> Vec<std::net::SocketAddr> {
-		self.binds.values().map(|b| b.address).collect()
+	pub fn bind_address(&self, key: &str) -> Option<std::net::SocketAddr> {
+		self.binds.get(key).map(|b| b.address)
 	}
 
 	/// find_bind looks up a bind by address. Typically, this is done by the kernel for us, but in some cases
@@ -1600,6 +1648,7 @@ impl Store {
 		self
 			.binds
 			.values()
+			.filter(|b| b.protocol != BindProtocol::udp)
 			.find(|b| {
 				let have = b.address;
 				if have.ip().is_unspecified() {
@@ -1621,6 +1670,7 @@ impl Store {
 		self
 			.binds
 			.values()
+			.filter(|b| b.protocol != BindProtocol::udp)
 			.find(|b| b.address.ip().is_unspecified() && b.address.port() == port)
 			.cloned()
 			.map(|bind| self.bind_snapshot(bind))
@@ -1659,7 +1709,7 @@ impl Store {
     )]
 	pub fn remove_bind(&mut self, bind: BindKey) {
 		self.binds.remove(&bind);
-		let _ = self.tx.send(BindEvent::Remove(bind));
+		self.pending.binds.push(BindEvent::Remove(bind));
 	}
 	#[instrument(
         level = Level::INFO,
@@ -1668,12 +1718,16 @@ impl Store {
         fields(bind),
     )]
 	pub fn remove_policy(&mut self, pol: PolicyKey) {
-		if let Some(old) = self.policies_by_key.remove(&pol)
-			&& let Some(o) = self.policies_by_target.get_mut(&old.target)
-		{
-			o.remove(&pol);
-			if o.is_empty() {
-				self.policies_by_target.remove(&old.target);
+		if let Some(old) = self.policies_by_key.remove(&pol) {
+			self.detach_policy(&old);
+		}
+	}
+
+	fn detach_policy(&mut self, pol: &TargetedPolicy) {
+		if let Some(attached) = self.policies_by_target.get_mut(&pol.target) {
+			attached.retain(|p| p.key != pol.key);
+			if attached.is_empty() {
+				self.policies_by_target.remove(&pol.target);
 			}
 		}
 	}
@@ -1703,7 +1757,7 @@ impl Store {
 			!listeners.inner.is_empty()
 		});
 		if serving_listener_changed {
-			self.notify_listener_changed();
+			self.pending.listener_changed = true;
 		}
 	}
 
@@ -1762,6 +1816,13 @@ impl Store {
 		self.remove_tcp_route_from_targets(&tcp_route);
 	}
 
+	pub fn remove_udp_route(&mut self, udp_route: RouteKey) {
+		self.udp_routes.retain(|_, routes| {
+			routes.remove(&udp_route);
+			!routes.is_empty()
+		});
+	}
+
 	#[instrument(
         level = Level::INFO,
         name="remove_model_route",
@@ -1812,19 +1873,15 @@ impl Store {
 	pub fn insert_policy(&mut self, pol: TargetedPolicy) {
 		let pol = Arc::new(pol);
 		if let Some(old) = self.policies_by_key.insert(pol.key.clone(), pol.clone()) {
-			// Remove the old target. We may add it back, though.
-			if let Some(o) = self.policies_by_target.get_mut(&old.target) {
-				o.remove(&pol.key);
-				if o.is_empty() {
-					self.policies_by_target.remove(&old.target);
-				}
-			}
+			self.detach_policy(&old);
 		}
-		self
+		let attached = self
 			.policies_by_target
 			.entry(pol.target.clone())
-			.or_default()
-			.insert(pol.key.clone());
+			.or_default();
+		let idx = attached
+			.partition_point(|p| (p.creation_timestamp, &p.key) < (pol.creation_timestamp, &pol.key));
+		attached.insert(idx, pol);
 	}
 
 	pub fn insert_listener(&mut self, lis: Listener, bind_name: BindKey) {
@@ -1851,7 +1908,7 @@ impl Store {
 		}
 		Arc::make_mut(listeners).insert(lis);
 		if serving_listener_changed {
-			self.notify_listener_changed();
+			self.pending.listener_changed = true;
 		}
 	}
 
@@ -1895,6 +1952,16 @@ impl Store {
 		self.insert_tcp_route_target(RouteTarget::Listener(ln), r);
 	}
 
+	pub fn insert_udp_route(&mut self, r: UDPRoute, ln: ListenerKey) {
+		debug!(listener=%ln,route=%r.key, "insert udp route");
+		self.remove_udp_route(r.key.clone());
+		self
+			.udp_routes
+			.entry(ln)
+			.or_default()
+			.insert(r.key.clone(), Arc::new(r));
+	}
+
 	pub fn insert_service_route(&mut self, r: Route, service_key: NamespacedHostname) {
 		debug!(service=%service_key, route=%r.key, "insert service route");
 		self.insert_http_route_target(RouteTarget::Service(service_key), r);
@@ -1927,6 +1994,7 @@ impl Store {
 			ResourceKind::Bind(n) => self.remove_bind(n),
 			ResourceKind::Route(n) => self.remove_route(n),
 			ResourceKind::TcpRoute(n) => self.remove_tcp_route(n),
+			ResourceKind::UdpRoute(n) => self.remove_udp_route(n),
 			ResourceKind::ModelRoute(n) => self.remove_model_route(n),
 			ResourceKind::ModelRouter(n) => self.remove_model_router(n),
 			ResourceKind::Listener(n) => self.remove_listener(n),
@@ -1965,6 +2033,14 @@ impl Store {
 					.resources
 					.insert(name, ResourceKind::TcpRoute(strng::new(&w.key)));
 				self.insert_xds_tcp_route(w, diagnostics)
+			},
+			Some(XdsKind::UdpRoute(w)) => {
+				self
+					.resources
+					.insert(name, ResourceKind::UdpRoute(strng::new(&w.key)));
+				let (route, listener) = UDPRoute::from_xds(&w)?;
+				self.insert_udp_route(route, listener);
+				Ok(())
 			},
 			Some(XdsKind::ModelRoute(w)) => {
 				self
@@ -2009,8 +2085,12 @@ impl Store {
 		raw: XdsListener,
 		diagnostics: &mut Diagnostics,
 	) -> anyhow::Result<()> {
-		let (lis, bind_name) =
-			Listener::from_xds(&raw, diagnostics, self.dynamic_ca_cert_cache.clone())?;
+		let (lis, bind_name) = Listener::from_xds(
+			&raw,
+			diagnostics,
+			self.dynamic_ca_cert_cache.clone(),
+			self.oidc_cookie_encoder.as_ref(),
+		)?;
 		self.insert_listener(lis, bind_name);
 		Ok(())
 	}
@@ -2019,7 +2099,8 @@ impl Store {
 		raw: XdsRoute,
 		diagnostics: &mut Diagnostics,
 	) -> anyhow::Result<()> {
-		let (route, listener_name, rgk) = Route::from_xds(&raw, diagnostics)?;
+		let (route, listener_name, rgk) =
+			Route::from_xds(&raw, self.oidc_cookie_encoder.as_ref(), diagnostics)?;
 		if let Some(rgk) = rgk {
 			// use group over service key here, the leaf route has a service key for policy
 			self.insert_route_into_group(route, rgk);
@@ -2089,15 +2170,124 @@ impl Store {
 		raw: XdsPolicy,
 		diagnostics: &mut Diagnostics,
 	) -> anyhow::Result<()> {
-		let policy = crate::types::agent_xds::targeted_policy_from_proto(&raw, diagnostics)?;
+		let policy = crate::types::agent_xds::targeted_policy_from_proto(
+			&raw,
+			self.oidc_cookie_encoder.as_ref(),
+			diagnostics,
+		)?;
 		self.insert_policy(policy);
 		Ok(())
 	}
 }
 
+/// Reads take the current version of the store without locking. Writes change a copy, which replaces
+/// the current version once the [`WriteGuard`] is dropped.
 #[derive(Clone, Debug)]
 pub struct StoreUpdater {
-	state: Arc<RwLock<Store>>,
+	state: Arc<VersionedStore>,
+}
+
+#[derive(Debug)]
+struct VersionedStore {
+	current: ArcSwap<Snapshot>,
+	writer: Mutex<()>,
+	bind_events_tx: mpsc::UnboundedSender<BindEvent>,
+	bind_events_rx: Mutex<Option<mpsc::UnboundedReceiver<BindEvent>>>,
+}
+
+/// The last reader can release a snapshot long after the writer has published its successor.
+/// Keep destruction of the store's maps on the admin runtime in either case.
+#[derive(Clone, Debug)]
+struct Snapshot {
+	store: Option<Store>,
+	admin: Option<Handle>,
+}
+
+impl Deref for Snapshot {
+	type Target = Store;
+	fn deref(&self) -> &Store {
+		self.store.as_ref().expect("store is present until drop")
+	}
+}
+
+impl DerefMut for Snapshot {
+	fn deref_mut(&mut self) -> &mut Store {
+		self.store.as_mut().expect("store is present until drop")
+	}
+}
+
+impl Drop for Snapshot {
+	fn drop(&mut self) {
+		let Some(admin) = &self.admin else {
+			return;
+		};
+		// The writer normally releases the last reference on the admin runtime itself.
+		if Handle::try_current().is_ok_and(|current| current.id() == admin.id()) {
+			return;
+		}
+		let store = self.store.take();
+		admin.spawn(async move { drop(store) });
+	}
+}
+
+/// The version of the store at the time of the read. It is not `Send`, so that it cannot be held
+/// across an await and keep an old version alive.
+pub struct ReadGuard {
+	store: arc_swap::Guard<Arc<Snapshot>>,
+	_not_send: PhantomData<*const ()>,
+}
+
+impl Deref for ReadGuard {
+	type Target = Store;
+	fn deref(&self) -> &Store {
+		&self.store
+	}
+}
+
+/// Exclusive write access. Readers see all changes at once when this is dropped, and events are sent
+/// after that. A panic discards the changes.
+pub struct WriteGuard<'a> {
+	state: &'a VersionedStore,
+	_writer: MutexGuard<'a, ()>,
+	/// The current version, until the first mutable access copies it.
+	store: Arc<Snapshot>,
+}
+
+impl Deref for WriteGuard<'_> {
+	type Target = Store;
+	fn deref(&self) -> &Store {
+		&self.store
+	}
+}
+
+impl DerefMut for WriteGuard<'_> {
+	fn deref_mut(&mut self) -> &mut Store {
+		Arc::make_mut(&mut self.store).deref_mut()
+	}
+}
+
+impl Drop for WriteGuard<'_> {
+	fn drop(&mut self) {
+		if std::thread::panicking() {
+			return;
+		}
+		// Only a copy is uniquely owned.
+		let Some(store) = Arc::get_mut(&mut self.store) else {
+			return;
+		};
+		let pending = std::mem::take(&mut store.pending);
+		let replaced = self.state.current.swap(self.store.clone());
+		for event in pending.binds {
+			let _ = self.state.bind_events_tx.send(event);
+		}
+		if pending.listener_changed {
+			self
+				.store
+				.listener_change_tx
+				.send_modify(|epoch| *epoch = epoch.saturating_add(1));
+		}
+		drop(replaced);
+	}
 }
 #[apply(schema_ser_schema!)]
 pub struct RoutesDump {
@@ -2114,6 +2304,8 @@ pub struct DumpListener {
 	pub routes: Option<Arc<RouteSet>>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub tcp_routes: Option<Arc<TCPRouteSet>>,
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub udp_routes: Vec<Arc<UDPRoute>>,
 }
 
 #[apply(schema_ser_schema!)]
@@ -2142,18 +2334,47 @@ pub struct Dump {
 }
 
 impl StoreUpdater {
-	pub fn new(state: Arc<RwLock<Store>>) -> StoreUpdater {
-		Self { state }
+	pub fn new(store: Store) -> StoreUpdater {
+		Self::with_admin_runtime(store, None)
 	}
-	#[track_caller]
-	pub fn read(&self) -> crate::store::ReadGuard<'_, Store> {
-		thread_local! {
-			static BINDS_READ_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+
+	pub(super) fn with_admin_runtime(store: Store, admin: Option<Handle>) -> StoreUpdater {
+		let (tx, rx) = mpsc::unbounded_channel();
+		Self {
+			state: Arc::new(VersionedStore {
+				current: ArcSwap::from_pointee(Snapshot {
+					store: Some(store),
+					admin,
+				}),
+				writer: Mutex::new(()),
+				bind_events_tx: tx,
+				bind_events_rx: Mutex::new(Some(rx)),
+			}),
 		}
-		crate::store::ReadGuard::new(&self.state, &BINDS_READ_DEPTH)
 	}
-	pub fn write(&self) -> std::sync::RwLockWriteGuard<'_, Store> {
-		self.state.write().expect("mutex acquired")
+	pub fn read(&self) -> ReadGuard {
+		ReadGuard {
+			store: self.state.current.load(),
+			_not_send: PhantomData,
+		}
+	}
+	pub fn write(&self) -> WriteGuard<'_> {
+		let writer = self.state.writer.lock().expect("mutex acquired");
+		WriteGuard {
+			state: &self.state,
+			_writer: writer,
+			store: self.state.current.load_full(),
+		}
+	}
+	pub fn subscribe(&self) -> impl Stream<Item = BindEvent> + use<> {
+		let sub = self
+			.state
+			.bind_events_rx
+			.lock()
+			.expect("mutex acquired")
+			.take()
+			.expect("bind subscriber already taken");
+		tokio_stream::wrappers::UnboundedReceiverStream::new(sub)
 	}
 	pub fn dump(&self) -> Dump {
 		let store = self.read();
@@ -2177,6 +2398,11 @@ impl StoreUpdater {
 								listener: listener.clone(),
 								routes: store.get_listener_routes(&listener.key),
 								tcp_routes: store.get_listener_tcp_routes(&listener.key),
+								udp_routes: store
+									.udp_routes
+									.get(&listener.key)
+									.map(|routes| routes.values().cloned().collect())
+									.unwrap_or_default(),
 							},
 						)
 					})
@@ -2245,16 +2471,18 @@ impl StoreUpdater {
 		binds: Vec<BindSnapshot>,
 		listener_routes: Vec<(ListenerKey, Vec<Route>)>,
 		listener_tcp_routes: Vec<(ListenerKey, Vec<TCPRoute>)>,
+		listener_udp_routes: Vec<(ListenerKey, Vec<UDPRoute>)>,
 		policies: Vec<TargetedPolicy>,
 		backends: Vec<BackendWithPolicies>,
 		route_groups: Vec<(RouteGroupKey, Vec<Route>)>,
 		prev: PreviousState,
 	) -> anyhow::Result<PreviousState> {
-		let mut s = self.state.write().expect("mutex acquired");
+		let mut s = self.write();
 		let prev_bind_keys = prev.binds.clone();
 		let mut old_binds = prev.binds;
 		let mut old_routes = prev.routes;
 		let mut old_tcp_routes = prev.tcp_routes;
+		let mut old_udp_routes = prev.udp_routes;
 		let mut old_pols = prev.policies;
 		let mut old_backends = prev.backends;
 		let mut old_route_groups = prev.route_groups;
@@ -2262,6 +2490,7 @@ impl StoreUpdater {
 			binds: Default::default(),
 			routes: Default::default(),
 			tcp_routes: Default::default(),
+			udp_routes: Default::default(),
 			policies: Default::default(),
 			backends: Default::default(),
 			route_groups: Default::default(),
@@ -2274,7 +2503,14 @@ impl StoreUpdater {
 		let mut bind_errors = Vec::new();
 		for snapshot in binds {
 			let BindSnapshot { bind, listeners } = snapshot;
-			let b = Arc::unwrap_or_clone(bind);
+			let mut b = Arc::unwrap_or_clone(bind);
+			// The key keeps the configured port (e.g. bind/0), so reloads can find the assigned port.
+			if b.address.port() == 0
+				&& let Some(old) = s.binds.get(&b.key)
+				&& old.address.ip() == b.address.ip()
+			{
+				b.address.set_port(old.address.port());
+			}
 			let is_new_bind = !prev_bind_keys.contains(&b.key);
 			old_binds.remove(&b.key);
 			next_state.binds.insert(b.key.clone());
@@ -2285,7 +2521,7 @@ impl StoreUpdater {
 				.is_some_and(|old| Store::serving_listener_changed(old, &listeners));
 			s.listeners.insert(key.clone(), listeners);
 			if listener_changed && s.binds.contains_key(&key) {
-				s.notify_listener_changed();
+				s.pending.listener_changed = true;
 			}
 			if let Err(err) = s.upsert_bind(key, b)
 				&& is_new_bind
@@ -2313,6 +2549,13 @@ impl StoreUpdater {
 				s.insert_tcp_route(route, listener_key.clone());
 			}
 		}
+		for (listener_key, routes) in listener_udp_routes {
+			for route in routes {
+				old_udp_routes.remove(&route.key);
+				next_state.udp_routes.insert(route.key.clone());
+				s.insert_udp_route(route, listener_key.clone());
+			}
+		}
 		for p in policies {
 			old_pols.remove(&p.key);
 			next_state.policies.insert(p.key.clone());
@@ -2334,6 +2577,9 @@ impl StoreUpdater {
 		}
 		for remaining_route in old_tcp_routes {
 			s.remove_tcp_route(remaining_route);
+		}
+		for remaining_route in old_udp_routes {
+			s.remove_udp_route(remaining_route);
 		}
 		for remaining_policy in old_pols {
 			s.remove_policy(remaining_policy);
@@ -2359,6 +2605,7 @@ pub struct PreviousState {
 	pub binds: HashSet<BindKey>,
 	pub routes: HashSet<RouteKey>,
 	pub tcp_routes: HashSet<RouteKey>,
+	pub udp_routes: HashSet<RouteKey>,
 	pub policies: HashSet<PolicyKey>,
 	pub backends: HashSet<BackendKey>,
 	pub route_groups: HashSet<RouteGroupKey>,
@@ -2369,7 +2616,7 @@ impl agent_xds::Handler<ADPResource> for StoreUpdater {
 		&self,
 		mut updates: Box<&mut dyn Iterator<Item = XdsUpdate<ADPResource>>>,
 	) -> Result<(), Vec<RejectedConfig>> {
-		let mut state = self.state.write().unwrap();
+		let mut state = self.write();
 		let mut rejects = Vec::new();
 
 		for res in updates.as_mut() {
@@ -2418,6 +2665,7 @@ impl agent_xds::Handler<ADPResource> for StoreUpdater {
 			listeners,
 			http_routes,
 			tcp_routes,
+			udp_routes,
 		);
 
 		if rejects.is_empty() {
@@ -2494,7 +2742,7 @@ mod tests {
 			.finish();
 
 		tracing::subscriber::with_default(subscriber, || {
-			let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(true))));
+			let updater = StoreUpdater::new(Store::with_ipv6_enabled(true));
 			let policy = XdsPolicy {
 				key: "gateways/default/policies/subscriptions".to_string(),
 				target: Some(crate::types::proto::agent::PolicyTarget {
@@ -2598,7 +2846,7 @@ mod tests {
 			}
 		}
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(true))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let mut updates = vec![
 			XdsUpdate::Update(XdsResource {
 				name: strng::literal!("backend/default/bad-gcp"),
@@ -2639,7 +2887,7 @@ mod tests {
 		let address = probe.local_addr().expect("probe has an address");
 		drop(probe);
 
-		let mut store = Store::with_ipv6_enabled(true);
+		let store = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let mut events = store.subscribe();
 		let mut bind = Bind {
 			key: strng::literal!("bind/test"),
@@ -2649,21 +2897,21 @@ mod tests {
 			mode: agent::BindMode::Standard,
 		};
 
-		store.insert_bind(bind.clone());
+		store.write().insert_bind(bind.clone());
 		assert!(
 			matches!(events.next().await, Some(BindEvent::Add(_, _))),
 			"a new standard bind should open a listener"
 		);
 
 		bind.mode = agent::BindMode::Internal;
-		store.insert_bind(bind.clone());
+		store.write().insert_bind(bind.clone());
 		assert!(
 			matches!(events.next().await, Some(BindEvent::Remove(key)) if key == bind.key),
 			"changing a standard bind to internal should stop its listener"
 		);
 
 		bind.mode = agent::BindMode::Standard;
-		store.insert_bind(bind.clone());
+		store.write().insert_bind(bind.clone());
 		assert!(
 			matches!(events.next().await, Some(BindEvent::Add(_, _))),
 			"changing an internal bind to standard should open a listener"
@@ -2672,7 +2920,7 @@ mod tests {
 		let probe = StdTcpListener::bind("127.0.0.1:0").expect("reserve another available port");
 		bind.address = probe.local_addr().expect("probe has an address");
 		drop(probe);
-		store.insert_bind(bind.clone());
+		store.write().insert_bind(bind.clone());
 		assert!(
 			matches!(events.next().await, Some(BindEvent::Remove(key)) if key == bind.key),
 			"changing a standard bind's address should stop its old listener"
@@ -2832,7 +3080,7 @@ mod tests {
 		};
 		let bind_8080 = strng::literal!("8080/ns/gw");
 		let bind_8443 = strng::literal!("8443/ns/gw");
-		let mut store = Store::with_ipv6_enabled(true);
+		let store = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let mut events = store.subscribe();
 
 		let mut first_bind = Bind {
@@ -2850,31 +3098,39 @@ mod tests {
 			mode: agent::BindMode::Standard,
 		};
 
-		store.insert_bind(first_bind.clone());
+		store.write().insert_bind(first_bind.clone());
 		assert!(matches!(events.next().await, Some(BindEvent::Add(_, _))));
-		store.insert_bind(second_bind.clone());
+		store.write().insert_bind(second_bind.clone());
 		assert!(matches!(events.next().await, Some(BindEvent::Add(_, _))));
-		store.insert_listener(http_listener.clone(), bind_8080.clone());
-		store.insert_listener(tls_listener.clone(), bind_8443.clone());
+		store
+			.write()
+			.insert_listener(http_listener.clone(), bind_8080.clone());
+		store
+			.write()
+			.insert_listener(tls_listener.clone(), bind_8443.clone());
 
 		// Both bind resources still exist during a port swap, so xDS updates the
 		// protocols and listeners in place rather than deleting either old bind first.
 		first_bind.protocol = BindProtocol::tls;
-		store.insert_bind(first_bind);
+		store.write().insert_bind(first_bind);
 		assert!(
 			matches!(events.next().await, Some(BindEvent::Update(updated)) if updated.key == bind_8080 && updated.protocol == BindProtocol::tls),
 			"the existing accept loop must receive the new TLS protocol"
 		);
 		second_bind.protocol = BindProtocol::http;
-		store.insert_bind(second_bind);
+		store.write().insert_bind(second_bind);
 		assert!(
 			matches!(events.next().await, Some(BindEvent::Update(updated)) if updated.key == bind_8443 && updated.protocol == BindProtocol::http),
 			"the existing accept loop must receive the new HTTP protocol"
 		);
-		store.insert_listener(http_listener, bind_8443.clone());
-		store.insert_listener(tls_listener, bind_8080.clone());
+		store
+			.write()
+			.insert_listener(http_listener, bind_8443.clone());
+		store
+			.write()
+			.insert_listener(tls_listener, bind_8080.clone());
 
-		let bind_8080 = store.bind(&bind_8080).unwrap();
+		let bind_8080 = store.read().bind(&bind_8080).unwrap();
 		assert_eq!(
 			bind_8080.listeners.inner.len(),
 			1,
@@ -2882,7 +3138,7 @@ mod tests {
 		);
 		assert!(bind_8080.listeners.contains(&tls_key));
 
-		let bind_8443 = store.bind(&bind_8443).unwrap();
+		let bind_8443 = store.read().bind(&bind_8443).unwrap();
 		assert_eq!(
 			bind_8443.listeners.inner.len(),
 			1,
@@ -2947,14 +3203,7 @@ mod tests {
 			policy: policy.into(),
 		};
 
-		store
-			.policies_by_key
-			.insert(policy_key.clone(), Arc::new(targeted));
-		store
-			.policies_by_target
-			.entry(target)
-			.or_default()
-			.insert(policy_key);
+		store.insert_policy(targeted);
 	}
 
 	fn create_access_log_policy(remove_item: &str) -> FrontendPolicy {
@@ -3009,7 +3258,7 @@ mod tests {
 		use crate::types::proto::agent::model_route::concrete_model::ModelVisibility;
 		use crate::types::proto::agent::model_route::{ConcreteModel, Kind};
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(true))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let listener_key = strng::literal!("default/gw.http");
 		let model_route = crate::types::proto::agent::ModelRoute {
 			key: "default/gpt-5-mini".to_string(),
@@ -3280,7 +3529,7 @@ mod tests {
 			}
 		}
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(true))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let listener_a = strng::literal!("default/gw.a");
 		let listener_b = strng::literal!("default/gw.b");
 
@@ -3401,7 +3650,7 @@ mod tests {
 
 	#[test]
 	fn dump_includes_listener_routes() {
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(true))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let bind = BindSnapshot {
 			bind: Arc::new(Bind {
 				key: strng::literal!("bind"),
@@ -3487,6 +3736,40 @@ mod tests {
 		}
 	}
 
+	#[tokio::test]
+	async fn last_reader_releases_old_store_on_admin_runtime_without_another_write() {
+		let updater = StoreUpdater::with_admin_runtime(Store::default(), Some(Handle::current()));
+		let mut bind = Arc::unwrap_or_clone(standard_bind("127.0.0.1:8080".parse().unwrap()).bind);
+		bind.mode = agent::BindMode::Internal;
+		let key = bind.key.clone();
+		updater.write().insert_bind(bind);
+		let old = Arc::downgrade(&updater.read().binds[&key]);
+
+		let barrier = std::sync::Barrier::new(2);
+		std::thread::scope(|scope| {
+			scope.spawn(|| {
+				let reader = updater.read();
+				barrier.wait();
+				barrier.wait();
+				assert!(reader.binds.contains_key(&key));
+			});
+			barrier.wait();
+			updater.write().remove_bind(key.clone());
+			barrier.wait();
+		});
+
+		// The worker has exited, but this single-threaded admin runtime hasn't yielded yet.
+		assert!(!updater.read().binds.contains_key(&key));
+		assert!(old.upgrade().is_some(), "worker freed the old store");
+		tokio::time::timeout(Duration::from_secs(1), async {
+			while old.upgrade().is_some() {
+				tokio::task::yield_now().await;
+			}
+		})
+		.await
+		.expect("admin runtime should free the old store without another update");
+	}
+
 	// Regression for issue #87: a static local config that cannot open its listener socket
 	// must fail loudly (so startup can exit(1)) rather than silently binding nothing.
 	#[test]
@@ -3495,10 +3778,11 @@ mod tests {
 		let occupied = std::net::TcpListener::bind("127.0.0.1:0").expect("probe bind");
 		let addr = occupied.local_addr().expect("probe addr");
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(false))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(false));
 		let err = updater
 			.sync_local(
 				vec![standard_bind(addr)],
+				vec![],
 				vec![],
 				vec![],
 				vec![],
@@ -3514,22 +3798,36 @@ mod tests {
 	}
 
 	#[test]
-	fn sync_local_bind_success_returns_ok() {
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(false))));
-		let prev = updater
-			.sync_local(
-				vec![standard_bind("127.0.0.1:0".parse().unwrap())],
-				vec![],
-				vec![],
-				vec![],
-				vec![],
-				vec![],
-				Default::default(),
-			)
-			.expect("bind on an ephemeral port should succeed");
+	fn sync_local_preserves_ephemeral_listener_on_reload() {
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(false));
+		let mut events = updater.state.bind_events_rx.lock().unwrap().take().unwrap();
+		let sync = |prev| {
+			updater
+				.sync_local(
+					vec![standard_bind("127.0.0.1:0".parse().unwrap())],
+					vec![],
+					vec![],
+					vec![],
+					vec![],
+					vec![],
+					vec![],
+					prev,
+				)
+				.unwrap()
+		};
+		let prev = sync(Default::default());
+		let address = updater.read().binds["bind"].address;
+		assert_ne!(address.port(), 0);
+		let BindEvent::Add(_, _listeners) = events.try_recv().unwrap() else {
+			panic!("expected a new listener");
+		};
+
+		let prev = sync(prev);
+		assert_eq!(updater.read().binds["bind"].address, address);
+		assert!(events.is_empty(), "reload should keep the same listener");
 
 		updater
-			.sync_local(vec![], vec![], vec![], vec![], vec![], vec![], prev)
+			.sync_local(vec![], vec![], vec![], vec![], vec![], vec![], vec![], prev)
 			.expect("removing the bind should succeed");
 		assert!(
 			updater.read().listeners.is_empty(),
@@ -3542,10 +3840,11 @@ mod tests {
 		let occupied = std::net::TcpListener::bind("127.0.0.1:0").expect("probe bind");
 		let occupied_addr = occupied.local_addr().expect("probe addr");
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(false))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(false));
 		let prev = updater
 			.sync_local(
 				vec![standard_bind("127.0.0.1:0".parse().unwrap())],
+				vec![],
 				vec![],
 				vec![],
 				vec![],
@@ -3565,6 +3864,7 @@ mod tests {
 				vec![],
 				vec![],
 				vec![],
+				vec![],
 				prev,
 			)
 			.expect_err("adding a new bind on an occupied port after startup must fail");
@@ -3579,7 +3879,7 @@ mod tests {
 		let occupied = std::net::TcpListener::bind("127.0.0.1:0").expect("probe bind");
 		let addr = occupied.local_addr().expect("probe addr");
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(false))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(false));
 		let backend_key: BackendKey = strng::literal!("ns/backend");
 		let backend = BackendWithPolicies {
 			backend: Backend::Opaque(
@@ -3591,6 +3891,7 @@ mod tests {
 		let _err = updater
 			.sync_local(
 				vec![standard_bind(addr)],
+				vec![],
 				vec![],
 				vec![],
 				vec![],
@@ -3611,7 +3912,7 @@ mod tests {
 		use crate::types::proto::agent::RouteName as XdsRouteName;
 		use crate::types::proto::workload::NamespacedHostname as XdsNamespacedHostname;
 
-		let updater = StoreUpdater::new(Arc::new(RwLock::new(Store::with_ipv6_enabled(true))));
+		let updater = StoreUpdater::new(Store::with_ipv6_enabled(true));
 		let listener = listener();
 		let svc = NamespacedHostname {
 			namespace: strng::literal!("ns"),
@@ -3657,22 +3958,14 @@ mod tests {
 
 		{
 			let mut store = updater.write();
-			store.policies_by_key.insert(
-				svc_policy_key.clone(),
-				Arc::new(TargetedPolicy {
-					key: svc_policy_key.clone(),
-					name: None,
-					target: svc_policy_target.clone(),
-					creation_timestamp: 0,
-					inheritance: Default::default(),
-					policy: TrafficPolicy::Timeout(svc_timeout.clone()).into(),
-				}),
-			);
-			store
-				.policies_by_target
-				.entry(svc_policy_target)
-				.or_default()
-				.insert(svc_policy_key);
+			store.insert_policy(TargetedPolicy {
+				key: svc_policy_key.clone(),
+				name: None,
+				target: svc_policy_target.clone(),
+				creation_timestamp: 0,
+				inheritance: Default::default(),
+				policy: TrafficPolicy::Timeout(svc_timeout.clone()).into(),
+			});
 			store
 				.insert_xds_route(xds_route, &mut Diagnostics::default())
 				.expect("insert_xds_route should succeed");
@@ -3758,14 +4051,7 @@ mod tests {
 			policy: agent::PolicyType::Frontend(policy),
 		};
 
-		store
-			.policies_by_key
-			.insert(policy_key.clone(), Arc::new(policy));
-		store
-			.policies_by_target
-			.entry(target.clone())
-			.or_default()
-			.insert(policy_key);
+		store.insert_policy(policy);
 	}
 
 	fn insert_gateway_level_frontend_policy(
@@ -4110,6 +4396,127 @@ mod tests {
 	}
 
 	#[test]
+	fn backend_policies_include_listenerset_targets() {
+		let mut store = Store::default();
+		store.insert_policy(TargetedPolicy {
+			key: strng::new("listenerset-authz"),
+			name: None,
+			creation_timestamp: 0,
+			target: PolicyTarget::ListenerSet(ListenerSetTarget {
+				name: strng::new("my-ls"),
+				namespace: strng::new("default"),
+				section: None,
+			}),
+			inheritance: Default::default(),
+			policy: PolicyType::Backend(BackendTrafficPolicy::Authorization(
+				crate::types::agent::Authorization(Arc::new(crate::http::authorization::RuleSet::new(
+					crate::http::authorization::PolicySet::new(
+						vec![Arc::new(cel::Expression::new_strict("true").unwrap())],
+						vec![],
+						vec![],
+					),
+				))),
+			)),
+		});
+		let in_set = ListenerName {
+			listener_set: Some(ResourceName::new(
+				strng::new("my-ls"),
+				strng::new("default"),
+			)),
+			..listener()
+		};
+		let authorization = |listener| {
+			store
+				.backend_policies(
+					BackendTargetRef::Backend {
+						name: "test-backend",
+						namespace: "test-ns",
+						section: None,
+						kind: None,
+					},
+					&[],
+					Some(RoutePath {
+						listener,
+						service: None,
+						routes: vec![],
+						route_inlines: vec![],
+					}),
+				)
+				.authorization
+				.as_ref()
+				.is_some()
+		};
+
+		assert!(authorization(&in_set));
+		assert!(!authorization(&listener()));
+	}
+
+	#[test]
+	fn gateway_policies_honor_override_inheritance() {
+		let mut store = Store::default();
+		let name = ListenerName {
+			listener_set: Some(ResourceName::new(
+				strng::new("my-ls"),
+				strng::new("default"),
+			)),
+			..listener()
+		};
+		let mut insert = |key: &str, target, inheritance, mode| {
+			store.insert_policy(TargetedPolicy {
+				key: strng::new(key),
+				name: None,
+				creation_timestamp: 0,
+				target,
+				inheritance,
+				policy: (
+					TrafficPolicy::APIKey(RequestPolicy::single(http::apikey::APIKeyAuthentication {
+						users: Default::default(),
+						globals: Default::default(),
+						mode,
+						location: Default::default(),
+					})),
+					agent::PolicyPhase::Gateway,
+				)
+					.into(),
+			});
+		};
+		insert(
+			"gateway",
+			PolicyTarget::Gateway(ListenerTarget {
+				gateway_name: name.gateway_name.clone(),
+				gateway_namespace: name.gateway_namespace.clone(),
+				listener_name: None,
+				port: None,
+			}),
+			PolicyInheritance::Override,
+			http::apikey::Mode::Strict,
+		);
+		insert(
+			"listenerset",
+			PolicyTarget::ListenerSet(ListenerSetTarget {
+				name: strng::new("my-ls"),
+				namespace: strng::new("default"),
+				section: None,
+			}),
+			PolicyInheritance::Default,
+			http::apikey::Mode::Optional,
+		);
+
+		let pol = store.gateway_policies(
+			&strng::literal!("8080/ns/gw"),
+			&Listener {
+				name,
+				..Default::default()
+			},
+		);
+		let selected = pol
+			.api_key
+			.select("apiKey", &request_for_policy_selection())
+			.unwrap();
+		assert!(selected.mode == http::apikey::Mode::Strict);
+	}
+
+	#[test]
 	fn route_policies_give_precedence_to_later_routes_in_path() {
 		let mut store = Store::default();
 		let listener = listener();
@@ -4322,7 +4729,8 @@ mod tests {
 						port: 12345,
 						raw_address: "10.1.2.3".parse().unwrap(),
 						raw_port: 12345,
-						tls: None,
+						tls_info: None,
+						tls_handshake: None,
 						unverified_workload: None,
 						connect_headers: http::HeaderMap::new(),
 					}
@@ -4337,7 +4745,8 @@ mod tests {
 						port: 12345,
 						raw_address: "192.168.1.2".parse().unwrap(),
 						raw_port: 12345,
-						tls: None,
+						tls_info: None,
+						tls_handshake: None,
 						unverified_workload: None,
 						connect_headers: http::HeaderMap::new(),
 					}
@@ -4352,7 +4761,8 @@ mod tests {
 						port: 12345,
 						raw_address: "172.16.0.1".parse().unwrap(),
 						raw_port: 12345,
-						tls: None,
+						tls_info: None,
+						tls_handshake: None,
 						unverified_workload: None,
 						connect_headers: http::HeaderMap::new(),
 					}
@@ -4665,6 +5075,10 @@ mod tests {
 			routes,
 			..Default::default()
 		}));
+		let rules: Arc<Vec<RegexRule>> = vec![RegexRule::Regex {
+			pattern: regex::Regex::new("secret").unwrap(),
+		}]
+		.into();
 		let prompt_guard_policy = BackendTrafficPolicy::AI(Arc::new(llm::Policy {
 			prompt_guard: Some(PromptGuard {
 				streaming: Default::default(),
@@ -4673,9 +5087,7 @@ mod tests {
 					scope: default_content_scope(),
 					kind: RequestGuardKind::Regex(RegexRules {
 						action: Default::default(),
-						rules: vec![RegexRule::Regex {
-							pattern: regex::Regex::new("secret").unwrap(),
-						}],
+						rules: rules.clone(),
 					}),
 				}],
 				response: vec![],
@@ -4700,6 +5112,11 @@ mod tests {
 			policy.prompt_guard.is_some(),
 			"prompt guard config should be preserved"
 		);
+		let RequestGuardKind::Regex(merged) = &policy.prompt_guard.as_ref().unwrap().request[0].kind
+		else {
+			panic!("expected a regex guard");
+		};
+		assert!(Arc::ptr_eq(&merged.rules, &rules));
 		assert_eq!(policy.resolve_route("/v1/messages"), RouteType::Messages);
 		assert_eq!(policy.resolve_route("/v1/models"), RouteType::Passthrough);
 	}
@@ -4724,7 +5141,8 @@ mod tests {
 							action: Default::default(),
 							rules: vec![RegexRule::Regex {
 								pattern: regex::Regex::new("blocked-word").unwrap(),
-							}],
+							}]
+							.into(),
 						}),
 					}],
 					response: vec![],
@@ -4790,18 +5208,7 @@ mod tests {
 			inheritance: Default::default(),
 			policy: agent::PolicyType::Frontend(create_access_log_policy("ls_remove")),
 		};
-		store
-			.policies_by_key
-			.insert(policy_key.clone(), Arc::new(targeted));
-		store
-			.policies_by_target
-			.entry(PolicyTarget::ListenerSet(ListenerSetTarget {
-				name: strng::new("my-ls"),
-				namespace: strng::new("default"),
-				section: None,
-			}))
-			.or_default()
-			.insert(policy_key);
+		store.insert_policy(targeted);
 
 		// Create a ListenerName that belongs to the ListenerSet
 		let listener = ListenerName {
@@ -4843,18 +5250,7 @@ mod tests {
 			inheritance: Default::default(),
 			policy: agent::PolicyType::Frontend(create_access_log_policy("section_remove")),
 		};
-		store
-			.policies_by_key
-			.insert(policy_key.clone(), Arc::new(targeted));
-		store
-			.policies_by_target
-			.entry(PolicyTarget::ListenerSet(ListenerSetTarget {
-				name: strng::new("my-ls"),
-				namespace: strng::new("default"),
-				section: Some(strng::new("listener-a")),
-			}))
-			.or_default()
-			.insert(policy_key);
+		store.insert_policy(targeted);
 
 		// listener-a: should match
 		let listener_a = ListenerName {
@@ -4889,6 +5285,125 @@ mod tests {
 		assert!(
 			pols_b.access_log.is_none(),
 			"section-targeted policy should NOT apply to a different listener in the same set"
+		);
+	}
+
+	#[test]
+	fn sub_backend_inline_ext_authz_precedence() {
+		use crate::types::agent::{RetryableBackend, SimpleBackendReference};
+
+		let make_ext_authz = |backend_key: &str| {
+			BackendTrafficPolicy::ExtAuthz(Arc::new(ext_authz::ExtAuthz {
+				target: RetryableBackend {
+					target: Arc::new(SimpleBackendReference::Backend(strng::new(backend_key))),
+					policies: Default::default(),
+				},
+				protocol: ext_authz::Protocol::default(),
+				failure_mode: ext_authz::FailureMode::default(),
+				include_request_headers: vec![],
+				include_request_body: None,
+				cache: None,
+				cache_store: ext_authz::default_cache_store(),
+			}))
+		};
+		let target_key = |pols: &BackendPolicies| -> Option<Strng> {
+			pols
+				.ext_authz
+				.as_ref()
+				.and_then(|ea| match ea.target.target.as_ref() {
+					SimpleBackendReference::Backend(k) => Some(k.clone()),
+					_ => None,
+				})
+		};
+
+		let mut store = Store::default();
+		let listener = ListenerName {
+			gateway_name: strng::new("gw"),
+			gateway_namespace: strng::new("default"),
+			listener_name: strng::new("llm"),
+			listener_set: None,
+		};
+
+		// Gateway-level backend extAuth
+		store.insert_policy(TargetedPolicy {
+			key: strng::new("gw-extauth-policy"),
+			name: None,
+			creation_timestamp: 0,
+			target: PolicyTarget::Gateway(ListenerTarget {
+				gateway_name: strng::new("gw"),
+				gateway_namespace: strng::new("default"),
+				listener_name: None,
+				port: None,
+			}),
+			inheritance: Default::default(),
+			policy: PolicyType::Backend(make_ext_authz("default/gw-auth")),
+		});
+		// Backend-level extAuth
+		store.insert_policy(TargetedPolicy {
+			key: strng::new("backend-extauth-policy"),
+			name: None,
+			creation_timestamp: 0,
+			target: PolicyTarget::Backend(BackendTarget::Backend {
+				name: strng::new("model-backend"),
+				namespace: strng::new("default"),
+				section: None,
+				kind: None,
+			}),
+			inheritance: Default::default(),
+			policy: PolicyType::Backend(make_ext_authz("default/backend-auth")),
+		});
+		// Sub-backend (section) extAuth
+		store.insert_policy(TargetedPolicy {
+			key: strng::new("section-extauth-policy"),
+			name: None,
+			creation_timestamp: 0,
+			target: PolicyTarget::Backend(BackendTarget::Backend {
+				name: strng::new("model-backend"),
+				namespace: strng::new("default"),
+				section: Some(strng::new("provider")),
+				kind: None,
+			}),
+			inheritance: Default::default(),
+			policy: PolicyType::Backend(make_ext_authz("default/section-auth")),
+		});
+
+		let backend_pols = store.backend_policies(
+			BackendTargetRef::Backend {
+				name: "model-backend",
+				namespace: "default",
+				section: None,
+				kind: None,
+			},
+			&[],
+			Some(RoutePath {
+				listener: &listener,
+				service: None,
+				routes: vec![],
+				route_inlines: vec![],
+			}),
+		);
+		let sub_target = BackendTargetRef::Backend {
+			name: "model-backend",
+			namespace: "default",
+			section: Some("provider"),
+			kind: None,
+		};
+
+		// Inline model extAuth wins over section, backend, and gateway backend-level extAuth.
+		let inline = vec![make_ext_authz("default/model-inline-auth")];
+		let sub_with_inline = store.sub_backend_policies(sub_target.clone(), Some(&inline));
+		let merged_with_inline = backend_pols.clone().merge(sub_with_inline);
+		assert_eq!(
+			target_key(&merged_with_inline).as_deref(),
+			Some("default/model-inline-auth"),
+		);
+
+		// Without inline extAuth, section policy wins over backend and gateway.
+		let sub_without_inline = store.sub_backend_policies(sub_target, None);
+		let merged_without_inline = backend_pols.merge(sub_without_inline);
+		assert_eq!(
+			target_key(&merged_without_inline).as_deref(),
+			Some("default/section-auth"),
 		);
 	}
 }

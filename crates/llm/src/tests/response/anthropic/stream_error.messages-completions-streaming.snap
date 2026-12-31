@@ -6,8 +6,6 @@ data: {"id":"msg_stream_error","choices":[{"index":0,"delta":{"content":"Hi ther
 
 data: {"error":{"message":"Overloaded","type":"server_error","param":null,"code":"server_is_overloaded"}}
 
-data: [DONE]
-
 
 
 {

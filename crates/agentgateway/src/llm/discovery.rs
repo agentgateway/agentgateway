@@ -92,7 +92,7 @@ impl ModelDiscovery {
 				ChatFormat::OpenAICompletions => &["/chat/completions"][..],
 				ChatFormat::OpenAIResponses => &["/responses"],
 				ChatFormat::AnthropicMessages => &["/messages"],
-				ChatFormat::VertexGemini => &["/models/{model}:generateContent"],
+				ChatFormat::GeminiGenerateContent => &["/models/{model}:generateContent"],
 				// Converse is only reachable by raw passthrough, so advertise the best converted formats.
 				// Bedrock catalog entries lack endpoints, so only entries with modalities are chat models.
 				ChatFormat::BedrockConverse => match provider {
@@ -122,7 +122,7 @@ impl ModelDiscovery {
 						ProviderFormat::SystemOne if custom => Some("/systemone"),
 						ProviderFormat::AnthropicTokenCount if custom => Some("/messages/count_tokens"),
 						ProviderFormat::GeminiCountTokens if custom => Some("/models/{model}:countTokens"),
-						_ => None,
+						format => format.detect_path(),
 					}),
 			);
 		}

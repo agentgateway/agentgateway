@@ -557,7 +557,7 @@ impl From<Money> for String {
 		m.0.to_string()
 	}
 }
-const TOKENS_PER_UNIT: u64 = 1_000_000;
+pub(crate) const TOKENS_PER_UNIT: u64 = 1_000_000;
 const MILLIS_PER_MINUTE: u64 = 60_000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]

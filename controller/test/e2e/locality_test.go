@@ -12,7 +12,6 @@ import (
 
 	"istio.io/istio/pkg/test/util/assert"
 	"istio.io/istio/pkg/test/util/retry"
-	"istio.io/istio/pkg/util/sets"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -29,7 +28,13 @@ import (
 
 func TestLocality(tt *testing.T) {
 	t := New(tt)
-	t.Apply(localitySetup...)
+	t.Parallel()
+	t.Apply(manifest("locality", "namespace.yaml"))
+	t.Apply(
+		manifest("locality", "gateway.yaml"),
+		manifest("locality", "backends.yaml"),
+		manifest("locality", "service-route.yaml"),
+	)
 	workloadEntries := setupLocality(t)
 
 	t.Run("PreferSameZone", func(t base.Test) {
@@ -190,41 +195,30 @@ func waitPodIP(t base.Test, labelSelector string) string {
 	return ip
 }
 
-func assertTrafficGoesTo(t base.Test, expectedBackends ...string) {
+func assertTrafficGoesTo(t base.Test, expectedBackend string) {
 	const requestsPerAttempt = 20
 
 	gw := localityGateway(t)
 	addr := gw.ResolvedAddress()
 	opts := append(base.GatewayAddressOptions(addr),
 		curl.WithHostHeader(localityHostname),
-		curl.WithPath("/"),
+		curl.WithTimeout(time.Second),
 	)
 
-	want := sets.New(expectedBackends...)
 	retry.UntilSuccessOrFail(t, func() error {
-		got := sets.New[string]()
 		for i := range requestsPerAttempt {
 			body, err := curlBody(opts...)
 			if err != nil {
 				return fmt.Errorf("request %d: %w", i, err)
 			}
-			for line := range strings.Lines(body) {
-				name, ok := strings.CutPrefix(strings.TrimSpace(line), "Hostname=")
-				if !ok {
-					continue
-				}
-				for b := range want {
-					if strings.HasPrefix(name, b+"-") {
-						got.Insert(b)
-					}
-				}
+			_, rest, found := strings.Cut(body, "Hostname=")
+			name, _, _ := strings.Cut(rest, "\n")
+			if !found || !strings.HasPrefix(name, expectedBackend+"-") {
+				return fmt.Errorf("request %d: got hostname %q, want backend %s", i, name, expectedBackend)
 			}
 		}
-		if !got.Equals(want) {
-			return fmt.Errorf("got responses from %v, want %v", got, want)
-		}
 		return nil
-	}, retry.Timeout(45*time.Second), retry.Delay(500*time.Millisecond))
+	}, retry.Timeout(45*time.Second))
 }
 
 func assertServiceUnavailable(t base.Test) {
@@ -234,7 +228,7 @@ func assertServiceUnavailable(t base.Test) {
 	addr := gw.ResolvedAddress()
 	opts := append(base.GatewayAddressOptions(addr),
 		curl.WithHostHeader(localityHostname),
-		curl.WithPath("/"),
+		curl.WithTimeout(time.Second),
 	)
 
 	retry.UntilSuccessOrFail(t, func() error {
@@ -248,7 +242,7 @@ func assertServiceUnavailable(t base.Test) {
 			}
 		}
 		return nil
-	}, retry.Timeout(45*time.Second), retry.Delay(500*time.Millisecond))
+	}, retry.Timeout(45*time.Second))
 }
 
 func localityGateway(t base.Test) base.Gateway {

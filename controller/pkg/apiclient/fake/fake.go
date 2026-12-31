@@ -11,13 +11,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/gateway-api/pkg/consts"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
 	"github.com/agentgateway/agentgateway/controller/pkg/client/clientset/versioned"
 	"github.com/agentgateway/agentgateway/controller/pkg/client/clientset/versioned/fake"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/schemes"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/kubeutils"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
@@ -31,11 +31,11 @@ type cli struct {
 	kgateway versioned.Interface
 }
 
-func NewClient(t test.Failer, objects ...client.Object) *cli {
+func NewClient(t test.Failer, objects ...common.KubeObject) *cli {
 	return NewClientWithExtraGVRs(t, nil, objects...)
 }
 
-func NewClientWithExtraGVRs(t test.Failer, extraGVRs []schema.GroupVersionResource, objects ...client.Object) *cli {
+func NewClientWithExtraGVRs(t test.Failer, extraGVRs []schema.GroupVersionResource, objects ...common.KubeObject) *cli {
 	known, kgw := filterObjects(objects...)
 	c := &cli{
 		Client:   fakeIstioClient(known...),
@@ -62,7 +62,7 @@ func (c *cli) Core() kube.Client {
 	return c.Client
 }
 
-func fakeIstioClient(objects ...client.Object) kube.Client {
+func fakeIstioClient(objects ...common.KubeObject) kube.Client {
 	c := kube.NewFakeClient(testutils.ToRuntimeObjects(objects...)...)
 	// Also add to the Dynamic store
 	for _, obj := range objects {
@@ -82,7 +82,7 @@ func fakeIstioClient(objects ...client.Object) kube.Client {
 	return c
 }
 
-func fakeKgwClient(objects ...client.Object) *fake.Clientset {
+func fakeKgwClient(objects ...common.KubeObject) *fake.Clientset {
 	//nolint:staticcheck // SA1019: NewClientset requires apply configurations which are not generated. The fakeKgwClient is just used for testing
 	f := fake.NewSimpleClientset()
 	for _, obj := range objects {
@@ -96,7 +96,7 @@ func fakeKgwClient(objects ...client.Object) *fake.Clientset {
 	return f
 }
 
-func filterObjects(objects ...client.Object) (istio []client.Object, kgw []client.Object) {
+func filterObjects(objects ...common.KubeObject) (istio []common.KubeObject, kgw []common.KubeObject) {
 	for _, obj := range objects {
 		switch obj.(type) {
 		case
@@ -111,7 +111,7 @@ func filterObjects(objects ...client.Object) (istio []client.Object, kgw []clien
 	return istio, kgw
 }
 
-func mustGetGVR(obj client.Object, scheme *runtime.Scheme) schema.GroupVersionResource {
+func mustGetGVR(obj common.KubeObject, scheme *runtime.Scheme) schema.GroupVersionResource {
 	gvr, err := getGVR(obj, scheme)
 	if err != nil {
 		panic(err)
@@ -119,7 +119,7 @@ func mustGetGVR(obj client.Object, scheme *runtime.Scheme) schema.GroupVersionRe
 	return gvr
 }
 
-func getGVR(obj client.Object, scheme *runtime.Scheme) (schema.GroupVersionResource, error) {
+func getGVR(obj common.KubeObject, scheme *runtime.Scheme) (schema.GroupVersionResource, error) {
 	gvk := obj.GetObjectKind().GroupVersionKind()
 	if gvk.Group == "" {
 		gvks, _, _ := scheme.ObjectKinds(obj)

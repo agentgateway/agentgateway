@@ -153,4 +153,13 @@ status:
         reason: Attached
         status: "True"
         type: Attached
+      - lastTransitionTime: fake
+        message: spec.backend.ai.promptGuard.request[0].openAIModeration.policies
+          is deprecated. Use spec.backend.ai.promptGuard.request[0].policies instead.
+          spec.backend.ai.promptGuard.request[2].bedrockGuardrails.policies is deprecated.
+          Use spec.backend.ai.promptGuard.request[2].policies instead. spec.backend.ai.promptGuard.response[0].googleModelArmor.policies
+          is deprecated. Use spec.backend.ai.promptGuard.response[0].policies instead.
+        reason: DeprecatedFields
+        status: "True"
+        type: Deprecated
       controllerName: agentgateway.dev/agentgateway

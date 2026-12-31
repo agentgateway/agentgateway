@@ -58,10 +58,10 @@ UI_PREREQ := ui
 UI_FEATURE := --features ui
 endif
 
-# `corepack pnpm` needs no `corepack enable`, so this works on a fresh checkout.
+UI_PNPM = npm exec --yes --package=$(shell node -p "require('./ui/package.json').packageManager") -- pnpm
 .PHONY: ui
 ui:
-	cd ui && corepack pnpm install --frozen-lockfile && corepack pnpm build
+	cd ui && $(UI_PNPM) install --frozen-lockfile && $(UI_PNPM) build
 
 # build
 .PHONY: build
@@ -139,6 +139,11 @@ refresh-model-catalog:
 generate-schema:
 	@cargo xtask schema
 	@cargo xtask metrics
+	@cargo xtask tracing
+
+.PHONY: semconv-live-check
+semconv-live-check:
+	telemetry/live-check.sh
 
 # Code generation for xds apis
 .PHONY: generate-apis

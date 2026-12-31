@@ -9,12 +9,11 @@ use sqlx::{FromRow, PgPool, Postgres, QueryBuilder, Row};
 use tracing::{error, info, warn};
 
 use super::{
-	ANALYTICS_TOTALS_SELECT, AnalyticsSummaryRequest, AnalyticsSummaryResponse, AnalyticsTimeBucket,
-	AnalyticsTotals, GenAiEntry, GetRequest, GetResponse, GroupBy, GroupByField, LogEntry,
-	LogFilters, MIGRATIONS_TABLE, OUTPUT_TOKENS_PER_SECOND_BOUNDS, PayloadEntry, SearchRequest,
-	SearchResponse, StoredRequestLog, StoredRequestLogPayload, TTFT_BOUNDS_MS, TailRequest,
-	TailResponse, TimeRange, TurnEntry, UsageEntry, analytics_window, attr_filter_values,
-	decode_cursor, encode_cursor, groups_from_buckets, histogram_bucket_sql, limit,
+	AnalyticsSummaryRequest, AnalyticsSummaryResponse, AnalyticsTimeBucket, AnalyticsTotals,
+	GenAiEntry, GetRequest, GetResponse, GroupBy, GroupByField, LogEntry, LogFilters,
+	MIGRATIONS_TABLE, PayloadEntry, SearchRequest, SearchResponse, StoredRequestLog,
+	StoredRequestLogPayload, TailRequest, TailResponse, TimeRange, TurnEntry, UsageEntry,
+	analytics_window, attr_filter_values, decode_cursor, encode_cursor, groups_from_buckets, limit,
 	promoted_attribute_column, prompt_preview, turn_kind,
 };
 
@@ -106,35 +105,21 @@ impl PostgresLogStore {
 		request: AnalyticsSummaryRequest,
 	) -> anyhow::Result<AnalyticsSummaryResponse> {
 		let (time_range, from, _to, bucket_seconds) = analytics_window(
-			request.time_range,
+			request.time_range.clone(),
 			request.bucket_count,
 			request.bucket_seconds,
 		);
-		let mut qb =
-			QueryBuilder::<Postgres>::new("SELECT CAST(FLOOR((EXTRACT(EPOCH FROM completed_at) - ");
-		qb.push_bind(from.timestamp() as f64);
-		qb.push(") / ");
-		qb.push_bind(bucket_seconds as f64);
-		qb.push(") AS BIGINT) AS bucket_index");
-		if !request.group_by.is_empty() {
-			qb.push(", ");
-			push_group_select(&mut qb, &request.group_by);
-		}
-		qb.push(", ");
-		qb.push(ANALYTICS_TOTALS_SELECT);
-		qb.push(" FROM request_logs WHERE 1=1");
-		push_filters(&mut qb, Some(&time_range), &request.filters);
-		qb.push(" GROUP BY bucket_index");
-		if !request.group_by.is_empty() {
-			for idx in 0..request.group_by.len() {
-				qb.push(format!(", g{idx}"));
-			}
-		}
-		qb.push(" ORDER BY bucket_index ASC");
+		let mut qb = super::analytics::summary_query(
+			&request,
+			&time_range,
+			bucket_seconds,
+			push_group_select,
+			push_filters,
+		);
 		let rows = qb.build().fetch_all(&self.pool).await?;
 		let buckets = rows
 			.into_iter()
-			.map(|row| row_to_analytics_bucket(row, from, bucket_seconds, &request.group_by))
+			.map(|row| row_to_analytics_bucket(row, from, bucket_seconds, &request))
 			.collect::<Result<Vec<_>, _>>()?;
 		let groups = groups_from_buckets(&buckets);
 		let filter_options = self.analytics_filter_options(&time_range).await?;
@@ -549,17 +534,6 @@ fn push_group_select(qb: &mut QueryBuilder<Postgres>, group_by: &[GroupBy]) {
 			GroupByField::HttpStatus => {
 				qb.push(format!("http_status::TEXT AS g{idx}"));
 			},
-			GroupByField::Ttft => {
-				let bucket = histogram_bucket_sql("time_to_first_token_ms", TTFT_BOUNDS_MS);
-				qb.push(format!("{bucket} AS g{idx}"));
-			},
-			GroupByField::OutputTokensPerSecond => {
-				let bucket = histogram_bucket_sql(
-					"1000.0 / NULLIF(time_per_output_token_ms, 0)",
-					OUTPUT_TOKENS_PER_SECOND_BOUNDS,
-				);
-				qb.push(format!("{bucket} AS g{idx}"));
-			},
 			GroupByField::Attributes => {
 				if let Some(column) = group.key.as_deref().and_then(promoted_attribute_column) {
 					qb.push(format!("{column} AS g{idx}"));
@@ -577,21 +551,27 @@ fn row_to_analytics_bucket(
 	row: sqlx::postgres::PgRow,
 	from: chrono::DateTime<chrono::Utc>,
 	bucket_seconds: i64,
-	group_by: &[GroupBy],
+	request: &AnalyticsSummaryRequest,
 ) -> anyhow::Result<AnalyticsTimeBucket> {
 	let bucket_index: i64 = row.try_get("bucket_index")?;
 	let mut group = std::collections::BTreeMap::new();
-	for (idx, spec) in group_by.iter().enumerate() {
+	for (idx, spec) in request.group_by.iter().enumerate() {
 		let value: Option<String> = row.try_get(format!("g{idx}").as_str())?;
 		group.insert(
 			group_key(spec),
 			value.map(Value::String).unwrap_or(Value::Null),
 		);
 	}
+	let mut totals = AnalyticsTotals::from_row(&row)?;
+	if request.include_distributions {
+		totals.distributions = Some(super::AnalyticsDistributions::from_counts(|column| {
+			row.try_get(column)
+		})?);
+	}
 	Ok(AnalyticsTimeBucket {
 		start: from + chrono::Duration::seconds(bucket_index * bucket_seconds),
 		group,
-		totals: AnalyticsTotals::from_row(&row)?,
+		totals,
 	})
 }
 
@@ -655,8 +635,6 @@ fn group_key(group: &GroupBy) -> String {
 			.key
 			.clone()
 			.unwrap_or_else(|| "attributes".to_string()),
-		GroupByField::Ttft => "ttft".to_string(),
-		GroupByField::OutputTokensPerSecond => "outputTokensPerSecond".to_string(),
 	}
 }
 

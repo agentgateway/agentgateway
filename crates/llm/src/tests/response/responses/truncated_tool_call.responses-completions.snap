@@ -1,0 +1,68 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/responses/truncated_tool_call.json
+info:
+  id: resp_truncated_tool_call
+  status: incomplete
+  model: gpt-x
+  output:
+    - type: function_call
+      id: fc_1
+      call_id: call_1
+      name: get_weather
+      arguments: "{\"location\": \"Par"
+      status: incomplete
+  object: response
+  created_at: 123
+  incomplete_details:
+    reason: max_output_tokens
+---
+{
+  "response": {
+    "model": "gpt-x",
+    "usage": null,
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "type": "function",
+              "id": "call_1",
+              "function": {
+                "name": "get_weather",
+                "arguments": "{\"location\": \"Par"
+              }
+            }
+          ]
+        },
+        "index": 0,
+        "finish_reason": "length"
+      }
+    ],
+    "id": "[id]",
+    "created": "[date]",
+    "object": "chat.completion"
+  },
+  "parsed": {
+    "provider_model": "gpt-x",
+    "response_id": "resp_truncated_tool_call",
+    "finish_reasons": [
+      "max_output_tokens"
+    ],
+    "output_messages": [
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_call",
+            "id": "call_1",
+            "name": "get_weather",
+            "arguments": "{\"location\": \"Par"
+          }
+        ],
+        "finish_reason": "length"
+      }
+    ]
+  }
+}

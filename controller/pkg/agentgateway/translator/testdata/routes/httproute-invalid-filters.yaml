@@ -1,0 +1,240 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: missing-ext-auth
+  namespace: default
+spec:
+  parentRefs:
+  - name: test-gateway
+  hostnames:
+  - example.com
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /admin
+    filters:
+    - type: ExternalAuth
+      externalAuth:
+        protocol: HTTP
+        http:
+          path: /auth
+        backendRef:
+          name: unknown
+          port: 8080
+    backendRefs:
+    - name: infra-backend-v1
+      port: 8080
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /other
+    backendRefs:
+    - name: infra-backend-v1
+      port: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: missing-mirror
+  namespace: default
+spec:
+  parentRefs:
+  - name: test-gateway
+  rules:
+  - filters:
+    - type: RequestMirror
+      requestMirror:
+        backendRef:
+          name: unknown
+          port: 8080
+    - type: RequestHeaderModifier
+      requestHeaderModifier:
+        set:
+        - name: x-kept
+          value: "true"
+    backendRefs:
+    - name: infra-backend-v1
+      port: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: invalid-backend-filter
+  namespace: default
+spec:
+  parentRefs:
+  - name: test-gateway
+  rules:
+  - backendRefs:
+    - name: infra-backend-v1
+      port: 8080
+      filters:
+      - type: ExtensionRef
+        extensionRef:
+          group: example.com
+          kind: Unknown
+          name: unknown
+    - name: infra-backend-v2
+      port: 8080
+
+---
+# Output
+output:
+- gateway:
+    Name: test-gateway
+    Namespace: default
+  resource:
+    route:
+      backends:
+      - weight: 1
+      - backend:
+          port: 8080
+          service:
+            hostname: infra-backend-v2.default.svc.cluster.local
+            namespace: default
+        weight: 1
+      key: default/invalid-backend-filter,00,http
+      listenerKey: default/test-gateway/http
+      name:
+        kind: HTTPRoute
+        name: invalid-backend-filter
+        namespace: default
+- gateway:
+    Name: test-gateway
+    Namespace: default
+  resource:
+    route:
+      hostnames:
+      - example.com
+      key: default/missing-ext-auth,00,http
+      listenerKey: default/test-gateway/http
+      matches:
+      - path:
+          pathPrefix: /admin
+      name:
+        kind: HTTPRoute
+        name: missing-ext-auth
+        namespace: default
+- gateway:
+    Name: test-gateway
+    Namespace: default
+  resource:
+    route:
+      backends:
+      - backend:
+          port: 8080
+          service:
+            hostname: infra-backend-v1.default.svc.cluster.local
+            namespace: default
+        weight: 1
+      hostnames:
+      - example.com
+      key: default/missing-ext-auth,01,http
+      listenerKey: default/test-gateway/http
+      matches:
+      - path:
+          pathPrefix: /other
+      name:
+        kind: HTTPRoute
+        name: missing-ext-auth
+        namespace: default
+- gateway:
+    Name: test-gateway
+    Namespace: default
+  resource:
+    route:
+      backends:
+      - backend:
+          port: 8080
+          service:
+            hostname: infra-backend-v1.default.svc.cluster.local
+            namespace: default
+        weight: 1
+      key: default/missing-mirror,00,http
+      listenerKey: default/test-gateway/http
+      name:
+        kind: HTTPRoute
+        name: missing-mirror
+        namespace: default
+      trafficPolicies:
+      - requestHeaderModifier:
+          set:
+          - name: x-kept
+            value: "true"
+status:
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: HTTPRoute
+  metadata:
+    name: invalid-backend-filter
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: ""
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: unsupported filter type "ExtensionRef"
+        reason: IncompatibleFilters
+        status: "False"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test-gateway
+        namespace: default
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: HTTPRoute
+  metadata:
+    name: missing-ext-auth
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: ""
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: backend(unknown.default.svc.cluster.local) not found
+        reason: BackendNotFound
+        status: "False"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test-gateway
+        namespace: default
+- apiVersion: gateway.networking.k8s.io/v1
+  kind: HTTPRoute
+  metadata:
+    name: missing-mirror
+    namespace: default
+  spec: null
+  status:
+    parents:
+    - conditions:
+      - lastTransitionTime: fake
+        message: ""
+        reason: Accepted
+        status: "True"
+        type: Accepted
+      - lastTransitionTime: fake
+        message: backend(unknown.default.svc.cluster.local) not found
+        reason: BackendNotFound
+        status: "False"
+        type: ResolvedRefs
+      controllerName: agentgateway.dev/agentgateway
+      parentRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: test-gateway
+        namespace: default

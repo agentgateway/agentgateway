@@ -1,0 +1,57 @@
+{
+  "model": "claude-sonnet-4-5",
+  "max_tokens": 1024,
+  "thinking": { "type": "disabled" },
+  "tools": [],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        { "type": "text", "text": "case: duplicate document titles" },
+        {
+          "type": "document",
+          "title": "notes.txt",
+          "source": { "type": "base64", "media_type": "text/plain", "data": "b25l" }
+        },
+        {
+          "type": "document",
+          "title": "notes.txt",
+          "source": { "type": "base64", "media_type": "text/plain", "data": "dHdv" }
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [{ "type": "tool_use", "id": "toolu_1", "name": "lookup", "input": { "q": "one" } }]
+    },
+    {
+      "role": "system",
+      "content": [
+        { "type": "text", "text": "case: reminder while a tool result is pending" },
+        {
+          "type": "image",
+          "source": { "type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo=" }
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [{ "type": "text", "text": "case: reminder held across an assistant turn" }]
+    },
+    {
+      "role": "user",
+      "content": [
+        { "type": "tool_result", "tool_use_id": "toolu_1", "is_error": false, "content": "found" },
+        { "type": "text", "text": "case: tool result marked not an error" }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [{ "type": "tool_use", "id": "toolu_2", "name": "lookup", "input": { "q": "two" } }]
+    },
+    {
+      "role": "system",
+      "content": [{ "type": "text", "text": "case: reminder left pending at the end" }]
+    }
+  ]
+}

@@ -188,7 +188,8 @@ fn test_network_authorization_allows_source_cidr() {
 		port: 15000,
 		raw_address: IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3)),
 		raw_port: 15000,
-		tls: None,
+		tls_info: None,
+		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: http::HeaderMap::new(),
 	};
@@ -213,7 +214,8 @@ fn test_network_authorization_deny_takes_precedence() {
 		port: 15000,
 		raw_address: IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3)),
 		raw_port: 15000,
-		tls: None,
+		tls_info: None,
+		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: http::HeaderMap::new(),
 	};

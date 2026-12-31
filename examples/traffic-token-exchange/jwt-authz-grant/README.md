@@ -130,8 +130,7 @@ Production config, pointed at real Entra:
 ```yaml
 backendAuth:
   oauthTokenExchange:
-    host: login.microsoftonline.com:443            # :443 auto-enables backendTLS
-    path: /<TENANT_ID>/oauth2/v2.0/token
+    host: https://login.microsoftonline.com/<TENANT_ID>/oauth2/v2.0/token
     grantType: jwtBearer
     clientAuth:
       clientId: <CLIENT_ID>

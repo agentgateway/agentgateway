@@ -1,0 +1,7 @@
+[profile.ci]
+test-threads = 16
+
+# Start long-running tests early so they overlap the smaller suites.
+[[profile.ci.overrides]]
+filter = 'test(long_operator_chains_fail_without_overflowing) | test(tests::substrate::) | test(tests::drain::)'
+priority = 100

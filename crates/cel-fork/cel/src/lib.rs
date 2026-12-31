@@ -200,7 +200,7 @@ impl Program {
 		source: &str,
 		t: T,
 	) -> Result<Program, ParseErrors> {
-		Ok(Self::compile(source)?.optimized_with(t))
+		Ok(Self::compile_unoptimized(source)?.optimized_with(t))
 	}
 	pub fn compile(source: &str) -> Result<Program, ParseErrors> {
 		Ok(Self::compile_unoptimized(source)?.optimized())
@@ -280,6 +280,14 @@ impl TryFrom<&str> for Program {
 
 	fn try_from(value: &str) -> Result<Self, Self::Error> {
 		Program::compile(value)
+	}
+}
+
+impl std::str::FromStr for Program {
+	type Err = ParseErrors;
+
+	fn from_str(value: &str) -> Result<Self, Self::Err> {
+		Self::try_from(value)
 	}
 }
 

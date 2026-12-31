@@ -65,5 +65,10 @@ info:
         "content": "Continue"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "messages[1].reasoning_content"
+    ]
   }
 }

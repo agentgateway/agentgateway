@@ -71,7 +71,7 @@ pub fn reverse_model_transformation(
 			// llmRequest.model: the identity transformation and recursion's base case.
 			Expr::Select(select)
 				if !select.test
-					&& select.field == "model"
+					&& &*select.field == "model"
 					&& matches!(&select.operand.expr, Expr::Ident(name) if name == "llmRequest") =>
 			{
 				Some(())

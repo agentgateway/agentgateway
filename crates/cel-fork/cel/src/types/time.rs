@@ -31,6 +31,11 @@ static MIN_TIMESTAMP: LazyLock<chrono::DateTime<chrono::FixedOffset>> = LazyLock
 		.from_utc_datetime(&naive)
 });
 
+/// Whether `ts` is outside the range of a CEL timestamp.
+pub(crate) fn out_of_range(ts: &chrono::DateTime<chrono::FixedOffset>) -> bool {
+	*ts > *MAX_TIMESTAMP || *ts < *MIN_TIMESTAMP
+}
+
 pub(crate) enum TsOp {
 	Add,
 	Sub,
@@ -58,14 +63,10 @@ pub(crate) fn checked_op<'a>(
 		TsOp::Add => lhs.checked_add_signed(*rhs),
 		TsOp::Sub => lhs.checked_sub_signed(*rhs),
 	}
-	.ok_or(ExecutionError::Overflow(
-		op.str(),
-		(*lhs).into(),
-		(*rhs).into(),
-	))?;
+	.ok_or_else(|| ExecutionError::Overflow(op.str(), (*lhs).into(), (*rhs).into()))?;
 
 	// Check for cel-spec limits
-	if result > *MAX_TIMESTAMP || result < *MIN_TIMESTAMP {
+	if out_of_range(&result) {
 		Err(ExecutionError::Overflow(
 			op.str(),
 			(*lhs).into(),

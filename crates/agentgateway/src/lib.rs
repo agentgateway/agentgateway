@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 #![allow(clippy::result_large_err)]
 
 use std::collections::HashMap;
@@ -59,7 +60,6 @@ use telemetry::{metrics, trc};
 use crate::control::{AuthSource, RootCert};
 use crate::telemetry::trc::Protocol;
 use crate::types::agent::{ListenerTarget, PolicyTargetRef};
-use crate::types::local;
 
 #[derive(serde::Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -204,6 +204,9 @@ pub struct RawConfig {
 	additional_trust_domains: Option<String>,
 	/// When true, skip SPIFFE trust-domain verification on inbound HBONE connections.
 	skip_validate_trust_domain: Option<bool>,
+	/// Elliptic curve for generated keys: the Certificate Authority CSR and dynamic CA leaf
+	/// certificates. Defaults to P384.
+	ecc_curve: Option<crate::control::caclient::EccCurve>,
 	/// Kubernetes service account for this gateway, used in its SPIFFE identity.
 	service_account: Option<String>,
 	/// Identifier for the cluster this gateway runs in. Defaults to "Kubernetes".
@@ -215,6 +218,13 @@ pub struct RawConfig {
 	admin_addr: Option<String>,
 	/// Standard request log attributes populated for database-backed local runtime features.
 	standard_attributes: Option<RawStandardAttributes>,
+	/// Attribute names for request spans, OTLP access logs and the `otel` stdout access log
+	/// preset. Defaults to `legacy`.
+	///
+	/// `latest` tracks OpenTelemetry semantic conventions v1.45.0 and GenAI semantic conventions
+	/// v0.1.0. While those conventions are in Development status, `latest` follows them as they
+	/// change, so a later release can rename attributes in `latest`.
+	otel_attribute_names: Option<crate::telemetry::semconv::OtelAttributeNames>,
 	/// Stats/metrics server address in the format "ip:port", "localhost:port", "unix:/path/to/socket", or "off"
 	stats_addr: Option<String>,
 	/// Histogram representation to collect. Native histograms are exposed only through the
@@ -226,6 +236,9 @@ pub struct RawConfig {
 
 	/// Configuration for stateful session management
 	session: Option<RawSession>,
+
+	/// Gateway-wide settings for browser OIDC authentication.
+	oidc: Option<RawOidc>,
 
 	/// MCP gateway settings.
 	mcp: Option<RawMcpConfig>,
@@ -333,6 +346,9 @@ pub struct BackendConfig {
 	/// gateway.
 	#[serde(default)]
 	allow_dynamic_loopback: bool,
+	#[serde(skip)]
+	#[cfg_attr(feature = "schema", schemars(skip))]
+	dynamic_backend_blocked_cidrs: Vec<ipnet::IpNet>,
 }
 
 #[apply(schema!)]
@@ -364,6 +380,7 @@ pub struct DynamicCaCertCacheConfig {
 	#[serde(with = "serde_dur")]
 	pub ttl: Duration,
 	pub capacity: usize,
+	pub ecc_curve: control::caclient::EccCurve,
 }
 
 impl Default for DynamicCaCertCacheConfig {
@@ -371,6 +388,7 @@ impl Default for DynamicCaCertCacheConfig {
 		Self {
 			ttl: Duration::from_secs(300),
 			capacity: 256,
+			ecc_curve: Default::default(),
 		}
 	}
 }
@@ -385,6 +403,7 @@ impl Default for BackendConfig {
 			h2_keepalive_interval: Duration::ZERO,
 			h2_keepalive_timeout: defaults::h2_keepalive_timeout(),
 			allow_dynamic_loopback: false,
+			dynamic_backend_blocked_cidrs: defaults::dynamic_backend_blocked_cidrs(),
 		}
 	}
 }
@@ -402,6 +421,22 @@ mod defaults {
 	}
 	pub fn h2_keepalive_timeout() -> Duration {
 		Duration::from_secs(5)
+	}
+	pub fn dynamic_backend_blocked_cidrs() -> Vec<ipnet::IpNet> {
+		[
+			"0.0.0.0/8",
+			"127.0.0.0/8",
+			"169.254.0.0/16",
+			"::/128",
+			"::1/128",
+			"fe80::/10",
+			"fd20:ce::254/128",
+			"fd00:ec2::254/128",
+			"fd00:ec2::23/128",
+		]
+		.into_iter()
+		.map(|cidr| cidr.parse().expect("default CIDR is valid"))
+		.collect()
 	}
 
 	/// Semi-trusted, controller-configured gRPC services that return body mutations do not impose
@@ -438,13 +473,30 @@ pub struct RawHBONE {
 
 #[apply(schema_de!)]
 pub struct RawSession {
-	/// The AES-256-GCM session protection key to be used for session tokens.
-	/// If not set, a key is generated when the config file or database is writable.
-	/// Set to `disabled` to leave sessions unencrypted.
-	/// For example, generated via `openssl rand -hex 32`.
-	#[cfg_attr(feature = "schema", schemars(with = "String"))]
-	#[serde(serialize_with = "ser_redact", deserialize_with = "deser_key")]
+	/// The AES-256-GCM key used to protect session tokens, for example generated via
+	/// `openssl rand -hex 32`. Set to `disabled` to leave sessions unencrypted.
+	/// Defaults to the contents of `/var/run/secrets/agentgateway/session-key/key` if that file
+	/// exists; otherwise a key is generated when the config file or database is writable.
+	#[cfg_attr(feature = "schema", schemars(with = "FileOrInline"))]
+	#[serde(
+		serialize_with = "ser_redact",
+		deserialize_with = "crate::serdes::deser_watched_secret"
+	)]
 	key: secrecy::SecretString,
+}
+
+#[apply(schema_de!)]
+pub struct RawOidc {
+	/// The AES-256-GCM key used to protect browser OIDC session cookies, for example generated via
+	/// `openssl rand -hex 32`. Required when an `oidc` policy is configured.
+	/// Defaults to the contents of `/var/run/secrets/agentgateway/oidc-cookie-key/key` if that
+	/// file exists.
+	#[cfg_attr(feature = "schema", schemars(with = "FileOrInline"))]
+	#[serde(
+		serialize_with = "ser_redact",
+		deserialize_with = "crate::serdes::deser_watched_secret"
+	)]
+	cookie_secret: secrecy::SecretString,
 }
 
 #[apply(schema_de!)]
@@ -588,7 +640,8 @@ pub struct RawMetrics {
 	/// Metric names to exclude from collection.
 	#[serde(default)]
 	remove: Vec<String>,
-	/// Custom fields to add to all metrics.
+	/// Custom fields to add to all metrics. Values are not bounded; each distinct value creates a
+	/// new time series.
 	fields: Option<RawMetricFields>,
 }
 
@@ -752,6 +805,7 @@ pub struct Config {
 	/// Specify the number of worker threads the Tokio Runtime will use.
 	pub num_worker_threads: usize,
 	pub admin_addr: Address,
+	pub admin_ui_enabled: bool,
 	pub stats_addr: Address,
 	pub histograms: HistogramMode,
 	pub readiness_addr: Address,
@@ -813,27 +867,37 @@ pub struct StorageConfig {
 	pub mode: ConfigStoreMode,
 }
 
-/// Outcome of standalone configuration reloads. `Config` carries this so the
-/// admin API (`/api/runtime`) can report whether the on-disk configuration
-/// was rejected during a reload, mirroring the `config_synchronized` metric.
+type ReloadWaiters = Vec<tokio::sync::oneshot::Sender<Result<(), String>>>;
+
+/// Tracks the latest standalone reload outcome for `/api/runtime` and the
+/// config writes waiting for the next local reload to complete.
 #[derive(Debug, Default)]
 pub struct ConfigReloadStatus {
-	/// Error of the most recent failed reload, if any.
-	last_error: std::sync::RwLock<Option<String>>,
+	waiters: tokio::sync::Mutex<ReloadWaiters>,
+	state: std::sync::RwLock<ConfigReloadState>,
+}
+
+#[derive(Debug, Default)]
+struct ConfigReloadState {
+	config: Option<types::local::RuntimeConfigInfo>,
+	last_error: Option<String>,
 }
 
 impl ConfigReloadStatus {
 	/// Error of the most recent failed reload, if any.
 	pub fn last_error(&self) -> Option<String> {
-		self.last_error.read().unwrap().clone()
+		self.state.read().unwrap().last_error.clone()
 	}
 
-	fn record_success(&self) {
-		*self.last_error.write().unwrap() = None;
+	fn record_success(&self, config: types::local::RuntimeConfigInfo) {
+		*self.state.write().unwrap() = ConfigReloadState {
+			config: Some(config),
+			last_error: None,
+		};
 	}
 
 	fn record_failure(&self, error: String) {
-		*self.last_error.write().unwrap() = Some(error);
+		self.state.write().unwrap().last_error = Some(error);
 	}
 }
 
@@ -887,17 +951,6 @@ impl Config {
 			listener_name: None,
 			port: Some(port),
 		}
-	}
-	pub fn as_policy_context(
-		&self,
-		policy_key: impl std::fmt::Display,
-	) -> Option<local::AttachedPolicyContext> {
-		Some(local::AttachedPolicyContext {
-			oidc_policy_id: crate::http::oidc::PolicyId::policy(&policy_key),
-			oidc_cookie_encoder: self.oidc_cookie_encoder.as_ref(),
-			budget_policy: &self.budget_policy,
-			database_configured: self.database.is_some(),
-		})
 	}
 }
 

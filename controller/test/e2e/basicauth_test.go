@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/requestutils/curl"
 	"github.com/agentgateway/agentgateway/controller/test/e2e/base"
@@ -77,6 +78,7 @@ func assertBasicAuthResponse(t base.Test, host, auth string, status int) {
 func assertBasicAuthListenerSetResponse(t base.Test, auth string, status int) {
 	opts := []curl.Option{
 		curl.WithPort(base.BaseGateway.PortForRemote(8080)),
+		curl.WithConnectTimeout(250 * time.Millisecond),
 	}
 	if auth != "" {
 		opts = append(opts, curl.WithHeader("Authorization", "Basic "+auth))

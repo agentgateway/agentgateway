@@ -34,23 +34,34 @@ var modelsDevProviderIDs = map[string]string{
 	"azure":          "azure",
 	"github-copilot": "copilot",
 	"typesafe":       "typesafe",
+	"databricks":     "databricks",
 	// TODO: not yet exposed at cost time — proxy resolves these custom-backed providers as "custom".
-	"cohere":           "cohere",
-	"baseten":          "baseten",
-	"cerebras":         "cerebras",
-	"deepinfra":        "deepinfra",
-	"deepseek":         "deepseek",
-	"groq":             "groq",
-	"huggingface":      "huggingface",
-	"mistral":          "mistral",
-	"openrouter":       "openrouter",
-	"togetherai":       "togetherai",
-	"xai":              "xai",
-	"fireworks-ai":     "fireworks",
-	"meta":             "meta",
-	"perplexity-agent": "perplexity",
-	"nebius":           "nebius",
-	"wandb":            "coreweave",
+	"cohere":                "cohere",
+	"baseten":               "baseten",
+	"cerebras":              "cerebras",
+	"deepinfra":             "deepinfra",
+	"deepseek":              "deepseek",
+	"groq":                  "groq",
+	"huggingface":           "huggingface",
+	"mistral":               "mistral",
+	"openrouter":            "openrouter",
+	"togetherai":            "togetherai",
+	"xai":                   "xai",
+	"fireworks-ai":          "fireworks",
+	"meta":                  "meta",
+	"perplexity-agent":      "perplexity",
+	"nebius":                "nebius",
+	"wandb":                 "coreweave",
+	"cloudflare-workers-ai": "workersai",
+}
+
+// databricksUnityKeepsPrefix lists serving endpoint names whose Unity name keeps the databricks-
+// prefix, such as system.ai.databricks-gemini-4-argon.
+var databricksUnityKeepsPrefix = []string{
+	"databricks-gemini-3-1-flash-image",
+	"databricks-gemini-3-pro-image",
+	"databricks-gemini-4-argon",
+	"databricks-gemini-nano-banana-2-1",
 }
 
 // modelsDevTypeEndpoints maps a models.dev model type to the client endpoints serving it.
@@ -183,6 +194,17 @@ func modelsDevTransform(api map[string]modelsDevProvider, providers []string, le
 			m := src.Models[modelID]
 			if m.Status == "deprecated" && !legacy {
 				continue
+			}
+			if srcID == "databricks" {
+				// The gateway calls the Unity AI Gateway, which names models system.ai.<name>; models.dev
+				// lists older models by their serving endpoint name, usually databricks-<name>. A model
+				// listed under both names keeps its system.ai record, which sorts later and overwrites this one.
+				if name, ok := strings.CutPrefix(modelID, "databricks-"); ok {
+					if !slices.Contains(databricksUnityKeepsPrefix, modelID) {
+						modelID = name
+					}
+					modelID = "system.ai." + modelID
+				}
 			}
 			entry, err := modelsDevBuildModel(gwID, modelID, m, asOf, warn)
 			if err != nil {

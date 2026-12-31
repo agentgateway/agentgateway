@@ -6,6 +6,7 @@ mod benches;
 mod cidr;
 mod flatten;
 mod general;
+mod lists;
 mod math;
 mod optimize;
 mod strings;
@@ -25,6 +26,9 @@ pub fn insert_all(ctx: &mut Context) {
 	// "Math" extension
 	// https://pkg.go.dev/github.com/google/cel-go/ext#Math
 	math::insert_all(ctx);
+	// "Lists" extension
+	// https://pkg.go.dev/github.com/google/cel-go/ext#Lists
+	lists::insert_all(ctx);
 	// https://kubernetes.io/docs/reference/using-api/cel/#kubernetes-cidr-library and
 	// https://kubernetes.io/docs/reference/using-api/cel/#kubernetes-ip-address-library
 	cidr::insert_all(ctx);
@@ -45,7 +49,7 @@ mod helpers {
 		fn type_name() -> &'static str;
 	}
 
-	pub fn cast<T: Opaque + TypeName>(val: &OpaqueValue) -> FResult<&T> {
+	pub fn cast<'v, T: Opaque + TypeName>(val: &'v OpaqueValue<'_>) -> FResult<&'v T> {
 		val
 			.downcast_ref::<T>()
 			.ok_or_else(|| ExecutionError::UnexpectedType {

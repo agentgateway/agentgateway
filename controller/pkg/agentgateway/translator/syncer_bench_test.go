@@ -203,7 +203,7 @@ func benchRefresh(b *testing.B, templates map[string]*template.Template, configs
 	_, s := testutils.Syncer(b, plugins.PolicyCtx{Collections: col})
 	ds := krtxds.NewDiscoveryServer(nil, nil, s.Registrations...)
 	for _, c := range ds.Collections {
-		c.Col.WaitUntilSynced(stop)
+		c.(krtxds.CollectionGenerator).Col.WaitUntilSynced(stop)
 	}
 	waitIdle()
 	retained := liveHeapBytes() - before
@@ -230,7 +230,7 @@ func benchRefresh(b *testing.B, templates map[string]*template.Template, configs
 
 	var xdsChanges atomic.Int64
 	for _, c := range ds.Collections {
-		c.Col.RegisterBatch(func(events []krt.Event[krtxds.DiscoveryResource]) {
+		c.(krtxds.CollectionGenerator).Col.RegisterBatch(func(events []krt.Event[krtxds.DiscoveryResource]) {
 			xdsChanges.Add(int64(len(events)))
 		}, false)
 	}

@@ -56,8 +56,8 @@ output:
         weight: 1
       hostnames:
       - example.com
-      key: default/request-multiple-mirrors-headers.00.http
-      listenerKey: default/test-gateway.http
+      key: default/request-multiple-mirrors-headers,00,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /timeouts
@@ -83,8 +83,8 @@ output:
         weight: 1
       hostnames:
       - example.com
-      key: default/request-multiple-mirrors-headers.01.http
-      listenerKey: default/test-gateway.http
+      key: default/request-multiple-mirrors-headers,01,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /zero-req
@@ -109,8 +109,8 @@ output:
         weight: 1
       hostnames:
       - example.com
-      key: default/request-multiple-mirrors-headers.02.http
-      listenerKey: default/test-gateway.http
+      key: default/request-multiple-mirrors-headers,02,http
+      listenerKey: default/test-gateway/http
       matches:
       - path:
           pathPrefix: /zero-backend

@@ -182,8 +182,8 @@ impl TextPart {
 
 	fn text_mut(&mut self) -> Option<&mut String> {
 		match self {
-			TextPart::Text { text, rest, .. } if !crate::types::has_signature(rest) => Some(text),
-			_ => None,
+			TextPart::Text { text, .. } => Some(text),
+			TextPart::Unknown(_) => None,
 		}
 	}
 
@@ -220,8 +220,8 @@ impl ContentPart {
 
 	fn text_mut(&mut self) -> Option<&mut String> {
 		match self {
-			ContentPart::Text { text, rest, .. } if !crate::types::has_signature(rest) => Some(text),
-			_ => None,
+			ContentPart::Text { text, .. } => Some(text),
+			ContentPart::Unknown(_) => None,
 		}
 	}
 
@@ -270,7 +270,7 @@ pub struct Usage {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub service_tier: Option<String>,
 	#[serde(skip_serializing_if = "Option::is_none")]
-	pub speed: Option<String>,
+	pub speed: Option<typed::Speed>,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub iterations: Vec<UsageIteration>,
 	#[serde(flatten, default)]
@@ -279,9 +279,12 @@ pub struct Usage {
 
 /// Anthropic reports fast mode in `usage.speed` rather than `service_tier`; treat it as the "fast"
 /// service tier so it is priced at fast rates.
-pub(crate) fn served_tier(service_tier: Option<&str>, speed: Option<&str>) -> Option<Strng> {
+pub(crate) fn served_tier(
+	service_tier: Option<&str>,
+	speed: Option<&typed::Speed>,
+) -> Option<Strng> {
 	match speed {
-		Some("fast") => Some(strng::literal!("fast")),
+		Some(typed::Speed::Fast) => Some(strng::literal!("fast")),
 		_ => service_tier.map(Into::into),
 	}
 }
@@ -683,7 +686,10 @@ fn visit_tool_part_text(
 	value: &mut serde_json::Value,
 	f: &mut dyn FnMut(ContentScope, &mut String),
 ) {
-	if !crate::types::has_signature(value) {
+	// Anthropic signs only thinking blocks, and rejects a replayed one that was edited.
+	let signed_thinking = value.get("type").and_then(serde_json::Value::as_str) == Some("thinking")
+		&& crate::types::has_signature(value);
+	if !signed_thinking {
 		visit_part_text(value, f);
 	}
 }
@@ -757,9 +763,6 @@ fn visit_content_text(
 	f: &mut dyn FnMut(ContentScope, &mut String),
 ) {
 	use serde_json::Value;
-	if crate::types::has_signature(value) {
-		return;
-	}
 	match value {
 		Value::String(text) => f(scope, text),
 		Value::Array(parts) => {
@@ -974,7 +977,7 @@ impl ResponseType for Response {
 			cached_input_tokens: usage.cache_read_input_tokens,
 			service_tier: served_tier(
 				self.usage.service_tier.as_deref(),
-				self.usage.speed.as_deref(),
+				self.usage.speed.as_ref(),
 			),
 			usage_lines: usage_lines(&self.usage.iterations),
 			completion: if log_content.completion {
@@ -1124,6 +1127,8 @@ pub mod typed {
 		/// Tool result content
 		ToolResult {
 			tool_use_id: String,
+			/// Optional on the wire; a result without content reads as empty text.
+			#[serde(default, skip_serializing_if = "ToolResultContent::is_empty_text")]
 			content: ToolResultContent,
 			#[serde(skip_serializing_if = "Option::is_none")]
 			cache_control: Option<CacheControlEphemeral>,
@@ -1167,6 +1172,18 @@ pub mod typed {
 		Text(String),
 		/// An array of content parts with a defined type. For tool messages, only type `text` is supported.
 		Array(Vec<ToolResultContentPart>),
+	}
+
+	impl Default for ToolResultContent {
+		fn default() -> Self {
+			Self::Text(String::new())
+		}
+	}
+
+	impl ToolResultContent {
+		const fn is_empty_text(&self) -> bool {
+			matches!(self, Self::Text(text) if text.is_empty())
+		}
 	}
 
 	#[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1279,6 +1296,36 @@ pub mod typed {
 		fn from(_: CacheControlEphemeral) -> Self {
 			PromptCacheBreakpointParam {
 				mode: super::super::completions::typed::PromptCacheBreakpointParamMode::Explicit,
+				ttl: None,
+			}
+		}
+	}
+
+	/// Messages `speed`, asked for in a request and reported in its usage.
+	#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+	#[serde(from = "String", into = "String")]
+	pub enum Speed {
+		Standard,
+		Fast,
+		Unknown(String),
+	}
+
+	impl From<String> for Speed {
+		fn from(speed: String) -> Self {
+			match speed.as_str() {
+				"standard" => Speed::Standard,
+				"fast" => Speed::Fast,
+				_ => Speed::Unknown(speed),
+			}
+		}
+	}
+
+	impl From<Speed> for String {
+		fn from(speed: Speed) -> Self {
+			match speed {
+				Speed::Standard => "standard".to_string(),
+				Speed::Fast => "fast".to_string(),
+				Speed::Unknown(speed) => speed,
 			}
 		}
 	}
@@ -1339,6 +1386,10 @@ pub mod typed {
 		/// Automatic caching: marks the last cacheable block of the request.
 		#[serde(skip_serializing_if = "Option::is_none")]
 		pub cache_control: Option<CacheControlEphemeral>,
+
+		/// Ask for faster processing (`fast`). Requires the `fast-mode` beta header on the wire.
+		#[serde(skip_serializing_if = "Option::is_none")]
+		pub speed: Option<Speed>,
 	}
 
 	#[derive(Clone, Serialize, Deserialize, Debug, Eq, PartialEq, Default)]
@@ -1368,6 +1419,7 @@ pub mod typed {
 			#[serde(default, skip_serializing_if = "Option::is_none")]
 			display: Option<String>,
 		},
+		BetweenTools {},
 	}
 
 	#[derive(Clone, Copy, Serialize, Deserialize, Debug, Eq, PartialEq)]
@@ -1412,17 +1464,8 @@ pub mod typed {
 		pub content: Vec<ContentBlock>,
 		/// The model that handled the request.
 		pub model: String,
-		/// The reason that we stopped.
-		/// This may be one the following values:
-		/// - "end_turn": the model reached a natural stopping point
-		/// - "max_tokens": we exceeded the requested max_tokens or the model's maximum
-		/// - "stop_sequence": one of your provided custom stop_sequences was generated
-		///
-		/// Note that these values are different than those in /v1/complete, where end_turn and
-		/// stop_sequence were not differentiated.
-		///
-		/// In non-streaming mode this value is always non-null. In streaming mode, it is null
-		/// in the message_start event and non-null otherwise.
+		/// The provider's stop reason, if present and recognized.
+		#[serde(default, deserialize_with = "known_stop_reason")]
 		pub stop_reason: Option<StopReason>,
 		/// Which custom stop sequence was generated, if any.
 		/// This value will be a non-null string if one of your custom stop sequences was generated.
@@ -1496,7 +1539,6 @@ pub mod typed {
 
 	impl MessagesStreamEvent {
 		/// Get the SSE event name for this event type
-		#[allow(dead_code)] // Used by Bedrock streaming translation
 		pub fn event_name(&self) -> &'static str {
 			match self {
 				Self::MessageStart { .. } => "message_start",
@@ -1509,16 +1551,7 @@ pub mod typed {
 				Self::Error { .. } => "error",
 			}
 		}
-
-		/// Convert to (event_name, self) tuple for transform_multi
-		#[allow(dead_code)] // Used by Bedrock streaming translation
-		pub fn into_sse_tuple(self) -> (&'static str, Self) {
-			let name = self.event_name();
-			(name, self)
-		}
 	}
-
-	// Note: event_name() and into_sse_tuple() are used by Bedrock streaming translation
 
 	#[derive(Clone, Serialize, Deserialize, Debug, Eq, PartialEq)]
 	#[serde(rename_all = "snake_case", tag = "type")]
@@ -1599,17 +1632,8 @@ pub mod typed {
 
 	#[derive(Clone, Serialize, Deserialize, Debug, Eq, PartialEq)]
 	pub struct MessageDelta {
-		/// The reason that we stopped.
-		/// This may be one the following values:
-		/// - "end_turn": the model reached a natural stopping point
-		/// - "max_tokens": we exceeded the requested max_tokens or the model's maximum
-		/// - "stop_sequence": one of your provided custom stop_sequences was generated
-		///
-		/// Note that these values are different than those in /v1/complete, where end_turn and
-		/// stop_sequence were not differentiated.
-		///
-		/// In non-streaming mode this value is always non-null. In streaming mode, it is null
-		/// in the message_start event and non-null otherwise.
+		/// The provider's stop reason, if present and recognized.
+		#[serde(default, deserialize_with = "known_stop_reason")]
 		pub stop_reason: Option<StopReason>,
 		/// Which custom stop sequence was generated, if any.
 		/// This value will be a non-null string if one of your custom stop sequences was generated.
@@ -1647,6 +1671,21 @@ pub mod typed {
 		PauseTurn,
 		/// The model exceeded the context window.
 		ModelContextWindowExceeded,
+		/// Structured output or a strict tool call failed schema validation.
+		SchemaEnforcementFailed,
+	}
+
+	/// Treat unknown stop reasons as `None` so the reply and its usage still decode.
+	fn known_stop_reason<'de, D: Deserializer<'de>>(
+		deserializer: D,
+	) -> Result<Option<StopReason>, D::Error> {
+		use serde::de::IntoDeserializer;
+		let Some(reason) = Option::<String>::deserialize(deserializer)? else {
+			return Ok(None);
+		};
+		let reason: Result<_, serde::de::value::Error> =
+			StopReason::deserialize(reason.into_deserializer());
+		Ok(reason.ok())
 	}
 
 	/// Billing and rate-limit usage.
@@ -1674,9 +1713,9 @@ pub mod typed {
 		#[serde(skip_serializing_if = "Option::is_none")]
 		pub service_tier: Option<String>,
 
-		/// The speed used to serve the request (`"fast"` or `"standard"`).
+		/// The speed used to serve the request.
 		#[serde(skip_serializing_if = "Option::is_none")]
-		pub speed: Option<String>,
+		pub speed: Option<Speed>,
 
 		#[serde(default, skip_serializing_if = "Vec::is_empty")]
 		pub iterations: Vec<super::UsageIteration>,
@@ -1867,7 +1906,7 @@ pub mod typed {
 				cached_input_tokens: usage.cache_read_input_tokens,
 				service_tier: super::served_tier(
 					self.usage.service_tier.as_deref(),
-					self.usage.speed.as_deref(),
+					self.usage.speed.as_ref(),
 				),
 				usage_lines: super::usage_lines(&self.usage.iterations),
 				provider_model: Some(agent_core::strng::new(&self.model)),

@@ -86,6 +86,7 @@ impl Provider {
 				strng::format!("/openai/responses?api-version={version}")
 			},
 			version => {
+				let model = crate::model_path::encode_segment(model);
 				strng::format!("/openai/deployments/{model}/{suffix}?api-version={version}")
 			},
 		}
@@ -277,6 +278,12 @@ mod tests {
 		"2024-02-15-preview",
 		"gpt-4o-mini",
 		"/openai/deployments/gpt-4o-mini/chat/completions?api-version=2024-02-15-preview"
+	)]
+	#[case::deployment_stays_in_one_segment(
+		RouteType::Completions,
+		"2024-10-21",
+		"gpt-4o/../../files?x#",
+		"/openai/deployments/gpt-4o%2F..%2F..%2Ffiles%3Fx%23/chat/completions?api-version=2024-10-21"
 	)]
 	// Embeddings with a date-based api-version keeps the deployment-scoped path.
 	#[case::embeddings_date_version(

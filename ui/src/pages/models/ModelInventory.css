@@ -1,0 +1,135 @@
+.inventory-search.ant-input-affix-wrapper {
+	width: min(100%, 320px);
+	margin-bottom: 16px;
+}
+.inventory-search .ant-input-prefix {
+	color: var(--muted);
+}
+.model-inventory table {
+	border-collapse: collapse;
+	width: 100%;
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+}
+.model-inventory tr > * {
+	padding: 11px 12px 11px 18px;
+	border-bottom: 1px solid var(--line);
+	text-align: left;
+}
+.model-inventory thead th {
+	color: var(--muted);
+	font-weight: 500;
+	white-space: nowrap;
+	font-size: 12px;
+}
+.model-inventory tbody th {
+	width: 1%;
+	text-transform: none;
+	letter-spacing: normal;
+	background: transparent;
+	vertical-align: top;
+	padding-top: 15px;
+}
+.model-inventory .provider-badge.ant-tag {
+	max-width: 112px;
+}
+.model-inventory .provider-badge.ant-tag,
+.model-inventory .inventory-provider {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	width: max-content;
+	margin: 0;
+	padding: 0;
+	background: transparent;
+	font-size: 13px;
+	font-weight: 600;
+}
+.model-inventory .provider-icon {
+	width: 16px;
+	height: 16px;
+}
+.model-inventory .inventory-provider {
+	max-width: 154px;
+	border: 0;
+	color: var(--primary-strong);
+	text-align: left;
+	font-family: inherit;
+	cursor: pointer;
+}
+.inventory-provider > svg {
+	flex: none;
+}
+.inventory-provider:hover span {
+	text-decoration: underline;
+}
+.model-inventory td {
+	color: var(--muted);
+	overflow-wrap: anywhere;
+	max-width: 32ch;
+}
+.model-inventory td:last-child {
+	width: 1%;
+}
+.model-inventory tbody tr:hover td {
+	background: var(--surface-2);
+}
+.panel > .table-wrap.model-inventory tbody:not(:last-child) tr:last-child td,
+.model-inventory tbody:not(:last-child) th {
+	border-bottom: 1px solid var(--line-strong);
+}
+.model-inventory tbody:last-child tr:last-child td,
+.model-inventory tbody:last-child th {
+	border-bottom: 0;
+}
+.inventory-name,
+.inventory-actions {
+	display: flex;
+	align-items: center;
+}
+.inventory-name {
+	min-width: 120px;
+	gap: 6px;
+	color: var(--warn);
+}
+.inventory-name button {
+	padding: 3px 0;
+	border: 0;
+	background: transparent;
+	text-align: left;
+	color: var(--text);
+	font: inherit;
+	font-size: 14px;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+.model-inventory .inventory-add-model.ant-btn,
+.model-inventory .inventory-add-model.ant-btn:hover {
+	padding: 3px 0;
+	border: 0;
+	height: auto;
+	gap: 4px;
+	font: inherit;
+	font-size: 14px;
+	font-weight: 600;
+}
+.inventory-name button:hover {
+	color: var(--primary-strong);
+	text-decoration: underline;
+}
+.inventory-actions .ant-btn {
+	width: 30px;
+	height: 30px;
+}
+.inventory-actions .ant-btn:not(:hover) {
+	color: var(--muted);
+}
+.model-inventory .model-activity {
+	white-space: nowrap;
+}
+.model-inventory .model-activity svg {
+	width: 64px;
+}
+
+.model-inventory .inventory-actions {
+	justify-content: flex-end;
+}

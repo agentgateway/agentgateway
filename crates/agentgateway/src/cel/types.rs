@@ -35,6 +35,7 @@ use crate::proxy::dtrace;
 use crate::serdes::schema;
 use crate::telemetry::metrics::GuardrailAction;
 use crate::transport::tls::TlsInfo;
+use crate::types::agent::Target;
 use crate::{apply, llm};
 
 #[derive(Debug, Default, cel::DynamicType)]
@@ -46,7 +47,7 @@ pub struct Executor<'a> {
 
 	pub proxy: ExtensionOrDirect<'a, ProxyContext>,
 
-	pub env: EnvContext,
+	pub env: &'a EnvContext,
 
 	pub source: ExtensionOrDirect<'a, SourceContext>,
 
@@ -286,6 +287,13 @@ impl Default for EnvContext {
 	}
 }
 
+impl Default for &EnvContext {
+	fn default() -> Self {
+		static CONTEXT: Lazy<EnvContext> = Lazy::new(EnvContext::default);
+		&CONTEXT
+	}
+}
+
 #[apply(schema!)]
 #[derive(cel::DynamicType)]
 pub struct SourceContext {
@@ -308,7 +316,14 @@ pub struct SourceContext {
 	/// The (Istio SPIFFE) identity of the downstream connection, if available.
 	#[serde(flatten, default, deserialize_with = "none_if_empty")]
 	#[dynamic(flatten)]
-	pub tls: Option<crate::transport::tls::TlsInfo>,
+	pub tls_info: Option<crate::transport::tls::TlsInfo>,
+	/// The TLS handshake of the downstream connection, when agentgateway terminated TLS on it:
+	/// the cipher suites and key exchange groups the client offered, and the version, cipher suite
+	/// and key exchange group that were negotiated. Absent on a plaintext connection and on TLS
+	/// passed through to the backend.
+	#[serde(default, rename = "tls", skip_serializing_if = "Option::is_none")]
+	#[dynamic(rename = "tls")]
+	pub tls_handshake: Option<Arc<crate::transport::tls::TlsHandshakeInfo>>,
 	/// The workload context of the downstream connection, resolved from the
 	/// workload discovery store by source IP. Available when the source pod is
 	/// known to the controller's workload discovery store.
@@ -372,7 +387,7 @@ pub struct WorkloadContext {
 impl SourceContext {
 	pub fn from_tcp_connection(
 		tcp: &crate::transport::stream::TCPConnectionInfo,
-		tls: Option<crate::transport::tls::TlsInfo>,
+		tls_info: Option<crate::transport::tls::TlsInfo>,
 		unverified_workload: Option<WorkloadContext>,
 	) -> Self {
 		let raw_peer_addr = tcp.raw_peer_addr.unwrap_or(tcp.peer_addr);
@@ -381,7 +396,8 @@ impl SourceContext {
 			port: tcp.peer_addr.port(),
 			raw_address: raw_peer_addr.ip(),
 			raw_port: raw_peer_addr.port(),
-			tls,
+			tls_info,
+			tls_handshake: None,
 			unverified_workload,
 			connect_headers: http::HeaderMap::new(),
 		}
@@ -444,7 +460,7 @@ pub struct BackendContext {
 	/// The resolved target for directly addressed backends, including the port for network endpoints.
 	/// Absent for Service backends, whose workload endpoints are selected separately.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub endpoint: Option<Strng>,
+	pub endpoint: Option<Target>,
 	/// The type of backend.
 	#[serde(rename = "type")]
 	#[serde(default)]
@@ -495,6 +511,7 @@ pub enum BackendProtocol {
 	#[default]
 	http,
 	tcp,
+	udp,
 	a2a,
 	mcp,
 	llm,
@@ -537,22 +554,30 @@ impl<'a> VariableResolver<'a> for ExecutorResolver<'a> {
 			_ => None,
 		}
 	}
-	// A bit annoying, but a nice speed up for us
-	fn resolve_member(&self, expr: &str, member: &str) -> Option<Value<'a>> {
-		match expr {
-			"request" => self.executor.request.as_ref().and_then(|r| r.field(member)),
-			"response" => self
-				.executor
-				.response
-				.as_ref()
-				.and_then(|r| r.field(member)),
-			_ => None,
-		}
+	// Skips the intermediate Value for the variable, for the ones most expressions read. A variable
+	// that is not set has no members.
+	fn resolve_member(&self, expr: &str, member: &str) -> Option<Option<Value<'a>>> {
+		let e = self.executor;
+		Some(match expr {
+			"request" => e.request.field(member),
+			"response" => e.response.field(member),
+			"jwt" => e.jwt.field(member),
+			"apiKey" => e.api_key.field(member),
+			"basicAuth" => e.basic_auth.field(member),
+			"source" => e.source.field(member),
+			"backend" => e.backend.field(member),
+			"llm" => e.llm.field(member),
+			"llmRequest" => e.llm_request.field(member),
+			"mcp" => e.mcp.field(member),
+			_ => return None,
+		})
 	}
 	fn resolve_direct(&self, field: &OptimizedExpr) -> Option<Option<Value<'a>>> {
 		match field {
 			// To avoid a conversion from a string key into a HeaderName, we have a hot path
-			OptimizedExpr::HeaderLookup { request, header } if *request => {
+			OptimizedExpr::HeaderLookup {
+				request, header, ..
+			} if *request => {
 				let Some(r) = self.executor.request.as_ref() else {
 					return Some(None);
 				};
@@ -562,11 +587,7 @@ impl<'a> VariableResolver<'a> for ExecutorResolver<'a> {
 				if values.next().is_some() {
 					return None;
 				}
-				Some(
-					first
-						.and_then(|h| std::str::from_utf8(h.as_bytes()).ok())
-						.map(Value::from),
-				)
+				Some(first.map(|h| Headers::cow_to_value(r.headers.text(h))))
 			},
 			_ => None,
 		}
@@ -585,12 +606,7 @@ impl<'a> Executor<'a> {
 	fn set_request_extensions(&mut self, ext: &'a Extensions) {
 		self.api_key = ExtensionOrDirect::Extension(ext);
 		self.jwt = ExtensionOrDirect::Extension(ext);
-		self.llm = match ext.get::<LLMContext>() {
-			Some(llm) => LLMView::Context(llm),
-			None => ext
-				.get::<RequestModel>()
-				.map_or(LLMView::None, LLMView::RequestModel),
-		};
+		self.llm = LLMView::new(ext.get::<LLMContext>(), ext.get::<RequestModel>());
 		self.mcp = ext.get::<MCPInfo>().map(MCPView::new);
 		self.basic_auth = ExtensionOrDirect::Extension(ext);
 		self.extauthz = ExtensionOrDirect::Extension(ext);
@@ -606,7 +622,7 @@ impl<'a> Executor<'a> {
 		self.request = Some(req.into());
 		self.api_key = ExtensionOrDirect::Direct(req.api_key.as_ref());
 		self.jwt = ExtensionOrDirect::Direct(req.jwt.as_ref());
-		self.llm = req.llm.as_ref().into();
+		self.llm = LLMView::new(req.llm.as_ref(), req.request_model.as_ref());
 		self.basic_auth = ExtensionOrDirect::Direct(req.basic_auth.as_ref());
 		self.extauthz = ExtensionOrDirect::Direct(req.extauthz.as_ref());
 		self.extproc = ExtensionOrDirect::Direct(req.extproc.as_ref());
@@ -787,19 +803,21 @@ impl<'a> Executor<'a> {
 		let resolver = ExecutorResolver { executor: self };
 		let start = dtrace::timed_start();
 		let res = Value::resolve(expr.ast(), context(), &resolver);
-		dtrace::trace(|t| {
-			t.cel_eval(
-				start,
-				Instant::now(),
-				// TODO: include the source policy of the expression
-				&expr.original_expression,
-				resolver.slow_debug(),
-				res
-					.clone()
-					.map(|v| v.json().unwrap_or_else(|e| json!({"error": e.to_string()})))
-					.unwrap_or_else(|e| json!({"error": e.to_string()})),
-			)
-		});
+		if start.is_some() {
+			dtrace::trace(|t| {
+				t.cel_eval(
+					start,
+					Instant::now(),
+					// TODO: include the source policy of the expression
+					&expr.original_expression,
+					resolver.slow_debug(),
+					res
+						.clone()
+						.map(|v| v.json().unwrap_or_else(|e| json!({"error": e.to_string()})))
+						.unwrap_or_else(|e| json!({"error": e.to_string()})),
+				)
+			});
+		}
 		match res {
 			Ok(v) => Ok(v),
 			Err(e) => {
@@ -883,6 +901,7 @@ pub fn snapshot_request(req: &mut crate::http::Request, clear: bool) -> RequestS
 		mcp_guardrails: ext::<McpGuardrailsDynamicMetadata>(req, clear),
 		metadata: ext::<TransformationMetadata>(req, clear),
 		llm: ext::<LLMContext>(req, clear),
+		request_model: ext::<RequestModel>(req, clear),
 		agent: ext::<AgentContext>(req, clear),
 		start_time: ext::<RequestTime>(req, clear),
 	}
@@ -941,6 +960,8 @@ pub struct RequestSnapshot {
 	pub metadata: Option<TransformationMetadata>,
 
 	pub llm: Option<LLMContext>,
+	/// Backs `llm.requestModel` and `llm.originalModel` when `llm` is unset.
+	pub request_model: Option<RequestModel>,
 
 	pub agent: Option<AgentContext>,
 }
@@ -1446,6 +1467,15 @@ mod serde_rfc3339 {
 	}
 }
 
+impl DynamicType for Target {
+	fn auto_materialize(&self) -> bool {
+		true
+	}
+	fn materialize(&self) -> Value<'_> {
+		Value::from(self.to_string())
+	}
+}
+
 impl DynamicType for RequestTime {
 	fn auto_materialize(&self) -> bool {
 		true
@@ -1548,6 +1578,16 @@ pub enum LLMView<'a> {
 	None,
 	Context(&'a LLMContext),
 	RequestModel(&'a RequestModel),
+}
+
+impl<'a> LLMView<'a> {
+	fn new(llm: Option<&'a LLMContext>, request_model: Option<&'a RequestModel>) -> Self {
+		match (llm, request_model) {
+			(Some(llm), _) => Self::Context(llm),
+			(None, Some(model)) => Self::RequestModel(model),
+			(None, None) => Self::None,
+		}
+	}
 }
 
 impl<'a> From<Option<&'a LLMContext>> for LLMView<'a> {
@@ -1729,8 +1769,8 @@ pub struct LLMContext {
 	/// Unset when the model is not in the catalog.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub model: Option<Arc<llm::catalog::ModelInfo>>,
-	#[serde(skip)]
-	#[dynamic(skip)]
+	#[dynamic(rename = "costStatus", with_value = "cost_status_to_value")]
+	#[serde(skip_serializing_if = "Option::is_none")]
 	pub cost_status: Option<llm::catalog::CostLookupStatus>,
 }
 
@@ -1934,6 +1974,12 @@ impl DynamicType for SecretStringValue<'_> {
 pub fn secret_string_to_value(secret: &SecretString) -> Value<'_> {
 	Value::Dynamic(DynamicValue::new_owned(SecretStringValue(secret)))
 }
+fn cost_status_to_value(c: &Option<llm::catalog::CostLookupStatus>) -> Value<'_> {
+	c.map_or(Value::Null, |status| {
+		Value::String(llm::catalog::status_name(status).into())
+	})
+}
+
 fn service_tier_to_value(c: &Option<llm::catalog::PricingTier>) -> Value<'_> {
 	match c {
 		None => Value::Null,
@@ -2007,23 +2053,11 @@ impl<'a> Headers<'a> {
 		self
 	}
 
-	fn cookie_headers(&self) -> impl Iterator<Item = Result<&str, ExecutionError>> + '_ {
-		self
-			.as_ref()
-			.get_all(http::header::COOKIE)
-			.iter()
-			.map(|value| {
-				value
-					.to_str()
-					.map_err(|err| ExecutionError::function_error("cookie", err))
-			})
-	}
-
 	fn cookie_value(&self, name: &str) -> Result<Value<'static>, ExecutionError> {
-		for header in self.cookie_headers() {
-			let header = header?;
-			for cookie in cookie::Cookie::split_parse(header) {
-				let cookie = cookie.map_err(|err| ExecutionError::function_error("cookie", err))?;
+		for header in self.as_ref().get_all(http::header::COOKIE) {
+			let header = String::from_utf8_lossy(header.as_bytes());
+			// Pairs without a name or `=` cannot match any requested cookie.
+			for cookie in cookie::Cookie::split_parse(header).flatten() {
 				if cookie.name() == name {
 					return Ok(Value::from(cookie.value().to_string()));
 				}
@@ -2032,23 +2066,12 @@ impl<'a> Headers<'a> {
 		Err(ExecutionError::no_such_key(name))
 	}
 
-	fn raw_values(&self, name: &str) -> Option<Vec<Cow<'_, str>>> {
-		let values = self
-			.as_ref()
-			.get_all(name)
-			.iter()
-			.map(|value| {
-				if self.redact_sensitive && value.is_sensitive() {
-					Some(Cow::Borrowed(Self::REDACTED))
-				} else {
-					Some(Cow::Borrowed(std::str::from_utf8(value.as_bytes()).ok()?))
-				}
-			})
-			.collect::<Option<Vec<_>>>()?;
-		if values.is_empty() {
-			None
+	/// Decodes a header value, replacing invalid UTF-8 sequences with U+FFFD.
+	fn text(&self, value: &'a http::HeaderValue) -> Cow<'a, str> {
+		if self.redact_sensitive && value.is_sensitive() {
+			Cow::Borrowed(Self::REDACTED)
 		} else {
-			Some(values)
+			String::from_utf8_lossy(value.as_bytes())
 		}
 	}
 
@@ -2106,8 +2129,16 @@ impl<'a> Headers<'a> {
 		Value::List(ListValue::PartiallyOwned(items.into()))
 	}
 
-	fn lookup_value(&self, name: &str) -> Option<Value<'_>> {
-		let values = self.raw_values(name)?;
+	fn lookup_value(&self, name: impl http::header::AsHeaderName) -> Option<Value<'_>> {
+		let mut values = self.headers.get_all(name).iter();
+		let first = self.text(values.next()?);
+		let mut rest = values.peekable();
+		if rest.peek().is_none() && matches!(self.mode, HeadersMode::First | HeadersMode::Join) {
+			return Some(Self::cow_to_value(first));
+		}
+		let values = std::iter::once(first)
+			.chain(rest.map(|value| self.text(value)))
+			.collect::<Vec<_>>();
 		match self.mode {
 			HeadersMode::First => Some(Self::default_value(values)),
 			HeadersMode::Join => Some(Self::joined_value(values)),
@@ -2130,12 +2161,8 @@ impl DynamicType for Headers<'_> {
 	fn materialize(&self) -> Value<'_> {
 		let mut map = vector_map::VecMap::with_capacity(self.as_ref().len());
 		for name in self.as_ref().keys() {
-			let key = cel::objects::KeyRef::from(name.as_str());
-			if map.contains_key(&key) {
-				continue;
-			}
-			if let Some(value) = self.lookup_value(name.as_str()) {
-				map.insert(key, value);
+			if let Some(value) = self.lookup_value(name) {
+				map.insert(cel::objects::KeyRef::from(name.as_str()), value);
 			}
 		}
 		Value::Map(cel::objects::MapValue::Borrow(map))
@@ -2409,7 +2436,7 @@ impl ExecutorSerde {
 	pub fn as_executor(&self) -> Executor<'_> {
 		let mut exec = Executor::new_empty();
 		if let Some(env) = &self.env {
-			exec.env = env.clone();
+			exec.env = env;
 		}
 
 		// Set request if present
@@ -2554,7 +2581,7 @@ pub fn full_example_executor() -> ExecutorSerde {
 			port: 12345,
 			raw_address: "127.0.0.1".parse().unwrap(),
 			raw_port: 12345,
-			tls: Some(TlsInfo {
+			tls_info: Some(TlsInfo {
 				identity: None,
 				spiffe_id: None,
 				subject_alt_names: vec!["san".into()],
@@ -2563,6 +2590,16 @@ pub fn full_example_executor() -> ExecutorSerde {
 				subject_cn: Some("cn".into()),
 				certificate: Default::default(),
 			}),
+			tls_handshake: Some(Arc::new(crate::transport::tls::TlsHandshakeInfo {
+				version: Some("1.3".into()),
+				cipher_suite: Some("TLS13_AES_256_GCM_SHA384".into()),
+				key_exchange_group: Some("X25519_MLKEM768".into()),
+				offered_cipher_suites: vec![
+					"TLS13_AES_128_GCM_SHA256".into(),
+					"TLS13_AES_256_GCM_SHA384".into(),
+				],
+				offered_key_exchange_groups: vec!["X25519_MLKEM768".into(), "X25519".into()],
+			})),
 			unverified_workload: Some(WorkloadContext {
 				name: "pod-1".into(),
 				namespace: "ns-1".into(),
@@ -2677,7 +2714,7 @@ pub fn full_example_executor() -> ExecutorSerde {
 		}),
 		backend: Some(BackendContext {
 			name: "my-backend".into(),
-			endpoint: Some("example.com:443".into()),
+			endpoint: Some(Target::Hostname("example.com".into(), 443)),
 			backend_type: BackendType::Service,
 			protocol: BackendProtocol::http,
 		}),

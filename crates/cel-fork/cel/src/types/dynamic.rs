@@ -8,7 +8,7 @@ use vector_map::VecMap;
 
 use crate::Value;
 use crate::functions::FunctionContext;
-use crate::objects::StringValue;
+use crate::objects::{ListValue, StringValue};
 
 pub fn maybe_materialize_optional<T: DynamicType>(t: &Option<T>) -> Value<'_> {
 	match t {
@@ -277,7 +277,19 @@ impl DynamicType for IpAddr {
 	}
 
 	fn materialize(&self) -> Value<'_> {
-		Value::from(self.to_string())
+		match self {
+			IpAddr::V4(ip) => {
+				let mut text = String::with_capacity("255.255.255.255".len());
+				for (i, octet) in ip.octets().into_iter().enumerate() {
+					if i > 0 {
+						text.push('.');
+					}
+					text.push_str(itoa::Buffer::new().format(octet));
+				}
+				Value::from(text)
+			},
+			IpAddr::V6(ip) => Value::from(ip.to_string()),
+		}
 	}
 }
 
@@ -427,6 +439,20 @@ where
 	}
 }
 
+/// Converts an element of a JSON array, borrowing its strings.
+///
+/// The number handling is weird, and kept only for bug-for-bug compatibility: `5` is a uint in an array
+/// (`jwt.levels[0]`), but an int when looked up directly (`jwt.level`).
+fn json_element(element: &serde_json::Value) -> Value<'_> {
+	match element {
+		serde_json::Value::Number(n) => match n.as_u64() {
+			Some(n) => Value::UInt(n),
+			None => element.materialize(),
+		},
+		_ => element.materialize(),
+	}
+}
+
 impl DynamicType for serde_json::Value {
 	fn auto_materialize(&self) -> bool {
 		!matches!(
@@ -448,7 +474,9 @@ impl DynamicType for serde_json::Value {
 				}
 			},
 			serde_json::Value::String(v) => Value::String(StringValue::Borrowed(v.as_str())),
-			serde_json::Value::Array(v) => to_value(v).unwrap(),
+			serde_json::Value::Array(v) => Value::List(ListValue::PartiallyOwned(
+				v.iter().map(json_element).collect(),
+			)),
 			serde_json::Value::Object(v) => to_value(v).unwrap(),
 		}
 	}

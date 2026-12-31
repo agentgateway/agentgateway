@@ -4,10 +4,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+	"istio.io/istio/pkg/kube/krt"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/api"
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
+	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
+	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 
@@ -203,8 +209,12 @@ func TestModelProviderInlinePolicies(t *testing.T) {
 		Policies: &agentgateway.ModelPolicies{
 			Transformations: []agentgateway.FieldTransformation{{Field: "temperature", Expression: "0.5"}},
 			Auth:            &agentgateway.ModelBackendAuth{InlineKey: &apiKey},
-			Health:          &agentgateway.Health{UnhealthyCondition: new(agentgateway.CELExpression("response.code >= 500"))},
-			TLS:             &agentgateway.BackendTLS{InsecureSkipVerify: new(agentgateway.InsecureTLSModeAll)},
+			ExtAuth: &agentgateway.ExtAuth{
+				URL:  new(agentgateway.LongString("https://auth.example.com/check")),
+				HTTP: &agentgateway.AgentExtAuthHTTP{},
+			},
+			Health: &agentgateway.Health{UnhealthyCondition: new(agentgateway.CELExpression("response.code >= 500"))},
+			TLS:    &agentgateway.BackendTLS{InsecureSkipVerify: new(agentgateway.InsecureTLSModeAll)},
 			Headers: &agentgateway.HeaderModifiers{
 				Request:  &gwv1.HTTPHeaderFilter{Add: []gwv1.HTTPHeader{{Name: "x-model-request-policy", Value: "enabled"}}},
 				Response: &gwv1.HTTPHeaderFilter{Add: []gwv1.HTTPHeader{{Name: "x-model-response-policy", Value: "enabled"}}},
@@ -220,8 +230,8 @@ func TestModelProviderInlinePolicies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(provider.InlinePolicies) != 6 {
-		t.Fatalf("inline policies = %d, want 6", len(provider.InlinePolicies))
+	if len(provider.InlinePolicies) != 7 {
+		t.Fatalf("inline policies = %d, want 7", len(provider.InlinePolicies))
 	}
 	if provider.InlinePolicies[0].GetBackendTls() == nil {
 		t.Errorf("TLS policy = %#v, want backend TLS", provider.InlinePolicies[0])
@@ -235,6 +245,9 @@ func TestModelProviderInlinePolicies(t *testing.T) {
 	if provider.InlinePolicies[3].GetAuth() == nil {
 		t.Errorf("auth policy = %#v, want backend auth", provider.InlinePolicies[3])
 	}
+	if provider.InlinePolicies[4].GetExtAuthz() == nil {
+		t.Errorf("extAuth policy = %#v, want backend extAuthz", provider.InlinePolicies[4])
+	}
 	routePolicy, err := translateModelRouteAIPolicy(RouteContext{}, owner)
 	if err != nil {
 		t.Fatal(err)
@@ -242,11 +255,65 @@ func TestModelProviderInlinePolicies(t *testing.T) {
 	if got := routePolicy.GetTransformations()["temperature"]; got != "0.5" {
 		t.Errorf("temperature transformation = %q, want %q", got, "0.5")
 	}
-	if provider.InlinePolicies[4].GetRequestHeaderModifier() == nil {
-		t.Errorf("request header policy = %#v, want request header modifier", provider.InlinePolicies[4])
+	if provider.InlinePolicies[5].GetRequestHeaderModifier() == nil {
+		t.Errorf("request header policy = %#v, want request header modifier", provider.InlinePolicies[5])
 	}
-	if provider.InlinePolicies[5].GetResponseHeaderModifier() == nil {
-		t.Errorf("response header policy = %#v, want response header modifier", provider.InlinePolicies[5])
+	if provider.InlinePolicies[6].GetResponseHeaderModifier() == nil {
+		t.Errorf("response header policy = %#v, want response header modifier", provider.InlinePolicies[6])
+	}
+}
+
+func TestModelSourcePolicies(t *testing.T) {
+	gvk := schema.GroupVersionKind{Group: "test.example", Version: "v1", Kind: "TestModel"}
+	concrete := &agentgateway.AgentgatewayModel{Name: "primary", Namespace: "default"}
+	concrete.SetGroupVersionKind(gvk)
+	concrete.Spec.Provider = new(agentgateway.ModelProviderOpenAI)
+	concrete.Spec.Policies = &agentgateway.ModelPolicies{
+		TLS: &agentgateway.BackendTLS{InsecureSkipVerify: new(agentgateway.InsecureTLSModeAll)},
+	}
+	virtual := &agentgateway.AgentgatewayModel{Name: "virtual", Namespace: "default"}
+	virtual.SetGroupVersionKind(gvk)
+	target := agentgateway.FailoverModelTarget{}
+	target.ModelRef.Name = "primary"
+	virtual.Spec.VirtualModel = &agentgateway.VirtualModel{
+		Failover: &agentgateway.FailoverModelRouting{Targets: []agentgateway.FailoverModelTarget{target}},
+	}
+
+	extra := &api.BackendPolicySpec{Kind: &api.BackendPolicySpec_RequestHeaderModifier{RequestHeaderModifier: &api.HeaderModifier{}}}
+	source := plugins.ModelSource{
+		GVK:    gvk,
+		Models: krt.NewStaticCollection(nil, []*agentgateway.AgentgatewayModel{concrete, virtual}),
+		Policies: func(ctx plugins.PolicyCtx, model *agentgateway.AgentgatewayModel) ([]*api.BackendPolicySpec, error) {
+			require.Equal(t, gvk, ctx.SourceGVK)
+			require.Equal(t, concrete.Name, model.Name)
+			return []*api.BackendPolicySpec{extra}, nil
+		},
+		BackendReferences: func(_ krt.HandlerContext, model *agentgateway.AgentgatewayModel, add func(gwv1.BackendObjectReference)) {
+			require.Equal(t, concrete.Name, model.Name)
+			add(gwv1.BackendObjectReference{Name: "guard"})
+		},
+	}
+	parent := RouteParentReference{ParentGateway: types.NamespacedName{Namespace: "default", Name: "gw"}}
+	ctx := RouteContextInputs{
+		Collections: &plugins.AgwCollections{ModelSources: map[schema.GroupKind]plugins.ModelSource{gvk.GroupKind(): source}},
+	}.WithCtx(krt.TestingDummyContext{})
+
+	direct, err := modelConcreteBackend(ctx, concrete, parent, nil)
+	require.NoError(t, err)
+	failover, err := modelFailoverBackend(ctx, virtual, parent)
+	require.NoError(t, err)
+	for model, backend := range map[*agentgateway.AgentgatewayModel]*api.Backend{concrete: direct, virtual: failover} {
+		policies := backend.GetAi().GetProviderGroups()[0].GetProviders()[0].GetInlinePolicies()
+		require.Len(t, policies, 2)
+		require.NotNil(t, policies[0].GetBackendTls())
+		require.Same(t, extra, policies[1])
+
+		route := utils.TypedNamespacedName{Kind: gvk.Kind, Namespace: model.Namespace, Name: model.Name}
+		ctx.ParentRefs = krt.NewStaticCollection(nil, []RouteParentRefs{{Route: route, Refs: []RouteParentReference{parent}}})
+		refs := extractModelAncestorBackends(ctx, model)
+		require.Len(t, refs, 1)
+		require.Equal(t, route, refs[0].Source)
+		require.Equal(t, utils.TypedNamespacedName{Kind: "Service", Namespace: "default", Name: "guard"}, refs[0].Backend)
 	}
 }
 
@@ -288,6 +355,8 @@ func TestValidateModelBaseURL(t *testing.T) {
 	}{
 		{name: "public address", provider: agentgateway.ModelProviderOpenAI, baseURL: new(agentgateway.LongString("https://api.example.com/v1"))},
 		{name: "ollama requires base URL", provider: agentgateway.ModelProviderOllama, wantErr: "ollama requires baseURL"},
+		{name: "workersai requires base URL", provider: agentgateway.ModelProviderWorkersAI, wantErr: "workersai requires baseURL"},
+		{name: "workersai account URL", provider: agentgateway.ModelProviderWorkersAI, baseURL: new(agentgateway.LongString("https://api.cloudflare.com/client/v4/accounts/acct/ai/v1"))},
 		{name: "localhost", provider: agentgateway.ModelProviderOllama, baseURL: new(agentgateway.LongString("http://localhost:11434/v1")), wantErr: "cannot target localhost, loopback, link-local, or unspecified"},
 		{name: "loopback IPv4", provider: agentgateway.ModelProviderOpenAI, baseURL: new(agentgateway.LongString("https://127.0.0.1/v1")), wantErr: "cannot target localhost, loopback, link-local, or unspecified"},
 		{name: "loopback IPv6", provider: agentgateway.ModelProviderOpenAI, baseURL: new(agentgateway.LongString("https://[::1]/v1")), wantErr: "cannot target localhost, loopback, link-local, or unspecified"},

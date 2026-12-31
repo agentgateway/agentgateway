@@ -1,14 +1,12 @@
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { Breadcrumb, Button, Dropdown, Layout, Menu, type MenuProps } from 'antd';
+import { Button, Dropdown, Layout, Menu, type MenuProps } from 'antd';
 import {
 	BarChart3,
 	Bolt,
 	Bot,
-	Boxes,
 	Braces,
 	Cable,
 	ChevronDown,
-	ChevronRight,
 	Coins,
 	FileCode2,
 	GitFork,
@@ -30,14 +28,16 @@ import {
 	Sun,
 	UserRound
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { apiBase } from '@/api/base';
 import type { RuntimeUser } from '@/api/runtimeApi';
 import logoDark from '@/assets/agw-dark.svg';
 import logoLight from '@/assets/agw-light.svg';
+import { preloadEditors } from '@/components/lazyEditor';
 import { StatusBanner, Tooltip, useDismissiblePopover } from '@/components/Primitives';
 import { useConfigDumpMode, useRuntimeInfo } from '@/hooks';
+import { productVersion } from '@/productVersion';
 import { useTheme } from '@/theme';
 
 type NavItemConfig = {
@@ -45,7 +45,6 @@ type NavItemConfig = {
 	label: string;
 	icon: React.ComponentType<{ size?: number }>;
 	placeholder?: boolean;
-	groupStart?: boolean;
 	exact?: boolean;
 };
 
@@ -67,6 +66,9 @@ const projectLinks = [
 	}
 ] as const;
 
+// Module level, so remounts and StrictMode log the version once per page load.
+let versionLogged = false;
+
 export function Shell() {
 	const router = useRouterState();
 	const navigate = useNavigate();
@@ -75,6 +77,15 @@ export function Shell() {
 	const dumpMode = mode.data?.mode === 'dump';
 	const sections = runtime.data?.config;
 	const { theme, toggleTheme } = useTheme();
+	const build = runtime.data?.build;
+	const version = build ? productVersion(build.version, build.gitRevision) : null;
+	const logLine = version?.logLine;
+	useEffect(preloadEditors, []);
+	useEffect(() => {
+		if (!logLine || versionLogged) return;
+		versionLogged = true;
+		console.info(logLine);
+	}, [logLine]);
 	const navGroups = navigationGroups({
 		hasLlm: !dumpMode && (sections?.llm ?? true),
 		hasMcp: !dumpMode && (sections?.mcp ?? true),
@@ -87,7 +98,6 @@ export function Shell() {
 		.filter(item => navItemActive(item, router.location.pathname))
 		.sort((left, right) => right.to.length - left.to.length)[0];
 	const currentNav = matchedNav ?? nav[0];
-	const currentGroup = navGroups.find(group => group.items.includes(currentNav));
 	const CurrentIcon = currentNav.icon;
 	const selectedKeys = matchedNav && !matchedNav.placeholder ? [matchedNav.to] : [];
 	const menuItems: MenuProps['items'] = navGroups.map(group => ({
@@ -99,8 +109,7 @@ export function Shell() {
 			return {
 				key: item.to,
 				icon: <Icon size={17} />,
-				label: <Link to={item.to}>{item.label}</Link>,
-				className: item.groupStart ? 'nav-group-start' : undefined
+				label: <Link to={item.to}>{item.label}</Link>
 			};
 		})
 	}));
@@ -110,15 +119,25 @@ export function Shell() {
 	};
 
 	return (
-		<Layout className="app-shell" hasSider>
-			<Layout.Sider className="sidebar" width={220}>
-				<Link to="/" className="brand" aria-label="agentgateway home">
-					<img className="brand-logo brand-logo-light" src={logoLight} alt="agentgateway" />
-					<img className="brand-logo brand-logo-dark" src={logoDark} alt="agentgateway" />
-					{runtime.data?.build.version && (
-						<small title={runtime.data.build.gitRevision}>{runtime.data.build.version}</small>
+		<Layout className="app-shell">
+			<aside className="sidebar">
+				<div className="brand">
+					<Link to="/" aria-label="agentgateway home">
+						<img className="brand-logo brand-logo-light" src={logoLight} alt="agentgateway" />
+						<img className="brand-logo brand-logo-dark" src={logoDark} alt="agentgateway" />
+					</Link>
+					{version ? (
+						<Link
+							to="/settings/about"
+							className="brand-version"
+							title={version.tag ? `Version: ${version.tag}` : `Commit: ${version.commit} (local)`}
+						>
+							{version.value}
+						</Link>
+					) : (
+						<span className="brand-version" />
 					)}
-				</Link>
+				</div>
 				<nav className="nav-list" aria-label="Primary">
 					<Menu
 						mode="inline"
@@ -128,6 +147,20 @@ export function Shell() {
 						onClick={onNavClick}
 					/>
 				</nav>
+				<div className="mobile-nav">
+					<Dropdown
+						transitionName=""
+						trigger={['click']}
+						menu={{ items: menuItems, selectedKeys, onClick: onNavClick }}
+						classNames={{ root: 'mobile-nav-menu' }}
+					>
+						<Button type="text" className="mobile-nav-trigger" icon={<MenuIcon size={17} />}>
+							<CurrentIcon size={16} />
+							<span>{currentNav.label}</span>
+						</Button>
+					</Dropdown>
+				</div>
+				{runtime.data?.user && <UserMenu user={runtime.data.user} />}
 				<div className="sidebar-links">
 					{projectLinks.map(link => {
 						const Icon = link.icon;
@@ -144,44 +177,17 @@ export function Shell() {
 							</Tooltip>
 						);
 					})}
+					<Tooltip content="Toggle theme">
+						<Button
+							type="text"
+							aria-label="Toggle theme"
+							onClick={toggleTheme}
+							icon={theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+						/>
+					</Tooltip>
 				</div>
-			</Layout.Sider>
+			</aside>
 			<Layout className="main-area">
-				<Layout.Header className="topbar">
-					<div className="topbar-left">
-						<div className="mobile-nav">
-							<Dropdown
-								transitionName=""
-								trigger={['click']}
-								menu={{ items: menuItems, selectedKeys, onClick: onNavClick }}
-								classNames={{ root: 'mobile-nav-menu' }}
-							>
-								<Button className="mobile-nav-trigger" icon={<MenuIcon size={17} />}>
-									<CurrentIcon size={16} />
-									<span>{currentNav.label}</span>
-								</Button>
-							</Dropdown>
-						</div>
-						{matchedNav && currentGroup && (
-							<Breadcrumb
-								className="breadcrumb"
-								aria-label="Breadcrumb"
-								separator={<ChevronRight size={14} />}
-								items={[{ title: currentGroup.title }, { title: matchedNav.label }]}
-							/>
-						)}
-					</div>
-					<div className="topbar-controls">
-						{runtime.data?.user && <UserMenu user={runtime.data.user} />}
-						<Tooltip content="Toggle theme">
-							<Button
-								aria-label="Toggle theme"
-								onClick={toggleTheme}
-								icon={theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-							/>
-						</Tooltip>
-					</div>
-				</Layout.Header>
 				<Layout.Content className="content">
 					{runtime.data?.configReload && !runtime.data.configReload.synchronized && (
 						<StatusBanner state="warn" title="Configuration reload failed">
@@ -268,7 +274,7 @@ function navigationGroups(options: {
 	const groups: Array<{ title: string; items: readonly NavItemConfig[] }> = [
 		{
 			title: 'Gateway',
-			items: [{ to: '/', label: 'Home', icon: Home }]
+			items: [{ to: '/', label: 'Overview', icon: Home }]
 		}
 	];
 	if (!options.dumpMode) {
@@ -277,33 +283,12 @@ function navigationGroups(options: {
 			items: options.hasLlm
 				? [
 						{ to: '/llm/models', label: 'Models', icon: Bot },
-						{ to: '/llm/providers', label: 'Providers', icon: Boxes },
-
-						{
-							to: '/llm/policies',
-							label: 'Policies',
-							icon: Bolt,
-							groupStart: true
-						},
+						{ to: '/llm/policies', label: 'Policies', icon: Bolt },
 						{ to: '/llm/guardrails', label: 'Guardrails', icon: Shield },
-						{ to: '/llm/keys', label: 'Virtual API Keys', icon: KeyRound },
 						{ to: '/llm/costs', label: 'Costs', icon: Coins },
-
-						{
-							to: '/llm/analytics',
-							label: 'Analytics',
-							icon: BarChart3,
-							groupStart: true
-						},
+						{ to: '/llm/analytics', label: 'Analytics', icon: BarChart3 },
 						{ to: '/llm/logs', label: 'Logs', icon: ScrollText },
-
-						{
-							to: '/llm/client-setup',
-							label: 'Client Setup',
-							icon: Cable,
-							groupStart: true
-						},
-						{ to: '/llm/playground', label: 'Chat Playground', icon: Play }
+						{ to: '/llm/playground', label: 'LLM Playground', icon: Play }
 					]
 				: [
 						{
@@ -320,7 +305,7 @@ function navigationGroups(options: {
 				? [
 						{ to: '/mcp/servers', label: 'Servers', icon: Server },
 						{ to: '/mcp/policies', label: 'Policies', icon: ShieldCheck },
-						{ to: '/mcp/playground', label: 'Tool Playground', icon: Play }
+						{ to: '/mcp/playground', label: 'MCP Playground', icon: Play }
 					]
 				: [
 						{
@@ -331,12 +316,20 @@ function navigationGroups(options: {
 						}
 					]
 		});
+		groups.push({
+			title: 'Access',
+			items: [
+				{ to: '/access/api-keys', label: 'API Keys', icon: KeyRound },
+				{ to: '/access/authentication', label: 'Authentication', icon: ShieldCheck },
+				{ to: '/access/client-setup', label: 'Client Setup', icon: Cable }
+			]
+		});
 	} else {
 		groups.push({
 			title: 'LLM',
 			items: [
 				{ to: '/llm/models', label: 'Models', icon: Bot },
-				{ to: '/llm/client-setup', label: 'Client Setup', icon: Cable }
+				{ to: '/access/client-setup', label: 'Client Setup', icon: Cable }
 			]
 		});
 	}

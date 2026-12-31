@@ -164,7 +164,7 @@ output:
                           namespace: default
             name: backend
             openai: {}
-      key: default/guarded/backend.llm
+      key: default/guarded/backend,llm
       name:
         name: guarded
         namespace: default
@@ -181,7 +181,7 @@ output:
   resource:
     listener:
       bindKey: 80/default/internal-gateway
-      key: default/internal-gateway.llm
+      key: default/internal-gateway/llm
       name:
         gatewayName: internal-gateway
         gatewayNamespace: default
@@ -197,12 +197,12 @@ output:
           max_tokens: "256"
       concreteModel:
         backend:
-          backend: default/guarded/backend.llm
+          backend: default/guarded/backend,llm
         discoveryProvider: openai
         discoveryProviderConfig:
           openai: {}
-      key: default/guarded.llm
-      listenerKey: default/internal-gateway.llm
+      key: default/guarded,llm
+      listenerKey: default/internal-gateway/llm
       match:
         model: gpt-5-mini
 - gateway:
@@ -247,7 +247,7 @@ output:
             name: guarded
             openai:
               model: gpt-5-mini
-      key: default/ha/failover.llm
+      key: default/ha/failover,llm
       name:
         name: ha
         namespace: default
@@ -264,7 +264,7 @@ output:
   resource:
     listener:
       bindKey: 80/default/public-gateway
-      key: default/public-gateway.llm
+      key: default/public-gateway/llm
       name:
         gatewayName: public-gateway
         gatewayNamespace: default
@@ -275,8 +275,8 @@ output:
     Namespace: default
   resource:
     modelRoute:
-      key: default/entry.llm
-      listenerKey: default/public-gateway.llm
+      key: default/entry,llm
+      listenerKey: default/public-gateway/llm
       match:
         model: entry
       virtualModel:
@@ -288,21 +288,21 @@ output:
     Namespace: default
   resource:
     modelRoute:
-      key: default/ha.llm
-      listenerKey: default/public-gateway.llm
+      key: default/ha,llm
+      listenerKey: default/public-gateway/llm
       match:
         model: ha
       virtualModel:
         failover:
           backend:
-            backend: default/ha/failover.llm
+            backend: default/ha/failover,llm
 - gateway:
     Name: public-gateway
     Namespace: default
   resource:
     modelRoute:
-      key: default/pool.llm
-      listenerKey: default/public-gateway.llm
+      key: default/pool,llm
+      listenerKey: default/public-gateway/llm
       match:
         model: pool
       virtualModel:

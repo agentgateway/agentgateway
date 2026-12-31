@@ -118,8 +118,24 @@ output:
   resource:
     listener:
       bindKey: 443/default/example
+      hostname: bar.example.com
+      key: default/example/default/passthrough/tls-passthrough
+      name:
+        gatewayName: example
+        gatewayNamespace: default
+        listenerName: tls-passthrough
+        listenerSet:
+          name: passthrough
+          namespace: default
+      protocol: TLS
+- gateway:
+    Name: example
+    Namespace: default
+  resource:
+    listener:
+      bindKey: 443/default/example
       hostname: foo.example.com
-      key: default/example.https
+      key: default/example/https
       name:
         gatewayName: example
         gatewayNamespace: default
@@ -135,7 +151,7 @@ output:
     listener:
       bindKey: 9443/default/example
       hostname: https.example.com
-      key: default/example.https-first
+      key: default/example/https-first
       name:
         gatewayName: example
         gatewayNamespace: default
@@ -151,7 +167,7 @@ output:
     listener:
       bindKey: 8443/default/example
       hostname: https.example.com
-      key: default/example.https-second
+      key: default/example/https-second
       name:
         gatewayName: example
         gatewayNamespace: default
@@ -167,7 +183,7 @@ output:
     listener:
       bindKey: 8443/default/example
       hostname: tls.example.com
-      key: default/example.tls-first
+      key: default/example/tls-first
       name:
         gatewayName: example
         gatewayNamespace: default
@@ -180,27 +196,11 @@ output:
     listener:
       bindKey: 9443/default/example
       hostname: tls.example.com
-      key: default/example.tls-second
+      key: default/example/tls-second
       name:
         gatewayName: example
         gatewayNamespace: default
         listenerName: tls-second
-      protocol: TLS
-- gateway:
-    Name: example
-    Namespace: default
-  resource:
-    listener:
-      bindKey: 443/default/example
-      hostname: bar.example.com
-      key: default/passthrough.tls-passthrough
-      name:
-        gatewayName: example
-        gatewayNamespace: default
-        listenerName: tls-passthrough
-        listenerSet:
-          name: passthrough
-          namespace: default
       protocol: TLS
 status:
 - apiVersion: gateway.networking.k8s.io/v1

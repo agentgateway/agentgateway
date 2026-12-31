@@ -4,7 +4,8 @@ use std::path::{Component, Path, PathBuf, absolute};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail};
-use notify::{EventKind, RecursiveMode};
+use notify::{EventKind, EventKindMask, RecommendedWatcher, RecursiveMode};
+use notify_debouncer_full::RecommendedCache;
 use tokio::sync::mpsc;
 use tracing::warn;
 
@@ -33,6 +34,7 @@ pub struct WatchedFiles {
 pub struct WatchFilesOptions {
 	reload_on_disappearance: bool,
 	close_on_removal: bool,
+	debounce: Option<Duration>,
 }
 
 impl WatchFilesOptions {
@@ -43,6 +45,12 @@ impl WatchFilesOptions {
 
 	pub fn close_on_removal(mut self, close: bool) -> Self {
 		self.close_on_removal = close;
+		self
+	}
+
+	#[cfg(test)]
+	pub(crate) fn debounce(mut self, duration: Duration) -> Self {
+		self.debounce = Some(duration);
 		self
 	}
 }
@@ -76,13 +84,21 @@ pub fn watch_files_with_options(
 ) -> anyhow::Result<WatchedFiles> {
 	let (raw_tx, mut raw_rx) = mpsc::channel(1);
 
-	let mut watcher =
-		notify_debouncer_full::new_debouncer(Duration::from_millis(250), None, move |res| {
+	let notify_config =
+		notify::Config::default().with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE);
+	let debounce_config = notify_debouncer_full::Config::default()
+		.with_timeout(options.debounce.unwrap_or(Duration::from_millis(250)))
+		.with_notify_config(notify_config);
+	let mut watcher = notify_debouncer_full::new_debouncer_opt::<_, RecommendedWatcher, _>(
+		debounce_config,
+		move |res| {
 			futures::executor::block_on(async {
 				let _ = raw_tx.send(res).await;
 			})
-		})
-		.map_err(|e| anyhow!("failed to create file watcher: {e}"))?;
+		},
+		RecommendedCache::new(),
+	)
+	.map_err(|e| anyhow!("failed to create file watcher: {e}"))?;
 
 	let paths = paths
 		.iter()
@@ -258,6 +274,8 @@ fn notify_error_reason(e: &notify::Error) -> String {
 		notify::ErrorKind::WatchNotFound => "No watch was found.".to_string(),
 		notify::ErrorKind::InvalidConfig(config) => format!("Invalid configuration: {config:?}"),
 		notify::ErrorKind::MaxFilesWatch => "OS file watch limit reached.".to_string(),
+		notify::ErrorKind::WatchStartFailed => "Failed to start watching.".to_string(),
+		kind => format!("{kind:?}"),
 	}
 }
 
@@ -647,7 +665,11 @@ mod tests {
 		symlink("..2024", dir.path().join("..data")).unwrap();
 		symlink("..data/price.json", dir.path().join("price.json")).unwrap();
 
-		let mut watched = watch_files(vec![dir.path().join("price.json")]).unwrap();
+		let mut watched = watch_files_with_options(
+			vec![dir.path().join("price.json")],
+			WatchFilesOptions::default().debounce(Duration::from_millis(10)),
+		)
+		.unwrap();
 
 		fs_err::tokio::create_dir(&v2).await.unwrap();
 		fs_err::tokio::write(v2.join("price.json"), "{\"version\":2}")

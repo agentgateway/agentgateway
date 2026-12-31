@@ -1,94 +1,11 @@
-import { Checkbox, Input, InputNumber } from 'antd';
+import { Checkbox, InputNumber } from 'antd';
 
 import { MiniMonacoEditor } from '@/components/MiniMonacoEditor';
 import { Field, FieldGroup } from '@/components/Primitives';
-import type {
-	HeaderModifier,
-	LocalEviction,
-	LocalHealthPolicy,
-	PromptCachingConfig
-} from '@/gateway-config';
-import { ListEditor } from '@/policies/ListEditor';
-import { KeyValueEditor } from '@/policies/PolicyFormControls';
+import type { PromptCachingConfig } from '@/gateway-config';
+import type { HeaderRow } from '@/policies/TransformationFields';
 import type { SchemaHelp } from '@/schemaHelp';
 import type { LlmModel } from '@/types';
-
-export function HealthPolicyEditor(props: {
-	health: LlmModel['health'] | null | undefined;
-	help: SchemaHelp;
-	onChange: (value: LlmModel['health'] | null) => void;
-}) {
-	const health = props.health ?? {};
-	const eviction = health.eviction ?? {};
-
-	function patchHealth(value: Partial<NonNullable<LlmModel['health']>>) {
-		props.onChange({ ...health, ...value });
-	}
-
-	function patchEviction(value: Partial<NonNullable<NonNullable<LlmModel['health']>['eviction']>>) {
-		patchHealth({ eviction: { ...eviction, ...value } });
-	}
-
-	return (
-		<div className="policy-editor-stack compact">
-			<FieldGroup
-				label="Unhealthy expression"
-				tooltip={props.help.field<LocalHealthPolicy>('LocalHealthPolicy', 'unhealthyExpression')}
-				hint="Leave empty to use default 5xx and connection failure handling."
-			>
-				<MiniMonacoEditor
-					language="cel"
-					value={health.unhealthyExpression ?? ''}
-					onChange={value => patchHealth({ unhealthyExpression: value || null })}
-					placeholder="response.code >= 500"
-				/>
-			</FieldGroup>
-			<div className="form-grid">
-				<Field
-					label="Eviction duration"
-					tooltip={props.help.field<LocalEviction>('LocalEviction', 'duration')}
-				>
-					<Input
-						value={eviction.duration ?? ''}
-						onChange={event => patchEviction({ duration: event.target.value || null })}
-						placeholder="30s"
-					/>
-				</Field>
-				<Field
-					label="Consecutive failures"
-					tooltip={props.help.field<LocalEviction>('LocalEviction', 'consecutiveFailures')}
-				>
-					<InputNumber
-						min={1}
-						value={eviction.consecutiveFailures ?? null}
-						onChange={value => patchEviction({ consecutiveFailures: value })}
-						placeholder="3"
-					/>
-				</Field>
-				<Field
-					label="Health threshold"
-					tooltip={props.help.field<LocalEviction>('LocalEviction', 'healthThreshold')}
-				>
-					<InputNumber
-						value={eviction.healthThreshold ?? null}
-						onChange={value => patchEviction({ healthThreshold: value })}
-						placeholder="0.5"
-					/>
-				</Field>
-				<Field
-					label="Restore health"
-					tooltip={props.help.field<LocalEviction>('LocalEviction', 'restoreHealth')}
-				>
-					<InputNumber
-						value={eviction.restoreHealth ?? null}
-						onChange={value => patchEviction({ restoreHealth: value })}
-						placeholder="1"
-					/>
-				</Field>
-			</div>
-		</div>
-	);
-}
 
 export function YamlMappingEditor(props: {
 	label: string;
@@ -106,41 +23,6 @@ export function YamlMappingEditor(props: {
 				placeholder={props.placeholder}
 			/>
 		</FieldGroup>
-	);
-}
-
-export function HeaderModifierEditor(props: {
-	value: LlmModel['requestHeaders'] | LlmModel['responseHeaders'] | null | undefined;
-	help: SchemaHelp;
-	onChange: (value: LlmModel['requestHeaders'] | null) => void;
-}) {
-	const value = props.value ?? {};
-	return (
-		<div className="policy-editor-stack compact">
-			<KeyValueEditor
-				label="Add headers"
-				tooltip={props.help.field<HeaderModifier>('HeaderModifier', 'add')}
-				values={value.add ?? {}}
-				keyPlaceholder="x-header"
-				valuePlaceholder="value"
-				onChange={add => props.onChange({ ...value, add })}
-			/>
-			<KeyValueEditor
-				label="Set headers"
-				tooltip={props.help.field<HeaderModifier>('HeaderModifier', 'set')}
-				values={value.set ?? {}}
-				keyPlaceholder="x-header"
-				valuePlaceholder="value"
-				onChange={set => props.onChange({ ...value, set })}
-			/>
-			<ListEditor
-				label="Remove headers"
-				tooltip={props.help.field<HeaderModifier>('HeaderModifier', 'remove')}
-				values={value.remove ?? []}
-				placeholder="x-header"
-				onChange={remove => props.onChange({ ...value, remove })}
-			/>
-		</div>
 	);
 }
 
@@ -206,7 +88,7 @@ export function PromptCachingEditor(props: {
 }
 
 export function healthSummary(health: LlmModel['health'] | null | undefined) {
-	if (!health) return 'No health policy configured';
+	if (!health) return;
 	const parts = [
 		health.unhealthyExpression ? 'custom expression' : null,
 		health.eviction?.duration ? `evict ${health.eviction.duration}` : null,
@@ -215,20 +97,14 @@ export function healthSummary(health: LlmModel['health'] | null | undefined) {
 	return parts.join(', ') || 'Default unhealthy detection configured';
 }
 
-export function headerModifierSummary(
-	value: LlmModel['requestHeaders'] | LlmModel['responseHeaders'] | null | undefined,
-	label: 'request' | 'response'
-) {
-	const count =
-		Object.keys(value?.add ?? {}).length +
-		Object.keys(value?.set ?? {}).length +
-		(value?.remove?.length ?? 0);
-	if (count === 0) return `No ${label} header changes configured`;
+export function headerModifierSummary(rows: HeaderRow[]) {
+	const count = rows.filter(row => row.name.trim()).length;
+	if (!count) return;
 	return `${count} ${count === 1 ? 'header change' : 'header changes'} configured`;
 }
 
 export function promptCachingSummary(value: LlmModel['promptCaching'] | null | undefined) {
-	if (!value) return 'No prompt caching configured';
+	if (!value) return;
 	const scopes = [
 		value.cacheSystem ? 'system' : null,
 		value.cacheMessages ? 'messages' : null,

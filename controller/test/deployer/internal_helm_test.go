@@ -84,12 +84,10 @@ wIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBtestcertdata
 					"default workload should render a Deployment")
 				assert.NotContains(t, outputYaml, "kind: DaemonSet",
 					"default workload should not render a DaemonSet")
-				assert.Contains(t, outputYaml, "name: SESSION_KEY",
-					"deployment should inject the managed session key via env")
-				assert.Contains(t, outputYaml, "secretKeyRef:",
-					"deployment should reference the session key Secret from env")
-				assert.Contains(t, outputYaml, "name: gw-session-key",
-					"deployment should reference the controller-managed session key Secret")
+				assert.NotContains(t, outputYaml, "secretKeyRef:",
+					"deployment should not reference Secrets from env")
+				assert.Contains(t, outputYaml, "secretName: gw-session-key",
+					"deployment should mount the controller-managed session key Secret")
 				assert.NotContains(t, outputYaml, "kind: Secret",
 					"the session key Secret is created directly, not applied with the rendered objects")
 				assert.Contains(t, outputYaml, "checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737",
@@ -127,6 +125,17 @@ wIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQBtestcertdata
 		{
 			Name:      "agentgateway with env vars",
 			InputFile: "agentgateway-env",
+		},
+		{
+			Name:      "agentgateway with user-provided session and OIDC cookie keys",
+			InputFile: "agentgateway-user-keys",
+			Validate: func(t *testing.T, outputYaml string) {
+				t.Helper()
+				assert.NotContains(t, outputYaml, "checksum/session-key",
+					"user-provided keys should not use the managed session key Secret")
+				assert.NotContains(t, outputYaml, "checksum/oidc-cookie-key",
+					"user-provided keys should not use the managed OIDC cookie key Secret")
+			},
 		},
 		{
 			Name:      "agentgateway with shutdown configuration",

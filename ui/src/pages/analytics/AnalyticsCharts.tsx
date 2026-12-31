@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 
 import { formatNumber } from '@/components/Primitives';
+import { formatUsd, formatUsdTick, usdAxisTicks } from '@/pages/analytics/formatUsd';
 import type { AnalyticsGroup, AnalyticsTimeBucket, LogFilters, TimeRange } from '@/types';
 
 export type AnalyticsDimension = 'model' | 'user' | 'group' | 'provider' | 'userAgent';
@@ -34,6 +35,7 @@ export function AnalyticsTimelineChart(props: {
 	measure: AnalyticsMeasure;
 }) {
 	const xTicks = analyticsAxisTicks(props.data);
+	const costAxis = props.measure === 'cost' ? timelineCostAxis(props.data, props.series) : null;
 	return (
 		<div className="analytics-chart-frame">
 			{props.data.length ? null : (
@@ -54,13 +56,18 @@ export function AnalyticsTimelineChart(props: {
 						tickLine={false}
 					/>
 					<YAxis
-						allowDecimals={props.measure !== 'cost'}
+						allowDecimals
 						axisLine={false}
-						domain={props.measure === 'cost' ? [0, costAxisMax] : undefined}
+						domain={costAxis ? [0, costAxis.ticks[costAxis.ticks.length - 1]] : undefined}
 						tick={{ fill: 'var(--muted)', fontSize: 12, fontWeight: 500 }}
-						tickFormatter={value => formatAxisNumber(value, props.measure)}
+						tickFormatter={value =>
+							costAxis
+								? formatUsdTick(Number(value), costAxis.fractionDigits)
+								: formatAxisNumber(value)
+						}
 						tickLine={false}
-						width={54}
+						ticks={costAxis?.ticks}
+						width={costAxis?.width ?? 54}
 					/>
 					<RechartsTooltip
 						content={<AnalyticsTimelineTooltip measure={props.measure} series={props.series} />}
@@ -627,26 +634,26 @@ function truncateBreakdownLabel(value: unknown) {
 	return text.length > 30 ? `${text.slice(0, 29)}…` : text;
 }
 
-function formatAxisNumber(value: unknown, measure: AnalyticsMeasure = 'tokens') {
+function formatAxisNumber(value: unknown) {
 	const number = Number(value);
 	if (!Number.isFinite(number)) return '';
-	if (measure === 'cost') return formatAxisCost(number);
 	if (Math.abs(number) >= 1_000_000)
 		return `${(number / 1_000_000).toFixed(number >= 10_000_000 ? 0 : 1)}M`;
 	if (Math.abs(number) >= 1_000) return `${(number / 1_000).toFixed(number >= 10_000 ? 0 : 1)}k`;
 	return formatNumber(number);
 }
 
-function costAxisMax(dataMax: unknown) {
-	const max = Number(dataMax);
-	if (!Number.isFinite(max) || max <= 0) return 1;
-	if (max >= 1) return Math.ceil(max);
-	return Math.ceil(max * 100) / 100;
-}
-
-function formatAxisCost(value: number) {
-	if (Math.abs(value) >= 1 && Number.isInteger(value)) return `$${value.toFixed(0)}`;
-	return `$${value.toFixed(2)}`;
+function timelineCostAxis(data: AnalyticsTimelineRow[], series: Array<{ key: string }>) {
+	const max = Math.max(
+		0,
+		...data.map(row => series.reduce((sum, item) => sum + (Number(row[item.key]) || 0), 0))
+	);
+	const axis = usdAxisTicks(max);
+	const longest = Math.max(
+		...axis.ticks.map(tick => formatUsdTick(tick, axis.fractionDigits).length)
+	);
+	// About 7px per 12px tabular character, plus the tick margin.
+	return { ...axis, width: Math.max(54, longest * 7 + 14) };
 }
 
 function measureLabel(measure: AnalyticsMeasure) {
@@ -656,7 +663,7 @@ function measureLabel(measure: AnalyticsMeasure) {
 }
 
 function formatMeasureValue(value: number, measure: AnalyticsMeasure) {
-	if (measure === 'cost') return `$${value.toFixed(2)}`;
+	if (measure === 'cost') return formatUsd(value);
 	return formatNumber(value);
 }
 

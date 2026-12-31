@@ -1,6 +1,7 @@
 package remotehttp_test
 
 import (
+	"crypto/tls"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -28,7 +29,7 @@ func TestResolve(t *testing.T) {
 		wantURL             string
 		wantProxyURL        string
 		wantTLSConfig       bool
-		wantProxyTLSConfig  bool
+		wantProxyTLSConfig  *tls.Config
 		wantVerification    agentgateway.InsecureTLSMode
 		wantServerName      string
 		wantCABundleHash    bool
@@ -162,6 +163,54 @@ func TestResolve(t *testing.T) {
 			wantServerName:   "port.example.com",
 		},
 		{
+			name: "service port policy without tls does not hide service policy with tls",
+			inputs: []any{
+				testService([]corev1.ServicePort{
+					{Name: "https", Port: 8443},
+				}),
+				&agentgateway.AgentgatewayPolicy{
+					Name:              "whole-service-tls",
+					Namespace:         "default",
+					CreationTimestamp: metav1.Unix(20, 0),
+					Spec: agentgateway.AgentgatewayPolicySpec{
+						TargetRefs: []agentgateway.LocalPolicyTargetReferenceWithSectionName{{
+							Group: gwv1.Group(""),
+							Kind:  gwv1.Kind("Service"),
+							Name:  gwv1.ObjectName("oauth2-discovery"),
+						}},
+						Backend: &agentgateway.BackendFull{
+							TLS: &agentgateway.BackendTLS{Sni: new(agentgateway.SNI("whole.example.com"))},
+						},
+					},
+				},
+				&agentgateway.AgentgatewayPolicy{
+					Name:              "port-specific-http",
+					Namespace:         "default",
+					CreationTimestamp: metav1.Unix(10, 0),
+					Spec: agentgateway.AgentgatewayPolicySpec{
+						TargetRefs: []agentgateway.LocalPolicyTargetReferenceWithSectionName{{
+							Group:       gwv1.Group(""),
+							Kind:        gwv1.Kind("Service"),
+							Name:        gwv1.ObjectName("oauth2-discovery"),
+							SectionName: new(gwv1.SectionName("8443")),
+						}},
+						Backend: &agentgateway.BackendFull{
+							HTTP: &agentgateway.BackendHTTP{},
+						},
+					},
+				},
+			},
+			backendRef: gwv1.BackendObjectReference{
+				Name: gwv1.ObjectName("oauth2-discovery"),
+				Kind: new(gwv1.Kind("Service")),
+				Port: new(gwv1.PortNumber(8443)),
+			},
+			wantURL:          "https://oauth2-discovery.default.svc.cluster.local:8443/",
+			wantTLSConfig:    true,
+			wantVerification: "",
+			wantServerName:   "whole.example.com",
+		},
+		{
 			name: "service backend tls policy supports named port section match",
 			inputs: []any{
 				testService([]corev1.ServicePort{
@@ -286,7 +335,10 @@ func TestResolve(t *testing.T) {
 					Spec: agentgateway.AgentgatewayBackendSpec{
 						Static: &agentgateway.StaticBackend{Host: "idp.example.com", Port: 443},
 						Policies: &agentgateway.BackendFull{
-							TLS: &agentgateway.BackendTLS{},
+							TLS: &agentgateway.BackendTLS{
+								InsecureSkipVerify: new(agentgateway.InsecureTLSModeAll),
+								Sni:                new(agentgateway.SNI("idp.internal")),
+							},
 							Tunnel: &agentgateway.BackendTunnel{
 								URL: new("https://proxy.internal.example.com:8443"),
 							},
@@ -302,6 +354,46 @@ func TestResolve(t *testing.T) {
 			wantURL:       "https://idp.example.com:443/",
 			wantProxyURL:  "https://proxy.internal.example.com:8443",
 			wantTLSConfig: true,
+			wantProxyTLSConfig: &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				ServerName: "proxy.internal.example.com",
+			},
+			wantVerification: agentgateway.InsecureTLSModeAll,
+			wantServerName:   "idp.internal",
+		},
+		{
+			name: "backend with inline tunnel proxy URL using an IPv6 literal and default port",
+			inputs: []any{
+				&agentgateway.AgentgatewayBackend{
+					Name: "idp-jwks", Namespace: "default",
+					Spec: agentgateway.AgentgatewayBackendSpec{
+						Static: &agentgateway.StaticBackend{Host: "idp.example.com", Port: 443},
+						Policies: &agentgateway.BackendFull{
+							TLS: &agentgateway.BackendTLS{
+								InsecureSkipVerify: new(agentgateway.InsecureTLSModeAll),
+								Sni:                new(agentgateway.SNI("idp.internal")),
+							},
+							Tunnel: &agentgateway.BackendTunnel{
+								URL: new("https://[2001:db8::1]"),
+							},
+						},
+					},
+				},
+			},
+			backendRef: gwv1.BackendObjectReference{
+				Name:  gwv1.ObjectName("idp-jwks"),
+				Group: new(gwv1.Group(wellknown.AgentgatewayBackendGVK.Group)),
+				Kind:  new(gwv1.Kind(wellknown.AgentgatewayBackendGVK.Kind)),
+			},
+			wantURL:       "https://idp.example.com:443/",
+			wantProxyURL:  "https://[2001:db8::1]:443",
+			wantTLSConfig: true,
+			wantProxyTLSConfig: &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				ServerName: "2001:db8::1",
+			},
+			wantVerification: agentgateway.InsecureTLSModeAll,
+			wantServerName:   "idp.internal",
 		},
 		{
 			name: "backend with tunnel proxy resolves proxy TLS when proxy backend has TLS policy",
@@ -339,10 +431,13 @@ func TestResolve(t *testing.T) {
 				Group: new(gwv1.Group(wellknown.AgentgatewayBackendGVK.Group)),
 				Kind:  new(gwv1.Kind(wellknown.AgentgatewayBackendGVK.Kind)),
 			},
-			wantURL:            "https://idp.example.com:443/",
-			wantProxyURL:       "https://proxy.internal.example.com:8443",
-			wantTLSConfig:      true,
-			wantProxyTLSConfig: true,
+			wantURL:       "https://idp.example.com:443/",
+			wantProxyURL:  "https://proxy.internal.example.com:8443",
+			wantTLSConfig: true,
+			wantProxyTLSConfig: &tls.Config{
+				InsecureSkipVerify: true, //nolint:gosec // test only
+				MinVersion:         tls.VersionTLS12,
+			},
 		},
 		{
 			name: "service hashes ca bundle into resolved transport",
@@ -409,10 +504,9 @@ func TestResolve(t *testing.T) {
 			require.NotNil(t, resolved.TLSConfig)
 			require.Equal(t, tt.wantServerName, resolved.TLSConfig.ServerName)
 			require.Equal(t, tt.wantVerifyConnCheck, resolved.TLSConfig.VerifyConnection != nil)
-			if tt.wantProxyTLSConfig {
-				require.NotNil(t, resolved.ProxyTLSConfig)
-			} else {
-				require.Nil(t, resolved.ProxyTLSConfig)
+			require.Equal(t, tt.wantProxyTLSConfig, resolved.ProxyTLSConfig)
+			if tt.wantProxyTLSConfig != nil {
+				require.Equal(t, tt.wantProxyTLSConfig.ServerName, resolved.Target.ProxyTransport.ServerName)
 			}
 		})
 	}

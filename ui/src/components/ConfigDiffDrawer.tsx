@@ -1,16 +1,17 @@
-import { DiffEditor } from '@monaco-editor/react';
-import { Button } from 'antd';
-import { FileText, Save } from 'lucide-react';
+import { Button, Dropdown, type MenuProps, message, Space } from 'antd';
+import { ChevronDown, FileText, Save } from 'lucide-react';
 import { type ReactNode, useContext, useId, useState } from 'react';
 
-import { Drawer, DrawerCheckContext, Tooltip } from '@/components/Primitives';
+import { lazyEditor } from '@/components/lazyEditor';
+import { Drawer, DrawerCheckContext, ReasonButton, Tooltip } from '@/components/Primitives';
 import { cloneConfig } from '@/config';
-import { configureConfigYamlMonaco } from '@/configMonaco';
 import { allowNextHybridFileWrite, useHybridFileWriteOverrideKeys, useRuntimeInfo } from '@/hooks';
-import { monacoTheme } from '@/monacoWorkers';
 import { toYamlText } from '@/policies/policyUtils';
-import { useTheme } from '@/theme';
 import type { GatewayConfig } from '@/types';
+
+const ConfigDiffMonaco = lazyEditor(() =>
+	import('@/components/ConfigDiffMonaco').then(module => module.ConfigDiffMonaco)
+);
 
 const hybridFileWriteMessage =
 	'File configuration is read-only in hybrid mode. Copy this diff and update the configuration file directly.';
@@ -18,10 +19,15 @@ const hybridFileWriteOverrideMessage =
 	'Override active. Click to write this change to the configuration file.';
 
 export function ConfigSaveButton(props: {
-	children: ReactNode;
+	saveMenu?: MenuProps;
+	children?: ReactNode;
+	// Icon-only; the label is its accessible name and tooltip.
+	danger?: { icon: ReactNode; label: string };
 	disabled?: boolean;
 	allowHybridWrite?: boolean;
 	hybridFileWriteMessage?: string;
+	// Makes this the form's submit button, so Enter in the form goes through the same checks.
+	form?: string;
 	onClick: () => void;
 }) {
 	const runtime = useRuntimeInfo();
@@ -30,12 +36,19 @@ export function ConfigSaveButton(props: {
 		runtime.data?.ui.configStoreMode === 'hybrid' && !props.allowHybridWrite;
 	// Blocked saves look disabled without hover colours; the override keys make them clickable.
 	const blocked = fileWriteDisabled && !overrideKeysActive;
-	const button = (
+	const reasonId = useId();
+	const primary = (
 		<Button
-			type="primary"
+			type={props.danger ? 'default' : 'primary'}
+			danger={Boolean(props.danger)}
+			icon={props.danger?.icon}
+			aria-label={props.danger?.label}
 			style={blocked ? { opacity: 0.6, pointerEvents: 'none' } : undefined}
 			disabled={props.disabled}
 			aria-disabled={fileWriteDisabled}
+			aria-describedby={fileWriteDisabled ? reasonId : undefined}
+			htmlType={props.form ? 'submit' : 'button'}
+			form={props.form}
 			onClick={event => {
 				if (fileWriteDisabled) {
 					if ((!event.ctrlKey && !event.metaKey) || !event.shiftKey) return;
@@ -47,18 +60,42 @@ export function ConfigSaveButton(props: {
 			{props.children}
 		</Button>
 	);
-	if (!fileWriteDisabled) return button;
+	const button = props.saveMenu ? (
+		<Space.Compact style={{ maxWidth: '100%' }}>
+			{primary}
+			<Dropdown
+				menu={props.saveMenu}
+				trigger={['click']}
+				placement="topRight"
+				disabled={props.disabled || blocked}
+			>
+				<Button
+					type="primary"
+					aria-label="Choose save action"
+					aria-haspopup="menu"
+					icon={<ChevronDown size={15} />}
+				/>
+			</Dropdown>
+		</Space.Compact>
+	) : (
+		primary
+	);
+	const tooltip = !fileWriteDisabled
+		? props.danger?.label
+		: overrideKeysActive
+			? hybridFileWriteOverrideMessage
+			: (props.hybridFileWriteMessage ?? hybridFileWriteMessage);
+	if (!tooltip) return button;
 	return (
-		<Tooltip
-			content={
-				overrideKeysActive
-					? hybridFileWriteOverrideMessage
-					: (props.hybridFileWriteMessage ?? hybridFileWriteMessage)
-			}
-		>
+		<Tooltip content={tooltip}>
 			<span style={{ display: 'inline-flex', cursor: blocked ? 'not-allowed' : undefined }}>
 				{button}
 			</span>
+			{fileWriteDisabled ? (
+				<span id={reasonId} className="visually-hidden">
+					{tooltip}
+				</span>
+			) : null}
 		</Tooltip>
 	);
 }
@@ -85,20 +122,24 @@ export function ConfigDiffDrawer(props: {
 	modified: string;
 	saving?: boolean;
 	allowHybridWrite?: boolean;
+	saveLabel?: string;
+	saveMenu?: MenuProps;
+	// A failed save, shown in the drawer since it covers the page.
+	error?: string | null;
 	onClose: () => void;
 	onSave?: () => void;
 }) {
 	const modelId = useId();
-	const { theme } = useTheme();
 	const modelPath = `inmemory://config-diff/${encodeURIComponent(props.title)}/${encodeURIComponent(modelId)}`;
 	const saveButton = props.onSave ? (
 		<ConfigSaveButton
+			saveMenu={props.saveMenu}
 			disabled={props.saving}
 			allowHybridWrite={props.allowHybridWrite}
 			onClick={props.onSave}
 		>
 			<Save size={16} />
-			Save
+			{props.saveLabel ?? 'Save'}
 		</ConfigSaveButton>
 	) : null;
 	return (
@@ -106,6 +147,7 @@ export function ConfigDiffDrawer(props: {
 			title={props.title}
 			variant="nested"
 			onClose={props.onClose}
+			error={props.error}
 			footer={
 				<div className="button-row">
 					<Button onClick={props.onClose}>Close</Button>
@@ -114,36 +156,10 @@ export function ConfigDiffDrawer(props: {
 			}
 		>
 			<div className="editor-wrap config-diff-editor">
-				<DiffEditor
-					beforeMount={configureConfigYamlMonaco}
-					language="yaml"
+				<ConfigDiffMonaco
+					modelPath={modelPath}
 					original={props.original}
 					modified={props.modified}
-					originalModelPath={`${modelPath}/original.yaml`}
-					modifiedModelPath={`${modelPath}/modified.yaml`}
-					keepCurrentOriginalModel
-					keepCurrentModifiedModel
-					theme={monacoTheme(theme)}
-					options={{
-						automaticLayout: true,
-						copyWithSyntaxHighlighting: false,
-						fontSize: 13,
-						minimap: { enabled: false },
-						originalEditable: false,
-						readOnly: true,
-						renderSideBySide: true,
-						hideUnchangedRegions: {
-							enabled: true
-						},
-						overviewRulerLanes: 0,
-						scrollbar: {
-							vertical: 'hidden',
-							verticalScrollbarSize: 0,
-							alwaysConsumeMouseWheel: false
-						},
-						scrollBeyondLastLine: false,
-						wordWrap: 'off'
-					}}
 				/>
 			</div>
 		</Drawer>
@@ -158,10 +174,12 @@ export function ConfigDiffSaveActions(props: {
 		| (() => { original: unknown; modified: unknown });
 	diffTitle: string;
 	saveLabel: string;
+	saveMenu?: MenuProps;
 	saving?: boolean;
 	saveDisabled?: boolean;
 	hybridFileWriteMessage?: string;
 	diffDisabled?: boolean;
+	form?: string;
 	onCancel?: () => void;
 	onSave: () => void;
 	beforeDiff?: () => boolean;
@@ -195,29 +213,33 @@ export function ConfigDiffSaveActions(props: {
 		}
 		if (!props.config || !props.applyDiff) return;
 		const modified = cloneConfig(props.config);
-		props.applyDiff(modified);
+		try {
+			props.applyDiff(modified);
+		} catch (error) {
+			void message.error(error instanceof Error ? error.message : 'Could not preview changes.');
+			return;
+		}
 		setDiff(configDiffText(props.config, modified));
 	}
-
-	const diffButton = (
-		<Button
-			icon={<FileText size={16} />}
-			disabled={props.saving || !canDiff || props.diffDisabled || props.saveDisabled}
-			onClick={viewDiff}
-		>
-			View diff
-		</Button>
-	);
 
 	return (
 		<>
 			<div className="button-row">
 				{props.onCancel ? <Button onClick={props.onCancel}>Cancel</Button> : null}
-				{props.diffDisabled ? <Tooltip content="No diff">{diffButton}</Tooltip> : diffButton}
+				<ReasonButton
+					icon={<FileText size={16} />}
+					disabled={props.saving || !canDiff || props.diffDisabled || props.saveDisabled}
+					reason={props.diffDisabled ? 'No diff' : undefined}
+					onClick={viewDiff}
+				>
+					View diff
+				</ReasonButton>
 				<ConfigSaveButton
+					saveMenu={props.saveMenu}
 					disabled={props.saving || props.saveDisabled}
 					allowHybridWrite={allowHybridWrite}
 					hybridFileWriteMessage={props.hybridFileWriteMessage}
+					form={props.form}
 					onClick={save}
 				>
 					<Save size={16} />
@@ -231,6 +253,8 @@ export function ConfigDiffSaveActions(props: {
 					modified={diff.modified}
 					saving={props.saving}
 					allowHybridWrite={allowHybridWrite}
+					saveLabel={props.saveLabel}
+					saveMenu={props.saveMenu}
 					onClose={() => setDiff(null)}
 					onSave={() => {
 						setDiff(null);

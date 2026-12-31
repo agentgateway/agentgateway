@@ -270,6 +270,7 @@ mod tests {
 						token: Some("Bearer proxy-secret".parse().unwrap()),
 						connect_headers: vec![],
 						connect: false,
+						dynamic_backend: false,
 					},
 				)
 				.into(),

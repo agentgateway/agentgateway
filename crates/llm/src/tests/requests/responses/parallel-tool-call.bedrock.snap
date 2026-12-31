@@ -146,5 +146,10 @@ info:
         "content": "How is the weather in Columbus and New York?"
       }
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "input[3].arguments"
+    ]
   }
 }

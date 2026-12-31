@@ -62,8 +62,8 @@ output:
             hostname: invalid-epp-fail-open-pool.default.inference.cluster.local
             namespace: default
         weight: 1
-      key: default/invalid-epp-fail-open-route.00.http
-      listenerKey: default/test-gateway.http
+      key: default/invalid-epp-fail-open-route,00,http
+      listenerKey: default/test-gateway/http
       name:
         kind: HTTPRoute
         name: invalid-epp-fail-open-route

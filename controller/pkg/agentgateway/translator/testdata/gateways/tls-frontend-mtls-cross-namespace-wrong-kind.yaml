@@ -92,7 +92,7 @@ output:
   resource:
     listener:
       bindKey: 443/default/test-gateway
-      key: default/test-gateway.https
+      key: default/test-gateway/https
       name:
         gatewayName: test-gateway
         gatewayNamespace: default

@@ -25,6 +25,13 @@ macro_rules! impl_conversions {
                         })
                     }
                 }
+
+                fn from_owned_value(value: Value<'a>) -> Result<Self, ExecutionError> {
+                    match value {
+                        $value_variant(v) => Ok(v),
+                        value => Self::from_value(&value),
+                    }
+                }
             }
 
             impl<'a> FromValue<'a> for Option<$target_type> {

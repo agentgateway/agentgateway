@@ -18,18 +18,21 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/api/v1alpha1/agentgateway"
 	agwplugins "github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/deployer/strategicpatch"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/collections"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
 
-const sessionKeyEnvVar = "SESSION_KEY"
+const (
+	sessionKeyEnvVar    = "SESSION_KEY"
+	oidcCookieKeyEnvVar = "OIDC_COOKIE_SECRET"
+)
 
 var defaultResourceRequests = corev1.ResourceList{
 	corev1.ResourceCPU:    resource.MustParse("100m"),
@@ -247,7 +250,7 @@ func UsesManagedSessionKey(envs []corev1.EnvVar) bool {
 // This is called after rendering the helm chart.
 // It returns the (potentially modified) slice of objects, as new objects may be added
 // (e.g., PodDisruptionBudget, HorizontalPodAutoscaler).
-func (a *AgentgatewayParametersApplier) ApplyOverlaysToObjects(objs []client.Object) ([]client.Object, error) {
+func (a *AgentgatewayParametersApplier) ApplyOverlaysToObjects(objs []common.KubeObject) ([]common.KubeObject, error) {
 	if a.params == nil {
 		return objs, nil
 	}
@@ -261,6 +264,7 @@ type agentgatewayParametersHelmValuesGenerator struct {
 	secretClient   kclient.Client[*corev1.Secret]
 	inputs         *Inputs
 	sessionKeys    *SessionKeys
+	oidcCookieKeys *SessionKeys
 }
 
 func newAgentgatewayParametersHelmValuesGenerator(cli apiclient.Client, inputs *Inputs) *agentgatewayParametersHelmValuesGenerator {
@@ -275,11 +279,12 @@ func newAgentgatewayParametersHelmValuesGenerator(cli apiclient.Client, inputs *
 		secretClient:   secretClient,
 		inputs:         inputs,
 		sessionKeys:    NewSessionKeys(secretClient, cli.Kube()),
+		oidcCookieKeys: NewOIDCCookieKeys(secretClient, cli.Kube()),
 	}
 }
 
 // GetValues returns helm values derived from AgentgatewayParameters.
-func (g *agentgatewayParametersHelmValuesGenerator) GetValues(ctx context.Context, obj client.Object) (map[string]any, error) {
+func (g *agentgatewayParametersHelmValuesGenerator) GetValues(ctx context.Context, obj common.KubeObject) (map[string]any, error) {
 	gw, ok := obj.(*gwv1.Gateway)
 	if !ok {
 		return nil, fmt.Errorf("expected a Gateway resource, got %s", obj.GetObjectKind().GroupVersionKind().String())
@@ -322,6 +327,7 @@ func (g *agentgatewayParametersHelmValuesGenerator) GetValues(ctx context.Contex
 	ResolveSpiffeIntegration(vals.Agentgateway)
 
 	applyManagedSessionKeyDefaults(vals.Agentgateway, gw.Name)
+	applyManagedOIDCCookieKeyDefaults(vals.Agentgateway, gw.Name)
 
 	if g.inputs.ControlPlane.XdsTLS {
 		caCert := g.inputs.ControlPlane.XdsTlsCaCert
@@ -499,6 +505,19 @@ func applyManagedSessionKeyDefaults(gtw *AgentgatewayHelmGateway, gatewayName st
 	gtw.SessionKeySecretName = &sessionKeySecretName
 }
 
+func applyManagedOIDCCookieKeyDefaults(gtw *AgentgatewayHelmGateway, gatewayName string) {
+	if gtw == nil {
+		return
+	}
+	if hasEnvVar(gtw.Env, oidcCookieKeyEnvVar) {
+		gtw.OIDCCookieKeySecretName = nil
+		return
+	}
+
+	name := OIDCCookieKeySecretName(gatewayName)
+	gtw.OIDCCookieKeySecretName = &name
+}
+
 func (g *agentgatewayParametersHelmValuesGenerator) GetCacheSyncHandlers() []cache.InformerSynced {
 	handlers := []cache.InformerSynced{g.agwParamClient.HasSynced, g.gwClassClient.HasSynced, g.secretClient.HasSynced}
 	if g.inputs != nil && g.inputs.AgwCollections != nil && g.inputs.AgwCollections.MeshConfig != nil {
@@ -581,6 +600,10 @@ func SessionKeySecretName(gatewayName string) string {
 	return safeLabelValue(fmt.Sprintf("%s-session-key", safeLabelValue(gatewayName)))
 }
 
+func OIDCCookieKeySecretName(gatewayName string) string {
+	return safeLabelValue(fmt.Sprintf("%s-oidc-cookie-key", safeLabelValue(gatewayName)))
+}
+
 func safeLabelValue(name string) string {
 	if len(name) <= 63 {
 		return name
@@ -611,18 +634,35 @@ func validateSessionKey(key string) error {
 	return nil
 }
 
-// SessionKeys manages the per-Gateway Secret holding the key the proxy uses to encrypt session IDs.
+// SessionKeys manages a per-Gateway Secret holding a generated key. The proxy reads it from a
+// mounted file unless the Gateway sets the key's environment variable itself.
 type SessionKeys struct {
-	secrets  kclient.Client[*corev1.Secret]
-	kube     kubernetes.Interface
-	generate func() (string, error)
+	secrets            kclient.Client[*corev1.Secret]
+	kube               kubernetes.Interface
+	generate           func() (string, error)
+	secretName         func(gatewayName string) string
+	checksumAnnotation string
 }
 
+// NewSessionKeys manages the key the proxy uses to encrypt session IDs.
 func NewSessionKeys(secrets kclient.Client[*corev1.Secret], kube kubernetes.Interface) *SessionKeys {
 	return &SessionKeys{
-		secrets:  secrets,
-		kube:     kube,
-		generate: generateSessionKey,
+		secrets:            secrets,
+		kube:               kube,
+		generate:           generateSessionKey,
+		secretName:         SessionKeySecretName,
+		checksumAnnotation: sessionKeyChecksumAnnotation,
+	}
+}
+
+// NewOIDCCookieKeys manages the key the proxy uses to encrypt OIDC session cookies.
+func NewOIDCCookieKeys(secrets kclient.Client[*corev1.Secret], kube kubernetes.Interface) *SessionKeys {
+	return &SessionKeys{
+		secrets:            secrets,
+		kube:               kube,
+		generate:           generateSessionKey,
+		secretName:         OIDCCookieKeySecretName,
+		checksumAnnotation: oidcCookieKeyChecksumAnnotation,
 	}
 }
 
@@ -637,7 +677,7 @@ func (s *SessionKeys) SetGenerator(generate func() (string, error)) {
 // by an earlier reconcile, so on a miss the API server decides which key wins rather
 // than this reconcile overwriting it.
 func (s *SessionKeys) Get(ctx context.Context, gw *gwv1.Gateway) (string, error) {
-	name := SessionKeySecretName(gw.Name)
+	name := s.secretName(gw.Name)
 	if secret := s.secrets.Get(name, gw.Namespace); secret != nil {
 		return s.sessionKeyFromOwnedSecret(ctx, gw, secret)
 	}
@@ -647,7 +687,7 @@ func (s *SessionKeys) Get(ctx context.Context, gw *gwv1.Gateway) (string, error)
 		return "", err
 	}
 	if err := validateSessionKey(key); err != nil {
-		return "", fmt.Errorf("generated invalid session key for %s/%s: %w", gw.Namespace, name, err)
+		return "", fmt.Errorf("generated invalid key for %s/%s: %w", gw.Namespace, name, err)
 	}
 
 	secrets := s.kube.CoreV1().Secrets(gw.Namespace)
@@ -656,11 +696,11 @@ func (s *SessionKeys) Get(ctx context.Context, gw *gwv1.Gateway) (string, error)
 		return sessionKeyFromSecret(created)
 	}
 	if !apierrors.IsAlreadyExists(err) {
-		return "", fmt.Errorf("failed to create session key secret %s/%s: %w", gw.Namespace, name, err)
+		return "", fmt.Errorf("failed to create key secret %s/%s: %w", gw.Namespace, name, err)
 	}
 	existing, err := secrets.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return "", fmt.Errorf("failed to get session key secret %s/%s: %w", gw.Namespace, name, err)
+		return "", fmt.Errorf("failed to get key secret %s/%s: %w", gw.Namespace, name, err)
 	}
 	return s.sessionKeyFromOwnedSecret(ctx, gw, existing)
 }
@@ -695,7 +735,7 @@ func (s *SessionKeys) sessionKeyFromOwnedSecret(
 
 	controller := metav1.GetControllerOf(secret)
 	if controller == nil {
-		return "", fmt.Errorf("session key secret %s/%s has no controller owner", secret.Namespace, secret.Name)
+		return "", fmt.Errorf("key secret %s/%s has no controller owner", secret.Namespace, secret.Name)
 	}
 	if controller.UID == gw.UID {
 		return key, nil
@@ -704,7 +744,7 @@ func (s *SessionKeys) sessionKeyFromOwnedSecret(
 	desired := sessionKeyOwnerReference(gw)
 	if controller.APIVersion != desired.APIVersion || controller.Kind != desired.Kind || controller.Name != desired.Name {
 		return "", fmt.Errorf(
-			"session key secret %s/%s is controlled by %s %s/%s",
+			"key secret %s/%s is controlled by %s %s/%s",
 			secret.Namespace, secret.Name, controller.Kind, secret.Namespace, controller.Name,
 		)
 	}
@@ -718,7 +758,7 @@ func (s *SessionKeys) sessionKeyFromOwnedSecret(
 	}
 	updated, err = s.kube.CoreV1().Secrets(secret.Namespace).Update(ctx, updated, metav1.UpdateOptions{})
 	if err != nil {
-		return "", fmt.Errorf("failed to update session key secret %s/%s owner: %w", secret.Namespace, secret.Name, err)
+		return "", fmt.Errorf("failed to update key secret %s/%s owner: %w", secret.Namespace, secret.Name, err)
 	}
 	return sessionKeyFromSecret(updated)
 }
@@ -736,19 +776,24 @@ func sessionKeyOwnerReference(gw *gwv1.Gateway) metav1.OwnerReference {
 func sessionKeyFromSecret(secret *corev1.Secret) (string, error) {
 	key, found := secret.Data["key"]
 	if !found || len(key) == 0 {
-		return "", fmt.Errorf("session key secret %s/%s missing key entry", secret.Namespace, secret.Name)
+		return "", fmt.Errorf("key secret %s/%s missing key entry", secret.Namespace, secret.Name)
 	}
 	resolvedKey := strings.TrimSpace(string(key))
 	if err := validateSessionKey(resolvedKey); err != nil {
-		return "", fmt.Errorf("session key secret %s/%s contains an invalid key: %w", secret.Namespace, secret.Name, err)
+		return "", fmt.Errorf("key secret %s/%s contains an invalid key: %w", secret.Namespace, secret.Name, err)
 	}
 	return resolvedKey, nil
 }
 
 func GatewayIRFrom(gw *gwv1.Gateway, controllerNameGuess string) *collections.GatewayForDeployer {
 	ports := sets.New[int32]()
+	udpPorts := sets.New[int32]()
 	for _, l := range gw.Spec.Listeners {
-		ports.Insert(l.Port)
+		if l.Protocol == gwv1.UDPProtocolType {
+			udpPorts.Insert(l.Port)
+		} else {
+			ports.Insert(l.Port)
+		}
 	}
 	return &collections.GatewayForDeployer{
 		Group:          gwv1.GroupVersion.Group,
@@ -757,6 +802,7 @@ func GatewayIRFrom(gw *gwv1.Gateway, controllerNameGuess string) *collections.Ga
 		Name:           gw.Name,
 		ControllerName: controllerNameGuess,
 		Ports:          smallset.New(ports.UnsortedList()...),
+		UDPPorts:       smallset.New(udpPorts.UnsortedList()...),
 		// This guess path has no ListenerSets, so internal ports are derived from the
 		// Gateway annotation only. Without this, internal (routing-only) ports would be
 		// incorrectly exposed via Service/container ports in GetPortsValues.

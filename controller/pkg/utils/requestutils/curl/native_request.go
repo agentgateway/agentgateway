@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 )
@@ -35,20 +36,20 @@ func ExecuteRequest(options ...Option) (*http.Response, error) {
 func (c *requestConfig) executeNative() (*http.Response, error) {
 	fullURL := c.buildURL()
 
+	transport := &http.Transport{DisableKeepAlives: true}
+	if c.tlsConfig != nil {
+		transport = http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSClientConfig = c.tlsConfig
+	}
+	if c.connectTimeout > 0 {
+		transport.DialContext = (&net.Dialer{Timeout: c.connectTimeout}).DialContext
+	}
 	client := &http.Client{
-		Timeout: c.timeout,
-		Transport: &http.Transport{
-			DisableKeepAlives: true,
-		},
+		Timeout:   c.timeout,
+		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	}
-
-	if c.tlsConfig != nil {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.TLSClientConfig = c.tlsConfig
-		client.Transport = transport
 	}
 
 	method := c.method

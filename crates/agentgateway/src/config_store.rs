@@ -1,13 +1,14 @@
 use std::fmt;
 use std::str::FromStr;
+use std::time::Duration;
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::postgres::PgListener;
+use sqlx::postgres::{PgConnectOptions, PgListener, PgPoolOptions};
 use sqlx::types::Json;
-use sqlx::{PgPool, Postgres, Row, Sqlite, SqlitePool, Transaction};
+use sqlx::{Acquire, Connection, PgPool, Postgres, Row, Sqlite, SqlitePool, Transaction};
 use tokio::sync::watch;
 use tracing::{error, info, warn};
 
@@ -67,6 +68,15 @@ pub struct ConfigResourcesResponse {
 	pub generation: Option<i64>,
 }
 
+impl ConfigResourcesResponse {
+	pub(crate) fn changed(&self) -> bool {
+		self
+			.resources
+			.iter()
+			.any(|resource| resource.result != Some(WriteResult::Unchanged))
+	}
+}
+
 #[derive(Debug, Clone)]
 pub struct Snapshot {
 	pub resources: Vec<ConfigResource>,
@@ -83,6 +93,8 @@ pub enum ConfigResourceError {
 	NotFound(String),
 	#[error("config store changed during validation (expected generation {expected}, found {found})")]
 	GenerationConflict { expected: i64, found: i64 },
+	#[error("{0}")]
+	StaleRevision(String),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -109,12 +121,16 @@ pub enum ConfigResourceKind {
 	McpSettings,
 	#[serde(rename = "traffic.gateway")]
 	TrafficGateway,
+	#[serde(rename = "identity.apiKey")]
+	IdentityApiKey,
 	#[serde(rename = "traffic.route")]
 	TrafficRoute,
 	#[serde(rename = "traffic.tcpRoute")]
 	TrafficTcpRoute,
 	#[serde(rename = "ui.policy")]
 	UiPolicy,
+	#[serde(rename = "ui.settings")]
+	UiSettings,
 	#[serde(rename = "frontend.policy")]
 	FrontendPolicy,
 	#[serde(rename = "session.key")]
@@ -122,7 +138,7 @@ pub enum ConfigResourceKind {
 }
 
 impl ConfigResourceKind {
-	pub const ALL: [Self; 15] = [
+	pub const ALL: [Self; 17] = [
 		Self::ModelCatalog,
 		Self::LlmProvider,
 		Self::LlmModel,
@@ -134,9 +150,11 @@ impl ConfigResourceKind {
 		Self::LlmSettings,
 		Self::McpSettings,
 		Self::TrafficGateway,
+		Self::IdentityApiKey,
 		Self::TrafficRoute,
 		Self::TrafficTcpRoute,
 		Self::UiPolicy,
+		Self::UiSettings,
 		Self::FrontendPolicy,
 	];
 
@@ -144,6 +162,7 @@ impl ConfigResourceKind {
 		match self {
 			Self::LlmSettings => Some(("llm", &["gateways", "port", "tls"])),
 			Self::McpSettings => Some(("mcp", &MCP_SETTINGS_FIELDS)),
+			Self::UiSettings => Some(("ui", &["clientSetup"])),
 			_ => None,
 		}
 	}
@@ -161,9 +180,11 @@ impl ConfigResourceKind {
 			Self::McpSettings => "mcp.settings",
 			Self::LlmSettings => "llm.settings",
 			Self::TrafficGateway => "traffic.gateway",
+			Self::IdentityApiKey => "identity.apiKey",
 			Self::TrafficRoute => "traffic.route",
 			Self::TrafficTcpRoute => "traffic.tcpRoute",
 			Self::UiPolicy => "ui.policy",
+			Self::UiSettings => "ui.settings",
 			Self::FrontendPolicy => "frontend.policy",
 			Self::SessionKey => "session.key",
 		}
@@ -192,9 +213,11 @@ impl FromStr for ConfigResourceKind {
 			"mcp.settings" => Ok(Self::McpSettings),
 			"llm.settings" => Ok(Self::LlmSettings),
 			"traffic.gateway" => Ok(Self::TrafficGateway),
+			"identity.apiKey" => Ok(Self::IdentityApiKey),
 			"traffic.route" => Ok(Self::TrafficRoute),
 			"traffic.tcpRoute" => Ok(Self::TrafficTcpRoute),
 			"ui.policy" => Ok(Self::UiPolicy),
+			"ui.settings" => Ok(Self::UiSettings),
 			"frontend.policy" => Ok(Self::FrontendPolicy),
 			"session.key" => Ok(Self::SessionKey),
 			_ => Err(ConfigResourceError::InvalidRequest(format!(
@@ -206,19 +229,24 @@ impl FromStr for ConfigResourceKind {
 
 /// Resources of one kind to create or replace.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfigResourceUpsertRequest {
 	/// The resources to write. Policy kinds cannot be written with this request; use
 	/// `PUT /api/config/resources/{kind}/{id}` with the policy id. For other kinds, the server assigns
 	/// each id: `default` for `modelCatalog`, `llm.settings`, and `mcp.settings`, a generated id for
-	/// `llm.apiKey`, and otherwise the value's `name` (`id` or `name` for `llm.model`).
+	/// `llm.apiKey` and `identity.apiKey`, and otherwise the value's `name` (`id` or `name` for `llm.model`).
+	///
+	/// An `llm.apiKey` or `identity.apiKey` value with neither `key` nor `keyHash` has its secret generated
+	/// by the server.
+	/// Only the hash is stored; the response to this request carries the generated secret in
+	/// `value.key`, alongside `value.keyHash`, and it cannot be read again afterwards.
 	#[serde(default)]
 	pub resources: Vec<ConfigResourceUpsert>,
 }
 
 /// A resource to write.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfigResourceUpsert {
 	/// The resource, in the configuration file format of its kind. The value is an object for
 	/// non-policy kinds. For policy kinds, it has the policy's configuration shape, which can be an
@@ -254,13 +282,37 @@ impl ConfigResourceStore {
 			DatabasePool::Postgres(pool) => {
 				setup_postgres_schema(pool).await?;
 				let notification_id = uuid::Uuid::new_v4().to_string();
-				let mut listener = PgListener::connect_with(pool).await?;
-				listener.listen(POSTGRES_CHANGE_CHANNEL).await?;
+				let listener_options = pool.connect_options();
+				let mut listener = connect_listener(&listener_options).await?;
 				let listener_change_tx = change_tx.clone();
 				let listener_notification_id = notification_id.clone();
 				tokio::spawn(async move {
 					loop {
-						match listener.try_recv().await {
+						let Ok(recv) = tokio::time::timeout(LISTEN_PING_INTERVAL, listener.try_recv()).await
+						else {
+							// A half-open connection never fails a read, so an idle listener is pinged.
+							let ping = tokio::time::timeout(LISTEN_PING_TIMEOUT, async {
+								listener.acquire().await?.ping().await
+							})
+							.await;
+							if matches!(ping, Ok(Ok(()))) {
+								continue;
+							}
+							warn!("postgres config change listener is unresponsive; reconnecting");
+							listener = loop {
+								match connect_listener(&listener_options).await {
+									Ok(listener) => break listener,
+									Err(err) => {
+										error!(?err, "failed to reconnect postgres config change listener");
+										tokio::time::sleep(Duration::from_secs(1)).await;
+									},
+								}
+							};
+							// Notifications sent while the connection was dead are lost.
+							let _ = listener_change_tx.send(());
+							continue;
+						};
+						match recv {
 							Ok(Some(notification)) => {
 								if notification.payload() != listener_notification_id {
 									let _ = listener_change_tx.send(());
@@ -387,16 +439,14 @@ impl ConfigResourceStore {
 				.await?
 			},
 		};
-		if resources
-			.iter()
-			.any(|resource| resource.result != Some(WriteResult::Unchanged))
-		{
-			self.notify_changed();
-		}
-		Ok(ConfigResourcesResponse {
+		let response = ConfigResourcesResponse {
 			resources,
 			generation: Some(generation),
-		})
+		};
+		if response.changed() {
+			self.notify_changed();
+		}
+		Ok(response)
 	}
 
 	pub(crate) async fn rename_prepared(
@@ -506,7 +556,7 @@ pub(crate) const MCP_SETTINGS_FIELDS: [&str; 8] = [
 ];
 
 const API_KEY_METADATA_PREFIX: &str = "agentgateway.dev/";
-const API_KEY_ID_METADATA: &str = "agentgateway.dev/id";
+pub(crate) const API_KEY_ID_METADATA: &str = "agentgateway.dev/id";
 const API_KEY_CREATED_AT_METADATA: &str = "agentgateway.dev/createdAt";
 const API_KEY_HINT_METADATA: &str = "agentgateway.dev/keyHint";
 
@@ -524,13 +574,25 @@ fn api_key_metadata(value: &Value) -> Option<&serde_json::Map<String, Value>> {
 	value.get("metadata").and_then(Value::as_object)
 }
 
-pub(crate) fn file_api_key_created_at(config: &Value, id: &str) -> Option<i64> {
-	crate::json::traverse(config, &["llm", "policies", "apiKey", "keys"])
-		.and_then(Value::as_array)?
-		.iter()
-		.enumerate()
-		.find(|(index, value)| file_api_key_id(value, *index) == id)
-		.and_then(|(_, value)| api_key_created_at(value))
+pub(crate) fn file_api_key_created_at(
+	config: &Value,
+	kind: ConfigResourceKind,
+	id: &str,
+) -> Option<i64> {
+	file_config_resource(config, kind, id).and_then(api_key_created_at)
+}
+
+pub(crate) fn is_api_key_kind(kind: ConfigResourceKind) -> bool {
+	api_key_list(kind).is_some()
+}
+
+/// Where the keys of an API key kind are stored in the local config.
+fn api_key_list(kind: ConfigResourceKind) -> Option<&'static [&'static str]> {
+	match kind {
+		ConfigResourceKind::LlmApiKey => Some(&["llm", "policies", "apiKey", "keys"]),
+		ConfigResourceKind::IdentityApiKey => Some(&["apiKeys"]),
+		_ => None,
+	}
 }
 
 pub(crate) fn api_key_created_at(value: &Value) -> Option<i64> {
@@ -560,10 +622,12 @@ fn file_resource_collection(kind: ConfigResourceKind) -> Option<FileResourceColl
 		ConfigResourceKind::TrafficTcpRoute => Some(FileResourceCollection::List(&["tcpRoutes"])),
 		ConfigResourceKind::ModelCatalog
 		| ConfigResourceKind::LlmApiKey
+		| ConfigResourceKind::IdentityApiKey
 		| ConfigResourceKind::McpTarget
 		| ConfigResourceKind::McpPolicy
 		| ConfigResourceKind::McpSettings
 		| ConfigResourceKind::LlmSettings
+		| ConfigResourceKind::UiSettings
 		| ConfigResourceKind::SessionKey => None,
 	}
 }
@@ -812,8 +876,9 @@ fn prune_file_mcp_endpoint(config: &mut Value, endpoint: &str) {
 	});
 }
 
-/// Lists the resources defined in a file-backed config. API keys are listed as `llm.apiKey`
-/// resources rather than inside `llm.policy/apiKey`; settings list the fields set in the file.
+/// Lists the resources defined in a file-backed config. Global keys are listed as `identity.apiKey`,
+/// LLM keys as `llm.apiKey`, and settings list the fields set in the file.
+/// API keys and routes without an ID are listed as `@index:<position>`.
 pub(crate) fn file_config_resources(
 	config: &Value,
 	kind: Option<ConfigResourceKind>,
@@ -829,7 +894,23 @@ pub(crate) fn file_config_resources(
 	for kind in kinds {
 		let items: Vec<(String, Value)> = match file_resource_collection(kind) {
 			Some(FileResourceCollection::List(path)) => array(path)
-				.filter_map(|value| Some((resource_id(kind, value).ok()?, value.clone())))
+				.enumerate()
+				.filter_map(|(index, value)| {
+					let id = match resource_id(kind, value) {
+						Ok(id) => id,
+						// Routes may be unnamed; they are listed by position.
+						Err(_)
+							if matches!(
+								kind,
+								ConfigResourceKind::TrafficRoute | ConfigResourceKind::TrafficTcpRoute
+							) =>
+						{
+							format!("@index:{index}")
+						},
+						Err(_) => return None,
+					};
+					Some((id, value.clone()))
+				})
 				.collect(),
 			Some(FileResourceCollection::Map(path)) => crate::json::traverse(config, path)
 				.and_then(Value::as_object)
@@ -845,12 +926,10 @@ pub(crate) fn file_config_resources(
 			{
 				file_mcp_resources(config, kind)
 			},
-			None if kind == ConfigResourceKind::LlmApiKey => {
-				array(&["llm", "policies", "apiKey", "keys"])
-					.enumerate()
-					.map(|(index, value)| (file_api_key_id(value, index), value.clone()))
-					.collect()
-			},
+			None if let Some(path) = api_key_list(kind) => array(path)
+				.enumerate()
+				.map(|(index, value)| (file_api_key_id(value, index), value.clone()))
+				.collect(),
 			None => kind
 				.settings_fields()
 				.into_iter()
@@ -898,9 +977,8 @@ pub(crate) fn file_config_resource<'a>(
 	kind: ConfigResourceKind,
 	id: &str,
 ) -> Option<&'a Value> {
-	if kind == ConfigResourceKind::LlmApiKey {
-		return config
-			.pointer("/llm/policies/apiKey/keys")?
+	if let Some(path) = api_key_list(kind) {
+		return crate::json::traverse(config, path)?
 			.as_array()?
 			.iter()
 			.enumerate()
@@ -939,13 +1017,15 @@ pub(crate) fn upsert_file_config_resource(
 	}
 	match prepared.kind {
 		ConfigResourceKind::ModelCatalog => upsert_file_model_catalog(config, &prepared.value),
-		ConfigResourceKind::LlmApiKey => upsert_file_api_key(config, prepared, previous_id),
+		ConfigResourceKind::LlmApiKey | ConfigResourceKind::IdentityApiKey => {
+			upsert_file_api_key(config, prepared, previous_id)
+		},
 		ConfigResourceKind::McpTarget | ConfigResourceKind::McpPolicy => {
 			upsert_file_mcp_resource(config, prepared, previous_id)
 		},
-		ConfigResourceKind::McpSettings | ConfigResourceKind::LlmSettings => {
-			upsert_file_settings(config, prepared)
-		},
+		ConfigResourceKind::McpSettings
+		| ConfigResourceKind::LlmSettings
+		| ConfigResourceKind::UiSettings => upsert_file_settings(config, prepared),
 		ConfigResourceKind::SessionKey => Err(session_key_file_error()),
 		ConfigResourceKind::LlmProvider
 		| ConfigResourceKind::LlmModel
@@ -972,13 +1052,15 @@ pub(crate) fn delete_file_config_resource(
 	}
 	match kind {
 		ConfigResourceKind::ModelCatalog => delete_file_model_catalog(config),
-		ConfigResourceKind::LlmApiKey => delete_file_api_key(config, id),
+		ConfigResourceKind::LlmApiKey | ConfigResourceKind::IdentityApiKey => {
+			delete_file_api_key(config, kind, id)
+		},
 		ConfigResourceKind::McpTarget | ConfigResourceKind::McpPolicy => {
 			delete_file_mcp_resource(config, kind, id)
 		},
-		ConfigResourceKind::McpSettings | ConfigResourceKind::LlmSettings => {
-			delete_file_settings(config, kind, id)
-		},
+		ConfigResourceKind::McpSettings
+		| ConfigResourceKind::LlmSettings
+		| ConfigResourceKind::UiSettings => delete_file_settings(config, kind, id),
 		ConfigResourceKind::SessionKey => Err(session_key_file_error()),
 		ConfigResourceKind::LlmProvider
 		| ConfigResourceKind::LlmModel
@@ -1170,7 +1252,8 @@ fn upsert_file_api_key(
 	prepared: &PreparedResource,
 	previous_id: Option<&str>,
 ) -> anyhow::Result<()> {
-	let keys = ensure_file_array(config, &["llm", "policies", "apiKey", "keys"])?;
+	let path = api_key_list(prepared.kind).expect("API key kind");
+	let keys = ensure_file_array(config, path)?;
 	let lookup_id = previous_id.unwrap_or(&prepared.id);
 	if let Some(existing) = keys
 		.iter()
@@ -1192,8 +1275,13 @@ fn upsert_file_api_key(
 	Ok(())
 }
 
-fn delete_file_api_key(config: &mut Value, id: &str) -> anyhow::Result<bool> {
-	let Some(keys) = crate::json::traverse_mut(config, &["llm", "policies", "apiKey", "keys"])
+fn delete_file_api_key(
+	config: &mut Value,
+	kind: ConfigResourceKind,
+	id: &str,
+) -> anyhow::Result<bool> {
+	let Some(keys) = api_key_list(kind)
+		.and_then(|path| crate::json::traverse_mut(config, path))
 		.and_then(Value::as_array_mut)
 	else {
 		return Ok(false);
@@ -1297,22 +1385,87 @@ fn delete_file_model_catalog(config: &mut Value) -> anyhow::Result<bool> {
 	Ok(sources.len() != before)
 }
 
+/// Generates the secret of each API key resource that has neither `key` nor `keyHash`, setting
+/// `keyHash` on its value. Returns the generated secret of each resource, in request order.
+pub(crate) fn generate_api_keys(
+	request: &mut ConfigResourceUpsertRequest,
+) -> anyhow::Result<Vec<Option<String>>> {
+	request
+		.resources
+		.iter_mut()
+		.map(|resource| {
+			let Some(object) = resource.value.as_object_mut() else {
+				return Ok(None);
+			};
+			if object.contains_key("key") || object.contains_key("keyHash") {
+				return Ok(None);
+			}
+			let key = format!("agw_sk_{}", hex::encode(crate::crypto::rand::bytes(24)?));
+			let hash = crate::http::apikey::APIKeyHash::from_raw_key(&key);
+			object.insert("keyHash".to_string(), serde_json::to_value(&hash)?);
+			if let Some(metadata) = object
+				.entry("metadata")
+				.or_insert_with(|| Value::Object(serde_json::Map::new()))
+				.as_object_mut()
+			{
+				metadata
+					.entry(API_KEY_HINT_METADATA)
+					.or_insert_with(|| format!("{}...{}", &key[..7], &key[key.len() - 4..]).into());
+			}
+			Ok(Some(key))
+		})
+		.collect()
+}
+
+/// Settles the secret an API key write stores. A value with both `key` and `keyHash` must have
+/// them match, and stores only `keyHash`. A value with neither keeps the secret of `existing`.
+fn resolve_api_key_secret(value: &mut Value, existing: Option<&Value>) -> anyhow::Result<()> {
+	let Some(object) = value.as_object_mut() else {
+		return Ok(());
+	};
+	match (object.get("key"), object.get("keyHash")) {
+		(Some(key), Some(key_hash)) => {
+			let matches = match (key.as_str(), key_hash.as_str()) {
+				(Some(key), Some(key_hash)) => crate::http::apikey::APIKeyHash::parse(key_hash)
+					.is_ok_and(|hash| hash == crate::http::apikey::APIKeyHash::from_raw_key(key)),
+				_ => false,
+			};
+			if !matches {
+				return Err(
+					ConfigResourceError::InvalidRequest(
+						"key and keyHash do not match; send only one".to_string(),
+					)
+					.into(),
+				);
+			}
+			object.remove("key");
+		},
+		(None, None) => {
+			for field in ["key", "keyHash"] {
+				if let Some(secret) = existing.and_then(|existing| existing.get(field)) {
+					object.insert(field.to_string(), secret.clone());
+				}
+			}
+		},
+		_ => {},
+	}
+	Ok(())
+}
+
 pub(crate) fn prepare_file_api_key_update(
+	kind: ConfigResourceKind,
 	id: String,
 	mut value: Value,
 	created_at: Option<i64>,
 	existing: Option<&Value>,
 ) -> anyhow::Result<PreparedResource> {
 	validate_id(&id)?;
+	resolve_api_key_secret(&mut value, existing)?;
 	validate_api_key_update_metadata(&mut value, &id, created_at, existing)?;
 	if !id.starts_with("@index:") {
 		set_api_key_managed_metadata(&mut value, id.clone(), created_at)?;
 	}
-	Ok(PreparedResource {
-		kind: ConfigResourceKind::LlmApiKey,
-		id,
-		value,
-	})
+	Ok(PreparedResource { kind, id, value })
 }
 pub(crate) fn prepare_resources(
 	kind: ConfigResourceKind,
@@ -1326,19 +1479,17 @@ pub(crate) fn prepare_resources(
 }
 
 pub(crate) fn prepare_api_key_update(
+	kind: ConfigResourceKind,
 	id: String,
 	mut value: Value,
 	created_at: Option<i64>,
 	existing: Option<&Value>,
 ) -> anyhow::Result<PreparedResource> {
 	validate_id(&id)?;
+	resolve_api_key_secret(&mut value, existing)?;
 	validate_api_key_update_metadata(&mut value, &id, created_at, existing)?;
 	set_api_key_managed_metadata(&mut value, id.clone(), created_at)?;
-	Ok(PreparedResource {
-		kind: ConfigResourceKind::LlmApiKey,
-		id,
-		value,
-	})
+	Ok(PreparedResource { kind, id, value })
 }
 
 pub(crate) fn prepare_policy_upsert(
@@ -1509,9 +1660,12 @@ fn overlay_config_resources(
 				| ConfigResourceKind::LlmPolicy
 		)
 	});
-	let has_ui_resources = resources
-		.iter()
-		.any(|resource| resource.kind == ConfigResourceKind::UiPolicy);
+	let has_ui_resources = resources.iter().any(|resource| {
+		matches!(
+			resource.kind,
+			ConfigResourceKind::UiPolicy | ConfigResourceKind::UiSettings
+		)
+	});
 	let has_frontend_resources = resources
 		.iter()
 		.any(|resource| resource.kind == ConfigResourceKind::FrontendPolicy);
@@ -1534,6 +1688,9 @@ fn overlay_config_resources(
 				| ConfigResourceKind::TrafficTcpRoute
 		)
 	});
+	let has_api_keys = resources
+		.iter()
+		.any(|resource| resource.kind == ConfigResourceKind::IdentityApiKey);
 	let has_llm_policies = resources
 		.iter()
 		.any(|resource| resource.kind == ConfigResourceKind::LlmPolicy);
@@ -1543,6 +1700,7 @@ fn overlay_config_resources(
 		&& !has_ui_resources
 		&& !has_frontend_resources
 		&& !has_model_catalog
+		&& !has_api_keys
 	{
 		return Ok(());
 	}
@@ -1596,7 +1754,6 @@ fn overlay_config_resources(
 			ConfigResourceKind::LlmVirtualModel,
 			"virtualModels",
 		)?;
-		append_api_keys(llm, resources)?;
 	}
 	if has_mcp_resources {
 		let mcp = root
@@ -1650,7 +1807,7 @@ fn overlay_config_resources(
 		let Some(ui) = root.get_mut("ui") else {
 			return Err(
 				ConfigResourceError::Conflict(
-					"DB-backed UI policies require ui in the file config".to_string(),
+					"DB-backed UI resources require ui in the file config".to_string(),
 				)
 				.into(),
 			);
@@ -1658,11 +1815,12 @@ fn overlay_config_resources(
 		let Some(ui) = ui.as_object_mut() else {
 			return Err(
 				ConfigResourceError::Conflict(
-					"DB-backed UI policies require ui to be an object in the file config".to_string(),
+					"DB-backed UI resources require ui to be an object in the file config".to_string(),
 				)
 				.into(),
 			);
 		};
+		append_settings(ui, resources, ConfigResourceKind::UiSettings)?;
 		append_policy_kind(
 			ui,
 			"policies",
@@ -1679,6 +1837,34 @@ fn overlay_config_resources(
 			ConfigResourceKind::FrontendPolicy,
 			"frontendPolicies",
 		)?;
+	}
+	for kind in [
+		ConfigResourceKind::LlmApiKey,
+		ConfigResourceKind::IdentityApiKey,
+	] {
+		let Some(db_keys) = non_empty_resources(resources, kind) else {
+			continue;
+		};
+		if kind == ConfigResourceKind::LlmApiKey && config.pointer("/llm/policies/apiKey").is_none() {
+			return Err(
+				ConfigResourceError::Conflict("DB-backed API keys require llm.policies.apiKey".to_string())
+					.into(),
+			);
+		}
+		let keys = ensure_file_array(config, api_key_list(kind).expect("API key kind"))?;
+		let db_ids: std::collections::HashSet<_> = db_keys.iter().map(|r| r.id.as_str()).collect();
+		for (index, key) in keys.iter().enumerate() {
+			let id = file_api_key_id(key, index);
+			if db_ids.contains(id.as_str()) {
+				return Err(
+					ConfigResourceError::Conflict(format!(
+						"config resource {kind}/{id} conflicts with file-owned resource"
+					))
+					.into(),
+				);
+			}
+		}
+		keys.extend(db_keys.into_iter().map(|r| r.value.clone()));
 	}
 	Ok(())
 }
@@ -1774,41 +1960,6 @@ fn append_mcp_endpoints(
 			"mcp.endpoints[]",
 		)?;
 	}
-	Ok(())
-}
-
-fn append_api_keys(
-	llm: &mut serde_json::Map<String, Value>,
-	resources: &[ConfigResource],
-) -> anyhow::Result<()> {
-	let Some(db_resources) = non_empty_resources(resources, ConfigResourceKind::LlmApiKey) else {
-		return Ok(());
-	};
-	let policies = llm
-		.get_mut("policies")
-		.ok_or_else(|| {
-			ConfigResourceError::Conflict("DB-backed API keys require llm.policies.apiKey".to_string())
-		})?
-		.as_object_mut()
-		.ok_or_else(|| anyhow::anyhow!("local config llm.policies must be an object"))?;
-	let policy = policies
-		.get_mut("apiKey")
-		.ok_or_else(|| {
-			ConfigResourceError::Conflict("DB-backed API keys require llm.policies.apiKey".to_string())
-		})?
-		.as_object_mut()
-		.ok_or_else(|| anyhow::anyhow!("local config llm.policies.apiKey must be an object"))?;
-	let keys = policy
-		.entry("keys")
-		.or_insert_with(|| Value::Array(Vec::new()))
-		.as_array_mut()
-		.ok_or_else(|| anyhow::anyhow!("local config llm.policies.apiKey.keys must be an array"))?;
-
-	keys.extend(
-		db_resources
-			.into_iter()
-			.map(|resource| resource.value.clone()),
-	);
 	Ok(())
 }
 
@@ -2016,8 +2167,9 @@ pub(crate) fn prepare_resource(
 	mut value: Value,
 ) -> anyhow::Result<PreparedResource> {
 	let id = match kind {
-		ConfigResourceKind::LlmApiKey => {
+		ConfigResourceKind::LlmApiKey | ConfigResourceKind::IdentityApiKey => {
 			validate_api_key_metadata(&value)?;
+			resolve_api_key_secret(&mut value, None)?;
 			let id = uuid::Uuid::new_v4().to_string();
 			set_api_key_managed_metadata(&mut value, id.clone(), Some(Utc::now().timestamp()))?;
 			id
@@ -2046,7 +2198,7 @@ pub(crate) fn prepare_resource(
 fn resource_id(kind: ConfigResourceKind, value: &Value) -> anyhow::Result<String> {
 	match kind {
 		ConfigResourceKind::ModelCatalog | ConfigResourceKind::SessionKey => Ok("default".to_string()),
-		ConfigResourceKind::LlmSettings => Ok("default".to_string()),
+		ConfigResourceKind::LlmSettings | ConfigResourceKind::UiSettings => Ok("default".to_string()),
 		ConfigResourceKind::McpSettings => match value.get("endpoint").and_then(Value::as_str) {
 			Some(endpoint) => {
 				validate_mcp_endpoint_path(endpoint)?;
@@ -2087,7 +2239,7 @@ fn resource_id(kind: ConfigResourceKind, value: &Value) -> anyhow::Result<String
 				"llm.model resources require value.id or value.name".to_string()
 			})
 		}),
-		ConfigResourceKind::LlmApiKey => value
+		ConfigResourceKind::LlmApiKey | ConfigResourceKind::IdentityApiKey => value
 			.get("metadata")
 			.and_then(Value::as_object)
 			.and_then(|metadata| metadata.get(API_KEY_ID_METADATA))
@@ -2095,7 +2247,7 @@ fn resource_id(kind: ConfigResourceKind, value: &Value) -> anyhow::Result<String
 			.map(ToString::to_string)
 			.ok_or_else(|| {
 				ConfigResourceError::InvalidRequest(format!(
-					"llm.apiKey resources require value.metadata.{API_KEY_ID_METADATA}"
+					"{kind} resources require value.metadata.{API_KEY_ID_METADATA}"
 				))
 				.into()
 			}),
@@ -2120,7 +2272,7 @@ fn validate_api_key_metadata(value: &Value) -> anyhow::Result<()> {
 		}) {
 		return Err(
 			ConfigResourceError::InvalidRequest(format!(
-				"llm.apiKey metadata field {field} uses the reserved agentgateway.dev/ prefix"
+				"API key metadata field {field} uses the reserved agentgateway.dev/ prefix"
 			))
 			.into(),
 		);
@@ -2156,7 +2308,7 @@ fn validate_api_key_update_metadata(
 		if metadata.get(&field) != current.as_ref() {
 			return Err(
 				ConfigResourceError::InvalidRequest(format!(
-					"llm.apiKey metadata field {field} cannot be changed"
+					"API key metadata field {field} cannot be changed"
 				))
 				.into(),
 			);
@@ -2173,7 +2325,7 @@ fn set_api_key_managed_metadata(
 ) -> anyhow::Result<()> {
 	let Some(object) = value.as_object_mut() else {
 		return Err(
-			ConfigResourceError::InvalidRequest("llm.apiKey resources must be JSON objects".to_string())
+			ConfigResourceError::InvalidRequest("API key resources must be JSON objects".to_string())
 				.into(),
 		);
 	};
@@ -2183,7 +2335,7 @@ fn set_api_key_managed_metadata(
 	let Some(metadata) = metadata.as_object_mut() else {
 		return Err(
 			ConfigResourceError::InvalidRequest(
-				"llm.apiKey resources require value.metadata to be an object".to_string(),
+				"API key resources require value.metadata to be an object".to_string(),
 			)
 			.into(),
 		);
@@ -2797,6 +2949,32 @@ async fn setup_postgres_schema(pool: &PgPool) -> anyhow::Result<()> {
 const MIGRATIONS_TABLE: &str = "_agentgateway_config_migrations";
 const POSTGRES_CHANGE_CHANNEL: &str = "agentgateway_config_changed";
 
+/// How long the change listener may be idle before its connection is pinged.
+const LISTEN_PING_INTERVAL: Duration = if cfg!(test) {
+	Duration::from_millis(200)
+} else {
+	Duration::from_secs(30)
+};
+const LISTEN_PING_TIMEOUT: Duration = if cfg!(test) {
+	Duration::from_secs(1)
+} else {
+	Duration::from_secs(5)
+};
+
+/// Connects the change listener on its own single-connection pool, so connecting never waits
+/// on dead idle connections in the shared pool.
+async fn connect_listener(options: &PgConnectOptions) -> Result<PgListener, sqlx::Error> {
+	let pool = PgPoolOptions::new()
+		.max_connections(1)
+		.max_lifetime(None)
+		.idle_timeout(None)
+		.connect_with(options.clone())
+		.await?;
+	let mut listener = PgListener::connect_with(&pool).await?;
+	listener.listen(POSTGRES_CHANGE_CHANNEL).await?;
+	Ok(listener)
+}
+
 #[cfg(test)]
 mod tests {
 	use serde_json::json;
@@ -2822,6 +3000,78 @@ mod tests {
 			id: id.to_string(),
 			value: json!({"name": id, "provider": "openAI"}),
 		}
+	}
+
+	/// The listener's connection goes half-open: the server stops answering but the socket
+	/// never closes. Runs against `AGW_TEST_POSTGRES_URL`, and is skipped when it is unset.
+	#[tokio::test]
+	async fn half_open_listener_signals_change() {
+		let Some(url) = std::env::var("AGW_TEST_POSTGRES_URL")
+			.ok()
+			.filter(|url| !url.is_empty())
+		else {
+			assert!(
+				std::env::var("AGW_TEST_REQUIRE_POSTGRES")
+					.unwrap_or_default()
+					.is_empty(),
+				"AGW_TEST_REQUIRE_POSTGRES is set, but AGW_TEST_POSTGRES_URL is not"
+			);
+			return;
+		};
+		let server = PgConnectOptions::from_str(&url).expect("invalid AGW_TEST_POSTGRES_URL");
+		let db = format!("agw_config_{}", uuid::Uuid::new_v4().simple());
+		let admin = PgPool::connect_with(server.clone()).await.unwrap();
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {db}")))
+			.execute(&admin)
+			.await
+			.unwrap();
+		admin.close().await;
+		let server = server.database(&db);
+
+		// Forwards to Postgres until tripped, then stops forwarding on the connections open at
+		// that moment while keeping them open. Later connections are forwarded normally.
+		let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let proxy_port = proxy.local_addr().unwrap().port();
+		let upstream = format!("{}:{}", server.get_host(), server.get_port());
+		let (trip, _) = tokio::sync::broadcast::channel::<()>(1);
+		let proxy_trip = trip.clone();
+		tokio::spawn(async move {
+			loop {
+				let (mut client, _) = proxy.accept().await.unwrap();
+				let mut tripped = proxy_trip.subscribe();
+				let upstream = upstream.clone();
+				tokio::spawn(async move {
+					let mut server = tokio::net::TcpStream::connect(upstream).await.unwrap();
+					tokio::select! {
+						_ = tokio::io::copy_bidirectional(&mut client, &mut server) => {},
+						_ = tripped.recv() => std::future::pending().await,
+					}
+				});
+			}
+		});
+
+		let proxied = PgPool::connect_with(server.clone().host("127.0.0.1").port(proxy_port))
+			.await
+			.unwrap();
+		let store = ConfigResourceStore::from_pool(DatabasePool::Postgres(proxied))
+			.await
+			.unwrap();
+		let mut changes = store.subscribe_changes();
+		let writer = ConfigResourceStore::from_pool(DatabasePool::Postgres(
+			PgPool::connect_with(server).await.unwrap(),
+		))
+		.await
+		.unwrap();
+
+		trip.send(()).unwrap();
+		writer
+			.upsert_prepared(vec![test_provider("half-open")], None)
+			.await
+			.unwrap();
+		tokio::time::timeout(Duration::from_secs(10), changes.changed())
+			.await
+			.expect("half-open listener should be detected and signal a change")
+			.unwrap();
 	}
 
 	async fn file_backed_store(dir: &tempfile::TempDir) -> ConfigResourceStore {
@@ -3089,6 +3339,54 @@ mod tests {
 	}
 
 	#[test]
+	fn global_api_keys() {
+		let mut config = json!({"apiKeys": [{"key": "agw_inline"}]});
+		let listed = file_config_resources(&config, Some(ConfigResourceKind::IdentityApiKey));
+		assert_eq!(listed[0].id, "@index:0");
+
+		let created = prepare_resource(
+			ConfigResourceKind::IdentityApiKey,
+			json!({"key": "agw_new"}),
+		)
+		.expect("prepare key");
+		upsert_file_config_resource(&mut config, &created, None).expect("add key");
+		assert_eq!(config["apiKeys"].as_array().map(Vec::len), Some(2));
+		assert!(
+			delete_file_config_resource(&mut config, ConfigResourceKind::IdentityApiKey, &created.id)
+				.expect("delete key")
+		);
+		assert_eq!(config["apiKeys"].as_array().map(Vec::len), Some(1));
+
+		let materialized: Value = crate::yaml::from_str(
+			&materialize_config(
+				"apiKeys:\n- key: agw_inline\n",
+				&[test_resource(
+					ConfigResourceKind::IdentityApiKey,
+					"db-key",
+					json!({"keyHash": format!("sha256:{}", "0".repeat(64))}),
+				)],
+			)
+			.expect("materialize"),
+		)
+		.expect("parse");
+		assert_eq!(materialized["apiKeys"].as_array().map(Vec::len), Some(2));
+
+		let err = materialize_config(
+			"apiKeys:\n- key: agw_inline\n  metadata: {agentgateway.dev/id: db-key}\n",
+			&[test_resource(
+				ConfigResourceKind::IdentityApiKey,
+				"db-key",
+				json!({"key": "agw_db"}),
+			)],
+		)
+		.unwrap_err();
+		assert!(matches!(
+			err.downcast_ref::<ConfigResourceError>(),
+			Some(ConfigResourceError::Conflict(_))
+		));
+	}
+
+	#[test]
 	fn derives_resource_ids_and_manages_api_key_ids() {
 		let err = "traffic.listener"
 			.parse::<ConfigResourceKind>()
@@ -3158,6 +3456,7 @@ mod tests {
 		let created_at = api_key_created_at(&created.value).expect("managed creation timestamp");
 		assert!(created_at > 0);
 		let updated = prepare_api_key_update(
+			ConfigResourceKind::LlmApiKey,
 			created.id.clone(),
 			json!({"metadata": {"name": "updated"}}),
 			Some(created_at),
@@ -3181,6 +3480,7 @@ mod tests {
 		);
 		let existing = json!({"metadata": {"agentgateway.dev/owner": "client"}});
 		let updated = prepare_api_key_update(
+			ConfigResourceKind::LlmApiKey,
 			"key-id".to_string(),
 			json!({"metadata": {"agentgateway.dev/owner": "client", "agentgateway.dev/id": "key-id"}}),
 			None,
@@ -3196,6 +3496,7 @@ mod tests {
 			json!({"agentgateway.dev/id": "other"}),
 		] {
 			let err = prepare_api_key_update(
+				ConfigResourceKind::LlmApiKey,
 				"key-id".to_string(),
 				json!({"metadata": metadata}),
 				None,
@@ -3212,6 +3513,60 @@ mod tests {
 			)
 			.is_err()
 		);
+	}
+
+	#[test]
+	fn generates_and_resolves_api_key_secrets() {
+		let mut request = ConfigResourceUpsertRequest {
+			resources: vec![
+				ConfigResourceUpsert { value: json!({}) },
+				ConfigResourceUpsert {
+					value: json!({"key": "client-chosen"}),
+				},
+			],
+		};
+		let generated = generate_api_keys(&mut request).expect("generate");
+		let key = generated[0].clone().expect("generated key");
+		assert_eq!(generated[1], None);
+		assert_eq!(request.resources[1].value, json!({"key": "client-chosen"}));
+		let stored = request.resources[0].value.clone();
+		let hash = serde_json::to_value(crate::http::apikey::APIKeyHash::from_raw_key(&key)).unwrap();
+		assert_eq!(stored["keyHash"], hash);
+		assert_eq!(stored.get("key"), None);
+
+		// Echoing a create response stores only the hash.
+		let mut echoed = stored.clone();
+		echoed["key"] = json!(key);
+		let updated = prepare_api_key_update(
+			ConfigResourceKind::LlmApiKey,
+			"id".to_string(),
+			echoed.clone(),
+			None,
+			Some(&stored),
+		)
+		.expect("echo");
+		assert_eq!(updated.value["keyHash"], hash);
+		assert_eq!(updated.value.get("key"), None);
+		echoed["key"] = json!("other");
+		prepare_api_key_update(
+			ConfigResourceKind::LlmApiKey,
+			"id".to_string(),
+			echoed,
+			None,
+			Some(&stored),
+		)
+		.expect_err("mismatched key and keyHash");
+
+		// An update without a secret keeps the stored one.
+		let updated = prepare_api_key_update(
+			ConfigResourceKind::LlmApiKey,
+			"id".to_string(),
+			json!({"metadata": {"name": "renamed"}}),
+			None,
+			Some(&stored),
+		)
+		.expect("metadata update");
+		assert_eq!(updated.value["keyHash"], hash);
 	}
 
 	#[tokio::test]
@@ -3824,6 +4179,7 @@ routes:
 		assert_eq!(config.pointer("/gateways/private/port"), Some(&json!(8081)));
 
 		let missing_key = prepare_file_api_key_update(
+			ConfigResourceKind::LlmApiKey,
 			"missing".to_string(),
 			json!({"key": "agw_missing"}),
 			None,

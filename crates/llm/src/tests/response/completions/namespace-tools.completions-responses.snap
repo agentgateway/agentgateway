@@ -39,7 +39,6 @@ info:
         "call_id": "call_1",
         "namespace": "mcp__node_repl",
         "name": "js",
-        "id": "[id]",
         "status": "completed"
       },
       {
@@ -48,7 +47,6 @@ info:
         "call_id": "call_2",
         "namespace": "other_kernel",
         "name": "js",
-        "id": "[id]",
         "status": "completed"
       },
       {
@@ -56,7 +54,6 @@ info:
         "arguments": "{}",
         "call_id": "call_3",
         "name": "finish",
-        "id": "[id]",
         "status": "completed"
       }
     ],

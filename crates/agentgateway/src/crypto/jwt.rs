@@ -209,8 +209,8 @@ mod fips {
 			let secret = [7u8; 32];
 			assert_signs_and_verifies(
 				algorithm,
-				&EncodingKey::from_secret(&secret),
-				&DecodingKey::from_secret(&secret),
+				&EncodingKey::from_secret(&secret).unwrap(),
+				&DecodingKey::from_secret(&secret).unwrap(),
 			);
 		}
 
@@ -220,9 +220,10 @@ mod fips {
 		#[case::minimum(14, true)]
 		fn hmac_key_length_policy(#[case] len: usize, #[case] allowed: bool) {
 			let secret = vec![7u8; len];
-			let signer = (PROVIDER.signer_factory)(&Algorithm::HS256, &EncodingKey::from_secret(&secret));
-			let verifier =
-				(PROVIDER.verifier_factory)(&Algorithm::HS256, &DecodingKey::from_secret(&secret));
+			let signer = EncodingKey::from_secret(&secret)
+				.and_then(|key| (PROVIDER.signer_factory)(&Algorithm::HS256, &key));
+			let verifier = DecodingKey::from_secret(&secret)
+				.and_then(|key| (PROVIDER.verifier_factory)(&Algorithm::HS256, &key));
 			assert_eq!(signer.is_ok(), allowed);
 			assert_eq!(verifier.is_ok(), allowed);
 		}

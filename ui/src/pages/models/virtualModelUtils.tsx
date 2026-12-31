@@ -1,24 +1,9 @@
-import { ProviderIcon } from '@/components/ProviderIcon';
-import { providerLabel } from '@/config';
 import {
 	isWildcardModelName,
-	resolvedProviderLabel,
 	selectedConfiguredModelName,
 	wildcardModelPrefix
 } from '@/modelResolution';
-import type { LlmModel, LlmProvider, LlmVirtualModel, ProviderName } from '@/types';
-
-export function modelTargetOptions(models: LlmModel[], providers: LlmProvider[]) {
-	return models.map(model => {
-		const provider = resolvedProviderLabel(model.provider, providers);
-		return {
-			value: model.name,
-			label: model.name,
-			icon: <ProviderIcon provider={provider as ProviderName} />,
-			searchText: `${model.name} ${provider} ${providerLabel(model.provider)}`
-		};
-	});
-}
+import type { LlmModel, LlmVirtualModel } from '@/types';
 
 export function defaultVirtualTargetModel(models: LlmModel[]) {
 	const model = models[0];

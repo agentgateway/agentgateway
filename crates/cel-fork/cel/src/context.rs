@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use hashbrown::Equivalent;
 
@@ -32,7 +32,7 @@ use crate::objects::{KeyRef, MapValue, TryIntoValue, Value};
 ///                  ↑
 /// Only in scope for the duration of the map expression
 pub struct Context {
-	pub functions: BTreeMap<String, Function>,
+	pub functions: hashbrown::HashMap<String, Function>,
 	pub qualified_functions: hashbrown::HashMap<(String, String), Function>,
 }
 
@@ -93,8 +93,10 @@ impl Default for Context {
 		ctx.add_function("bytes", functions::bytes);
 		ctx.add_function("double", functions::double);
 		ctx.add_function("int", functions::int);
+		ctx.add_function("bool", functions::bool);
 		ctx.add_function("uint", functions::uint);
 		ctx.add_function("type", functions::type_);
+		ctx.add_function("dyn", functions::dyn_);
 
 		ctx.add_qualified_function("optional", "none", functions::optional_none);
 		ctx.add_qualified_function("optional", "of", functions::optional_of);
@@ -134,7 +136,9 @@ pub trait VariableResolver<'a> {
 	fn variables(&self) -> Option<Value<'a>> {
 		None
 	}
-	fn resolve_member(&self, _expr: &str, _member: &str) -> Option<Value<'a>> {
+	/// Resolves `expr.member` in one step. `None` means the resolver has no shortcut for `expr`, and
+	/// `Some(None)` that `expr` has no such member.
+	fn resolve_member(&self, _expr: &str, _member: &str) -> Option<Option<Value<'a>>> {
 		None
 	}
 	fn resolve_direct(&self, _field: &OptimizedExpr) -> Option<Option<Value<'a>>> {
@@ -180,7 +184,7 @@ impl<'a, 'rf> VariableResolver<'a> for SingleVarResolver<'a, 'rf> {
 		Some(Value::Map(MapValue::Borrow(variables)))
 	}
 
-	fn resolve_member(&self, expr: &str, member: &str) -> Option<Value<'a>> {
+	fn resolve_member(&self, expr: &str, member: &str) -> Option<Option<Value<'a>>> {
 		if expr == self.name {
 			None
 		} else {

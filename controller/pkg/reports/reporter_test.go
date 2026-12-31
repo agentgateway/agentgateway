@@ -8,9 +8,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/reporter"
 	"github.com/agentgateway/agentgateway/controller/pkg/reports"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
@@ -360,7 +360,7 @@ func TestBuildRouteStatus(t *testing.T) {
 	t.Run("build all positive route conditions with an empty report", func(t *testing.T) {
 		tests := []struct {
 			name string
-			obj  client.Object
+			obj  common.KubeObject
 		}{
 			{name: "regular httproute", obj: httpRoute()},
 			{name: "regular tcproute", obj: tcpRoute()},
@@ -387,7 +387,7 @@ func TestBuildRouteStatus(t *testing.T) {
 	t.Run("preserve conditions set externally", func(t *testing.T) {
 		tests := []struct {
 			name string
-			obj  client.Object
+			obj  common.KubeObject
 		}{
 			{name: "regular httproute", obj: httpRoute(metav1.Condition{Type: fakeCondition})},
 			{name: "regular tcproute", obj: tcpRoute(metav1.Condition{Type: fakeCondition})},
@@ -462,7 +462,7 @@ func TestBuildRouteStatus(t *testing.T) {
 	t.Run("set negative route conditions from report and not add extra conditions", func(t *testing.T) {
 		tests := []struct {
 			name      string
-			obj       client.Object
+			obj       common.KubeObject
 			parentRef *gwv1.ParentReference
 		}{
 			{name: "regular httproute", obj: httpRoute(), parentRef: parentRef()},
@@ -498,7 +498,7 @@ func TestBuildRouteStatus(t *testing.T) {
 	t.Run("filter out multiple negative route conditions of the same type from report", func(t *testing.T) {
 		tests := []struct {
 			name      string
-			obj       client.Object
+			obj       common.KubeObject
 			parentRef *gwv1.ParentReference
 		}{
 			{name: "regular httproute", obj: httpRoute(), parentRef: parentRef()},
@@ -539,7 +539,7 @@ func TestBuildRouteStatus(t *testing.T) {
 	t.Run("do not modify LastTransitionTime for existing conditions that have not changed", func(t *testing.T) {
 		tests := []struct {
 			name string
-			obj  client.Object
+			obj  common.KubeObject
 		}{
 			{name: "regular httproute", obj: httpRoute()},
 			{name: "regular tcproute", obj: tcpRoute()},
@@ -594,7 +594,7 @@ func TestBuildRouteStatus(t *testing.T) {
 	t.Run("handle multiple ParentRefs on a route", func(t *testing.T) {
 		tests := []struct {
 			name string
-			obj  client.Object
+			obj  common.KubeObject
 		}{
 			{name: "regular HTTPRoute", obj: httpRoute()},
 			{name: "regular TCPRoute", obj: tcpRoute()},
@@ -643,8 +643,8 @@ func TestBuildRouteStatus(t *testing.T) {
 	t.Run("associate multiple routes with shared and separate listeners", func(t *testing.T) {
 		tests := []struct {
 			name      string
-			route1    client.Object
-			route2    client.Object
+			route1    common.KubeObject
+			route2    common.KubeObject
 			listener1 gwv1.Listener
 			listener2 gwv1.Listener
 		}{
@@ -726,7 +726,7 @@ func TestBuildRouteStatus(t *testing.T) {
 func TestBuildRouteStatusWithMissingParentReferences(t *testing.T) {
 	tests := []struct {
 		name  string
-		route client.Object
+		route common.KubeObject
 	}{
 		{name: "HTTPRoute with missing parent reference", route: httpRoute()},
 		{name: "TCPRoute with missing parent reference", route: tcpRoute()},
@@ -762,7 +762,7 @@ func TestBuildRouteStatusWithMissingParentReferences(t *testing.T) {
 func TestBuildRouteStatusClearsStaleStatusOnEmptyRouteReportEntry(t *testing.T) {
 	tests := []struct {
 		name  string
-		route client.Object
+		route common.KubeObject
 	}{
 		{
 			name: "HTTPRoute with stale status",
@@ -808,7 +808,7 @@ func TestBuildRouteStatusClearsStaleStatusOnEmptyRouteReportEntry(t *testing.T) 
 
 // fakeTranslate mimics the translation loop and reports for the provided route
 // along with all parentRefs defined in the route.
-func fakeTranslate(reporter reporter.Reporter, obj client.Object) {
+func fakeTranslate(reporter reporter.Reporter, obj common.KubeObject) {
 	switch route := obj.(type) {
 	case *gwv1.HTTPRoute:
 		routeReporter := reporter.Route(route)
@@ -833,7 +833,7 @@ func fakeTranslate(reporter reporter.Reporter, obj client.Object) {
 	}
 }
 
-func httpRoute(conditions ...metav1.Condition) client.Object {
+func httpRoute(conditions ...metav1.Condition) common.KubeObject {
 	route := &gwv1.HTTPRoute{
 		Name:      "route",
 		Namespace: "default",
@@ -849,7 +849,7 @@ func httpRoute(conditions ...metav1.Condition) client.Object {
 	return route
 }
 
-func tcpRoute(conditions ...metav1.Condition) client.Object {
+func tcpRoute(conditions ...metav1.Condition) common.KubeObject {
 	route := &gwv1.TCPRoute{
 		Name:      "route",
 		Namespace: "default",
@@ -865,7 +865,7 @@ func tcpRoute(conditions ...metav1.Condition) client.Object {
 	return route
 }
 
-func tlsRoute(conditions ...metav1.Condition) client.Object {
+func tlsRoute(conditions ...metav1.Condition) common.KubeObject {
 	route := &gwv1.TLSRoute{
 		Name:      "route",
 		Namespace: "default",
@@ -881,7 +881,7 @@ func tlsRoute(conditions ...metav1.Condition) client.Object {
 	return route
 }
 
-func grpcRoute(conditions ...metav1.Condition) client.Object {
+func grpcRoute(conditions ...metav1.Condition) common.KubeObject {
 	route := &gwv1.GRPCRoute{
 		Name:      "route",
 		Namespace: "default",
@@ -909,7 +909,7 @@ func otherParentRef() *gwv1.ParentReference {
 	}
 }
 
-func delegateeRoute(conditions ...metav1.Condition) client.Object {
+func delegateeRoute(conditions ...metav1.Condition) common.KubeObject {
 	route := &gwv1.HTTPRoute{
 		Name:      "child-route",
 		Namespace: "default",

@@ -1,0 +1,68 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/anthropic/refusal.json
+info:
+  id: msg_refusal_01
+  type: message
+  role: assistant
+  model: claude-sonnet-4-5-20250929
+  content:
+    - type: text
+      text: "I can't help with that request."
+  stop_reason: refusal
+  stop_sequence: ~
+  usage:
+    input_tokens: 14
+    output_tokens: 9
+---
+{
+  "response": {
+    "id": "[id]",
+    "status": "incomplete",
+    "output": [
+      {
+        "type": "message",
+        "content": [
+          {
+            "type": "output_text",
+            "annotations": [],
+            "logprobs": null,
+            "text": "I can't help with that request."
+          }
+        ],
+        "id": "[id]",
+        "role": "assistant",
+        "status": "incomplete"
+      }
+    ],
+    "model": "claude-sonnet-4-5-20250929",
+    "usage": {
+      "input_tokens": 14,
+      "output_tokens": 9,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 23
+    },
+    "created_at": "[date]",
+    "incomplete_details": {
+      "reason": "content_filter"
+    },
+    "object": "response"
+  },
+  "parsed": {
+    "input_tokens": 14,
+    "output_tokens": 9,
+    "total_tokens": 23,
+    "reasoning_tokens": 0,
+    "cached_input_tokens": 0,
+    "provider_model": "claude-sonnet-4-5-20250929",
+    "response_id": "msg_refusal_01",
+    "finish_reasons": [
+      "refusal"
+    ]
+  }
+}

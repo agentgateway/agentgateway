@@ -51,6 +51,8 @@ type AgentgatewayHelmGateway struct {
 	agentgateway.AgentgatewayParametersConfigs `json:",inline"`
 	// SessionKeySecretName is the Secret name used by the dataplane mount.
 	SessionKeySecretName *string `json:"sessionKeySecretName,omitempty"`
+	// OIDCCookieKeySecretName is the Secret holding the key that encrypts OIDC session cookies.
+	OIDCCookieKeySecretName *string `json:"oidcCookieKeySecretName,omitempty"`
 	// naming
 	Name               *string           `json:"name,omitempty"`
 	GatewayClassName   *string           `json:"gatewayClassName,omitempty"`

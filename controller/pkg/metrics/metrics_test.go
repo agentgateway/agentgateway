@@ -6,18 +6,13 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	crmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	. "github.com/agentgateway/agentgateway/controller/pkg/metrics"
 	"github.com/agentgateway/agentgateway/controller/pkg/metrics/metricstest"
 )
 
-func setupTestRegistry() {
-	SetRegistry(false, NewRegistry())
-}
-
 func TestCounterInterface(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := CounterOpts{
 		Name: "test_total",
@@ -60,7 +55,7 @@ func TestCounterInterface(t *testing.T) {
 }
 
 func TestCounterPartialLabels(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := CounterOpts{
 		Name: "test_total",
@@ -84,7 +79,7 @@ func TestCounterPartialLabels(t *testing.T) {
 }
 
 func TestCounterNoLabels(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := CounterOpts{
 		Name: "test_total",
@@ -104,7 +99,7 @@ func TestCounterNoLabels(t *testing.T) {
 }
 
 func TestCounterRegistrationPanic(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := CounterOpts{
 		Name: "test_total",
@@ -120,7 +115,7 @@ func TestCounterRegistrationPanic(t *testing.T) {
 }
 
 func TestHistogramInterface(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := HistogramOpts{
 		Name: "test_duration_seconds",
@@ -149,7 +144,7 @@ func TestHistogramInterface(t *testing.T) {
 }
 
 func TestHistogramBuckets(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	testBuckets := []float64{0.1, 0.5, 1.0, 2.5, 5.0, 10.0}
 
@@ -176,7 +171,7 @@ func TestHistogramBuckets(t *testing.T) {
 }
 
 func TestHistogramPartialLabels(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := HistogramOpts{
 		Name: "test_duration_seconds_partial",
@@ -201,7 +196,7 @@ func TestHistogramPartialLabels(t *testing.T) {
 }
 
 func TestHistogramNoLabels(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := HistogramOpts{
 		Name: "test_duration_seconds_no_labels",
@@ -222,7 +217,7 @@ func TestHistogramNoLabels(t *testing.T) {
 }
 
 func TestHistogramRegistrationPanic(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := HistogramOpts{
 		Name: "test_duration_seconds_duplicate",
@@ -238,7 +233,7 @@ func TestHistogramRegistrationPanic(t *testing.T) {
 }
 
 func TestGaugeInterface(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := GaugeOpts{
 		Name: "tests",
@@ -280,7 +275,7 @@ func TestGaugeInterface(t *testing.T) {
 }
 
 func TestGaugePartialLabels(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := GaugeOpts{
 		Name: "tests_partial",
@@ -304,7 +299,7 @@ func TestGaugePartialLabels(t *testing.T) {
 }
 
 func TestGaugeNoLabels(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := GaugeOpts{
 		Name: "tests_no_labels",
@@ -325,7 +320,7 @@ func TestGaugeNoLabels(t *testing.T) {
 }
 
 func TestGaugeRegistrationPanic(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := GaugeOpts{
 		Name: "tests_duplicate",
@@ -341,7 +336,7 @@ func TestGaugeRegistrationPanic(t *testing.T) {
 }
 
 func TestGetPromCollector(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	counterOpts := CounterOpts{
 		Name: "test_collector_total",
@@ -375,7 +370,7 @@ func TestGetPromCollector(t *testing.T) {
 }
 
 func TestValidateLabelsOrder(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := CounterOpts{
 		Name: "test_label_order_total",
@@ -404,7 +399,7 @@ func TestValidateLabelsOrder(t *testing.T) {
 }
 
 func TestLabelsWithEmptyValues(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	opts := CounterOpts{
 		Name: "test_empty_labels_total",
@@ -431,7 +426,7 @@ func TestLabelsWithEmptyValues(t *testing.T) {
 }
 
 func TestActiveMetrics(t *testing.T) {
-	setupTestRegistry()
+	SetupTestRegistry(t)
 
 	// Ensure metrics are active by default.
 	assert.True(t, Active())
@@ -455,102 +450,6 @@ func (r exampleTypedLabels) toMetricsLabels() []Label {
 		{Name: "gateway", Value: r.GatewayName},
 		{Name: "port", Value: r.Port},
 	}
-}
-
-func TestSetRegistryWithNilAndBuiltinDisabled(t *testing.T) {
-	// Simulate the default setup path: SetRegistry(false, nil)
-	SetRegistry(false, nil)
-
-	// Registry() should return a non-nil registry.
-	r := Registry()
-	require.NotNil(t, r)
-
-	// The controller-runtime registry should be the same object as ours.
-	// Register a test gauge on our Registry() and verify it's visible via controller-runtime.
-	testGauge := prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "setregistry_builtin_off_test",
-		Help: "test",
-	})
-	r.MustRegister(testGauge)
-	testGauge.Set(42)
-
-	families, err := crmetrics.Registry.Gather()
-	require.NoError(t, err)
-	found := false
-	for _, f := range families {
-		if f.GetName() == "setregistry_builtin_off_test" {
-			found = true
-			break
-		}
-	}
-	assert.True(t, found, "metric registered on Registry() should be visible via controller-runtime registry")
-}
-
-func TestSetRegistryWithNilAndBuiltinEnabled(t *testing.T) {
-	// Simulate the setup path when EnableBuiltinDefaultMetrics=true: SetRegistry(true, nil)
-	// This was previously buggy: the local registry (with init-registered metrics) was abandoned.
-	SetRegistry(true, nil)
-
-	r := Registry()
-	require.NotNil(t, r)
-
-	// Register a test gauge on our Registry() and verify it's visible via controller-runtime.
-	testGauge := prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "setregistry_builtin_on_test",
-		Help: "test",
-	})
-	r.MustRegister(testGauge)
-	testGauge.Set(99)
-
-	families, err := crmetrics.Registry.Gather()
-	require.NoError(t, err)
-	found := false
-	for _, f := range families {
-		if f.GetName() == "setregistry_builtin_on_test" {
-			found = true
-			break
-		}
-	}
-	assert.True(t, found, "metric registered on Registry() should be visible via controller-runtime registry when EnableBuiltinDefaultMetrics=true")
-}
-
-func TestSetRegistryWithExternalRegistry(t *testing.T) {
-	external := prometheus.NewRegistry()
-	SetRegistry(false, external)
-
-	r := Registry()
-	require.NotNil(t, r)
-
-	// Register a test gauge and verify it's visible via the external registry.
-	testGauge := prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "setregistry_external_test",
-		Help: "test",
-	})
-	r.MustRegister(testGauge)
-	testGauge.Set(77)
-
-	families, err := external.Gather()
-	require.NoError(t, err)
-	found := false
-	for _, f := range families {
-		if f.GetName() == "setregistry_external_test" {
-			found = true
-			break
-		}
-	}
-	assert.True(t, found, "metric registered on Registry() should be visible via the external registry")
-
-	// Controller-runtime should also point to the external registry.
-	families, err = crmetrics.Registry.Gather()
-	require.NoError(t, err)
-	found = false
-	for _, f := range families {
-		if f.GetName() == "setregistry_external_test" {
-			found = true
-			break
-		}
-	}
-	assert.True(t, found, "controller-runtime registry should also point to the external registry")
 }
 
 func BenchmarkCounter(b *testing.B) {

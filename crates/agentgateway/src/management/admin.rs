@@ -30,6 +30,7 @@ use tracing_subscriber::filter;
 
 use super::hyper_helpers::Server;
 use crate::Config;
+use crate::mcp::dns_rebinding::is_localhost_headers;
 type Request = ::http::Request<RawBody>;
 type Response = ::http::Response<RawBody>;
 
@@ -143,11 +144,18 @@ impl Service {
 		let service = AdminService {
 			router: admin_router(state.clone(), ui_assets),
 		};
+		let listener_service = if state.config.admin_ui_enabled {
+			service.clone()
+		} else {
+			AdminService {
+				router: admin_router(state.clone(), &crate::ui::EMPTY_ASSETS_DIR),
+			}
+		};
 		Server::<AdminService>::bind(
 			"admin",
 			state.config.admin_addr.clone(),
 			drain_rx,
-			service.clone(),
+			listener_service,
 		)
 		.await
 		.map(|s| Service { s, service })
@@ -162,7 +170,15 @@ impl Service {
 	}
 
 	pub fn spawn(self) {
+		let loopback = self.address().is_some_and(|a| a.ip().is_loopback());
 		self.s.spawn(move |service, req| async move {
+			// A website open in a local browser can reach loopback too, but not with local headers.
+			if loopback && !is_localhost_headers(req.headers()) {
+				return Ok(super::hyper_helpers::plaintext_response(
+					hyper::StatusCode::FORBIDDEN,
+					"Host and Origin must be localhost, 127.0.0.1, or [::1]\n".to_string(),
+				));
+			}
 			Ok(service.handle(req.map(agent_http::Body::new)).await)
 		})
 	}
@@ -228,6 +244,8 @@ fn add_cors_layer() -> CorsLayer {
 			CONTENT_TYPE,
 			AUTHORIZATION,
 			HeaderName::from_static("x-requested-with"),
+			http::header::IF_MATCH,
+			http::header::IF_NONE_MATCH,
 		])
 		.allow_methods([
 			Method::GET,

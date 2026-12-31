@@ -9,13 +9,15 @@ use crate::{AIError, RouteType, apply};
 const ANTHROPIC_VERSION: &str = "vertex-2023-10-16";
 
 // Betas Vertex accepts for Anthropic models; it rejects the request if any other value is sent.
-// Checked against Vertex 2026-11-13. AGENTGATEWAY_VERTEX_ANTHROPIC_BETA_HEADERS replaces this list,
+// AGENTGATEWAY_VERTEX_ANTHROPIC_BETA_HEADERS replaces this list,
 // and `default` in it expands to this list.
 const DEFAULT_ALLOWED_BETA_HEADERS: &[&str] = &[
 	"afk-mode-2026-01-31",
 	"auto-mode-classifier-2026-07-16",
 	"claude-code-20250219",
 	"compact-2026-01-12",
+	"compact-2026-09-04",
+	"computer-use-2024-10-22",
 	"computer-use-2025-01-24",
 	"computer-use-2025-11-24",
 	"context-1m-2025-08-07",
@@ -23,11 +25,15 @@ const DEFAULT_ALLOWED_BETA_HEADERS: &[&str] = &[
 	"dangerous-tool-use-2026-09-03",
 	"effort-2025-11-24",
 	"fallback-credit-2026-06-01",
+	"fallback-credit-2026-07-01",
 	"fine-grained-tool-streaming-2025-05-14",
+	"inline-tools-2026-09-15",
 	"interleaved-thinking-2025-05-14",
 	"mid-conversation-output-config-2026-07-01",
 	"mid-conversation-system-2026-04-07",
+	"mid-conversation-system-clear-at-2026-08-21",
 	"mid-conversation-tool-changes-2026-07-01",
+	"model-context-window-exceeded-2025-08-26",
 	"oauth-2025-04-20",
 	"output-128k-2025-02-19",
 	"pdfs-2024-09-25",
@@ -37,6 +43,8 @@ const DEFAULT_ALLOWED_BETA_HEADERS: &[&str] = &[
 	"structured-outputs-2025-11-13",
 	"structured-outputs-2025-12-15",
 	"task-budgets-2026-03-13",
+	"thinking-binding-controls-2026-08-01",
+	"thinking-display-updates-2026-08-18",
 	"thinking-token-count-2026-05-13",
 	"token-counting-2024-11-01",
 	"token-efficient-tools-2025-02-19",
@@ -154,7 +162,18 @@ fn prepare_anthropic_body(
 	);
 	apply(&mut body);
 	remove_unsupported_vertex_fields(&mut body);
+	move_cache_prefix_last(&mut body);
 	serde_json::to_vec(&body).map_err(AIError::RequestMarshal)
+}
+
+/// Vertex misses the prompt cache at random when `messages` comes before `system` or `tools` in
+/// the body, so the three go last, in the order the cache prefix is built.
+fn move_cache_prefix_last(body: &mut Map<String, Value>) {
+	for key in ["tools", "system", "messages"] {
+		if let Some(value) = body.shift_remove(key) {
+			body.insert(key.to_string(), value);
+		}
+	}
 }
 
 impl Provider {
@@ -189,27 +208,13 @@ impl Provider {
 					location
 				)
 			},
-			(RouteType::Embeddings, _, _) => {
-				let model = strip_google_model_prefix(request_model);
-				let method = if self.uses_embed_content(request_model) {
-					"embedContent"
-				} else {
-					"predict"
-				};
-				strng::format!(
-					"/v1/projects/{}/locations/{}/publishers/google/models/{}:{}",
-					self.project_id,
-					location,
-					model,
-					method
-				)
-			},
+			(RouteType::Embeddings, _, _) => self.embeddings_path(request_model, false),
 			(_, Some(model), _) => {
 				strng::format!(
 					"/v1/projects/{}/locations/{}/publishers/anthropic/models/{}:{}",
 					self.project_id,
 					location,
-					model,
+					crate::model_path::encode_segment(&model),
 					if streaming {
 						"streamRawPredict"
 					} else {
@@ -257,6 +262,22 @@ impl Provider {
 		}
 	}
 
+	pub fn embeddings_path(&self, request_model: &str, batch_embed_contents: bool) -> Strng {
+		let model = crate::model_path::encode_segment(strip_google_model_prefix(request_model));
+		let location = self.region.as_deref().unwrap_or("global");
+		let method = if batch_embed_contents {
+			"batchEmbedContents"
+		} else if self.uses_embed_content(request_model) {
+			"embedContent"
+		} else {
+			"predict"
+		};
+		strng::format!(
+			"/v1/projects/{}/locations/{location}/publishers/google/models/{model}:{method}",
+			self.project_id
+		)
+	}
+
 	pub fn get_host(&self, route_type: RouteType) -> Strng {
 		// Rerank is served by the Discovery Engine ranking endpoint, not the aiplatform host. Deciding
 		// it here keeps the request authority (Host header) and the TCP/TLS connection target in sync.
@@ -273,9 +294,7 @@ impl Provider {
 		}
 	}
 
-	/// `gemini-embedding-2` and later are served only by `:embedContent`; `:predict`
-	/// returns FAILED_PRECONDITION for them. `-001` stays on `:predict`, that supports
-	/// batch prediction and avoids regression
+	/// `gemini-embedding-2` and later use the native embed content methods.
 	pub fn uses_embed_content(&self, request_model: &str) -> bool {
 		let model = strip_google_model_prefix(request_model);
 		model.starts_with("gemini-embedding-") && !model.starts_with("gemini-embedding-001")
@@ -314,9 +333,7 @@ impl Provider {
 	fn anthropic_model(request_model: &str) -> Option<Strng> {
 		let model = request_model;
 
-		let model: &str = model
-			.split_once("publishers/anthropic/models/")
-			.map(|(_, m)| m)
+		let model: &str = strip_publisher_prefix(model, "anthropic")
 			.or_else(|| model.strip_prefix("anthropic/"))
 			.or_else(|| {
 				if model.starts_with("claude-") {
@@ -340,12 +357,26 @@ impl Provider {
 	}
 }
 
+/// The model id in `publishers/{publisher}/models/{id}`, which may be qualified with
+/// `projects/{project}/locations/{location}/`.
+fn strip_publisher_prefix<'a>(model: &'a str, publisher: &str) -> Option<&'a str> {
+	let mut resource = model;
+	if let Some(rest) = model.strip_prefix("projects/")
+		&& let Some((_project, rest)) = rest.split_once("/locations/")
+		&& let Some((_location, rest)) = rest.split_once('/')
+	{
+		resource = rest;
+	}
+	resource
+		.strip_prefix("publishers/")?
+		.strip_prefix(publisher)?
+		.strip_prefix("/models/")
+}
+
 /// Reduce a Google publisher model to its bare id, so callers can match on the model
 /// family regardless of how fully qualified the configured value is.
 fn strip_google_model_prefix(model: &str) -> &str {
-	model
-		.split_once("publishers/google/models/")
-		.map(|(_, m)| m)
+	strip_publisher_prefix(model, "google")
 		.or_else(|| model.strip_prefix("models/"))
 		.or_else(|| model.strip_prefix("google/"))
 		.unwrap_or(model)
@@ -401,6 +432,11 @@ mod tests {
 		"publishers/anthropic/models/claude-sonnet-4-5-20251001",
 		Some("claude-sonnet-4-5@20251001")
 	)]
+	#[case::strip_qualified_publishers_prefix(
+		None,
+		"projects/p/locations/global/publishers/anthropic/models/claude-opus-4-6",
+		Some("claude-opus-4-6")
+	)]
 	#[case::strip_anthropic_prefix(
 		None,
 		"anthropic/claude-haiku-4-5-20251001",
@@ -438,6 +474,11 @@ mod tests {
 		"publishers/google/models/gemini-2.5-pro",
 		Some("gemini-2.5-pro")
 	)]
+	#[case::strip_qualified_publishers_prefix(
+		None,
+		"projects/p/locations/global/publishers/google/models/gemini-2.5-pro",
+		Some("gemini-2.5-pro")
+	)]
 	#[case::strip_models_prefix(None, "models/gemini-2.5-flash", Some("gemini-2.5-flash"))]
 	#[case::strip_google_prefix(None, "google/gemini-2.5-flash", Some("gemini-2.5-flash"))]
 	#[case::claude_rejected(None, "claude-sonnet-4-5", None)]
@@ -473,6 +514,7 @@ mod tests {
 		"gemini-2.5-flash/../../../../locations/global/endpoints/openapi/chat/completions"
 	)]
 	#[case::extra_segment("gemini-2.5-flash/foo")]
+	#[case::embedded_resource_name("gemini-2.5-flash/publishers/google/models/gemini-2.5-pro")]
 	#[case::traversal_under_resource_name("publishers/google/models/gemini-2.5-flash/../../other")]
 	#[case::encoded_traversal("gemini-2.5-flash%2F..%2F..")]
 	#[case::backslash("gemini-2.5-flash\\..\\..")]
@@ -504,6 +546,23 @@ mod tests {
 		assert!(p.is_gemini_model("gemini-2.5-flash"));
 		assert!(!p.is_gemini_model("claude-sonnet-4-5"));
 		assert!(!p.is_gemini_model("gemini-embedding-001"));
+	}
+
+	#[test]
+	fn test_anthropic_body_ends_with_cache_prefix() {
+		let body = serde_json::json!({
+			"messages": [{"role": "user", "content": "hi"}],
+			"model": "claude-haiku-4-5",
+			"system": "be brief",
+			"max_tokens": 16,
+			"tools": [{"name": "lookup", "input_schema": {"type": "object"}}],
+		});
+		let out = prepare_anthropic_message_body(serde_json::to_vec(&body).unwrap()).unwrap();
+		let out: Map<String, Value> = serde_json::from_slice(&out).unwrap();
+		let keys: Vec<&str> = out.keys().map(String::as_str).collect();
+		assert_eq!(keys[keys.len() - 3..], ["tools", "system", "messages"]);
+		assert_eq!(out["messages"], body["messages"]);
+		assert_eq!(out["tools"], body["tools"]);
 	}
 
 	#[test]
@@ -637,6 +696,16 @@ mod tests {
 		true,
 		"/v1/projects/p/locations/global/publishers/anthropic/models/claude-sonnet-4-5:streamRawPredict"
 	)]
+	#[case::claude_stays_in_one_segment(
+		"claude-haiku-4-5/../../x?y#",
+		false,
+		"/v1/projects/p/locations/global/publishers/anthropic/models/claude-haiku-4-5%2F..%2F..%2Fx%3Fy%23:rawPredict"
+	)]
+	#[case::claude_embedded_resource_name(
+		"claude-haiku-4-5/publishers/anthropic/models/claude-opus-4",
+		false,
+		"/v1/projects/p/locations/global/publishers/anthropic/models/claude-haiku-4-5%2Fpublishers%2Fanthropic%2Fmodels%2Fclaude-opus-4:rawPredict"
+	)]
 	#[case::non_gemini_falls_to_compat(
 		"gpt-4o",
 		false,
@@ -694,6 +763,10 @@ mod tests {
 	#[case::models_prefix_normalized(
 		"models/text-embedding-005",
 		"/v1/projects/p/locations/global/publishers/google/models/text-embedding-005:predict"
+	)]
+	#[case::stays_in_one_segment(
+		"text-embedding-005/../x#",
+		"/v1/projects/p/locations/global/publishers/google/models/text-embedding-005%2F..%2Fx%23:predict"
 	)]
 	fn test_get_path_for_embeddings(#[case] req_model: &str, #[case] expected: &str) {
 		let p = Provider {

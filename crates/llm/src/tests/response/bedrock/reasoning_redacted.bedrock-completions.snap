@@ -53,5 +53,10 @@ info:
     "finish_reasons": [
       "end_turn"
     ]
+  },
+  "translation": {
+    "unsupported": [
+      "redacted_reasoning"
+    ]
   }
 }

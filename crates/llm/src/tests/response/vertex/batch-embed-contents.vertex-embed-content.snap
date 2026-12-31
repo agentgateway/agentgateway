@@ -1,0 +1,48 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/vertex/batch-embed-contents.json
+info:
+  embeddings:
+    - values:
+        - 0.5
+        - -0.25
+    - values:
+        - -0.5
+        - 0.25
+  usageMetadata:
+    promptTokenCount: 2
+    totalTokenCount: 2
+---
+{
+  "response": {
+    "object": "list",
+    "model": "gemini-embedding-2",
+    "usage": {
+      "prompt_tokens": 2,
+      "total_tokens": 2
+    },
+    "data": [
+      {
+        "index": 0,
+        "object": "embedding",
+        "embedding": [
+          0.5,
+          -0.25
+        ]
+      },
+      {
+        "index": 1,
+        "object": "embedding",
+        "embedding": [
+          -0.5,
+          0.25
+        ]
+      }
+    ]
+  },
+  "parsed": {
+    "input_tokens": 2,
+    "total_tokens": 2,
+    "provider_model": "gemini-embedding-2"
+  }
+}

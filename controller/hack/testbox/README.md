@@ -10,6 +10,7 @@ Ports:
 - `8000`: mcp-website-fetcher
 - `3001`: mcp-admin-server
 - `9999`: a2a-helloworld
+- `5353/udp`: UDP echo (replies `echo:<payload>`)
 
 Build/load:
 ```bash

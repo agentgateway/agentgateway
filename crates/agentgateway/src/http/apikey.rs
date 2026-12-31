@@ -155,6 +155,8 @@ pub struct APIKeyAuthentication {
 	// A map of API keys to the policy for that key.
 	#[serde(serialize_with = "ser_redact")]
 	pub users: Arc<HashMap<APIKeyHash, APIKeyPolicy>>,
+	#[serde(skip)]
+	pub globals: Arc<HashMap<APIKeyHash, APIKeyPolicy>>,
 
 	/// Validation mode for API Key authentication
 	pub mode: Mode,
@@ -350,6 +352,7 @@ impl APIKeyAuthentication {
 					})
 					.collect(),
 			),
+			globals: Default::default(),
 			mode,
 			location,
 		}
@@ -375,7 +378,8 @@ impl APIKeyAuthentication {
 		};
 
 		let key = APIKey::new(key);
-		if let Some(policy) = self.users.get(&key.sha256()) {
+		let hash = key.sha256();
+		if let Some(policy) = self.users.get(&hash).or_else(|| self.globals.get(&hash)) {
 			pol_result!(
 				dtrace::Info,
 				Apply,
@@ -416,7 +420,7 @@ impl crate::store::RequestPolicyTrait for APIKeyAuthentication {
 	async fn apply(
 		&self,
 		_client: &crate::proxy::httpproxy::PolicyClient,
-		_log: &mut crate::telemetry::log::RequestLog,
+		log: &mut crate::telemetry::log::RequestLog,
 		req: &mut Request,
 	) -> Result<crate::http::PolicyResponse, ProxyError> {
 		let res = self.verify(req).await?;
@@ -425,9 +429,7 @@ impl crate::store::RequestPolicyTrait for APIKeyAuthentication {
 			// Insert the claims into extensions so we can reference it later
 			req.extensions_mut().insert(authenticated.claims);
 			req.extensions_mut().insert(authenticated.model_access);
-			if let Some(budgets) = authenticated.budgets {
-				req.extensions_mut().insert(budgets);
-			}
+			log.pending_budgets.extend(authenticated.budgets);
 		}
 		Ok(crate::http::PolicyResponse::default())
 	}
@@ -439,7 +441,8 @@ impl crate::store::RequestPolicyTrait for APIKeyAuthentication {
 
 #[apply(schema_de!)]
 pub struct LocalAPIKeys {
-	/// API keys that are accepted by this policy.
+	/// API keys that are accepted by this policy, in addition to the top-level `apiKeys`.
+	#[serde(default)]
 	pub keys: Vec<LocalAPIKey>,
 
 	/// Controls whether requests must include a valid API key.
@@ -459,8 +462,10 @@ pub enum LocalAPIKey {
 		key: APIKey,
 		/// Optional metadata attached to requests authenticated with this key.
 		metadata: Option<UserMetadata>,
-		/// Model patterns this key is allowed to access.
+		/// Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.
 		/// Omitted means no additional constraint; an empty list denies all models.
+		/// Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.
+		/// For a virtual model, the virtual model name is checked; the models it routes to are not.
 		/// Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.
 		#[serde(rename = "allowedModels", default)]
 		allowed_models: Option<Vec<String>>,
@@ -475,8 +480,10 @@ pub enum LocalAPIKey {
 		key_hash: APIKeyHash,
 		/// Optional metadata attached to requests authenticated with this key.
 		metadata: Option<UserMetadata>,
-		/// Model patterns this key is allowed to access.
+		/// Model patterns this key is allowed to access, matched against the model requested from the `llm` model router.
 		/// Omitted means no additional constraint; an empty list denies all models.
+		/// Only enforced on requests served by the `llm` model router; routes with an `ai` backend do not check it.
+		/// For a virtual model, the virtual model name is checked; the models it routes to are not.
 		/// Only the request's top-level model is checked; models used by provider server-side tools (such as the Anthropic advisor tool) are not.
 		#[serde(rename = "allowedModels", default)]
 		allowed_models: Option<Vec<String>>,
@@ -554,9 +561,17 @@ impl LocalAPIKey {
 				"budget limit exceeds database integer range"
 			);
 		}
+		// Budget usage follows the server-managed key id, so regenerating the key value keeps the
+		// usage. File keys without an id fall back to the key hash.
+		let api_key_id = metadata
+			.get(crate::config_store::API_KEY_ID_METADATA)
+			.and_then(serde_json::Value::as_str)
+			.filter(|id| !id.is_empty())
+			.unwrap_or(key_hash.as_str())
+			.to_owned();
 		let budgets = (!budgets.is_empty()).then(|| MatchedBudgets {
 			api_key: api_key.expect("budget API keys have a name"),
-			api_key_id: key_hash.as_str().to_owned(),
+			api_key_id,
 			budgets,
 		});
 		Ok((
@@ -570,16 +585,61 @@ impl LocalAPIKey {
 	}
 }
 
+#[derive(Default)]
+pub struct CompiledAPIKeys {
+	pub(crate) users: Arc<HashMap<APIKeyHash, APIKeyPolicy>>,
+	budget_ids: HashSet<String>,
+}
+
+impl CompiledAPIKeys {
+	pub(crate) fn compile(keys: Vec<LocalAPIKey>, globals: Option<&Self>) -> anyhow::Result<Self> {
+		let list = if globals.is_some() {
+			"apiKey.keys"
+		} else {
+			"apiKeys"
+		};
+		let mut users = HashMap::with_capacity(keys.len());
+		for (index, key) in keys.into_iter().enumerate() {
+			let (hash, policy) = key.into_parts()?;
+			anyhow::ensure!(
+				!globals.is_some_and(|g| g.users.contains_key(&hash)),
+				"apiKey.keys[{index}] duplicates a global API key",
+			);
+			if users.insert(hash, policy).is_some() {
+				tracing::warn!("duplicate API key: {list}[{index}] overrides an earlier entry");
+			}
+		}
+
+		// Budget IDs belong to the surviving keys after same-list duplicates are resolved.
+		let mut budget_ids = HashSet::new();
+		for budgets in users.values().filter_map(|policy| policy.budgets.as_ref()) {
+			let id = &budgets.api_key_id;
+			anyhow::ensure!(
+				!globals.is_some_and(|g| g.budget_ids.contains(id)) && budget_ids.insert(id.clone()),
+				"duplicate {} {id:?} on API keys with budgets",
+				crate::config_store::API_KEY_ID_METADATA,
+			);
+		}
+		Ok(Self {
+			users: Arc::new(users),
+			budget_ids,
+		})
+	}
+}
+
 impl LocalAPIKeys {
 	pub fn compile(self) -> anyhow::Result<APIKeyAuthentication> {
+		self.compile_with_globals(&CompiledAPIKeys::default())
+	}
+
+	pub(crate) fn compile_with_globals(
+		self,
+		globals: &CompiledAPIKeys,
+	) -> anyhow::Result<APIKeyAuthentication> {
+		let local = CompiledAPIKeys::compile(self.keys, Some(globals))?;
 		Ok(APIKeyAuthentication {
-			users: Arc::new(
-				self
-					.keys
-					.into_iter()
-					.map(LocalAPIKey::into_parts)
-					.collect::<anyhow::Result<_>>()?,
-			),
+			users: local.users,
+			globals: Arc::clone(&globals.users),
 			mode: self.mode,
 			location: self.location,
 		})

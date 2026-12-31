@@ -1,4 +1,4 @@
-import { sendMcpJsonRpc } from '@/api/playgroundApi';
+import { type McpAuth, sendMcpJsonRpc } from '@/api/playgroundApi';
 import type { McpConfig, McpTarget } from '@/types';
 
 export type McpTool = {
@@ -20,13 +20,13 @@ export function extractMcpTools(body: unknown): McpTool[] {
 export async function initializeMcpSession(
 	baseUrl: string,
 	clientName: string,
-	existingSessionId?: string,
-	bearerToken?: string
+	existingSessionId: string,
+	auth: McpAuth
 ) {
 	if (existingSessionId) return existingSessionId;
 	const response = await sendMcpJsonRpc({
 		baseUrl,
-		bearerToken,
+		auth,
 		body: {
 			jsonrpc: '2.0',
 			id: nextRpcId(),
@@ -42,20 +42,20 @@ export async function initializeMcpSession(
 		}
 	});
 	const sessionId = response.sessionId ?? '';
-	await sendInitializedNotification(baseUrl, sessionId, bearerToken);
+	await sendInitializedNotification(baseUrl, sessionId, auth);
 	return sessionId;
 }
 
 export async function sendInitializedNotification(
 	baseUrl: string,
-	sessionId?: string | null,
-	bearerToken?: string
+	sessionId: string | null,
+	auth: McpAuth
 ) {
 	if (!sessionId) return;
 	await sendMcpJsonRpc({
 		baseUrl,
 		sessionId,
-		bearerToken,
+		auth,
 		body: {
 			jsonrpc: '2.0',
 			method: 'notifications/initialized',
@@ -106,6 +106,30 @@ export function mcpServerEndpoints(mcp: McpConfig | null | undefined): McpServer
 		return endpoints;
 	}
 	return [{ endpoint: '/mcp', path: '/mcp', targets: topLevel, ids: topLevelIds }, ...endpoints];
+}
+
+/** The endpoints MCP target resources are served in, as `mcpServerEndpoints` reports them for a config. */
+export function mcpTargetEndpoints(
+	resources: { id: string; value: McpTarget & { endpoint?: string } }[] = []
+): McpServerEndpoint[] {
+	const byPath = new Map<string, McpServerEndpoint>();
+	for (const { id, value } of resources) {
+		const { endpoint, ...target } = value;
+		const path = endpoint ?? '/mcp';
+		const group = byPath.get(path) ?? { path, targets: [], ids: [] };
+		if (endpoint) group.endpoint = path;
+		group.targets.push(target);
+		group.ids.push(id);
+		byPath.set(path, group);
+	}
+	// The default endpoint comes first, whatever order the resources are listed in.
+	const endpoints = [...byPath.values()].sort(
+		(a, b) => Number(b.path === '/mcp') - Number(a.path === '/mcp')
+	);
+	if (endpoints.length === 0) return [{ path: '/mcp', targets: [], ids: [] }];
+	// The top-level targets are the /mcp endpoint once there are other endpoints to tell it from.
+	if (endpoints.length > 1) for (const endpoint of endpoints) endpoint.endpoint = endpoint.path;
+	return endpoints;
 }
 
 export function mcpEndpointLabel(endpoint: McpServerEndpoint) {

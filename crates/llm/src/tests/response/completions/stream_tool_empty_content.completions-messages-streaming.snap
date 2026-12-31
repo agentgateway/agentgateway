@@ -29,10 +29,14 @@ data: {"type":"message_stop"}
   "input_tokens": 12,
   "output_tokens": 8,
   "total_tokens": 20,
+  "service_tier": "default",
   "provider_model": "claude-opus-4-8",
   "response_id": "chatcmpl-tool-empty-content",
   "finish_reasons": [
     "tool_calls"
+  ],
+  "completion": [
+    ""
   ],
   "output_messages": [
     {

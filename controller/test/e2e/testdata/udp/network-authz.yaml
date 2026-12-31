@@ -1,0 +1,16 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: udp-network-authz
+  namespace: agentgateway-base
+spec:
+  targetRefs:
+    - kind: Gateway
+      name: udp-gateway
+      group: gateway.networking.k8s.io
+  frontend:
+    networkAuthorization:
+      action: Require
+      policy:
+        matchExpressions:
+          - 'cidr("192.0.2.0/24").containsIP(source.address)'

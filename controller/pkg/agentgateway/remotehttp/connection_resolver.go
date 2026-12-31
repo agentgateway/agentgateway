@@ -1,7 +1,10 @@
 package remotehttp
 
 import (
+	"crypto/tls"
 	"fmt"
+	"net"
+	"strconv"
 
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/ptr"
@@ -90,7 +93,7 @@ func (r *defaultResolver) resolveBackendConnection(
 		return nil, fmt.Errorf("only static backends are supported; backend: %s, referenced by %s", backendNN, parent)
 	}
 
-	resolvedTLS, err := r.resolveTLS(
+	targetTLS, err := r.resolveTLS(
 		krtctx,
 		refNamespace,
 		gk.Group,
@@ -113,15 +116,29 @@ func (r *defaultResolver) resolveBackendConnection(
 
 	conn := &connection{
 		connectHost: connectHost,
-		tls:         resolvedTLS,
+		tls:         targetTLS,
 	}
 
 	if backend.Policies != nil && backend.Policies.Tunnel != nil {
 		tunnel := backend.Policies.Tunnel
 		if tunnel.URL != nil {
-			proxy, _, err := ParseHTTPURL(*tunnel.URL)
+			proxy, port, err := ParseHTTPURL(*tunnel.URL)
 			if err != nil {
 				return nil, fmt.Errorf("error resolving tunnel proxy for backend %s: %w", backendNN, err)
+			}
+			if proxy.Scheme == "https" {
+				// Inline HTTPS proxies are verified against the system roots using the URL's host.
+				serverName := proxy.Hostname()
+				conn.proxyTLS = &resolvedTLS{
+					tlsConfig: &tls.Config{
+						MinVersion: tls.VersionTLS12,
+						ServerName: serverName,
+					},
+					serverName: serverName,
+				}
+				// The fetcher dials proxies with their own TLS config through an http:// URL,
+				// so the port must be explicit.
+				proxy.Host = net.JoinHostPort(serverName, strconv.FormatUint(uint64(port), 10))
 			}
 			conn.proxyURL = proxy.String()
 		} else if tunnel.BackendRef != nil {

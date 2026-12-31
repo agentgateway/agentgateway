@@ -12,18 +12,10 @@ export function ObservabilitySettingsPage() {
 			resourceKind="frontend.policy"
 			sections={[{ title: 'Frontend policies', keys: observabilityKeys }]}
 			policyKeys={observabilityKeys}
-			yamlDescription="Read-only view of effective frontend policies."
-			policies={config =>
-				config.data?.frontendPolicies as Record<string, unknown> | null | undefined
-			}
+			yamlDescription="Read-only view of frontend policies."
 			onSavePolicy={(next, key, value) => {
 				next.frontendPolicies ??= {};
 				(next.frontendPolicies as Record<string, unknown>)[key] = value;
-			}}
-			onDisablePolicy={(next, key) => {
-				if (next.frontendPolicies) {
-					delete (next.frontendPolicies as Record<string, unknown>)[key];
-				}
 			}}
 		/>
 	);

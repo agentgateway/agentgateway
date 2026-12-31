@@ -1,7 +1,7 @@
 use agent_core::prelude::Strng;
 use agent_core::strng;
 
-use crate::{InputFormat, RouteType, apply};
+use crate::{RouteType, apply};
 
 #[apply(schema!)]
 #[cfg_attr(feature = "schema", schemars(rename = "CustomProvider"))]
@@ -70,11 +70,12 @@ pub enum ProviderPreset {
 	Typesafe,
 	Nebius,
 	Coreweave,
+	Workersai,
 }
 
 impl ProviderPreset {
-	pub const fn base_url(self) -> &'static str {
-		match self {
+	pub const fn base_url(self) -> Option<&'static str> {
+		Some(match self {
 			Self::Cohere => "https://api.cohere.ai",
 			Self::Ollama => "http://localhost:11434/v1",
 			Self::Baseten => "https://inference.baseten.co/v1",
@@ -93,7 +94,8 @@ impl ProviderPreset {
 			Self::Typesafe => "https://api.typesafe.ai/v1",
 			Self::Nebius => "https://api.tokenfactory.nebius.com/v1",
 			Self::Coreweave => "https://api.inference.wandb.ai/v1",
-		}
+			Self::Workersai => return None,
+		})
 	}
 
 	pub fn provider(self, model: Option<Strng>) -> Provider {
@@ -203,6 +205,10 @@ impl ProviderPreset {
 				vec![format(Completions, None), format(Embeddings, None)],
 			),
 			Self::Coreweave => ("coreweave", vec![format(Completions, None)]),
+			Self::Workersai => (
+				"workersai",
+				vec![format(Completions, None), format(Embeddings, None)],
+			),
 		};
 		Provider {
 			model_override: model,
@@ -225,8 +231,8 @@ pub struct ProviderFormatConfig {
 ///
 /// Unlike `InputFormat`, this describes what the backend accepts, not what the
 /// client sent. Unlike `RouteType`, it is only for LLM payload endpoints that
-/// can be converted or passed through; generic routes such as models,
-/// passthrough, and detect do not have a `ProviderFormat`.
+/// can be converted or passed through; generic routes such as models and
+/// passthrough do not have a `ProviderFormat`.
 #[apply(schema!)]
 #[derive(Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ProviderFormat {
@@ -241,6 +247,13 @@ pub enum ProviderFormat {
 	Rerank,
 	Decisions,
 	SystemOne,
+	Transcription,
+	Speech,
+	AudioTranslation,
+	ImageGeneration,
+	ImageEdit,
+	ImageVariation,
+	Ocr,
 }
 
 impl ProviderFormat {
@@ -261,20 +274,18 @@ impl ProviderFormat {
 		})
 	}
 
-	pub fn input_format(self) -> InputFormat {
-		match self {
-			Self::Completions => InputFormat::Completions,
-			Self::Messages => InputFormat::Messages,
-			Self::Responses => InputFormat::Responses,
-			Self::Embeddings => InputFormat::Embeddings,
-			Self::AnthropicTokenCount => InputFormat::CountTokens,
-			Self::GenerateContent => InputFormat::Gemini,
-			Self::GeminiCountTokens => InputFormat::GeminiCountTokens,
-			Self::Realtime => InputFormat::Realtime,
-			Self::Rerank => InputFormat::Rerank,
-			Self::Decisions => InputFormat::Decisions,
-			Self::SystemOne => InputFormat::SystemOne,
-		}
+	/// OpenAI-style path, relative to `/v1`, of formats forwarded without translation.
+	pub fn detect_path(self) -> Option<&'static str> {
+		Some(match self {
+			Self::Transcription => "/audio/transcriptions",
+			Self::Speech => "/audio/speech",
+			Self::AudioTranslation => "/audio/translations",
+			Self::ImageGeneration => "/images/generations",
+			Self::ImageEdit => "/images/edits",
+			Self::ImageVariation => "/images/variations",
+			Self::Ocr => "/ocr",
+			_ => return None,
+		})
 	}
 
 	pub fn route_type(self) -> RouteType {
@@ -290,6 +301,13 @@ impl ProviderFormat {
 			Self::Rerank => RouteType::Rerank,
 			Self::Decisions => RouteType::Decisions,
 			Self::SystemOne => RouteType::SystemOne,
+			Self::Transcription
+			| Self::Speech
+			| Self::AudioTranslation
+			| Self::ImageGeneration
+			| Self::ImageEdit
+			| Self::ImageVariation
+			| Self::Ocr => RouteType::Detect,
 		}
 	}
 }
@@ -330,7 +348,10 @@ mod tests {
 		);
 
 		let provider = ProviderPreset::Cohere.provider(None);
-		assert_eq!(ProviderPreset::Cohere.base_url(), "https://api.cohere.ai");
+		assert_eq!(
+			ProviderPreset::Cohere.base_url(),
+			Some("https://api.cohere.ai")
+		);
 		assert_eq!(
 			provider.path_for(ProviderFormat::Rerank),
 			Some("/v2/rerank")
@@ -338,12 +359,13 @@ mod tests {
 		assert!(provider.supports(ProviderFormat::Embeddings));
 		assert_eq!(
 			ProviderPreset::Ollama.base_url(),
-			"http://localhost:11434/v1"
+			Some("http://localhost:11434/v1")
 		);
 		assert!(
 			ProviderPreset::Ollama
 				.provider(None)
 				.supports(ProviderFormat::Responses)
 		);
+		assert_eq!(ProviderPreset::Workersai.base_url(), None);
 	}
 }

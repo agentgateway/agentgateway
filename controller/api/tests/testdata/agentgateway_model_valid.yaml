@@ -56,6 +56,16 @@ spec:
         - 'request.headers["x-model-access"] == "allowed"'
     auth:
       key: example-api-key
+    extAuth:
+      backendRef:
+        name: auth-server
+        port: 9001
+      failureMode: FailClosed
+      grpc:
+        contextExtensions:
+          env: production
+        requestMetadata:
+          user: jwt.sub
     health:
       unhealthyCondition: response.code >= 500
     tls:
@@ -229,3 +239,17 @@ spec:
     guardrail:
       identifier: test-guardrail
       version: "1"
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: extauth-http-url
+spec:
+  parentRefs:
+  - name: ai-gateway
+    sectionName: llm
+  provider: OpenAI
+  policies:
+    extAuth:
+      url: https://auth.example.com/check
+      http: {}

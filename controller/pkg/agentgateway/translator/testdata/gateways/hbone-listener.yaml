@@ -27,7 +27,7 @@ output:
   resource:
     listener:
       bindKey: 15008/default/test-gateway
-      key: default/test-gateway.hbone
+      key: default/test-gateway/hbone
       name:
         gatewayName: test-gateway
         gatewayNamespace: default

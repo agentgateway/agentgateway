@@ -4,7 +4,9 @@ mod egress_actor_resolution;
 mod ingress;
 
 pub use egress::SubstrateEgress;
-pub(crate) use egress::{EgressRequestProtocol, EgressTlsMode, authorize_tls, reject_upgrade};
+pub(crate) use egress::{
+	EgressRequestProtocol, EgressTlsMode, authorize_tcp, authorize_tls, reject_upgrade,
+};
 pub(crate) use egress_actor_resolution::ActorIdentity;
 pub use egress_actor_resolution::EgressActorResolution;
 pub use ingress::SubstrateIngress;
@@ -14,6 +16,11 @@ pub(crate) use ingress::{
 
 const CACHE_CAPACITY: usize = 10_000;
 const TRACE_POLICY_KIND: &str = "substrate";
+const FETCH_SECRET_RPC: &str = "/substrate.credprovider.v1.CredentialProvider/FetchSecret";
+const GET_ACTOR_EGRESS_POLICY_RPC: &str = "/substrate.ateapi.v1.Control/GetActorEgressPolicy";
+const MINT_ACTOR_CERTIFICATE_RPC: &str = "/substrate.ateapi.v1.Control/MintActorCertificate";
+const MINT_ACTOR_JWT_RPC: &str = "/substrate.ateapi.v1.Control/MintActorJwt";
+const RESUME_ACTOR_RPC: &str = "/substrate.ateapi.v1.Control/ResumeActor";
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 struct ActorRef {

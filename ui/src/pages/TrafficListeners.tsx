@@ -1,8 +1,9 @@
-import { Button, Input, Table, Tag } from 'antd';
+import { Button, Input, Tag } from 'antd';
 import { Network, Pencil, Plus, Route as RouteIcon, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
+import { DataTable } from '@/components/DataTable';
 import { LostFieldsWarning, useMergedEdits } from '@/components/EditorContracts';
 import { EnumSelector } from '@/components/EnumSelector';
 import {
@@ -18,6 +19,7 @@ import {
 	StatusBanner,
 	Tooltip
 } from '@/components/Primitives';
+import { contentKeys } from '@/contentKeys';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import type { LocalTLSServerConfig } from '@/gateway-config';
 import { useConfigDumpMode, useRawGatewayConfig, useUpdateConfig } from '@/hooks';
@@ -68,6 +70,7 @@ function TrafficListenersEditorPage() {
 	const help = useSchemaHelp();
 	const listeners = useMemo(() => listenerContexts(config.data), [config.data]);
 	const stats = trafficStats(config.data);
+	const bindKeys = contentKeys((config.data?.binds ?? []).map(bind => String(bind.port)));
 	const [bindEditor, setBindEditor] = useState<TrafficBind | null>(null);
 	const [listenerEditor, setListenerEditor] = useState<{
 		bindIndex: number;
@@ -148,7 +151,6 @@ function TrafficListenersEditorPage() {
 					{update.error.message}
 				</StatusBanner>
 			) : null}
-			{update.isSuccess ? <StatusBanner state="ok" title="Configuration saved" /> : null}
 			{stats.invalidListeners ? (
 				<StatusBanner
 					state="warn"
@@ -189,13 +191,7 @@ function TrafficListenersEditorPage() {
 								0
 							);
 							return (
-								<section
-									className="traffic-bind"
-									key={`${bind.port}-${
-										// biome-ignore lint/suspicious/noArrayIndexKey: Existing lint violation; remove this suppression when the underlying issue is fixed.
-										bindIndex
-									}`}
-								>
+								<section className="traffic-bind" key={bindKeys[bindIndex]}>
 									<div className="traffic-bind-header">
 										<div>
 											<h3>Port {bind.port}</h3>
@@ -206,40 +202,45 @@ function TrafficListenersEditorPage() {
 										</div>
 										<div className="button-row">
 											<Tag>{bind.tunnelProtocol ?? 'direct'}</Tag>
-											<Tooltip content="Add listener">
-												<Button
-													aria-label="Add listener"
-													icon={<Plus size={16} />}
-													onClick={() => openListenerEditor(bindIndex, null)}
-												/>
-											</Tooltip>
-											<Tooltip content="Edit bind">
-												<Button
-													aria-label="Edit bind"
-													icon={<Pencil size={16} />}
-													onClick={() => openBindEditor(bind, bindIndex)}
-												/>
-											</Tooltip>
-											<Tooltip content="Delete bind">
-												<Button
-													danger
-													aria-label="Delete bind"
-													icon={<Trash2 size={16} />}
-													disabled={update.isPending}
-													onClick={() =>
-														setDeleting({
-															kind: 'bind',
-															bindIndex,
-															label: `Port ${bind.port}`,
-															listenerCount: bind.listeners.length
-														})
-													}
-												/>
-											</Tooltip>
+											<div className="row-actions">
+												<Tooltip content="Add listener">
+													<Button
+														type="text"
+														aria-label="Add listener"
+														icon={<Plus size={16} />}
+														onClick={() => openListenerEditor(bindIndex, null)}
+													/>
+												</Tooltip>
+												<Tooltip content="Edit bind">
+													<Button
+														type="text"
+														aria-label="Edit bind"
+														icon={<Pencil size={16} />}
+														onClick={() => openBindEditor(bind, bindIndex)}
+													/>
+												</Tooltip>
+												<Tooltip content="Delete bind">
+													<Button
+														type="text"
+														danger
+														aria-label="Delete bind"
+														icon={<Trash2 size={16} />}
+														disabled={update.isPending}
+														onClick={() =>
+															setDeleting({
+																kind: 'bind',
+																bindIndex,
+																label: `Port ${bind.port}`,
+																listenerCount: bind.listeners.length
+															})
+														}
+													/>
+												</Tooltip>
+											</div>
 										</div>
 									</div>
 									{bind.listeners.length ? (
-										<Table<TrafficListener>
+										<DataTable<TrafficListener>
 											size="middle"
 											rowKey={listener => bind.listeners.indexOf(listener)}
 											dataSource={bind.listeners}
@@ -249,7 +250,13 @@ function TrafficListenersEditorPage() {
 													title: 'Name',
 													key: 'name',
 													render: (_, listener, listenerIndex) => (
-														<strong>{listenerDisplayName(listener, listenerIndex)}</strong>
+														<button
+															type="button"
+															className="table-name"
+															onClick={() => openListenerEditor(bindIndex, listener, listenerIndex)}
+														>
+															{listenerDisplayName(listener, listenerIndex)}
+														</button>
 													)
 												},
 												{
@@ -281,7 +288,7 @@ function TrafficListenersEditorPage() {
 															<Tooltip content="Add route">
 																<ButtonLink
 																	color="default"
-																	variant="outlined"
+																	variant="text"
 																	aria-label="Add route"
 																	icon={<RouteIcon size={16} />}
 																	to="/traffic/routes"
@@ -290,6 +297,7 @@ function TrafficListenersEditorPage() {
 															</Tooltip>
 															<Tooltip content="Edit listener">
 																<Button
+																	type="text"
 																	aria-label="Edit listener"
 																	icon={<Pencil size={16} />}
 																	onClick={() =>
@@ -299,6 +307,7 @@ function TrafficListenersEditorPage() {
 															</Tooltip>
 															<Tooltip content="Delete listener">
 																<Button
+																	type="text"
 																	danger
 																	aria-label="Delete listener"
 																	icon={<Trash2 size={16} />}

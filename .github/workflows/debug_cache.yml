@@ -1,7 +1,7 @@
 name: Download cache and Upload
 
-# Debug the cache. Example to run:
-# KEY=setup-go-Linux-x64-ubuntu24-go-1.25.7-db3f66b86a16be31d89e16ce08f217df90c50b79a7cf6877f62fc3d1fc880727; VERSION="$(gh cache list --json id,key,version -q ".[] | select(.key == \"$KEY\").version")"; gh workflow run debug_cache.yml -f cache_key=$KEY -f version=$VERSION
+# To debug a cache entry, replace <cache-key> with a key from gh cache list.
+# KEY='<cache-key>'; VERSION="$(gh cache list --json id,key,version -q ".[] | select(.key == \"$KEY\").version")"; gh workflow run debug_cache.yml -f cache_key="$KEY" -f version="$VERSION"
 on:
   workflow_dispatch:
     inputs:

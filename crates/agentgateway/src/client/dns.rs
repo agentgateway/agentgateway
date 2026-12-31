@@ -8,8 +8,9 @@ use anyhow::anyhow;
 use arc_swap::ArcSwapOption;
 use hickory_resolver::TokioResolver;
 use hickory_resolver::config::{ResolverConfig, ResolverOpts};
-use hickory_resolver::net::NetError;
 use hickory_resolver::net::runtime::TokioRuntimeProvider;
+use hickory_resolver::net::{DnsError, NetError};
+use hickory_resolver::proto::op::ResponseCode;
 
 use crate::*;
 
@@ -54,6 +55,8 @@ pub struct CacheEntry {
 	// active keeps track of whether we have fetched this since the last fetch
 	active: AtomicBool,
 	entries: ArcSwapOption<CircularBuffer<IpAddr>>,
+	// Most recent lookup failure, reported to callers when no IPs are available.
+	last_error: ArcSwapOption<NetError>,
 	notify: tokio::sync::Notify,
 	background_task: ArcSwapOption<tokio::task::JoinHandle<()>>,
 }
@@ -85,6 +88,7 @@ impl CacheEntry {
 				Ok((ips, expiry)) => {
 					let cb = CircularBuffer::new(ips);
 					self.entries.store(Some(Arc::new(cb)));
+					self.last_error.store(None);
 					// reset backoff on success
 					backoff = ERROR_BACKOFF_BASE;
 					let now = Instant::now();
@@ -92,6 +96,7 @@ impl CacheEntry {
 					max_ttl.map_or(expiry, |m| expiry.min(now + m))
 				},
 				Err(e) => {
+					self.last_error.store(Some(Arc::new(e.clone())));
 					if self.entries.load().is_none() {
 						let cb = CircularBuffer::new(Default::default());
 						self.entries.store(Some(Arc::new(cb)));
@@ -170,7 +175,11 @@ impl CachedResolver {
 
 	pub async fn resolve(&self, name: Strng) -> anyhow::Result<IpAddr> {
 		if self.max_ttl == Some(Duration::ZERO) {
-			let (ips, _) = self.dns.resolve(name.as_str()).await?;
+			let (ips, _) = self
+				.dns
+				.resolve(name.as_str())
+				.await
+				.map_err(|e| describe_error(&e))?;
 			return ips.first().copied().ok_or_else(|| anyhow!("no ip"));
 		}
 		// Check if we already have an entry
@@ -185,6 +194,7 @@ impl CachedResolver {
 				let entry = Arc::new(CacheEntry {
 					active: AtomicBool::new(false),
 					entries: Default::default(),
+					last_error: Default::default(),
 					notify: Default::default(),
 					background_task: Default::default(),
 				});
@@ -205,7 +215,25 @@ impl CachedResolver {
 		};
 
 		// Return next IP
-		entry.next().await.ok_or_else(|| anyhow!("no ip"))
+		entry
+			.next()
+			.await
+			.ok_or_else(|| match entry.last_error.load_full() {
+				Some(e) => describe_error(&e),
+				None => anyhow!("no ip"),
+			})
+	}
+}
+
+/// NXDOMAIN otherwise prints as a debug dump of the last search-domain query.
+fn describe_error(e: &NetError) -> anyhow::Error {
+	match e {
+		NetError::Dns(DnsError::NoRecordsFound(no_records))
+			if no_records.response_code == ResponseCode::NXDomain =>
+		{
+			anyhow!("no such host")
+		},
+		e => anyhow::Error::new(e.clone()),
 	}
 }
 

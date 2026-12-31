@@ -9,7 +9,8 @@ use crate::llm::{AIProvider, NamedAIProvider};
 use crate::serdes::FileInlineOrRemote;
 use crate::types::agent::{
 	Backend, BackendTrafficPolicy, BindProtocol, ListenerTarget, PathMatch, PolicyPhase,
-	PolicyTarget, PolicyType, ResourceName, RouteBackendTarget, Target, TrafficPolicy,
+	PolicyTarget, PolicyType, ResourceName, RouteBackendTarget, SimpleBackendReference, Target,
+	TrafficPolicy,
 };
 use crate::types::local::NormalizedLocalConfig;
 use crate::*;
@@ -129,13 +130,16 @@ fn test_oidc_policy() -> super::FilterOrPolicy {
 			token_endpoint_auth: None,
 			jwks: Some(FileInlineOrRemote::Inline(TEST_OIDC_JWKS.to_string())),
 			client_id: "client-id".into(),
-			client_secret: SecretString::new("client-secret".into()),
+			client_secret: Some(SecretString::new("client-secret".into())),
+			private_key_jwt: None,
 			redirect_uri: "http://localhost:3000/oauth/callback".into(),
 			scopes: vec![],
+			authorization_params: Default::default(),
 			session_ttl: None,
 			login: None,
 			logout: None,
 			credentials: Default::default(),
+			bearer: None,
 		}),
 		..Default::default()
 	}
@@ -163,12 +167,13 @@ async fn normalize_test_policies(
 			services: vec![],
 			backends: vec![],
 			route_groups: vec![],
-			gateways: Default::default(),
-			routes: vec![],
-			tcp_routes: vec![],
+			gateways: None,
+			routes: None,
+			tcp_routes: None,
 			llm: None,
 			mcp: None,
 			ui: None,
+			api_keys: vec![],
 		},
 	)
 	.await
@@ -282,7 +287,7 @@ binds:
 	};
 	assert_eq!(
 		backend_key,
-		"/ns/name/bind/1080/listener0/default/route0/backend0"
+		"/ns/name/bind/1080/listener-1080-0/default/route0/backend0"
 	);
 
 	let backend = normalized
@@ -295,7 +300,7 @@ binds:
 		.expect("normalized dynamic backend");
 	assert_eq!(
 		backend.to_string(),
-		"/ns/name/bind/1080/listener0/default/route0/backend0"
+		"/ns/name/bind/1080/listener-1080-0/default/route0/backend0"
 	);
 }
 
@@ -522,6 +527,11 @@ async fn test_ui_oidc_config() {
 }
 
 #[tokio::test]
+async fn test_ui_gateway_auth_config() {
+	test_config_parsing("ui_gateway_auth").await;
+}
+
+#[tokio::test]
 async fn test_spiffe_tls_config_normalizes() {
 	// A SPIFFE-sourced HTTPS listener needs no cert/key files and should normalize without
 	// contacting the Workload API (the connection is established lazily at runtime). SPIFFE must be enabled
@@ -672,6 +682,40 @@ async fn test_mcp_config() {
 #[tokio::test]
 async fn test_named_mcp_backend_config() {
 	test_config_parsing("named_mcp_backend").await;
+}
+
+#[tokio::test]
+async fn mcp_target_reference_is_stable_across_reload() {
+	let yaml = |targets: &[&str]| {
+		let targets: String = targets
+			.iter()
+			.map(|n| format!("  - name: {n}\n    mcp:\n      host: http://{n}.example.com/mcp\n"))
+			.collect();
+		format!("mcp:\n  port: 3000\n  targets:\n{targets}")
+	};
+	let old = normalize_test_yaml(&yaml(&["jira"])).await.unwrap();
+	let new = normalize_test_yaml(&yaml(&["docs", "jira"])).await.unwrap();
+
+	let jira_ref = old
+		.backends
+		.iter()
+		.find_map(|b| match &b.backend {
+			Backend::MCP(_, mcp) => mcp.targets[0].spec.backend().cloned(),
+			_ => None,
+		})
+		.unwrap();
+	let SimpleBackendReference::Backend(key) = jira_ref else {
+		panic!("expected a backend reference");
+	};
+	let resolved = new
+		.backends
+		.iter()
+		.find(|b| b.backend.name() == key)
+		.unwrap();
+	let Backend::Opaque(_, target) = &resolved.backend else {
+		panic!("expected an opaque backend");
+	};
+	assert_hostname_target(target, "jira.example.com", 80);
 }
 
 #[tokio::test]
@@ -874,6 +918,37 @@ llm:
 	)
 	.await
 	.expect("model displayName should be accepted");
+}
+
+#[tokio::test]
+async fn test_llm_model_preset_without_default_endpoint_requires_base_url() {
+	let err = normalize_test_config(
+		r#"
+llm:
+  models:
+  - name: "@cf/*"
+    provider: workersai
+"#,
+	)
+	.await
+	.expect_err("workersai without baseUrl should fail");
+	assert!(
+		err.to_string().contains("must set params.baseUrl"),
+		"{err:?}"
+	);
+
+	normalize_test_config(
+		r#"
+llm:
+  models:
+  - name: "@cf/*"
+    provider: workersai
+    params:
+      baseUrl: https://api.cloudflare.com/client/v4/accounts/acct/ai/v1
+"#,
+	)
+	.await
+	.expect("workersai with baseUrl should be accepted");
 }
 
 #[tokio::test]
@@ -1297,6 +1372,7 @@ gateways:
     port: 3000
 llm:
   gateways: public
+  pathPrefix: /openai/
   models:
   - name: gpt-4
     provider: openAI
@@ -1307,6 +1383,7 @@ mcp:
     stdio:
       cmd: uvx
 ui:
+  basePath: /gateway
   gateways: [public]
   policies:
     oidc:
@@ -1316,12 +1393,19 @@ ui:
       jwks: '{TEST_OIDC_JWKS}'
       clientId: client-id
       clientSecret: client-secret
-      redirectURI: http://localhost:3000/oauth/callback
+      redirectURI: http://localhost:3000/gateway/oauth/callback
 "#,
 	))
 	.await
 	.expect("gateway-attached LLM, MCP, and UI should normalize");
 
+	assert_eq!(
+		serde_json::to_value(&normalized.runtime_config).unwrap()["endpoints"],
+		serde_json::json!({
+			"llm": { "kind": "sameOrigin", "port": 3000, "basePath": "/gateway/openai" },
+			"mcp": { "kind": "sameOrigin", "port": 3000, "basePath": "/gateway" }
+		})
+	);
 	assert_eq!(normalized.binds.len(), 1);
 	assert_eq!(normalized.binds[0].address.port(), 3000);
 	assert_eq!(
@@ -1430,7 +1514,9 @@ ui:
 			_ => None,
 		})
 		.expect("UI OIDC policy");
-	let oidc = &oidc[0].pol;
+	let crate::http::oidc::OidcAuthentication::Valid(oidc) = &*oidc[0].pol else {
+		panic!("UI OIDC policy is invalid");
+	};
 	assert_eq!(oidc.redirect_uri.callback_path.path(), "/oauth/callback");
 	assert_eq!(
 		oidc.login.as_ref().and_then(|v| v.redirect.as_deref()),
@@ -2308,6 +2394,7 @@ config:
 	let tracing = v.get("frontendPolicies").unwrap().get("tracing").unwrap();
 	let policies = tracing
 		.get("policies")
+		.and_then(|p| p.get("policies"))
 		.and_then(serde_json::Value::as_array)
 		.expect("https tracing endpoint should add backend TLS policy");
 	assert!(
@@ -3168,4 +3255,89 @@ frontendPolicies:
 		.await
 		.expect("a rotation of the root certificate is published")
 		.unwrap();
+}
+
+/// The `llm` and `mcp` sections attach to a named listener of a bind, as they
+/// attach to a gateway.
+#[tokio::test]
+async fn sections_attach_to_a_named_listener_of_a_bind() {
+	let normalized = normalize_test_yaml(
+		r#"
+llm:
+  gateways: llm-internal
+  models:
+  - name: gpt-5
+    provider: openAI
+mcp:
+  gateways: mcp-internal
+  endpoints:
+  - path: /time/mcp
+    targets:
+    - name: time
+      stdio:
+        cmd: uvx
+binds:
+- mode: internal
+  protocol: AUTO
+  listeners:
+  - protocol: HTTP
+    routes:
+    - name: other
+      backends:
+      - dynamic: {}
+  - name: llm-internal
+    hostname: llm.internal
+    protocol: HTTP
+    routes: []
+  - name: mcp-internal
+    hostname: mcp.internal
+    protocol: HTTP
+    routes: []
+"#,
+	)
+	.await
+	.expect("sections attached to bind listeners should load");
+
+	// The sections open no port of their own.
+	assert_eq!(normalized.binds.len(), 1);
+	let route_names = |listener_name: &str| {
+		normalized
+			.listener_routes
+			.iter()
+			.filter(|(listener, _)| listener.as_str().ends_with(&format!("/{listener_name}")))
+			.flat_map(|(_, routes)| routes)
+			.map(|route| route.key.to_string())
+			.collect::<Vec<_>>()
+	};
+	let mcp_routes = route_names("mcp-internal");
+	assert_eq!(mcp_routes.len(), 1, "{mcp_routes:?}");
+	assert!(mcp_routes[0].ends_with("/mcp:/time/mcp"), "{mcp_routes:?}");
+	assert!(!route_names("llm-internal").is_empty());
+	// The unnamed listener keeps only its own route.
+	let other_routes = normalized
+		.listener_routes
+		.iter()
+		.filter(|(listener, _)| !listener.as_str().ends_with("-internal"))
+		.flat_map(|(_, routes)| routes)
+		.count();
+	assert_eq!(other_routes, 1);
+}
+
+#[tokio::test]
+async fn a_bind_listener_cannot_share_its_name_with_a_gateway() {
+	let err = normalize_test_yaml(
+		r#"
+gateways:
+  shared:
+    port: 15400
+binds:
+- port: 8080
+  listeners:
+  - name: shared
+    routes: []
+"#,
+	)
+	.await
+	.expect_err("a listener named like a gateway should be rejected");
+	assert!(err.to_string().contains("listener name shared"), "{err}");
 }

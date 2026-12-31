@@ -45,10 +45,11 @@ func ConvertHTTPRouteToAgw(ctx RouteContext, r gwv1.HTTPRouteRule,
 ) (*api.Route, *reporter.RouteCondition) {
 	res := &api.Route{
 		// unique for route rule
-		Key:  utils.InternalRouteRuleKey(obj.Namespace, obj.Name, pos),
+		Key:  internalRouteRuleKey(obj, pos),
 		Name: utils.RouteName(wellknown.HTTPRouteKind, obj.Namespace, obj.Name, r.Name),
 		// filled in later
 		ListenerKey: "",
+		Hostnames:   convertHostnames(obj.Spec.Hostnames),
 	}
 
 	if err := processRouteMatches(&r, res); err != nil {
@@ -60,7 +61,11 @@ func ConvertHTTPRouteToAgw(ctx RouteContext, r gwv1.HTTPRouteRule,
 		}
 	}
 
-	policies, policiesErr := BuildAgwTrafficPolicyFilters(ctx, obj.Namespace, r.Filters)
+	policies, mirrorErr, filterErr := BuildAgwTrafficPolicyFilters(ctx, obj.Namespace, r.Filters)
+	if filterErr != nil {
+		// A route without backends returns a 500 for the requests it matches, so an invalid filter fails closed.
+		return res, filterErr
+	}
 	res.TrafficPolicies = policies
 
 	if err := ApplyTimeouts(&r, res); err != nil {
@@ -91,12 +96,7 @@ func ConvertHTTPRouteToAgw(ctx RouteContext, r gwv1.HTTPRouteRule,
 	}
 	res.Backends = backends
 
-	res.Hostnames = convertHostnames(obj.Spec.Hostnames)
-
-	if policiesErr != nil && !isPolicyErrorCritical(policiesErr) {
-		return nil, policiesErr
-	}
-	return res, backendErr
+	return res, cmp.Or(mirrorErr, backendErr)
 }
 
 // Helper function to process route matches
@@ -139,32 +139,41 @@ func convertHostnames(hostnames []gwv1.Hostname) []string {
 	})
 }
 
-// Helper function to determine if filter error is critical
-func isPolicyErrorCritical(filterError *reporter.RouteCondition) bool {
-	criticalReasons := []gwv1.RouteConditionReason{
-		"FilterNotSupported",
-		"FilterConfigInvalid",
-		// Add other critical filter error reasons as needed
-	}
-
-	return slices.Contains(criticalReasons, filterError.Reason)
-}
-
 // ConvertTCPRouteToAgw converts a TCPRouteRule to an agentgateway TCPRoute
 func ConvertTCPRouteToAgw(ctx RouteContext, r gwv1.TCPRouteRule,
 	obj *gwv1.TCPRoute, pos int,
 ) (*api.TCPRoute, *reporter.RouteCondition) {
 	res := &api.TCPRoute{
 		// unique for route rule
-		Key:         internalL4RouteRuleKey(obj, pos),
+		Key:         internalRouteRuleKey(obj, pos),
 		Name:        utils.RouteName(wellknown.TCPRouteKind, obj.Namespace, obj.Name, r.Name),
 		ListenerKey: "",
 	}
 
 	// Build TCP destinations
-	route, backendErr, err := buildAgwTCPDestination(ctx, r.BackendRefs, obj.Namespace)
+	route, backendErr, err := buildAgwTCPDestination(ctx, r.BackendRefs, obj.Namespace, wellknown.TCPRouteGVK)
 	if err != nil {
 		logger.Error("failed to translate tcp destination", "err", err)
+		return nil, err
+	}
+	res.Backends = route
+
+	return res, backendErr
+}
+
+// ConvertUDPRouteToAgw converts a UDPRouteRule to an agentgateway UDPRoute
+func ConvertUDPRouteToAgw(ctx RouteContext, r gwv1.UDPRouteRule,
+	obj *gwv1.UDPRoute, pos int,
+) (*api.UDPRoute, *reporter.RouteCondition) {
+	res := &api.UDPRoute{
+		// unique for route rule
+		Key:  internalRouteRuleKey(obj, pos),
+		Name: utils.RouteName(wellknown.UDPRouteKind, obj.Namespace, obj.Name, r.Name),
+	}
+
+	route, backendErr, err := buildAgwTCPDestination(ctx, r.BackendRefs, obj.Namespace, wellknown.UDPRouteGVK)
+	if err != nil {
+		logger.Error("failed to translate udp destination", "err", err)
 		return nil, err
 	}
 	res.Backends = route
@@ -190,9 +199,10 @@ func ConvertGRPCRouteToAgw(ctx RouteContext, r gwv1.GRPCRouteRule,
 	res := &api.Route{
 		// unique for route rule
 		// Add .grpc suffix to distinguish from HTTP
-		Key:         utils.InternalRouteRuleKey(obj.Namespace, obj.Name, pos) + ".grpc",
+		Key:         internalRouteRuleKey(obj, pos) + ".grpc",
 		Name:        utils.RouteName(wellknown.GRPCRouteKind, obj.Namespace, obj.Name, r.Name),
 		ListenerKey: "",
+		Hostnames:   convertHostnames(obj.Spec.Hostnames),
 	}
 
 	// Convert GRPC matches to Agw format
@@ -242,10 +252,11 @@ func ConvertGRPCRouteToAgw(ctx RouteContext, r gwv1.GRPCRouteRule,
 		}}
 	}
 
-	policies, err := BuildAgwGRPCTrafficPolicies(ctx, obj.Namespace, r.Filters)
-	if err != nil {
-		logger.Error("failed to translate grpc filter", "err", err, "route_name", obj.Name, "route_ns", obj.Namespace)
-		return nil, err
+	policies, mirrorErr, filterErr := BuildAgwGRPCTrafficPolicies(ctx, obj.Namespace, r.Filters)
+	if filterErr != nil {
+		logger.Error("failed to translate grpc filter", "err", filterErr, "route_name", obj.Name, "route_ns", obj.Namespace)
+		// A route without backends returns a 500 for the requests it matches, so an invalid filter fails closed.
+		return res, filterErr
 	}
 	res.TrafficPolicies = policies
 
@@ -255,10 +266,7 @@ func ConvertGRPCRouteToAgw(ctx RouteContext, r gwv1.GRPCRouteRule,
 		return nil, err
 	}
 	res.Backends = route
-	res.Hostnames = slices.Map(obj.Spec.Hostnames, func(e gwv1.Hostname) string {
-		return string(e)
-	})
-	return res, backendErr
+	return res, cmp.Or(mirrorErr, backendErr)
 }
 
 // ConvertTLSRouteToAgw converts a TLSRouteRule to an agentgateway TCPRoute
@@ -267,7 +275,7 @@ func ConvertTLSRouteToAgw(ctx RouteContext, r gwv1.TLSRouteRule,
 ) (*api.TCPRoute, *reporter.RouteCondition) {
 	res := &api.TCPRoute{
 		// unique for route rule
-		Key:         internalL4RouteRuleKey(obj, pos) + ".tls",
+		Key:         internalRouteRuleKey(obj, pos) + ".tls",
 		Name:        utils.RouteName(wellknown.TLSRouteKind, obj.Namespace, obj.Name, r.Name),
 		ListenerKey: "",
 	}
@@ -288,7 +296,7 @@ func ConvertTLSRouteToAgw(ctx RouteContext, r gwv1.TLSRouteRule,
 	return res, backendErr
 }
 
-func internalL4RouteRuleKey(obj controllers.Object, pos int) string {
+func internalRouteRuleKey(obj controllers.Object, pos int) string {
 	key := utils.InternalRouteRuleKey(obj.GetNamespace(), obj.GetName(), pos)
 	created := obj.GetCreationTimestamp()
 	if created.IsZero() {
@@ -297,10 +305,12 @@ func internalL4RouteRuleKey(obj controllers.Object, pos int) string {
 	return fmt.Sprintf("%010d/%s", created.Unix(), key)
 }
 
+// buildAgwTCPDestination builds the backends of an L4 route of the given kind.
 func buildAgwTCPDestination(
 	ctx RouteContext,
 	forwardTo []gwv1.BackendRef,
 	ns string,
+	routeKind schema.GroupVersionKind,
 ) ([]*api.RouteBackend, *reporter.RouteCondition, *reporter.RouteCondition) {
 	if forwardTo == nil {
 		return nil, nil, nil
@@ -312,7 +322,7 @@ func buildAgwTCPDestination(
 		dst, err := buildAgwDestination(ctx, gwv1.HTTPBackendRef{
 			BackendRef: fwd,
 			Filters:    nil, // TCP Routes don't have per-backend filters?
-		}, ns, wellknown.TCPRouteGVK)
+		}, ns, routeKind)
 		if err != nil {
 			logger.Error("error building agent gateway destination", "error", err)
 			if isInvalidBackend(err) {
@@ -363,16 +373,16 @@ func terminalFilterCombinationError(existingFilter, newFilter string) string {
 }
 
 // BuildAgwTrafficPolicyFilters builds a list of agentgateway TrafficPolicySpec from a list of k8s gateway api HTTPRoute filters
+// The first condition reports mirrors that were left out because their backend is invalid; the policies remain usable.
+// The second reports a filter that cannot be enforced; no policies are returned and matching requests must be failed.
 func BuildAgwTrafficPolicyFilters(
 	ctx RouteContext,
 	ns string,
 	inputFilters []gwv1.HTTPRouteFilter,
-) ([]*api.TrafficPolicySpec, *reporter.RouteCondition) {
-	var policies []*api.TrafficPolicySpec
+) (policies []*api.TrafficPolicySpec, mirrorErr *reporter.RouteCondition, filterErr *reporter.RouteCondition) {
 	var hasTerminalFilter bool
 	var terminalFilterType string
 
-	var policyError *reporter.RouteCondition
 	// Collect multiples of same-type filters to merge
 	var mergedReqHdr *api.HeaderModifier
 	var mergedRespHdr *api.HeaderModifier
@@ -393,13 +403,12 @@ func BuildAgwTrafficPolicyFilters(
 			mergedRespHdr = mergeHeaderModifiers(mergedRespHdr, h)
 		case gwv1.HTTPRouteFilterRequestRedirect:
 			if hasTerminalFilter {
-				policyError = &reporter.RouteCondition{
+				return nil, nil, &reporter.RouteCondition{
 					Type:    gwv1.RouteConditionAccepted,
 					Status:  metav1.ConditionFalse,
 					Reason:  gwv1.RouteReasonIncompatibleFilters,
 					Message: terminalFilterCombinationError(terminalFilterType, "RequestRedirect"),
 				}
-				continue
 			}
 			h := CreateAgwRedirectFilter(filter.RequestRedirect)
 			if h == nil {
@@ -411,9 +420,7 @@ func BuildAgwTrafficPolicyFilters(
 		case gwv1.HTTPRouteFilterRequestMirror:
 			h, err := CreateAgwMirrorFilter(ctx, filter.RequestMirror, ns, wellknown.HTTPRouteGVK)
 			if err != nil {
-				if policyError == nil {
-					policyError = err
-				}
+				mirrorErr = cmp.Or(mirrorErr, err)
 			} else {
 				mergedMirror = append(mergedMirror, h)
 			}
@@ -432,21 +439,16 @@ func BuildAgwTrafficPolicyFilters(
 		case gwv1.HTTPRouteFilterExternalAuth:
 			h, err := CreateAgwExternalAuthFilter(ctx, filter.ExternalAuth, ns, wellknown.HTTPRouteGVK)
 			if err != nil {
-				if policyError == nil {
-					policyError = err
-				}
+				return nil, nil, err
 			}
 			policies = append(policies, h)
 		case gwv1.HTTPRouteFilterExtensionRef:
 			err := createAgwExtensionRefFilter(filter.ExtensionRef)
 			if err != nil {
-				if policyError == nil {
-					policyError = err
-				}
-				continue
+				return nil, nil, err
 			}
 		default:
-			return nil, &reporter.RouteCondition{
+			return nil, nil, &reporter.RouteCondition{
 				Type:    gwv1.RouteConditionAccepted,
 				Status:  metav1.ConditionFalse,
 				Reason:  gwv1.RouteReasonIncompatibleFilters,
@@ -464,20 +466,20 @@ func BuildAgwTrafficPolicyFilters(
 	if mergedMirror != nil {
 		policies = append(policies, &api.TrafficPolicySpec{Kind: &api.TrafficPolicySpec_RequestMirror{RequestMirror: &api.RequestMirrors{Mirrors: mergedMirror}}})
 	}
-	return policies, policyError
+	return policies, mirrorErr, nil
 }
 
 // BuildAgwBackendPolicyFilters builds a list of agentgateway BackendPolicySpec from a list of k8s gateway api HTTPRoute filters
+// The first condition reports mirrors that were left out because their backend is invalid; the policies remain usable.
+// The second reports a filter that cannot be enforced; no policies are returned and matching requests must be failed.
 func BuildAgwBackendPolicyFilters(
 	ctx RouteContext,
 	ns string,
 	inputFilters []gwv1.HTTPRouteFilter,
-) ([]*api.BackendPolicySpec, *reporter.RouteCondition) {
-	var policies []*api.BackendPolicySpec
+) (policies []*api.BackendPolicySpec, mirrorErr *reporter.RouteCondition, filterErr *reporter.RouteCondition) {
 	var hasTerminalFilter bool
 	var terminalFilterType string
 
-	var policyError *reporter.RouteCondition
 	// Collect multiples of same-type filters to merge
 	var mergedReqHdr *api.HeaderModifier
 	var mergedRespHdr *api.HeaderModifier
@@ -498,13 +500,12 @@ func BuildAgwBackendPolicyFilters(
 			mergedRespHdr = mergeHeaderModifiers(mergedRespHdr, h)
 		case gwv1.HTTPRouteFilterRequestRedirect:
 			if hasTerminalFilter {
-				policyError = &reporter.RouteCondition{
+				return nil, nil, &reporter.RouteCondition{
 					Type:    gwv1.RouteConditionAccepted,
 					Status:  metav1.ConditionFalse,
 					Reason:  gwv1.RouteReasonIncompatibleFilters,
 					Message: terminalFilterCombinationError(terminalFilterType, "RequestRedirect"),
 				}
-				continue
 			}
 			h := CreateAgwRedirectFilter(filter.RequestRedirect)
 			if h == nil {
@@ -516,9 +517,7 @@ func BuildAgwBackendPolicyFilters(
 		case gwv1.HTTPRouteFilterRequestMirror:
 			h, err := CreateAgwMirrorFilter(ctx, filter.RequestMirror, ns, wellknown.HTTPRouteGVK)
 			if err != nil {
-				if policyError == nil {
-					policyError = err
-				}
+				mirrorErr = cmp.Or(mirrorErr, err)
 			} else {
 				mergedMirror = append(mergedMirror, h)
 			}
@@ -529,7 +528,7 @@ func BuildAgwBackendPolicyFilters(
 			}
 			policies = append(policies, &api.BackendPolicySpec{Kind: &api.BackendPolicySpec_UrlRewrite{UrlRewrite: h}})
 		default:
-			return nil, &reporter.RouteCondition{
+			return nil, nil, &reporter.RouteCondition{
 				Type:    gwv1.RouteConditionAccepted,
 				Status:  metav1.ConditionFalse,
 				Reason:  gwv1.RouteReasonIncompatibleFilters,
@@ -547,7 +546,7 @@ func BuildAgwBackendPolicyFilters(
 	if mergedMirror != nil {
 		policies = append(policies, &api.BackendPolicySpec{Kind: &api.BackendPolicySpec_RequestMirror{RequestMirror: &api.RequestMirrors{Mirrors: mergedMirror}}})
 	}
-	return policies, policyError
+	return policies, mirrorErr, nil
 }
 
 // mergeHeaderModifiers merges two api.HeaderModifier instances by concatenating their Add/Set/Remove lists.
@@ -642,11 +641,13 @@ func buildAgwHTTPDestination(
 			}
 		}
 		if dst != nil {
-			policies, err := BuildAgwBackendPolicyFilters(ctx, ns, fwd.Filters)
-			if err != nil {
-				return nil, nil, err
+			policies, mirrorErr, filterErr := BuildAgwBackendPolicyFilters(ctx, ns, fwd.Filters)
+			if filterErr != nil {
+				// Requests that select an unset backend receive a 500
+				dst.Backend = nil
 			}
 			dst.BackendPolicies = policies
+			invalidBackendErr = cmp.Or(filterErr, invalidBackendErr, mirrorErr)
 		}
 		res = append(res, dst)
 	}
@@ -775,6 +776,17 @@ func ReferenceAllowed(
 	localNamespace string,
 ) *ParentError {
 	if parent.ServiceKey != nil {
+		// Service routes apply to requests from every client, so only the owner of the Service or of the
+		// gateway serving it may attach them.
+		if localNamespace != parent.ServiceKey.Namespace && localNamespace != parent.ParentGateway.Namespace {
+			return &ParentError{
+				Reason: ParentErrorNotAllowed,
+				Message: fmt.Sprintf(
+					"routes in namespace %q cannot attach to %s %s/%s; only routes in namespace %q or the namespace of its waypoint are allowed",
+					localNamespace, parentRef.Kind, parentRef.Namespace, parentRef.Name, parent.ServiceKey.Namespace,
+				),
+			}
+		}
 		// Parent resolver already verified this referenced Service exists.
 		if parentRef.Port != 0 && !slices.Contains(parent.ServicePorts, parentRef.Port) {
 			return &ParentError{
@@ -1329,6 +1341,7 @@ var supportedProtocols = sets.New(
 	gwv1.HTTPSProtocolType,
 	gwv1.TLSProtocolType,
 	gwv1.TCPProtocolType,
+	gwv1.UDPProtocolType,
 	gwv1.ProtocolType(protocol.HBONE))
 
 func listenerProtocolToAgw(p gwv1.ProtocolType) (string, error) {
@@ -1338,8 +1351,7 @@ func listenerProtocolToAgw(p gwv1.ProtocolType) (string, error) {
 		return string(p), nil
 	case gwv1.HTTPSProtocolType:
 		return string(p), nil
-	case gwv1.TLSProtocolType, gwv1.TCPProtocolType:
-		// TODO: check if TLS/TCP alpha features are supported
+	case gwv1.TLSProtocolType, gwv1.TCPProtocolType, gwv1.UDPProtocolType:
 		return string(p), nil
 	case gwv1.ProtocolType(protocol.HBONE):
 		return string(p), nil
@@ -1348,7 +1360,6 @@ func listenerProtocolToAgw(p gwv1.ProtocolType) (string, error) {
 	if supportedProtocols.Contains(up) {
 		return "", fmt.Errorf("protocol %q is unsupported. hint: %q (uppercase) may be supported", p, up)
 	}
-	// Note: the k8s.UDPProtocolType is explicitly left to hit this path
 	return "", fmt.Errorf("protocol %q is unsupported", p)
 }
 
@@ -1370,6 +1381,7 @@ func ListenerProtocolAndTLSConfig(obj *GatewayListener) (api.Protocol, *api.TLSC
 			tlsConfig.CertificateSource = api.TLSConfig_DYNAMIC_CA
 		} else if obj.TLSInfo.Spiffe {
 			tlsConfig.CertificateSource = api.TLSConfig_SPIFFE
+			tlsConfig.SpiffeAdditionalTrustDomains = obj.TLSInfo.SpiffeAdditionalTrustDomains
 		}
 		if len(obj.TLSInfo.CaCert) > 0 {
 			tlsConfig.Root = obj.TLSInfo.CaCert
@@ -1407,6 +1419,8 @@ func ListenerProtocolAndTLSConfig(obj *GatewayListener) (api.Protocol, *api.TLSC
 		return api.Protocol_TLS, tlsConfig, true
 	case gwv1.TCPProtocolType:
 		return api.Protocol_TCP, nil, true
+	case gwv1.UDPProtocolType:
+		return api.Protocol_UDP, nil, true
 	case gwv1.ProtocolType(protocol.HBONE):
 		return api.Protocol_HBONE, nil, true
 	default:
@@ -1424,6 +1438,8 @@ func BindProtocol(p gwv1.ProtocolType) api.Bind_Protocol {
 		return api.Bind_TLS
 	case gwv1.TCPProtocolType:
 		return api.Bind_TCP
+	case gwv1.UDPProtocolType:
+		return api.Bind_UDP
 	case gwv1.ProtocolType(protocol.HBONE):
 		// The bind protocol is not used for HBONE_GATEWAY in the data plane;
 		// the actual inner protocol is determined at runtime from the other
@@ -1455,7 +1471,25 @@ var dummyTls = &TLSInfo{
 const (
 	gatewayTLSTerminateModeKey          = "gateway.istio.io/tls-terminate-mode"
 	agentgatewayTLSCertificateSourceKey = "agentgateway.dev/tls-certificate-source"
+	// Comma-separated federated trust domains accepted for inbound client SVIDs. Only valid on a
+	// listener whose certificate source is SPIFFE; the local trust domain is always implicit.
+	agentgatewaySpiffeAdditionalTrustDomainsKey = "agentgateway.dev/spiffe-additional-trust-domains"
 )
+
+// parseAdditionalTrustDomains splits a comma-separated trust-domain list, trimming whitespace and
+// dropping empty entries. (Ordering/duplication are not semantically meaningful end-to-end; the dataplane canonicalizes.)
+func parseAdditionalTrustDomains(csv string) []string {
+	if csv == "" {
+		return nil
+	}
+	var out []string
+	for part := range strings.SplitSeq(csv, ",") {
+		if td := strings.TrimSpace(part); td != "" {
+			out = append(out, td)
+		}
+	}
+	return out
+}
 
 func updateError(statusErr *ConfigError, newErr *ConfigError) *ConfigError {
 	if statusErr == nil {
@@ -1562,7 +1596,17 @@ func buildTLS(
 						Message: "certificateRefs cannot be configured with SPIFFE TLS certificate source",
 					}
 				}
-				return &TLSInfo{Spiffe: true}, nil
+				return &TLSInfo{
+					Spiffe:                       true,
+					SpiffeAdditionalTrustDomains: parseAdditionalTrustDomains(string(tls.Options[agentgatewaySpiffeAdditionalTrustDomainsKey])),
+				}, nil
+			}
+			// Accepted trust domains only make sense when the identity is SPIFFE-sourced.
+			if tls.Options[agentgatewaySpiffeAdditionalTrustDomainsKey] != "" {
+				return dummyTls, &ConfigError{
+					Reason:  InvalidTLS,
+					Message: fmt.Sprintf("%s is only valid when %s is SPIFFE", agentgatewaySpiffeAdditionalTrustDomainsKey, agentgatewayTLSCertificateSourceKey),
+				}
 			}
 			switch terminateMode {
 			case "ISTIO_SIMPLE":
@@ -1889,6 +1933,8 @@ func GetCommonRouteInfo(spec any) ([]gwv1.ParentReference, []gwv1.Hostname, sche
 	switch t := spec.(type) {
 	case *gwv1.TCPRoute:
 		return t.Spec.ParentRefs, nil, wellknown.TCPRouteGVK
+	case *gwv1.UDPRoute:
+		return t.Spec.ParentRefs, nil, wellknown.UDPRouteGVK
 	case *gwv1.TLSRoute:
 		return t.Spec.ParentRefs, t.Spec.Hostnames, wellknown.TLSRouteGVK
 	case *gwv1.HTTPRoute:

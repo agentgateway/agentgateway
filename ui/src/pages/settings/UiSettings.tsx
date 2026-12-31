@@ -3,9 +3,16 @@ import { useEffect, useMemo, useState } from 'react';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { ConfirmDialog, Dropdown, Panel, StatusBanner } from '@/components/Primitives';
 import type { LocalUIConfig } from '@/gateway-config';
-import { useEffectiveGatewayConfig, useUpdateConfig } from '@/hooks';
+import {
+	runtimeConfigError,
+	useConfigResourcesByKind,
+	useRawGatewayConfig,
+	useRuntimeInfo,
+	useUpdateConfig
+} from '@/hooks';
 import { PolicyCatalogPage } from '@/pages/Policies';
 import type { PolicyKey } from '@/policies/types';
+import { trafficGatewayMap } from '@/traffic';
 import type { GatewayConfig, TrafficGateway } from '@/types';
 
 const noneGateway = '__none__';
@@ -13,54 +20,62 @@ const noneGateway = '__none__';
 const uiPolicySections: Array<{ title: string; keys: PolicyKey[] }> = [
 	{
 		title: 'UI access policies',
-		keys: [
-			'oidc',
-			'jwtAuth',
-			'authorization',
-			'extAuthz',
-			'basicAuth',
-			'apiKey',
-			'csrf',
-			'cors'
-		] as PolicyKey[]
+		keys: ['authorization', 'extAuthz', 'csrf', 'cors'] as PolicyKey[]
 	}
 ];
 
 export function UiSettingsPage() {
+	const runtime = useRuntimeInfo();
+	const rawConfig = useRawGatewayConfig();
+	const gatewayQuery = useConfigResourcesByKind('traffic.gateway');
+	const gateways = useMemo(
+		() => trafficGatewayMap(gatewayQuery.data?.resources),
+		[gatewayQuery.data]
+	);
+	// Only the file sets `ui.gateways`; a `ui` section and a `default` gateway may also come from the
+	// database.
+	const selectedGateway =
+		firstGatewayRef(rawConfig.data?.ui?.gateways) ??
+		(runtime.data?.config?.ui && gateways.default ? 'default' : undefined);
 	return (
 		<PolicyCatalogPage
 			title="UI"
-			description="Expose the UI on a traffic gateway and configure policies that protect the UI."
+			description="Choose where to serve the UI and manage access to the UI and its API."
 			schemaRoot="LocalUIPolicy"
 			resourceKind="ui.policy"
 			sections={uiPolicySections}
-			yamlDescription="Read-only view of effective UI policies, including database-backed resources in hybrid mode."
-			policies={config => config.data?.ui?.policies as Record<string, unknown> | null | undefined}
-			policiesDisabled={config => !uiGateway(config.data)}
+			policyKeys={uiPolicySections.flatMap(section => section.keys)}
+			yamlDescription="Read-only view of UI policies, including database-backed resources in hybrid mode."
+			policiesDisabled={!selectedGateway}
 			policiesDisabledReason="UI policies require the UI to be exposed on a gateway."
-			beforePolicies={<UiGatewayPanel />}
+			beforePolicies={
+				<UiGatewayPanel
+					config={rawConfig.data}
+					gateways={gateways}
+					gatewaysForbidden={gatewayQuery.forbidden}
+					selectedGateway={selectedGateway}
+					configError={runtimeConfigError(runtime.data)}
+				/>
+			}
 			onSavePolicy={(next, key, value) => {
 				next.ui ??= {};
 				next.ui.policies ??= {};
 				(next.ui.policies as Record<string, unknown>)[key] = value;
 			}}
-			onDisablePolicy={(next, key) => {
-				if (next.ui?.policies) {
-					delete (next.ui.policies as Record<string, unknown>)[key];
-					if (Object.keys(next.ui.policies).length === 0) {
-						delete next.ui.policies;
-					}
-				}
-			}}
 		/>
 	);
 }
 
-function UiGatewayPanel() {
-	const config = useEffectiveGatewayConfig();
+function UiGatewayPanel(props: {
+	config: GatewayConfig | undefined;
+	gateways: Record<string, TrafficGateway>;
+	gatewaysForbidden: boolean;
+	selectedGateway: string | undefined;
+	configError: Error | null;
+}) {
+	const { selectedGateway } = props;
 	const update = useUpdateConfig();
-	const gatewayOptions = useMemo(() => gatewayReferenceOptions(config.data), [config.data]);
-	const selectedGateway = uiGateway(config.data);
+	const gatewayOptions = useMemo(() => gatewayReferenceOptions(props.gateways), [props.gateways]);
 	const [draftGateway, setDraftGateway] = useState(selectedGateway ?? noneGateway);
 	const [confirming, setConfirming] = useState(false);
 
@@ -97,9 +112,11 @@ function UiGatewayPanel() {
 				<div className="settings-row-label">
 					<strong>Public gateway</strong>
 					<p>
-						{gatewayOptions.length
-							? 'Serve the UI on a traffic gateway in addition to the admin interface.'
-							: 'Add a traffic gateway to serve the UI outside the admin interface.'}
+						{props.gatewaysForbidden
+							? 'Gateways are hidden: you do not have access to list traffic gateways.'
+							: gatewayOptions.length
+								? 'Serve the UI on a traffic gateway in addition to the admin interface.'
+								: 'Add a traffic gateway to serve the UI outside the admin interface.'}
 					</p>
 				</div>
 				<div className="settings-row-control">
@@ -107,17 +124,17 @@ function UiGatewayPanel() {
 						ariaLabel="Public UI gateway"
 						value={draftGateway}
 						options={[{ value: noneGateway, label: 'None' }, ...gatewayOptions]}
-						disabled={update.isPending || !gatewayOptions.length}
+						disabled={update.isPending || !gatewayOptions.length || Boolean(props.configError)}
 						onChange={setDraftGateway}
 					/>
 					{dirty ? (
 						<div className="button-row">
 							<ConfigDiffSaveActions
-								config={config.data}
+								config={props.config}
 								diffTitle="UI gateway config diff"
 								saveLabel="Save UI gateway"
 								saving={update.isPending}
-								saveDisabled={!config.data}
+								saveDisabled={!props.config}
 								onSave={() => (selectedGateway ? setConfirming(true) : save())}
 								applyDiff={applyUiGateway}
 							/>
@@ -125,6 +142,11 @@ function UiGatewayPanel() {
 					) : null}
 				</div>
 			</Panel>
+			{props.configError ? (
+				<StatusBanner state="bad" title="Configuration unavailable">
+					{props.configError.message}
+				</StatusBanner>
+			) : null}
 			{update.isError ? (
 				<StatusBanner state="bad" title="Save failed">
 					{update.error.message}
@@ -142,6 +164,9 @@ function UiGatewayPanel() {
 						The UI will no longer be served on <strong>{selectedGateway}</strong>. If you are
 						accessing the UI through that gateway, you will lose access to this page.
 					</p>
+					{draftGateway === noneGateway && props.config?.ui?.clientSetup && (
+						<p>This also removes your saved client defaults.</p>
+					)}
 					{draftGateway === noneGateway ? (
 						<p>
 							The UI will only be reachable on the admin interface, which listens on localhost by
@@ -158,8 +183,8 @@ function UiGatewayPanel() {
 	);
 }
 
-function gatewayReferenceOptions(config: GatewayConfig | null | undefined) {
-	return Object.entries(config?.gateways ?? {}).flatMap(([name, gateway]) => {
+function gatewayReferenceOptions(gateways: Record<string, TrafficGateway>) {
+	return Object.entries(gateways).flatMap(([name, gateway]) => {
 		const listeners = gateway.listeners ?? [];
 		if (!listeners.length) {
 			return [
@@ -195,14 +220,6 @@ function gatewayDescription(gateway: TrafficGateway) {
 function firstGatewayRef(gateways: LocalUIConfig['gateways'] | undefined) {
 	if (Array.isArray(gateways)) return gateways[0];
 	return gateways;
-}
-
-function uiGateway(config: GatewayConfig | null | undefined) {
-	return firstGatewayRef(config?.ui?.gateways) ?? implicitDefaultUiGatewayRef(config);
-}
-
-function implicitDefaultUiGatewayRef(config: GatewayConfig | null | undefined) {
-	return config?.ui && config.gateways?.default ? 'default' : undefined;
 }
 
 function implicitDefaultUiGateway(config: GatewayConfig, gateway: string) {

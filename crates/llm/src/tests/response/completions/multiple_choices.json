@@ -1,0 +1,31 @@
+{
+  "id": "chatcmpl-multiple-choices",
+  "object": "chat.completion",
+  "created": 1755008546,
+  "model": "gpt-4o-mini",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "First choice: the provider is OpenAI."
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    },
+    {
+      "index": 1,
+      "message": {
+        "role": "assistant",
+        "content": "Second choice: the provider is"
+      },
+      "logprobs": null,
+      "finish_reason": "length"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 12,
+    "completion_tokens": 14,
+    "total_tokens": 26
+  }
+}

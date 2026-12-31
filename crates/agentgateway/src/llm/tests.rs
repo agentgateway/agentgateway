@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::http::RequestBodyExt;
 use crate::http::x_headers::TRACEPARENT;
+use crate::telemetry::metrics::GuardrailAction;
 
 #[tokio::test]
 async fn retry_replays_input_and_records_each_rendered_llm_attempt() {
@@ -76,8 +77,36 @@ fn llm_request_with_tokens(input_tokens: Option<u64>) -> LLMRequest {
 	}
 }
 
+#[rstest::rstest]
+#[case::responses_only(
+	custom_provider(custom::ProviderFormat::Responses),
+	"gpt-5",
+	ChatFormat::OpenAIResponses
+)]
+#[case::copilot_responses_only(
+	AIProvider::Copilot(copilot::Provider { model_override: None }),
+	"gpt-5",
+	ChatFormat::OpenAIResponses,
+)]
+#[case::copilot_supports_both(
+	AIProvider::Copilot(copilot::Provider { model_override: None }),
+	"gpt-5-mini",
+	ChatFormat::OpenAICompletions,
+)]
+fn prefers_native_completions_over_responses(
+	#[case] provider: AIProvider,
+	#[case] model: &str,
+	#[case] expected: ChatFormat,
+	#[values(false, true)] streaming: bool,
+) {
+	let route = provider
+		.chat_translation(InputFormat::Completions, model, streaming, None)
+		.unwrap();
+	assert_eq!(route.output, expected);
+}
+
 #[test]
-fn vertex_gemini_uses_native_completions_and_compat_fallbacks() {
+fn vertex_gemini_uses_native_chat_and_compat_streams() {
 	let provider = AIProvider::Vertex(vertex::Provider {
 		project_id: strng::new("test-project"),
 		model_override: None,
@@ -87,19 +116,26 @@ fn vertex_gemini_uses_native_completions_and_compat_fallbacks() {
 
 	assert_eq!(
 		provider
-			.chat_translation(InputFormat::Completions, model, None)
+			.chat_translation(InputFormat::Completions, model, false, None)
 			.unwrap()
 			.output,
-		ChatFormat::VertexGemini
+		ChatFormat::GeminiGenerateContent
 	);
+	// Streamed Messages and Responses replies have no native translation yet.
 	for input in [InputFormat::Messages, InputFormat::Responses] {
-		assert_eq!(
-			provider
-				.chat_translation(input, model, None)
-				.unwrap()
-				.output,
-			ChatFormat::OpenAICompletions
-		);
+		for (streaming, output) in [
+			(false, ChatFormat::GeminiGenerateContent),
+			(true, ChatFormat::OpenAICompletions),
+		] {
+			assert_eq!(
+				provider
+					.chat_translation(input, model, streaming, None)
+					.unwrap()
+					.output,
+				output,
+				"{input:?} streaming={streaming}"
+			);
+		}
 	}
 }
 
@@ -124,7 +160,12 @@ fn bedrock_chat_translation_follows_endpoint_selection() {
 	] {
 		assert_eq!(
 			runtime
-				.chat_translation(input, "anthropic.claude-3-5-sonnet-20241022-v2:0", None)
+				.chat_translation(
+					input,
+					"anthropic.claude-3-5-sonnet-20241022-v2:0",
+					false,
+					None
+				)
 				.unwrap()
 				.output,
 			output,
@@ -147,7 +188,7 @@ fn bedrock_chat_translation_follows_endpoint_selection() {
 	] {
 		assert_eq!(
 			mantle
-				.chat_translation(input, "openai.gpt-oss-120b", catalog)
+				.chat_translation(input, "openai.gpt-oss-120b", false, catalog)
 				.unwrap()
 				.output,
 			expected,
@@ -157,7 +198,12 @@ fn bedrock_chat_translation_follows_endpoint_selection() {
 	// Claude serves the native Messages API on Mantle.
 	assert_eq!(
 		mantle
-			.chat_translation(InputFormat::Messages, "anthropic.claude-sonnet-5", catalog)
+			.chat_translation(
+				InputFormat::Messages,
+				"anthropic.claude-sonnet-5",
+				false,
+				catalog
+			)
 			.unwrap()
 			.output,
 		ChatFormat::AnthropicMessages,
@@ -259,6 +305,7 @@ fn bedrock_mantle_never_sends_completions_to_a_claude_model() {
 			.chat_translation(
 				InputFormat::Completions,
 				"anthropic.claude-sonnet-5",
+				false,
 				Some(catalog.as_handle()),
 			)
 			.unwrap()
@@ -270,7 +317,12 @@ fn bedrock_mantle_never_sends_completions_to_a_claude_model() {
 	// Untagged fallback: the is_anthropic_model heuristic must also keep Completions off completions.
 	assert_eq!(
 		mantle
-			.chat_translation(InputFormat::Completions, "anthropic.claude-opus-4-8", None)
+			.chat_translation(
+				InputFormat::Completions,
+				"anthropic.claude-opus-4-8",
+				false,
+				None
+			)
 			.unwrap()
 			.output,
 		ChatFormat::AnthropicMessages,
@@ -287,15 +339,25 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	});
 	assert_eq!(
 		vertex
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+			.chat_translation(
+				InputFormat::GenerateContent,
+				"gemini-2.5-flash",
+				false,
+				None
+			)
 			.unwrap()
 			.output,
-		ChatFormat::VertexGemini
+		ChatFormat::GeminiGenerateContent
 	);
 	// Vertex with a non-Gemini model has no Gemini-input translation.
 	assert!(
 		vertex
-			.chat_translation(InputFormat::Gemini, "claude-sonnet-4-5", None)
+			.chat_translation(
+				InputFormat::GenerateContent,
+				"claude-sonnet-4-5",
+				false,
+				None
+			)
 			.is_err()
 	);
 
@@ -304,31 +366,323 @@ fn gemini_inbound_selects_native_translation_only_for_gemini_upstreams() {
 	});
 	assert_eq!(
 		gemini
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+			.chat_translation(
+				InputFormat::GenerateContent,
+				"gemini-2.5-flash",
+				false,
+				None
+			)
 			.unwrap()
 			.output,
-		ChatFormat::VertexGemini
+		ChatFormat::GeminiGenerateContent
 	);
 	// Completions inbound on the Gemini API provider prefers our native conversion over the
 	// OpenAI-compat shim, matching Vertex with a Gemini model.
 	assert_eq!(
 		gemini
-			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", false, None)
 			.unwrap()
 			.output,
-		ChatFormat::VertexGemini
+		ChatFormat::GeminiGenerateContent
 	);
-	// Messages and Responses clients still ride the compat shim: there is no conversion from
-	// those formats to native Gemini.
+	// Streamed Messages and Responses replies have no native translation yet.
 	for input in [InputFormat::Messages, InputFormat::Responses] {
-		assert_eq!(
-			gemini
-				.chat_translation(input, "gemini-2.5-flash", None)
-				.unwrap()
-				.output,
-			ChatFormat::OpenAICompletions
-		);
+		for (streaming, output) in [
+			(false, ChatFormat::GeminiGenerateContent),
+			(true, ChatFormat::OpenAICompletions),
+		] {
+			assert_eq!(
+				gemini
+					.chat_translation(input, "gemini-2.5-flash", streaming, None)
+					.unwrap()
+					.output,
+				output,
+				"{input:?} streaming={streaming}"
+			);
+		}
 	}
+}
+
+#[test]
+fn responses_inbound_to_anthropic_renders_messages() {
+	let provider = AIProvider::Anthropic(anthropic::Provider {
+		model_override: None,
+	});
+	let translation = provider
+		.chat_translation(InputFormat::Responses, "claude-opus-4", false, None)
+		.expect("translation");
+	assert_eq!(translation.output, ChatFormat::AnthropicMessages);
+	let request: types::responses::Request = serde_json::from_value(json!({
+		"model": "claude-opus-4",
+		"input": "hello",
+	}))
+	.expect("valid request");
+	let rendered = translation
+		.render_request(
+			types::ChatRequest::Responses(request),
+			&ChatRequestContext {
+				catalog: None,
+				provider: &provider,
+				headers: &HeaderMap::new(),
+				prompt_caching: None,
+			},
+		)
+		.expect("renders");
+	let body: Value = serde_json::from_slice(&rendered.body).expect("rendered JSON");
+	assert_eq!(
+		body["messages"],
+		json!([{"role": "user", "content": [{"type": "text", "text": "hello"}]}])
+	);
+}
+
+/// The in-process stream tests read a failed body's last output and its error together. Over a
+/// connection the last output must still reach the client before the error ends the connection.
+#[rstest::rstest]
+#[case::responses(InputFormat::Responses, "response.failed")]
+#[case::completions(InputFormat::Completions, "\"error\"")]
+#[tokio::test]
+async fn upstream_failure_still_sends_the_last_output_over_http1(
+	#[case] input_format: InputFormat,
+	#[case] failure: &str,
+) {
+	use std::sync::Mutex;
+
+	use hyper_util::rt::TokioIo;
+	use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+	use crate::proxy::httpproxy::PolicyClient;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+
+	let provider = AIProvider::Anthropic(anthropic::Provider {
+		model_override: None,
+	});
+	let upstream: Vec<Result<Bytes, std::io::Error>> = vec![
+		Ok(Bytes::from(
+			[
+				json!({"type": "message_start", "message": {
+					"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-4",
+					"content": [], "stop_reason": null, "stop_sequence": null,
+					"usage": {"input_tokens": 10, "output_tokens": 1}}}),
+				json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+				json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hello"}}),
+			]
+			.iter()
+			.map(|event| format!("data: {event}\n\n"))
+			.collect::<String>(),
+		)),
+		Err(std::io::Error::other("upstream connection dropped")),
+	];
+	let mut resp = Response::new(Body::from_stream(futures_util::stream::iter(upstream)));
+	resp.headers_mut().insert(
+		::http::header::CONTENT_TYPE,
+		"text/event-stream".parse().unwrap(),
+	);
+	let translated = provider
+		.process_streaming(
+			PolicyClient::new(setup_proxy_test("{}").unwrap().pi),
+			LLMRequest {
+				input_format,
+				cache_convention: CacheTokenConvention::pending(),
+				request_model: "claude-opus-4".into(),
+				streaming: true,
+				..Default::default()
+			},
+			LLMResponsePolicies::default(),
+			None,
+			LLMLogging::default(),
+			None,
+			resp,
+		)
+		.expect("the reply streams");
+
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	let response = Mutex::new(Some(translated));
+	let server = tokio::spawn(async move {
+		let (stream, _) = listener.accept().await.unwrap();
+		let service = hyper::service::service_fn(move |_| {
+			let response = response.lock().unwrap().take().expect("one request");
+			async move { Ok::<_, std::convert::Infallible>(response) }
+		});
+		// The connection ends with the body's error.
+		let _ = hyper::server::conn::http1::Builder::new()
+			.serve_connection(TokioIo::new(stream), service)
+			.await;
+	});
+	let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+	client
+		.write_all(b"POST / HTTP/1.1\r\nhost: localhost\r\ncontent-length: 0\r\n\r\n")
+		.await
+		.unwrap();
+	let mut received = Vec::new();
+	let read_until_closed = async {
+		let mut buffer = [0; 8192];
+		while let Ok(read @ 1..) = client.read(&mut buffer).await {
+			received.extend_from_slice(&buffer[..read]);
+		}
+		server.await.unwrap();
+	};
+	tokio::time::timeout(std::time::Duration::from_secs(10), read_until_closed)
+		.await
+		.expect("the server closes the connection");
+	let received = String::from_utf8_lossy(&received);
+	assert!(received.contains("Hello"), "{received}");
+	assert!(received.contains(failure), "{received}");
+	assert!(received.contains("Upstream stream failed"), "{received}");
+}
+
+#[tokio::test]
+async fn streamed_responses_inbound_to_anthropic_restores_namespaced_calls() {
+	use crate::proxy::httpproxy::PolicyClient;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+
+	let provider = AIProvider::Anthropic(anthropic::Provider {
+		model_override: None,
+	});
+	let translation = provider
+		.chat_translation(InputFormat::Responses, "claude-opus-4", true, None)
+		.expect("a streaming translation");
+	assert_eq!(translation.output, ChatFormat::AnthropicMessages);
+	let request: types::responses::Request = serde_json::from_value(json!({
+		"model": "claude-opus-4",
+		"input": "hello",
+		"stream": true,
+		"tools": [{
+			"type": "namespace",
+			"name": "kernel",
+			"description": "",
+			"tools": [{"type": "function", "name": "js"}]
+		}],
+	}))
+	.expect("valid request");
+	let rendered = translation
+		.render_request(
+			types::ChatRequest::Responses(request),
+			&ChatRequestContext {
+				catalog: None,
+				provider: &provider,
+				headers: &HeaderMap::new(),
+				prompt_caching: None,
+			},
+		)
+		.expect("rendered");
+	let body: Value = serde_json::from_slice(&rendered.body).expect("rendered JSON");
+	assert_eq!(body["stream"], true);
+	assert_eq!(body["tools"][0]["name"], "kernel__js");
+
+	let upstream: String = [
+		json!({"type": "message_start", "message": {
+			"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-4",
+			"content": [], "stop_reason": null, "stop_sequence": null,
+			"usage": {"input_tokens": 10, "output_tokens": 1}}}),
+		json!({"type": "content_block_start", "index": 0, "content_block":
+			{"type": "tool_use", "id": "toolu_1", "name": "kernel__js", "input": {}}}),
+		json!({"type": "content_block_delta", "index": 0, "delta":
+			{"type": "input_json_delta", "partial_json": "{\"code\":\"1\"}"}}),
+		json!({"type": "content_block_stop", "index": 0}),
+		json!({"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": null},
+			"usage": {"output_tokens": 5}}),
+		json!({"type": "message_stop"}),
+	]
+	.iter()
+	.map(|event| {
+		format!(
+			"event: {}\ndata: {event}\n\n",
+			event["type"].as_str().unwrap()
+		)
+	})
+	.collect();
+	let mut resp = Response::new(Body::from(upstream));
+	resp.headers_mut().insert(
+		::http::header::CONTENT_TYPE,
+		"text/event-stream".parse().unwrap(),
+	);
+	let log = AsyncLog::default();
+	let translated = provider
+		.process_streaming(
+			PolicyClient::new(setup_proxy_test("{}").unwrap().pi),
+			LLMRequest {
+				input_format: InputFormat::Responses,
+				cache_convention: CacheTokenConvention::pending(),
+				request_model: "claude-opus-4".into(),
+				streaming: true,
+				provider_state: rendered.provider_state,
+				..Default::default()
+			},
+			LLMResponsePolicies::default(),
+			None,
+			LLMLogging {
+				response: log.clone(),
+				..Default::default()
+			},
+			None,
+			resp,
+		)
+		.expect("Messages to Responses streams");
+	let sent = translated.into_body().collect().await.unwrap().to_bytes();
+	let events: Vec<Value> = std::str::from_utf8(&sent)
+		.unwrap()
+		.lines()
+		.filter_map(|line| line.strip_prefix("data: "))
+		.map(|data| serde_json::from_str(data).unwrap())
+		.collect();
+	let completed = events.last().unwrap();
+	assert_eq!(completed["type"], "response.completed");
+	let call = &completed["response"]["output"][0];
+	assert_eq!(
+		(&call["namespace"], &call["name"], &call["arguments"]),
+		(&json!("kernel"), &json!("js"), &json!(r#"{"code":"1"}"#))
+	);
+	assert_eq!(completed["response"]["usage"]["total_tokens"], 15);
+	assert_eq!(log.load_clone().unwrap().response.total_tokens, Some(15));
+}
+
+#[rstest::rstest]
+#[case::anthropic(AIProvider::Anthropic(anthropic::Provider {
+	model_override: None,
+}))]
+#[case::vertex(AIProvider::Vertex(vertex::Provider {
+	project_id: strng::new("test-project"),
+	model_override: None,
+	region: None,
+}))]
+fn responses_inbound_to_anthropic_keeps_namespace_aliases(#[case] provider: AIProvider) {
+	let translation = provider
+		.chat_translation(InputFormat::Responses, "claude-opus-4", false, None)
+		.expect("translation");
+	assert_eq!(translation.output, ChatFormat::AnthropicMessages);
+	let request: types::responses::Request = serde_json::from_value(json!({
+		"model": "claude-opus-4",
+		"input": "hello",
+		"tools": [{
+			"type": "namespace",
+			"name": "kernel",
+			"description": "",
+			"tools": [{"type": "function", "name": "js"}]
+		}],
+	}))
+	.expect("valid request");
+	let rendered = translation
+		.render_request(
+			types::ChatRequest::Responses(request),
+			&ChatRequestContext {
+				catalog: None,
+				provider: &provider,
+				headers: &HeaderMap::new(),
+				prompt_caching: None,
+			},
+		)
+		.expect("rendered");
+	let body: Value = serde_json::from_slice(&rendered.body).expect("rendered JSON");
+	assert_eq!(body["tools"][0]["name"], "kernel__js");
+	if matches!(provider, AIProvider::Vertex(_)) {
+		assert_eq!(body.get("model"), None);
+		assert!(body.get("anthropic_version").is_some());
+	}
+	assert!(matches!(
+		rendered.provider_state,
+		Some(ProviderState::AnthropicMessages { .. })
+	));
 }
 
 #[test]
@@ -336,23 +690,36 @@ fn gemini_inbound_to_non_gemini_upstream_is_unsupported() {
 	let anthropic = AIProvider::Anthropic(anthropic::Provider {
 		model_override: None,
 	});
-	let Err(err) = anthropic.chat_translation(InputFormat::Gemini, "claude-opus-4", None) else {
+	let Err(err) =
+		anthropic.chat_translation(InputFormat::GenerateContent, "claude-opus-4", false, None)
+	else {
 		panic!("expected unsupported conversion");
 	};
 	assert!(matches!(err, AIError::UnsupportedConversion(_)));
 	let msg = err.to_string();
-	assert!(msg.contains("Gemini") && msg.contains("anthropic"), "{msg}");
+	assert!(
+		msg.contains("GenerateContent") && msg.contains("anthropic"),
+		"{msg}"
+	);
 
 	let vertex = AIProvider::Vertex(vertex::Provider {
 		project_id: strng::new("test-project"),
 		model_override: None,
 		region: None,
 	});
-	let Err(err) = vertex.chat_translation(InputFormat::Gemini, "claude-sonnet-4-5", None) else {
+	let Err(err) = vertex.chat_translation(
+		InputFormat::GenerateContent,
+		"claude-sonnet-4-5",
+		false,
+		None,
+	) else {
 		panic!("expected unsupported conversion");
 	};
 	let msg = err.to_string();
-	assert!(msg.contains("Gemini") && msg.contains("vertex"), "{msg}");
+	assert!(
+		msg.contains("GenerateContent") && msg.contains("vertex"),
+		"{msg}"
+	);
 }
 
 #[test]
@@ -362,26 +729,36 @@ fn custom_provider_generate_content_advertises_the_native_chat_format() {
 	// Native Gemini input takes the direct passthrough.
 	assert_eq!(
 		provider
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+			.chat_translation(
+				InputFormat::GenerateContent,
+				"gemini-2.5-flash",
+				false,
+				None
+			)
 			.unwrap()
 			.output,
-		ChatFormat::VertexGemini
+		ChatFormat::GeminiGenerateContent
 	);
 	// Completions input prefers our native conversion over the compat shim, exactly like
 	// Vertex with a Gemini model (the CHAT_TRANSLATIONS quirk).
 	assert_eq!(
 		provider
-			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", None)
+			.chat_translation(InputFormat::Completions, "gemini-2.5-flash", false, None)
 			.unwrap()
 			.output,
-		ChatFormat::VertexGemini
+		ChatFormat::GeminiGenerateContent
 	);
 
 	// A custom provider that does not declare the format has no Gemini-input translation.
 	let undeclared = custom_provider(custom::ProviderFormat::Completions);
 	assert!(
 		undeclared
-			.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+			.chat_translation(
+				InputFormat::GenerateContent,
+				"gemini-2.5-flash",
+				false,
+				None
+			)
 			.is_err()
 	);
 }
@@ -423,7 +800,7 @@ async fn custom_provider_completions_inbound_renders_native_gemini() {
 	assert_eq!(upstream_route_type, RouteType::GenerateContent);
 	assert!(matches!(
 		llm_request.provider_state,
-		Some(ProviderState::VertexGemini)
+		Some(ProviderState::GeminiGenerateContent { .. })
 	));
 
 	provider
@@ -453,7 +830,7 @@ async fn custom_provider_completions_inbound_renders_native_gemini() {
 fn custom_provider_declaring_gemini_count_tokens_renders_passthrough() {
 	// countTokens has no cross-provider conversion, so the render gate must accept exactly
 	// the providers that speak it natively, including a custom provider declaring it.
-	let req: types::gemini::CountTokensRequest =
+	let req: types::generate_content::CountTokensRequest =
 		serde_json::from_value(json!({"contents": [{"role": "user", "parts": [{"text": "hi"}]}]}))
 			.unwrap();
 
@@ -480,7 +857,12 @@ fn gemini_render_is_passthrough_with_unknown_fields() {
 		region: None,
 	});
 	let translation = provider
-		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+		.chat_translation(
+			InputFormat::GenerateContent,
+			"gemini-2.5-flash",
+			false,
+			None,
+		)
 		.unwrap();
 
 	let raw = json!({
@@ -514,11 +896,11 @@ fn gemini_render_is_passthrough_with_unknown_fields() {
 		}],
 		"modelArmorConfig": { "promptTemplateName": "projects/p/locations/l/templates/t" }
 	});
-	let inner: types::gemini::GenerateContentRequest =
+	let inner: types::generate_content::Request =
 		serde_json::from_value(raw.clone()).expect("valid request");
 	let rendered = translation
 		.render_request(
-			types::ChatRequest::Gemini(inner),
+			types::ChatRequest::GenerateContent(inner),
 			&ChatRequestContext {
 				catalog: None,
 				provider: &provider,
@@ -529,7 +911,7 @@ fn gemini_render_is_passthrough_with_unknown_fields() {
 		.expect("render");
 	assert!(matches!(
 		rendered.provider_state,
-		Some(ProviderState::VertexGemini)
+		Some(ProviderState::GeminiGenerateContent { .. })
 	));
 	let out: Value = serde_json::from_slice(&rendered.body).expect("valid body");
 	assert_eq!(
@@ -546,7 +928,12 @@ fn gemini_error_passes_google_shape_through() {
 		region: None,
 	});
 	let translation = provider
-		.chat_translation(InputFormat::Gemini, "gemini-2.5-flash", None)
+		.chat_translation(
+			InputFormat::GenerateContent,
+			"gemini-2.5-flash",
+			false,
+			None,
+		)
 		.unwrap();
 	assert!(matches!(
 		provider.chat_error_format(translation, "gemini-2.5-flash"),
@@ -569,7 +956,7 @@ fn gemini_error_passes_google_shape_through() {
 #[test]
 fn strip_alt_query_removes_only_alt() {
 	let mut req = crate::http::tests_common::request(
-		"https://example.com/v1beta/models/m:streamGenerateContent?alt=sse&key=abc",
+		"https://example.com/v1beta/models/m:streamGenerateContent?alt=sse&%24alt=json%3Benum-encoding%3Dint&key=abc",
 		http::Method::POST,
 		&[],
 	);
@@ -972,6 +1359,45 @@ async fn openai_inline_moderation_injected_for_responses() {
 	);
 }
 
+#[rstest::rstest]
+#[case::client_value_kept(None, json!({"model": "client-model"}))]
+#[case::provider_value_wins(
+	Some(openai_inline_moderation_param()),
+	openai_inline_moderation_value()
+)]
+fn moderation_reaches_responses_from_completions(
+	#[case] configured: Option<openai::ModerationParam>,
+	#[case] expected: Value,
+) {
+	let provider = AIProvider::OpenAI(openai::Provider {
+		model_override: None,
+		moderation: configured,
+	});
+	let request = serde_json::from_value(json!({
+		"model": "gpt-5",
+		"messages": [{"role": "user", "content": "hello"}],
+		"moderation": {"model": "client-model"},
+	}))
+	.unwrap();
+	let rendered = ChatTranslation {
+		input: InputFormat::Completions,
+		output: ChatFormat::OpenAIResponses,
+		streams: true,
+	}
+	.render_request(
+		types::ChatRequest::Completions(request),
+		&ChatRequestContext {
+			provider: &provider,
+			headers: &HeaderMap::new(),
+			prompt_caching: None,
+			catalog: None,
+		},
+	)
+	.unwrap();
+	let forwarded: Value = serde_json::from_slice(&rendered.body).unwrap();
+	assert_eq!(forwarded["moderation"], expected);
+}
+
 #[test]
 fn openai_inline_moderation_injected_after_messages_translation() {
 	let mut cases = Vec::new();
@@ -991,6 +1417,7 @@ fn openai_inline_moderation_injected_after_messages_translation() {
 			let rendered = ChatTranslation {
 				input: InputFormat::Messages,
 				output,
+				streams: true,
 			}
 			.render_request(
 				types::ChatRequest::Messages(request),
@@ -1054,6 +1481,43 @@ fn openai_inline_moderation_injected_after_messages_translation() {
   }
 ]
 "#);
+}
+
+// The translated Messages request keeps the client's stream flag, with moderation applied.
+#[test]
+fn messages_to_responses_keeps_stream_flag() {
+	let provider = AIProvider::OpenAI(openai::Provider {
+		model_override: None,
+		moderation: Some(openai_inline_moderation_param()),
+	});
+	for stream in [false, true] {
+		let request = serde_json::from_value(json!({
+			"model": "gpt-5",
+			"max_tokens": 64,
+			"stream": stream,
+			"messages": [{"role": "user", "content": "hello"}]
+		}))
+		.unwrap();
+		let rendered = ChatTranslation {
+			input: InputFormat::Messages,
+			output: ChatFormat::OpenAIResponses,
+			streams: true,
+		}
+		.render_request(
+			types::ChatRequest::Messages(request),
+			&ChatRequestContext {
+				provider: &provider,
+				headers: &HeaderMap::new(),
+				prompt_caching: None,
+				catalog: None,
+			},
+		)
+		.unwrap();
+		let forwarded: Value = serde_json::from_slice(&rendered.body).unwrap();
+		assert_eq!(forwarded["stream"], json!(stream));
+		assert_eq!(forwarded["moderation"], openai_inline_moderation_value());
+		assert_eq!(forwarded["max_output_tokens"], json!(64));
+	}
 }
 
 #[test]
@@ -1687,6 +2151,87 @@ async fn anthropic_count_tokens_preserves_upstream_errors() {
 	assert_eq!(resp.into_body().collect().await.unwrap().to_bytes(), body);
 }
 
+const BEDROCK_COUNT_TOKENS_BODY: &[u8] = br#"{
+	"model": "global.anthropic.claude-opus-5-5",
+	"system": "You are terse.",
+	"messages": [{"role": "user", "content": "Count the tokens in this sentence, please."}]
+}"#;
+
+async fn bedrock_count_tokens(
+	endpoint_preference: bedrock::BedrockEndpointPreference,
+) -> RequestResult {
+	use crate::http::auth::BackendInfo;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+	use crate::types::agent::BackendTarget;
+
+	let provider = AIProvider::bedrock(bedrock::Provider {
+		model_override: None,
+		region: strng::new("us-east-1"),
+		guardrail_identifier: None,
+		guardrail_version: None,
+		endpoint_preference,
+	});
+	let backend_info = BackendInfo {
+		target: BackendTarget::Invalid,
+		call_target: Target::from(("bedrock-runtime.us-east-1.amazonaws.com", 443)),
+		inputs: setup_proxy_test("{}").unwrap().pi,
+	};
+	let req = ::http::Request::builder()
+		.uri("/v1/messages/count_tokens")
+		.header(::http::header::CONTENT_TYPE, "application/json")
+		.body(Body::from(bytes::Bytes::from_static(
+			BEDROCK_COUNT_TOKENS_BODY,
+		)))
+		.unwrap();
+	provider
+		.process_count_tokens_request(&backend_info, req, None, &mut None, None)
+		.await
+		.expect("count_tokens request should process")
+}
+
+#[tokio::test]
+async fn bedrock_runtime_count_tokens_answers_locally() {
+	let RequestResult::DirectResponse(resp) =
+		bedrock_count_tokens(bedrock::BedrockEndpointPreference::RuntimeOnly).await
+	else {
+		panic!("Runtime count_tokens must not go upstream");
+	};
+
+	assert_eq!(resp.status(), ::http::StatusCode::OK);
+	let json: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes())
+		.expect("response should be JSON");
+	let count = json["input_tokens"].as_u64().expect("input_tokens");
+	assert!(count > 0, "local count must be non-zero");
+	let req: types::count_tokens::Request =
+		serde_json::from_slice(BEDROCK_COUNT_TOKENS_BODY).expect("count_tokens body");
+	assert_eq!(count, local_token_count(&req));
+}
+
+#[tokio::test]
+async fn bedrock_mantle_count_tokens_forwards_native_request() {
+	let RequestResult::Success {
+		request,
+		upstream_route_type,
+		llm_request,
+		..
+	} = bedrock_count_tokens(bedrock::BedrockEndpointPreference::MantleOnly).await
+	else {
+		panic!("Mantle count_tokens must go upstream");
+	};
+
+	assert_eq!(upstream_route_type, RouteType::AnthropicTokenCount);
+	assert_eq!(
+		llm_request.request_model,
+		"global.anthropic.claude-opus-5-5"
+	);
+	let body: Value = serde_json::from_slice(&request.collect().await.unwrap().to_bytes())
+		.expect("forwarded body should be JSON");
+	assert_eq!(
+		body,
+		serde_json::from_slice::<Value>(BEDROCK_COUNT_TOKENS_BODY).unwrap()
+	);
+}
+
 #[tokio::test]
 async fn vertex_anthropic_messages_prepares_vertex_body() {
 	use crate::http::auth::BackendInfo;
@@ -1739,6 +2284,123 @@ async fn vertex_anthropic_messages_prepares_vertex_body() {
 		forwarded_json["anthropic_version"],
 		json!("vertex-2023-10-16")
 	);
+}
+
+#[tokio::test]
+async fn vertex_anthropic_fast_mode_keeps_speed_without_unsupported_beta() {
+	use crate::http::auth::BackendInfo;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+	use crate::types::agent::BackendTarget;
+
+	let provider = AIProvider::Vertex(vertex::Provider {
+		model_override: None,
+		region: Some(strng::new("us-central1")),
+		project_id: strng::new("test-project"),
+	});
+	let backend_info = BackendInfo {
+		target: BackendTarget::Invalid,
+		call_target: Target::from(("us-central1-aiplatform.googleapis.com", 443)),
+		inputs: setup_proxy_test("{}").unwrap().pi,
+	};
+	let req = ::http::Request::builder()
+		.uri("http://localhost/v1/messages")
+		.header(::http::header::CONTENT_TYPE, "application/json")
+		.header("anthropic-beta", "claude-code-20250219")
+		.body(Body::from(
+			br#"{
+				"model": "claude-haiku-4-5-20251001",
+				"max_tokens": 64,
+				"speed": "fast",
+				"messages": [{"role": "user", "content": "say hi"}]
+			}"#
+				.to_vec(),
+		))
+		.unwrap();
+
+	let RequestResult::Success {
+		request: mut forwarded,
+		llm_request,
+		upstream_route_type,
+	} = provider
+		.process_messages_request(&backend_info, None, req, false, &mut None, None)
+		.await
+		.expect("Vertex Anthropic messages request should process")
+	else {
+		panic!("expected forwarded request");
+	};
+	provider
+		.setup_request(
+			&mut forwarded,
+			upstream_route_type,
+			Some(&llm_request),
+			None,
+			None,
+			false,
+			None,
+			None,
+		)
+		.expect("setup_request should succeed");
+
+	let betas: Vec<_> = forwarded
+		.headers()
+		.get_all("anthropic-beta")
+		.iter()
+		.collect();
+	assert_eq!(betas, ["claude-code-20250219"]);
+	let body = forwarded.into_body().collect().await.unwrap().to_bytes();
+	let json: Value = serde_json::from_slice(&body).expect("forwarded body should be JSON");
+	assert_eq!(json["speed"], "fast", "{json}");
+}
+
+#[rstest::rstest]
+#[case::priority("priority", "claude-code-20250219,fast-mode-2026-02-01")]
+#[case::ultrafast("ultrafast", "claude-code-20250219,fast-mode-2026-02-01")]
+#[case::default("default", "claude-code-20250219")]
+#[tokio::test]
+async fn completions_to_anthropic_adds_fast_mode_beta_for_service_tier(
+	#[case] service_tier: &str,
+	#[case] expected: &str,
+) {
+	use crate::http::auth::BackendInfo;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+	use crate::types::agent::BackendTarget;
+
+	let provider = AIProvider::Anthropic(anthropic::Provider {
+		model_override: None,
+	});
+	let backend_info = BackendInfo {
+		target: BackendTarget::Invalid,
+		call_target: Target::from(("api.anthropic.com", 443)),
+		inputs: setup_proxy_test("{}").unwrap().pi,
+	};
+	let body = json!({
+		"model": "claude-haiku-4-5-20251001",
+		"service_tier": service_tier,
+		"messages": [{"role": "user", "content": "say hi"}]
+	});
+	let req = ::http::Request::builder()
+		.uri("/v1/chat/completions")
+		.header(::http::header::CONTENT_TYPE, "application/json")
+		.header("anthropic-beta", "claude-code-20250219")
+		.body(Body::from(serde_json::to_vec(&body).unwrap()))
+		.unwrap();
+
+	let RequestResult::Success {
+		request: forwarded, ..
+	} = provider
+		.process_completions_request(&backend_info, None, req, false, &mut None, None)
+		.await
+		.expect("completions request should process")
+	else {
+		panic!("expected forwarded request");
+	};
+
+	let betas: Vec<_> = forwarded
+		.headers()
+		.get_all("anthropic-beta")
+		.iter()
+		.collect();
+	assert_eq!(betas, [expected]);
 }
 
 #[test]
@@ -2379,8 +3041,8 @@ fn test_completions_reasoning_effort_maps_to_enabled_thinking_budget() {
 
 	let translated = conversion::messages::from_completions::translate(&request, None, None)
 		.expect("completions->messages translation");
-	let translated: Value =
-		serde_json::from_slice(&translated).expect("translated request should be valid json");
+	let translated =
+		serde_json::to_value(translated).expect("translated request should be valid json");
 
 	assert_eq!(
 		translated["thinking"],
@@ -2416,8 +3078,8 @@ fn test_completions_json_schema_response_format_maps_to_anthropic_output_config(
 
 	let translated = conversion::messages::from_completions::translate(&request, None, None)
 		.expect("completions->messages translation");
-	let translated: Value =
-		serde_json::from_slice(&translated).expect("translated request should be valid json");
+	let translated =
+		serde_json::to_value(translated).expect("translated request should be valid json");
 
 	assert_eq!(
 		translated["output_config"]["format"],
@@ -2625,6 +3287,229 @@ async fn upstream_encoding_is_applied_after_messages_response_translation() {
 	assert_eq!(body["policy_applied"], true);
 }
 
+async fn guard_messages_reply(
+	stop_reason: &str,
+	guard: Value,
+	webhook: (u16, Value),
+	content: LogContentFields,
+) -> (
+	Result<Response, AIError>,
+	LLMLogging,
+	crate::http::localratelimit::RateLimit,
+) {
+	use wiremock::{Mock, MockServer, ResponseTemplate};
+
+	let server = MockServer::start().await;
+	Mock::given(wiremock::matchers::method("POST"))
+		.respond_with(ResponseTemplate::new(webhook.0).set_body_json(webhook.1))
+		.mount(&server)
+		.await;
+	let mut guard = guard;
+	if let Some(webhook) = guard.get_mut("webhook") {
+		webhook["target"] = json!({"host": server.address().to_string()});
+	}
+	let rate_limit =
+		crate::http::localratelimit::RateLimit::try_from(crate::http::localratelimit::RateLimitSpec {
+			max_tokens: 20,
+			tokens_per_fill: 20,
+			fill_interval: std::time::Duration::from_secs(60),
+			limit_type: crate::http::localratelimit::RateLimitType::Tokens,
+			key: None,
+		})
+		.unwrap();
+	let logging = LLMLogging {
+		content,
+		..Default::default()
+	};
+	let mut req = llm_request_with_tokens(Some(45));
+	req.streaming = false;
+	let upstream = json!({
+		"id": "msg_1",
+		"type": "message",
+		"role": "assistant",
+		"model": "claude-opus-5-6",
+		"content": [
+			{"type": "text", "text": "ssn 123-45-6789"},
+			{"type": "tool_use", "id": "toolu_1", "name": "save_note", "input": {"note": "ssn 123-45-6789"}},
+		],
+		"stop_reason": stop_reason,
+		"stop_sequence": null,
+		"usage": {"input_tokens": 45, "output_tokens": 10},
+	});
+	let resp = custom_provider(custom::ProviderFormat::Messages)
+		.process_response(
+			crate::test_helpers::policy_client(),
+			req,
+			LLMResponsePolicies {
+				local_rate_limit: vec![rate_limit.shared_bucket()],
+				prompt_guard: vec![serde_json::from_value(guard).unwrap()],
+				..Default::default()
+			},
+			None,
+			logging.clone(),
+			None,
+			Response::new(Body::from(upstream.to_string())),
+		)
+		.await;
+	(resp, logging, rate_limit)
+}
+
+const LOG_ALL: LogContentFields = LogContentFields {
+	completion: true,
+	tool_calls: true,
+};
+
+fn ssn_guard(action: &str) -> Value {
+	json!({
+		"scope": ["messages", "toolInput"],
+		"rejection": {"body": "blocked", "status": 403},
+		"regex": {"action": action, "rules": [{"builtin": "ssn"}]},
+	})
+}
+
+#[rstest::rstest]
+#[case::passed(
+	json!({"regex": {"action": "reject", "rules": [{"pattern": "absent"}]}}),
+	(200, json!({})),
+	Some(GuardrailAction::Allow),
+	Some(("ssn 123-45-6789", "ssn 123-45-6789"))
+)]
+#[case::masked(
+	ssn_guard("mask"),
+	(200, json!({})),
+	Some(GuardrailAction::Mask),
+	Some(("ssn <SSN>", "ssn <SSN>"))
+)]
+// Webhooks only inspect messages.
+#[case::masked_by_webhook(
+	json!({"webhook": {}}),
+	(200, json!({"action": {"body": {"choices": [
+		{"message": {"role": "assistant", "content": "ssn hidden"}}
+	]}}})),
+	Some(GuardrailAction::Mask),
+	Some(("ssn hidden", "ssn 123-45-6789"))
+)]
+#[case::rejected(ssn_guard("reject"), (200, json!({})), Some(GuardrailAction::Reject), None)]
+#[case::rejected_by_webhook(
+	json!({"webhook": {}}),
+	(200, json!({"action": {"body": "blocked", "status_code": 403}})),
+	Some(GuardrailAction::Reject),
+	None
+)]
+#[case::guard_failed(json!({"webhook": {}}), (503, json!({})), None, None)]
+#[tokio::test]
+async fn schema_failure_is_guarded_only_in_logs(
+	#[case] guard: Value,
+	#[case] webhook: (u16, Value),
+	#[case] action: Option<GuardrailAction>,
+	#[case] logged: Option<(&str, &str)>,
+) {
+	let (resp, logging, rate_limit) =
+		guard_messages_reply("schema_enforcement_failed", guard, webhook, LOG_ALL).await;
+
+	let resp = resp.expect("the guard outcome does not replace the schema error");
+	assert_eq!(resp.status(), ::http::StatusCode::BAD_REQUEST);
+	let body = resp.into_body().collect().await.unwrap().to_bytes();
+	assert_eq!(
+		serde_json::from_slice::<Value>(&body).unwrap(),
+		json!({"error": {
+			"message": "Model output did not match the requested schema",
+			"type": "schema_enforcement_failed",
+			"param": null,
+			"code": "schema_enforcement_failed",
+		}})
+	);
+
+	let response = logging.response.take().unwrap().response;
+	assert_eq!(response.input_tokens, Some(45));
+	assert_eq!(response.output_tokens, Some(10));
+	assert_eq!(
+		response.finish_reasons,
+		Some(vec!["schema_enforcement_failed".into()])
+	);
+	assert_eq!(
+		response.completion,
+		logged.map(|(text, _)| vec![text.to_string()])
+	);
+	assert_eq!(
+		response
+			.output_messages
+			.map(|m| serde_json::to_value(m).unwrap()[0]["content"][0]["arguments"].clone()),
+		logged.map(|(_, note)| json!({"note": note}))
+	);
+	assert_eq!(
+		logging
+			.guardrails
+			.take()
+			.unwrap_or_default()
+			.first()
+			.map(|g| g.action),
+		action
+	);
+
+	let plain = ::http::Request::new(Body::empty());
+	let exec = cel::Executor::new_request(&plain);
+	assert!(rate_limit.charge_tokens(Some(11), &exec).is_err());
+	assert!(rate_limit.charge_tokens(Some(10), &exec).is_ok());
+}
+
+#[rstest::rstest]
+#[case::nothing_logged(false, false, None)]
+#[case::completion_logged(true, false, Some(GuardrailAction::Reject))]
+#[case::tool_calls_logged(false, true, Some(GuardrailAction::Reject))]
+#[tokio::test]
+async fn schema_failure_is_guarded_only_when_content_is_logged(
+	#[case] completion: bool,
+	#[case] tool_calls: bool,
+	#[case] action: Option<GuardrailAction>,
+) {
+	let content = LogContentFields {
+		completion,
+		tool_calls,
+	};
+	let (resp, logging, _) = guard_messages_reply(
+		"schema_enforcement_failed",
+		ssn_guard("reject"),
+		(200, json!({})),
+		content,
+	)
+	.await;
+	assert_eq!(resp.unwrap().status(), ::http::StatusCode::BAD_REQUEST);
+
+	let response = logging.response.take().unwrap().response;
+	assert_eq!(response.output_tokens, Some(10));
+	assert!(response.completion.is_none());
+	assert!(response.output_messages.is_none());
+	let guardrails = logging.guardrails.take().unwrap_or_default();
+	assert_eq!(guardrails.first().map(|g| g.action), action);
+}
+
+#[tokio::test]
+async fn guard_outcome_replaces_other_replies() {
+	let (resp, ..) = guard_messages_reply(
+		"tool_use",
+		ssn_guard("reject"),
+		(200, json!({})),
+		LogContentFields::default(),
+	)
+	.await;
+	let resp = resp.unwrap();
+	assert_eq!(resp.status(), ::http::StatusCode::FORBIDDEN);
+	assert_eq!(
+		resp.into_body().collect().await.unwrap().to_bytes(),
+		"blocked"
+	);
+
+	let (resp, ..) = guard_messages_reply(
+		"tool_use",
+		json!({"webhook": {}}),
+		(503, json!({})),
+		LogContentFields::default(),
+	)
+	.await;
+	assert!(matches!(resp, Err(AIError::PromptWebhookError)));
+}
+
 #[test]
 fn openai_completions_error_translates_to_messages_client() {
 	let provider = custom_provider(custom::ProviderFormat::Completions);
@@ -2670,7 +3555,7 @@ async fn context_overflow_reaches_messages_client_with_status_and_request_id() {
 	] {
 		assert_eq!(
 			provider
-				.chat_translation(InputFormat::Messages, model, None)
+				.chat_translation(InputFormat::Messages, model, false, None)
 				.unwrap()
 				.output,
 			format,
@@ -2823,6 +3708,182 @@ async fn process_streaming_bedrock_completions_normalizes_sse_headers_and_done()
 	);
 }
 
+mod messages_to_completions_stream {
+	use std::convert::Infallible;
+	use std::sync::Arc;
+	use std::sync::atomic::{AtomicUsize, Ordering};
+
+	use bytes::Bytes;
+	use futures_util::StreamExt;
+
+	use super::*;
+	use crate::proxy::httpproxy::PolicyClient;
+	use crate::telemetry::log::AsyncLog;
+	use crate::test_helpers::proxymock::setup_proxy_test;
+
+	const MODEL: &str = "claude-haiku-4-5-20251001";
+
+	#[test]
+	fn route_selects_anthropic_messages() {
+		let translation = provider()
+			.chat_translation(InputFormat::Completions, MODEL, true, None)
+			.expect("a streaming translation");
+		assert_eq!(translation.output, ChatFormat::AnthropicMessages);
+	}
+
+	#[tokio::test]
+	async fn serves_tool_call_finish_and_usage_and_logs_both_calls() {
+		let input = fs::read(fixture_path(
+			"response/anthropic/stream_thinking_parallel_tools.json",
+		))
+		.unwrap();
+		let (resp, log) = start(Body::from(input));
+		let body = resp.into_body().collect().await.unwrap().to_bytes();
+		let text = String::from_utf8(body.to_vec()).unwrap();
+		let mut events: Vec<&str> = text
+			.split_terminator("\n\n")
+			.map(|event| event.strip_prefix("data: ").unwrap())
+			.collect();
+		assert_eq!(events.pop(), Some("[DONE]"));
+		let last: Value = serde_json::from_str(events.last().unwrap()).unwrap();
+		assert_eq!(last["choices"][0]["finish_reason"], "tool_calls");
+		assert_eq!(last["usage"]["total_tokens"], 907);
+
+		let log = log.load_clone().unwrap().response;
+		assert_eq!(log.provider_model.as_deref(), Some(MODEL));
+		assert_eq!(log.total_tokens, Some(907));
+		assert_eq!(
+			log.finish_reasons.as_deref(),
+			Some(&[strng::literal!("tool_use")][..])
+		);
+		assert_eq!(log.output_messages.unwrap()[0].tool_calls().len(), 2);
+		assert!(log.first_token.is_some());
+	}
+
+	#[tokio::test]
+	async fn client_disconnect_logs_what_was_read() {
+		let input = [
+			json!({"type": "message_start", "message": {
+				"id": "msg_test", "type": "message", "role": "assistant", "model": MODEL,
+				"content": [], "stop_reason": null, "stop_sequence": null,
+				"usage": {"input_tokens": 10, "output_tokens": 1}}}),
+			json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+			json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hi"}}),
+		];
+		let (resp, log) = start(Body::from_stream(futures_util::stream::iter(
+			input.map(|event| Ok::<_, Infallible>(sse(event))),
+		)));
+		let mut body = resp.into_body();
+		body.frame().await.unwrap().unwrap();
+		drop(body);
+		let response = log.load_clone().unwrap().response;
+		assert_eq!(response.provider_model.as_deref(), Some(MODEL));
+		assert_eq!(response.input_tokens, Some(10));
+		assert_eq!(response.completion, Some(vec!["Hi".to_string()]));
+	}
+
+	#[tokio::test]
+	async fn upstream_reads_pause_when_client_stops_polling() {
+		const DELTAS: usize = 200;
+		let mut input = vec![
+			json!({"type": "message_start", "message": {
+				"id": "msg_test", "type": "message", "role": "assistant", "model": MODEL,
+				"content": [], "stop_reason": null, "stop_sequence": null,
+				"usage": {"input_tokens": 10, "output_tokens": 1}}}),
+			json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+		];
+		for i in 0..DELTAS {
+			input.push(json!({"type": "content_block_delta", "index": 0,
+				"delta": {"type": "text_delta", "text": format!("{i} ")}}));
+		}
+		input.push(json!({"type": "content_block_stop", "index": 0}));
+		input.push(json!({"type": "message_delta",
+			"delta": {"stop_reason": "end_turn", "stop_sequence": null},
+			"usage": {"output_tokens": 200}}));
+		input.push(json!({"type": "message_stop"}));
+		let total = input.len();
+
+		let pulled = Arc::new(AtomicUsize::new(0));
+		let counter = pulled.clone();
+		let upstream = Body::from_stream(
+			futures_util::stream::iter(
+				input
+					.into_iter()
+					.map(|event| Ok::<_, Infallible>(sse(event))),
+			)
+			.inspect(move |_| {
+				counter.fetch_add(1, Ordering::SeqCst);
+			}),
+		);
+		let (resp, _) = start(upstream);
+		let mut body = resp.into_body();
+		let mut frames = 0;
+		while let Some(frame) = body.frame().await {
+			frame.unwrap();
+			frames += 1;
+			let read = pulled.load(Ordering::SeqCst);
+			assert!(
+				read <= frames + 4,
+				"{read} upstream reads for {frames} frames"
+			);
+			if frames == 5 {
+				for _ in 0..10 {
+					tokio::task::yield_now().await;
+				}
+				assert_eq!(pulled.load(Ordering::SeqCst), read, "nothing reads ahead");
+			}
+		}
+		assert_eq!(pulled.load(Ordering::SeqCst), total);
+	}
+
+	fn provider() -> AIProvider {
+		AIProvider::Anthropic(anthropic::Provider {
+			model_override: None,
+		})
+	}
+
+	fn start(upstream: Body) -> (Response, AsyncLog<LLMInfo>) {
+		let log = AsyncLog::default();
+		let mut resp = Response::new(upstream);
+		resp.headers_mut().insert(
+			::http::header::CONTENT_TYPE,
+			"text/event-stream".parse().unwrap(),
+		);
+		let translated = provider()
+			.process_streaming(
+				PolicyClient::new(setup_proxy_test("{}").unwrap().pi),
+				LLMRequest {
+					input_format: InputFormat::Completions,
+					cache_convention: CacheTokenConvention::pending(),
+					request_model: MODEL.into(),
+					streaming: true,
+					..Default::default()
+				},
+				LLMResponsePolicies::default(),
+				None,
+				LLMLogging {
+					response: log.clone(),
+					content: agent_llm::LogContentFields {
+						completion: true,
+						tool_calls: true,
+					},
+					..Default::default()
+				},
+				None,
+				resp,
+			)
+			.expect("Messages to Completions streams");
+		(translated, log)
+	}
+
+	fn sse(event: Value) -> Bytes {
+		Bytes::from(format!(
+			"event: {}\ndata: {event}\n\n",
+			event["type"].as_str().unwrap()
+		))
+	}
+}
+
 #[tokio::test]
 async fn process_streaming_exposes_request_llm_context_to_response_cel() {
 	use crate::cel::{Executor, Expression, LLMContext};
@@ -2931,6 +3992,44 @@ fn setup_request_custom_detect_replaces_v1_with_path_prefix(
 		None,
 		None,
 		Some(path_prefix),
+		true,
+		None,
+		None,
+	)
+	.expect("setup_request should succeed");
+
+	assert_eq!(req.uri().path(), expected_path);
+}
+
+#[rstest::rstest]
+#[case::v1("/v1/audio/speech", "/custom/tts")]
+#[case::nested("/tenant/v1/audio/speech", "/custom/tts")]
+#[case::unversioned("/audio/speech", "/custom/tts")]
+#[case::other_format("/v1/ocr", "/v1/ocr")]
+fn setup_request_custom_detect_uses_format_path(
+	#[case] request_path: &str,
+	#[case] expected_path: &str,
+) {
+	let mut req = crate::http::tests_common::request(
+		&format!("https://example.com{request_path}"),
+		http::Method::POST,
+		&[],
+	);
+
+	AIProvider::Custom(custom::Provider {
+		model_override: None,
+		provider_override: None,
+		formats: vec![custom::ProviderFormatConfig {
+			format: custom::ProviderFormat::Speech,
+			path: Some(strng::literal!("/custom/tts")),
+		}],
+	})
+	.setup_request(
+		&mut req,
+		RouteType::Detect,
+		None,
+		None,
+		None,
 		true,
 		None,
 		None,
@@ -3160,7 +4259,9 @@ fn setup_request_drops_translated_query_with_host_override() {
 		input_format: InputFormat::Messages,
 		cache_convention: CacheTokenConvention::pending(),
 		request_model: "gemini-2.5-flash".into(),
-		provider_state: Some(ProviderState::VertexGemini),
+		provider_state: Some(ProviderState::GeminiGenerateContent {
+			namespaces: Default::default(),
+		}),
 		..Default::default()
 	};
 	let mut req = crate::http::tests_common::request(
@@ -3204,11 +4305,13 @@ fn setup_request_custom_generate_content_defaults_to_the_native_path() {
 		),
 	] {
 		let llm_request = LLMRequest {
-			input_format: InputFormat::Gemini,
+			input_format: InputFormat::GenerateContent,
 			cache_convention: CacheTokenConvention::pending(),
 			request_model: "gemini-2.5-flash".into(),
 			streaming,
-			provider_state: Some(ProviderState::VertexGemini),
+			provider_state: Some(ProviderState::GeminiGenerateContent {
+				namespaces: Default::default(),
+			}),
 			..Default::default()
 		};
 		let mut req = crate::http::tests_common::request(
@@ -3313,11 +4416,13 @@ fn assert_prefixed_host_override_path(
 
 fn native_gemini_llm_request(request_model: &str, streaming: bool) -> LLMRequest {
 	LLMRequest {
-		input_format: InputFormat::Gemini,
+		input_format: InputFormat::GenerateContent,
 		cache_convention: CacheTokenConvention::pending(),
 		request_model: request_model.into(),
 		streaming,
-		provider_state: Some(ProviderState::VertexGemini),
+		provider_state: Some(ProviderState::GeminiGenerateContent {
+			namespaces: Default::default(),
+		}),
 		..Default::default()
 	}
 }
@@ -3750,7 +4855,12 @@ fn copilot_decisions_capability(
 	);
 	assert!(
 		provider
-			.chat_translation(InputFormat::Completions, "microsoft-decision-1", None)
+			.chat_translation(
+				InputFormat::Completions,
+				"microsoft-decision-1",
+				false,
+				None
+			)
 			.is_err()
 	);
 }
@@ -3954,7 +5064,6 @@ async fn bedrock_from_messages_stream_captures_completion() {
 		buffer_limit,
 		logger,
 		"us.anthropic.claude-haiku-4-5-20251001-v1:0",
-		"msg_123",
 		llm::LogContentFields {
 			completion: true,
 			tool_calls: true,
@@ -4001,7 +5110,6 @@ async fn bedrock_from_messages_stream_skips_completion_when_disabled() {
 		buffer_limit,
 		logger,
 		"us.anthropic.claude-haiku-4-5-20251001-v1:0",
-		"msg_123",
 		llm::LogContentFields::default(),
 		None,
 	);
@@ -4044,7 +5152,6 @@ async fn bedrock_from_messages_stream_captures_tool_calls() {
 		1024 * 1024,
 		logger,
 		"us.anthropic.claude-haiku-4-5-20251001-v1:0",
-		"msg_123",
 		llm::LogContentFields {
 			completion: false,
 			tool_calls: true,
@@ -4469,6 +5576,7 @@ fn render_as_completions_part(provider: &AIProvider, part: Value) -> Result<Valu
 	let rendered = ChatTranslation {
 		input: InputFormat::Responses,
 		output: ChatFormat::OpenAICompletions,
+		streams: true,
 	}
 	.render_request(
 		types::ChatRequest::Responses(request),
@@ -4537,6 +5645,36 @@ async fn read_body_decodes_gzip_request_before_json_parse() {
 			.get(::http::header::CONTENT_ENCODING)
 			.is_none()
 	);
+}
+
+#[tokio::test]
+async fn read_body_path_model_outranks_body_model() {
+	// The model router authorizes the URI model, so that is the one the provider must receive.
+	let provider = custom_provider(custom::ProviderFormat::Messages);
+	for body in [
+		json!({"model": "claude-opus-4-6", "max_tokens": 8, "messages": []}),
+		json!({"max_tokens": 8, "messages": []}),
+	] {
+		let req = ::http::Request::builder()
+			.uri(
+				"/v1/projects/p/locations/us-east5/publishers/anthropic/models/claude-haiku-4-5:rawPredict",
+			)
+			.header(::http::header::CONTENT_TYPE, "application/json")
+			.body(Body::from(serde_json::to_vec(&body).unwrap()))
+			.unwrap();
+		let (parts, _, parsed) = provider
+			.read_body_and_default_model::<types::messages::Request>(None, req, &mut None)
+			.await
+			.expect("rawPredict request should parse");
+		assert_eq!(parsed.model.as_deref(), Some("claude-haiku-4-5"), "{body}");
+		assert_eq!(
+			parts
+				.extensions
+				.get::<model_router::OriginalModel>()
+				.map(|m| m.0.as_str()),
+			Some("claude-haiku-4-5")
+		);
+	}
 }
 
 #[tokio::test]

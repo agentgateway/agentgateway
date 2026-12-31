@@ -149,6 +149,7 @@
 |`llm.model.reasoning.budgetTokens`|object|Accepted reasoning token budget range.|
 |`llm.model.reasoning.budgetTokens.min`|integer|Minimum reasoning token budget.|
 |`llm.model.reasoning.budgetTokens.max`|integer|Maximum reasoning token budget.|
+|`llm.costStatus`|enum|Possible values: `exact`, `unpriced`, `missing`, `noCatalog`, `null`.|
 |`llmRequest`|any|`llmRequest` contains the raw JSON LLM request during route and LLM policies.<br>Policies occurring after LLM processing, such as logs, will not have this field present.|
 |`source`|object|`source` contains attributes about the source of the request.|
 |`source.address`|string|The IP address of the downstream connection.|
@@ -165,6 +166,12 @@
 |`source.subject`|string|The subject from the downstream certificate, if available.|
 |`source.subjectCn`|string|The CN of the subject from the downstream certificate, if available.|
 |`source.certificate`|string|PEM of the downstream client certificate. Present only when the client presented a certificate during the TLS handshake.|
+|`source.tls`|object|The TLS handshake of the downstream connection, when agentgateway terminated TLS on it:<br>the cipher suites and key exchange groups the client offered, and the version, cipher suite<br>and key exchange group that were negotiated. Absent on a plaintext connection and on TLS<br>passed through to the backend.|
+|`source.tls.version`|string|The negotiated protocol version: `1.3` or `1.2`.|
+|`source.tls.cipherSuite`|string|The negotiated cipher suite, such as `TLS13_AES_256_GCM_SHA384` or<br>`TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384`.|
+|`source.tls.keyExchangeGroup`|string|The negotiated key exchange group, such as `X25519_MLKEM768` or `X25519`. Absent when the<br>handshake ran no key exchange, as when a TLS 1.2 session is resumed.|
+|`source.tls.offeredCipherSuites`|[]string|The cipher suites the client offered, in the client's order of preference, without GREASE<br>values, and at most the first 64. A client that offers TLS 1.3 lists at least one TLS 1.3<br>suite, one whose name starts with `TLS13_`.|
+|`source.tls.offeredKeyExchangeGroups`|[]string|The key exchange groups the client offered (its `supported_groups` extension), in the<br>client's order of preference, without GREASE values, and at most the first 64.|
 |`source.unverifiedWorkload`|object|The workload context of the downstream connection, resolved from the<br>workload discovery store by source IP. Available when the source pod is<br>known to the controller's workload discovery store.<br><br>Fields are nested under `unverified` to signal that they are derived<br>from the source IP (not cryptographically authenticated). Policy<br>authors should prefer `source.identity.*` for trust-sensitive checks.|
 |`source.unverifiedWorkload.name`|string|The pod name of the source workload.|
 |`source.unverifiedWorkload.namespace`|string|The namespace of the source workload.|
@@ -205,7 +212,7 @@
 |`backend.name`|string|The name of the backend being used. For example, `my-service` or `service/my-namespace/my-service:8080`.|
 |`backend.endpoint`|string|The resolved target for directly addressed backends, including the port for network endpoints.<br>Absent for Service backends, whose workload endpoints are selected separately.|
 |`backend.type`|enum|The type of backend.<br>Possible values: `ai`, `mcp`, `static`, `dynamic`, `service`, `unknown`.|
-|`backend.protocol`|enum|The protocol of backend.<br>Possible values: `http`, `tcp`, `a2a`, `mcp`, `llm`.|
+|`backend.protocol`|enum|The protocol of backend.<br>Possible values: `http`, `tcp`, `udp`, `a2a`, `mcp`, `llm`.|
 |`extauthz`|object|`extauthz` contains dynamic metadata from ext_authz filters|
 |`extauthz.*`|any||
 |`extproc`|object|`extproc` contains dynamic metadata from ext_proc filters|

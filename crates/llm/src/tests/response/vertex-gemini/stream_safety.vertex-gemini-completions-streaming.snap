@@ -1,0 +1,25 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/vertex-gemini/stream_safety.json
+---
+data: {"id":"gemini-stream-safety","choices":[{"index":0,"delta":{"content":"Here is how to","role":"assistant"}}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":null}
+
+data: {"id":"gemini-stream-safety","choices":[{"index":0,"delta":{"content":null},"finish_reason":"content_filter"}],"created":123,"model":"gemini-2.5-flash","service_tier":null,"system_fingerprint":null,"object":"chat.completion.chunk","usage":{"prompt_tokens":11,"completion_tokens":4,"total_tokens":15}}
+
+data: [DONE]
+
+
+
+{
+  "input_tokens": 11,
+  "output_tokens": 4,
+  "total_tokens": 15,
+  "provider_model": "gemini-2.5-flash",
+  "response_id": "gemini-stream-safety",
+  "finish_reasons": [
+    "SAFETY"
+  ],
+  "completion": [
+    "Here is how to"
+  ]
+}

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use ::cel::types::dynamic::DynamicType;
-use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, JwkSet, KeyAlgorithm};
+use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, JwkSet, KeyAlgorithm, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use secrecy::SecretString;
 use serde_json::{Map, Value};
@@ -43,7 +43,7 @@ pub enum TokenError {
 
 #[derive(thiserror::Error, Debug)]
 pub enum JwkError {
-	#[error("failed to load JWKS: {0}")]
+	#[error("failed to load JWKS: {0:#}")]
 	JwkLoadError(anyhow::Error),
 	#[error("failed to parse JWKS: {0}")]
 	JwksParseError(#[from] serde_json::Error),
@@ -66,6 +66,8 @@ pub enum JwkError {
 		key_id: String,
 		curve: EllipticCurve,
 	},
+	#[error("the JWKS contains no usable keys")]
+	NoUsableKeys,
 }
 
 #[derive(Clone)]
@@ -383,27 +385,40 @@ impl Provider {
 			_ => None,
 		};
 
+		let jwk_count = jwks.keys.len();
 		for jwk in jwks.keys {
-			let kid = jwk.common.key_id.ok_or(JwkError::MissingKeyId)?;
+			// Keys published for another use do not verify signatures (RFC 7517 §4.2).
+			if jwk
+				.common
+				.public_key_use
+				.as_ref()
+				.is_some_and(|key_use| *key_use != PublicKeyUse::Signature)
+			{
+				debug!(
+					issuer,
+					kid = jwk.common.key_id.as_deref(),
+					"skipping JWK: its use is not sig"
+				);
+				continue;
+			}
 
-			let decoding_key =
-				match &jwk.algorithm {
-					AlgorithmParameters::RSA(rsa) => DecodingKey::from_rsa_components(&rsa.n, &rsa.e)
-						.map_err(|err| JwkError::DecodingError {
-							key_id: kid.clone(),
-							error: err,
-						})?,
-					AlgorithmParameters::EllipticCurve(ec) => DecodingKey::from_ec_components(&ec.x, &ec.y)
-						.map_err(|err| JwkError::DecodingError {
-						key_id: kid.clone(),
-						error: err,
-					})?,
+			// Keys that cannot be used are skipped so the rest of the set still verifies (RFC 7517 §5).
+			let decoding_key = || -> Result<(String, DecodingKey), JwkError> {
+				let kid = jwk.common.key_id.clone().ok_or(JwkError::MissingKeyId)?;
+				let decoding_error = |error| JwkError::DecodingError {
+					key_id: kid.clone(),
+					error,
+				};
+				let key = match &jwk.algorithm {
+					AlgorithmParameters::RSA(rsa) => {
+						DecodingKey::from_rsa_components(&rsa.n, &rsa.e).map_err(decoding_error)?
+					},
+					AlgorithmParameters::EllipticCurve(ec) => {
+						DecodingKey::from_ec_components(&ec.x, &ec.y).map_err(decoding_error)?
+					},
 					AlgorithmParameters::OctetKeyPair(okp) => match &okp.curve {
 						EllipticCurve::Ed25519 => {
-							DecodingKey::from_ed_components(&okp.x).map_err(|err| JwkError::DecodingError {
-								key_id: kid.clone(),
-								error: err,
-							})?
+							DecodingKey::from_ed_components(&okp.x).map_err(decoding_error)?
 						},
 						other => {
 							return Err(JwkError::UnsupportedCurve {
@@ -419,7 +434,15 @@ impl Provider {
 						});
 					},
 				};
-
+				Ok((kid, key))
+			};
+			let (kid, decoding_key) = match decoding_key() {
+				Ok(k) => k,
+				Err(err) => {
+					tracing::warn!(issuer, "skipping JWK: {err}");
+					continue;
+				},
+			};
 			let supported_algorithms = match to_supported_alg(jwk.common.key_algorithm) {
 				None => {
 					// If they did not explicitly set the key algorithm, which is optional, then we can infer it
@@ -476,6 +499,9 @@ impl Provider {
 			);
 		}
 
+		if keys.is_empty() && jwk_count > 0 {
+			return Err(JwkError::NoUsableKeys);
+		}
 		Ok(Provider { issuer, keys })
 	}
 }
@@ -631,13 +657,16 @@ impl Jwt {
 				.remove(req)
 				.map_err(|e| TokenError::CredentialRemoval(e.to_string()))?;
 		}
-		// Insert the claims into extensions so we can reference it later
 		dtrace::pol_result!(
 			dtrace::Severity::Info,
 			Apply,
 			"authenticated request with JWT claims {}",
 			serde_json::to_string(&claims).unwrap_or_else(|_| "invalid claims".to_string())
 		);
+		// The OIDC marker describes the source of the current claims.
+		req
+			.extensions_mut()
+			.remove::<crate::http::oidc::Authenticated>();
 		req.extensions_mut().insert(claims);
 		Ok(())
 	}

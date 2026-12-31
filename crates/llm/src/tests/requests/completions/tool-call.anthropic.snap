@@ -68,12 +68,7 @@ info:
             "type": "tool_result",
             "tool_use_id": "call_iMGPsr4Xx1u0G5sOzFsTCbQU",
             "content": "{ \"temperature\": 15, \"condition\": \"Cloudy\" }"
-          }
-        ]
-      },
-      {
-        "role": "user",
-        "content": [
+          },
           {
             "type": "tool_result",
             "tool_use_id": "call_5rQmXtLpZ9wKvNbJhGyDsFcE",
@@ -83,8 +78,7 @@ info:
       }
     ],
     "model": "gpt-3.5-turbo",
-    "max_tokens": 4096,
-    "tools": []
+    "max_tokens": 4096
   },
   "parsed": {
     "input_format": "Completions",

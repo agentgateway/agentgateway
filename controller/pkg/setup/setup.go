@@ -6,11 +6,10 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
-	"github.com/go-logr/logr"
 	"github.com/soheilhy/cmux"
 	"istio.io/istio/pkg/kube"
 	"istio.io/istio/pkg/kube/kclient"
@@ -23,9 +22,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
-	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
-	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	apisettings "github.com/agentgateway/agentgateway/controller/api/settings"
 	"github.com/agentgateway/agentgateway/controller/pkg/admin"
@@ -45,6 +41,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
 	_ "github.com/agentgateway/agentgateway/controller/pkg/schemes"
 	"github.com/agentgateway/agentgateway/controller/pkg/syncer"
+	"github.com/agentgateway/agentgateway/controller/pkg/syncer/krtxds"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/kubeutils"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/namespaces"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
@@ -66,9 +63,9 @@ type Options struct {
 	HelmValuesGeneratorOverride func(inputs *deployer.Inputs) deployer.HelmValuesGenerator
 	XDSListener                 net.Listener
 	RestConfig                  *rest.Config
-	CtrlMgrOptions              func(context.Context) *ctrl.Options
-	ExtraManagerConfig          []func(mgr manager.Manager) error
-	ExtraRunnables              []func(ctx context.Context, agw *agwplugins.AgwCollections, s *apisettings.Settings) (bool, manager.Runnable)
+	CtrlMgrOptions              func(context.Context) *ManagerOptions
+	ExtraManagerConfig          []func(mgr common.Manager) error
+	ExtraRunnables              []func(ctx context.Context, agw *agwplugins.AgwCollections, s *apisettings.Settings) (bool, common.Runnable)
 	KrtDebugger                 *krt.DebugHandler
 	GlobalSettings              *apisettings.Settings
 	LeaderElectionID            string
@@ -78,6 +75,9 @@ type Options struct {
 	CredentialResolverFactory agwplugins.CredentialResolverFactory
 
 	AgentGatewaySyncerOptions []syncer.AgentgatewaySyncerOption
+
+	// ExtraXDSRegistrations are registered with the xDS server after the syncer's own.
+	ExtraXDSRegistrations []krtxds.Registration
 
 	// PersistedJWKS overrides the default JWKS persistence layer.
 	// When set, setup uses this instance instead of creating one with DefaultJwksStorePrefix.
@@ -91,9 +91,6 @@ type setup struct {
 var _ Server = &setup{}
 
 const klogVerbosityEnv = "AGW_KLOG_VERBOSITY"
-
-// ensure global logger wiring happens once to avoid data races
-var setLoggerOnce sync.Once
 
 func New(opts Options) (*setup, error) {
 	s := &setup{
@@ -127,7 +124,7 @@ func New(opts Options) (*setup, error) {
 
 	if s.RestConfig == nil {
 		var err error
-		s.RestConfig, err = ctrl.GetConfig()
+		s.RestConfig, err = kubeutils.GetRestConfig("")
 		if err != nil {
 			return nil, fmt.Errorf("failed to load Kubernetes config: %w", err)
 		}
@@ -140,26 +137,15 @@ func New(opts Options) (*setup, error) {
 		s.APIClient = apiClient
 	}
 
-	// Adjust leader election ID based on which controllers are enabled.
-	// This allows split helm charts to deploy separate controllers that don't compete for the same lease.
-	// When only one controller type is enabled, append a suffix to make the lease unique.
-	leaderElectionID := s.LeaderElectionID + "-agentgateway"
-	// If both are enabled, use the default ID (single controller handling both)
-
 	if s.CtrlMgrOptions == nil {
-		s.CtrlMgrOptions = func(ctx context.Context) *ctrl.Options {
-			return &ctrl.Options{
-				BaseContext:      func() context.Context { return ctx },
-				Scheme:           kube.IstioScheme,
-				PprofBindAddress: "",
-				// if you change the port here, also change the port "health" in the helmchart.
-				HealthProbeBindAddress: ":9093",
-				Metrics: metricsserver.Options{
-					BindAddress: ":9092",
-				},
+		s.CtrlMgrOptions = func(context.Context) *ManagerOptions {
+			return &ManagerOptions{
+				Scheme:                  kube.IstioScheme,
+				HealthProbeBindAddress:  ":9093",
+				MetricsBindAddress:      ":9092",
 				LeaderElectionNamespace: namespaces.GetPodNamespace(),
 				LeaderElection:          !s.GlobalSettings.DisableLeaderElection,
-				LeaderElectionID:        leaderElectionID,
+				LeaderElectionID:        s.LeaderElectionID + "-agentgateway",
 			}
 		}
 	}
@@ -183,15 +169,12 @@ func New(opts Options) (*setup, error) {
 func (s *setup) Start(ctx context.Context) error {
 	slog.Info("starting agentgateway")
 
-	mgrOpts := s.CtrlMgrOptions(ctx)
-
-	metrics.SetRegistry(s.GlobalSettings.EnableBuiltinDefaultMetrics, nil)
-	metrics.SetActive(!(mgrOpts.Metrics.BindAddress == "" || mgrOpts.Metrics.BindAddress == "0"))
-
-	mgr, err := ctrl.NewManager(s.RestConfig, *mgrOpts)
+	opts := s.CtrlMgrOptions(ctx)
+	mgr, err := newManager(s.RestConfig, *opts)
 	if err != nil {
 		return err
 	}
+	metrics.SetActive(opts.MetricsBindAddress != "" && opts.MetricsBindAddress != "0")
 
 	authenticators := []security.Authenticator{
 		NewKubeJWTAuthenticator(s.APIClient.Kube()),
@@ -236,11 +219,12 @@ func (s *setup) Start(ctx context.Context) error {
 
 	policySelector := policyselection.NewSelector(agwCollections.AgentgatewayPolicies, agwCollections.BackendTLSPolicies)
 	resolver := remotehttp.NewResolver(remotehttp.Inputs{
-		ConfigMaps:     agwCollections.ConfigMaps,
-		Secrets:        agwCollections.Secrets,
-		Services:       agwCollections.Services,
-		Backends:       agwCollections.Backends,
-		PolicySelector: policySelector,
+		ConfigMaps:          agwCollections.ConfigMaps,
+		ClusterTrustBundles: agwCollections.ClusterTrustBundles,
+		Secrets:             agwCollections.Secrets,
+		Services:            agwCollections.Services,
+		Backends:            agwCollections.Backends,
+		PolicySelector:      policySelector,
 	})
 	persistedJWKS := s.PersistedJWKS
 	if persistedJWKS == nil {
@@ -257,6 +241,7 @@ func (s *setup) Start(ctx context.Context) error {
 	jwksCollections := jwks.NewCollections(jwks.CollectionInputs{
 		AgentgatewayPolicies: agwCollections.AgentgatewayPolicies,
 		Backends:             agwCollections.Backends,
+		Persisted:            persistedJWKS,
 		Resolver:             jwksResolver,
 		KrtOpts:              agwCollections.KrtOpts,
 	})
@@ -296,12 +281,13 @@ func (s *setup) Start(ctx context.Context) error {
 	}
 
 	if s.XDSListener != nil && agw != nil {
+		registrations := slices.Concat(agw.Registrations, s.ExtraXDSRegistrations)
 		if s.GlobalSettings.XdsMode == apisettings.XdsModeEither {
 			xdsMux := cmux.New(s.XDSListener)
 			tlsListener := xdsMux.Match(cmux.TLS())
 			plaintextListener := xdsMux.Match(cmux.Any())
-			runXDSServer(ctx, tlsListener, authenticators, s.GlobalSettings.XdsAuth, certWatcher, agw.NackPublisher, agw.Registrations...)
-			runXDSServer(ctx, plaintextListener, authenticators, s.GlobalSettings.XdsAuth, nil, agw.NackPublisher, agw.Registrations...)
+			runXDSServer(ctx, tlsListener, authenticators, s.GlobalSettings.XdsAuth, certWatcher, agw.NackPublisher, registrations...)
+			runXDSServer(ctx, plaintextListener, authenticators, s.GlobalSettings.XdsAuth, nil, agw.NackPublisher, registrations...)
 			context.AfterFunc(ctx, xdsMux.Close)
 			go func() {
 				if err := xdsMux.Serve(); err != nil && err != cmux.ErrListenerClosed && err != cmux.ErrServerClosed {
@@ -309,9 +295,9 @@ func (s *setup) Start(ctx context.Context) error {
 				}
 			}()
 		} else if s.GlobalSettings.IsXdsTLSEnabled() {
-			runXDSServer(ctx, s.XDSListener, authenticators, s.GlobalSettings.XdsAuth, certWatcher, agw.NackPublisher, agw.Registrations...)
+			runXDSServer(ctx, s.XDSListener, authenticators, s.GlobalSettings.XdsAuth, certWatcher, agw.NackPublisher, registrations...)
 		} else if s.GlobalSettings.IsXdsPlaintextEnabled() {
-			runXDSServer(ctx, s.XDSListener, authenticators, s.GlobalSettings.XdsAuth, nil, agw.NackPublisher, agw.Registrations...)
+			runXDSServer(ctx, s.XDSListener, authenticators, s.GlobalSettings.XdsAuth, nil, agw.NackPublisher, registrations...)
 		}
 	}
 
@@ -351,7 +337,7 @@ func newXDSListener(ip string, port uint32) (net.Listener, error) {
 
 func (s *setup) buildSyncer(
 	ctx context.Context,
-	mgr manager.Manager,
+	mgr common.Manager,
 	setupOpts *controller.SetupOpts,
 	agwCollections *agwplugins.AgwCollections,
 	resolver remotehttp.Resolver,
@@ -421,11 +407,6 @@ func SetupLogging(levelStr string) error {
 	}
 	// set all loggers to the specified level
 	logging.Reset(level)
-	// set controller-runtime logger only once to avoid data races with concurrent readers
-	setLoggerOnce.Do(func() {
-		controllerLogger := logr.FromSlogHandler(logging.New("controller-runtime").Handler())
-		ctrl.SetLogger(controllerLogger)
-	})
 	if verbosity := strings.TrimSpace(os.Getenv(klogVerbosityEnv)); verbosity != "" {
 		v, err := strconv.Atoi(verbosity)
 		if err != nil || v < 0 {
@@ -468,7 +449,7 @@ func initDiscoveryNSFilter(
 
 func buildJwksStore(
 	ctx context.Context,
-	mgr manager.Manager,
+	mgr common.Manager,
 	apiClient apiclient.Client,
 	persistedJWKS *jwks.PersistedEntries,
 	jwksCollections jwks.Collections,

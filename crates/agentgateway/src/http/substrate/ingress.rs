@@ -12,7 +12,7 @@ use tonic::{Code, Status};
 use tonic_types::{ErrorDetail, StatusExt};
 
 use super::ateattr::{ResumeDisposition, RouteOutcome};
-use super::{ActorRef, CACHE_CAPACITY, TRACE_POLICY_KIND, valid_resource_name};
+use super::{ActorRef, CACHE_CAPACITY, RESUME_ACTOR_RPC, TRACE_POLICY_KIND, valid_resource_name};
 use crate::http::{PolicyResponse, Request, Response};
 use crate::proxy::dtrace::{Severity, pol_event};
 use crate::proxy::httpproxy::PolicyClient;
@@ -36,7 +36,6 @@ pub(crate) const STALE_ASSIGNMENT_HEADER: &str = "x-ate-assignment-stale";
 const ERROR_INFO_DOMAIN: &str = "ate.dev";
 const REASON_API_UNAVAILABLE: &str = "API_UNAVAILABLE";
 const REASON_LOT_FULL: &str = "LOT_FULL";
-const REASON_TERMINAL_STATE: &str = "TERMINAL_STATE";
 
 #[derive(Debug, Clone, thiserror::Error)]
 enum ResumeError {
@@ -49,6 +48,24 @@ enum ResumeError {
 }
 
 impl ResumeError {
+	fn route_outcome(&self) -> RouteOutcome {
+		match self {
+			Self::ParkingFull => RouteOutcome::NoCapacity,
+			Self::InvalidResponse(_) => RouteOutcome::ResumeError,
+			Self::Status(status) => match status.code() {
+				Code::Cancelled => RouteOutcome::Cancelled,
+				Code::DeadlineExceeded => RouteOutcome::Timeout,
+				Code::ResourceExhausted => RouteOutcome::NoCapacity,
+				Code::FailedPrecondition => RouteOutcome::FailedPrecondition,
+				Code::Aborted => RouteOutcome::LockConflict,
+				Code::NotFound => RouteOutcome::NotFound,
+				Code::Unavailable => RouteOutcome::Unavailable,
+				Code::PermissionDenied => RouteOutcome::Denied,
+				_ => RouteOutcome::ResumeError,
+			},
+		}
+	}
+
 	fn into_proxy_error(self, actor: &ActorRef) -> ProxyError {
 		let (status, body, reason) = match self {
 			Self::ParkingFull => (
@@ -123,6 +140,7 @@ fn status_reason(status: &Status) -> Option<String> {
 #[derive(Debug, Clone)]
 struct CachedAssignment {
 	target: SocketAddr,
+	worker_spiffe_sans: Arc<[crate::transport::tls::ExtendedServerName]>,
 	expires_at: Instant,
 	generation: u64,
 	resumed: bool,
@@ -330,7 +348,15 @@ impl SubstrateIngress {
 		&self,
 		client: &PolicyClient,
 		actor: &ActorRef,
-	) -> Result<(SocketAddr, bool, Option<String>), ResumeError> {
+	) -> Result<
+		(
+			SocketAddr,
+			Arc<[crate::transport::tls::ExtendedServerName]>,
+			bool,
+			Option<String>,
+		),
+		ResumeError,
+	> {
 		let budget = self.request_parking.budget();
 		let deadline = tokio::time::Instant::now() + budget;
 		let result = async {
@@ -354,11 +380,8 @@ impl SubstrateIngress {
 				}
 				let response = {
 					let mut request = tonic::Request::new(message.clone());
-					let mut span = client.start_grpc_span(
-						&mut request,
-						self.target.target.as_ref(),
-						"/substrate.ateapi.v1.Control/ResumeActor",
-					);
+					let mut span =
+						client.start_grpc_span(&mut request, self.target.target.as_ref(), RESUME_ACTOR_RPC);
 					if let Some(span) = span.as_deref_mut() {
 						span.rename_span("substrate.ateapi.v1.Control/ResumeActor");
 					}
@@ -408,8 +431,30 @@ impl SubstrateIngress {
 								"invalid worker_assignment.worker_pod_ips[0] {worker_pod_ip:?}: {error}"
 							))
 						})?;
+						let worker_spiffe_id = assignment.worker_spiffe_id;
+						if worker_spiffe_id.is_empty() {
+							return Err(ResumeError::InvalidResponse(
+								"ResumeActor worker assignment did not include a worker SPIFFE ID".to_owned(),
+							));
+						}
+						let spiffe_id = worker_spiffe_id
+							.parse::<::spiffe::SpiffeId>()
+							.map_err(|error| {
+								ResumeError::InvalidResponse(format!(
+									"invalid worker_assignment.worker_spiffe_id {worker_spiffe_id:?}: {error}"
+								))
+							})?;
+						if spiffe_id.path().is_empty() {
+							return Err(ResumeError::InvalidResponse(format!(
+								"worker_assignment.worker_spiffe_id {worker_spiffe_id:?} must include a workload path"
+							)));
+						}
+						let worker_spiffe_sans = Arc::from([crate::transport::tls::ExtendedServerName::URI(
+							spiffe_id.to_string(),
+						)]);
 						return Ok((
 							SocketAddr::new(ip, self.connect_target_port.get()),
+							worker_spiffe_sans,
 							resumed,
 							uid,
 						));
@@ -455,11 +500,7 @@ impl SubstrateIngress {
 	fn retryable_while_parked(&self, status: &Status) -> bool {
 		matches!(status.code(), Code::Aborted)
 			|| (self.request_parking.enabled()
-				&& matches!(
-					status.code(),
-					Code::FailedPrecondition | Code::ResourceExhausted | Code::Unavailable
-				)
-				&& status_reason(status).as_deref() != Some(REASON_TERMINAL_STATE))
+				&& matches!(status.code(), Code::ResourceExhausted | Code::Unavailable))
 	}
 
 	async fn resolve(&self, client: &PolicyClient, actor: ActorRef) -> ResolutionResult {
@@ -502,16 +543,16 @@ impl SubstrateIngress {
 					return Err((error, ResolutionSource::Cache));
 				},
 				Err(guard) => {
-					let result = self
-						.resume_actor(client, &actor)
-						.await
-						.map(|(target, resumed, uid)| CachedAssignment {
+					let result = self.resume_actor(client, &actor).await.map(
+						|(target, worker_spiffe_sans, resumed, uid)| CachedAssignment {
 							target,
+							worker_spiffe_sans,
 							expires_at: Instant::now() + self.cache_ttl,
 							generation: self.cache.next_generation.fetch_add(1, Ordering::Relaxed),
 							resumed,
 							uid,
-						});
+						},
+					);
 					let _ = guard.insert(result.clone());
 					match &result {
 						Err(_) => {
@@ -567,6 +608,15 @@ impl SubstrateRequestState {
 			.and_then(|current| current.uid.clone())
 	}
 
+	pub(crate) fn worker_spiffe_sans(
+		&self,
+	) -> Option<Arc<[crate::transport::tls::ExtendedServerName]>> {
+		self
+			.current
+			.as_ref()
+			.map(|current| current.worker_spiffe_sans.clone())
+	}
+
 	pub(crate) async fn resolve_target(&mut self) -> Result<Target, ProxyError> {
 		if let Some(current) = self.current.as_ref() {
 			self.route_outcome = Some(RouteOutcome::Ok);
@@ -618,7 +668,7 @@ impl SubstrateRequestState {
 				Ok(Target::Address(target))
 			},
 			Err((error, source)) => {
-				self.route_outcome = Some(RouteOutcome::ResumeError);
+				self.route_outcome = Some(error.route_outcome());
 				pol_event!(
 					TRACE_POLICY_KIND,
 					Severity::Error,
@@ -837,6 +887,30 @@ mod tests {
 	}
 
 	#[test]
+	fn resume_errors_keep_substrate_route_outcomes() {
+		for (error, expected) in [
+			(
+				super::ResumeError::Status(Status::permission_denied("denied")),
+				super::RouteOutcome::Denied,
+			),
+			(
+				super::ResumeError::Status(Status::not_found("missing")),
+				super::RouteOutcome::NotFound,
+			),
+			(
+				super::ResumeError::Status(Status::unavailable("down")),
+				super::RouteOutcome::Unavailable,
+			),
+			(
+				super::ResumeError::ParkingFull,
+				super::RouteOutcome::NoCapacity,
+			),
+		] {
+			assert_eq!(error.route_outcome(), expected);
+		}
+	}
+
+	#[test]
 	fn actor_port_uses_default_port_for_http_and_connect_port_for_tunnels() {
 		let authority = "application.example:43123"
 			.parse::<::http::uri::Authority>()
@@ -854,9 +928,12 @@ mod tests {
 		assert!(super::single_header(&headers, TARGET_ACTOR_HEADER).is_none());
 	}
 
+	const TEST_WORKER_SPIFFE_ID: &str = "spiffe://cluster.local/ns/ate-system/sa/ateworker";
+
 	#[derive(Clone)]
 	struct MockControl {
 		pod_ips: Vec<String>,
+		worker_spiffe_id: String,
 		calls: Arc<AtomicUsize>,
 		resumed: bool,
 	}
@@ -885,6 +962,7 @@ mod tests {
 						state: 0,
 						worker_assignment: Some(protos::ateapi::WorkerAssignment {
 							worker_pod_ips: self.pod_ips.clone(),
+							worker_spiffe_id: self.worker_spiffe_id.clone(),
 						}),
 					}),
 					..Default::default()
@@ -906,6 +984,73 @@ mod tests {
 		) -> Result<GrpcResponse<protos::ateapi::MintActorJwtResponse>, Status> {
 			Err(Status::unimplemented("not used"))
 		}
+
+		async fn mint_actor_certificate(
+			&self,
+			_request: GrpcRequest<protos::ateapi::MintActorCertificateRequest>,
+		) -> Result<GrpcResponse<protos::ateapi::MintActorCertificateResponse>, Status> {
+			Err(Status::unimplemented("not used"))
+		}
+	}
+
+	async fn spawn_spiffe_tls_forwarder(
+		upstream_addr: std::net::SocketAddr,
+		uri_san: &str,
+	) -> (
+		std::net::SocketAddr,
+		crate::http::backendtls::BackendTLS,
+		tokio::task::JoinHandle<()>,
+	) {
+		let ca_key = rcgen::KeyPair::generate().unwrap();
+		let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+		ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+		let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+		let ca_pem = ca_cert.pem().into_bytes();
+		let issuer = rcgen::Issuer::new(ca_params, ca_key);
+
+		let leaf_key = rcgen::KeyPair::generate().unwrap();
+		let mut leaf_params = rcgen::CertificateParams::default();
+		leaf_params.is_ca = rcgen::IsCa::NoCa;
+		leaf_params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+		leaf_params
+			.subject_alt_names
+			.push(rcgen::SanType::URI(uri_san.try_into().unwrap()));
+		let leaf_cert = leaf_params.signed_by(&leaf_key, &issuer).unwrap();
+
+		let server_cfg = Arc::new(
+			rustls::ServerConfig::builder_with_provider(crate::transport::tls::provider())
+				.with_protocol_versions(crate::transport::tls::ALL_TLS_VERSIONS)
+				.unwrap()
+				.with_no_client_auth()
+				.with_single_cert(
+					vec![leaf_cert.der().clone()],
+					crate::types::agent::parse_key(leaf_key.serialize_pem().as_bytes()).unwrap(),
+				)
+				.unwrap(),
+		);
+		let acceptor = tokio_rustls::TlsAcceptor::from(server_cfg);
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let addr = listener.local_addr().unwrap();
+		let task = tokio::spawn(async move {
+			while let Ok((stream, _)) = listener.accept().await {
+				let acceptor = acceptor.clone();
+				tokio::spawn(async move {
+					let Ok(mut tls) = acceptor.accept(stream).await else {
+						return;
+					};
+					if let Ok(mut upstream) = tokio::net::TcpStream::connect(upstream_addr).await {
+						let _ = tokio::io::copy_bidirectional(&mut tls, &mut upstream).await;
+					}
+				});
+			}
+		});
+		let backend_tls = crate::http::backendtls::ResolvedBackendTLS {
+			root: Some(ca_pem),
+			..Default::default()
+		}
+		.try_into()
+		.unwrap();
+		(addr, backend_tls, task)
 	}
 
 	#[tokio::test]
@@ -924,25 +1069,33 @@ mod tests {
 			})
 			.mount(&actor)
 			.await;
+		let (tls_addr, backend_tls, _tls_task) =
+			spawn_spiffe_tls_forwarder(*actor.address(), TEST_WORKER_SPIFFE_ID).await;
 		let control_calls = Arc::new(AtomicUsize::new(0));
 		let control = crate::test_helpers::spawn_service(ControlServer::new(MockControl {
-			pod_ips: vec![actor.address().ip().to_string(), "not-an-ip".to_owned()],
+			pod_ips: vec![tls_addr.ip().to_string(), "not-an-ip".to_owned()],
+			worker_spiffe_id: TEST_WORKER_SPIFFE_ID.to_owned(),
 			calls: control_calls.clone(),
 			resumed: true,
 		}))
 		.await;
 
-		let dynamic = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
+		let dynamic = crate::types::agent::BackendWithPolicies {
+			backend: Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None),
+			inline_policies: vec![crate::types::agent::BackendTrafficPolicy::BackendTLS(
+				backend_tls,
+			)],
+		};
 		let mut proxy = setup_proxy_test("{}")
 			.unwrap()
-			.with_raw_backend(dynamic.into())
+			.with_raw_backend(dynamic)
 			.with_bind(simple_bind())
 			.with_route(basic_named_route(strng::literal!("/dynamic")));
 		proxy
 			.attach_route_policy(serde_json::json!({
 				"substrateIngress": {
 					"host": control.address.to_string(),
-					"connectTargetPort": actor.address().port(),
+					"connectTargetPort": tls_addr.port(),
 					"cacheTtl": "5s"
 				}
 			}))
@@ -976,24 +1129,32 @@ mod tests {
 			.respond_with(ResponseTemplate::new(421).insert_header(STALE_ASSIGNMENT_HEADER, "true"))
 			.mount(&actor)
 			.await;
+		let (tls_addr, backend_tls, _tls_task) =
+			spawn_spiffe_tls_forwarder(*actor.address(), TEST_WORKER_SPIFFE_ID).await;
 		let control = crate::test_helpers::spawn_service(ControlServer::new(MockControl {
-			pod_ips: vec![actor.address().ip().to_string()],
+			pod_ips: vec![tls_addr.ip().to_string()],
+			worker_spiffe_id: TEST_WORKER_SPIFFE_ID.to_owned(),
 			calls: Arc::new(AtomicUsize::new(0)),
 			resumed: true,
 		}))
 		.await;
 
-		let dynamic = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
+		let dynamic = crate::types::agent::BackendWithPolicies {
+			backend: Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None),
+			inline_policies: vec![crate::types::agent::BackendTrafficPolicy::BackendTLS(
+				backend_tls,
+			)],
+		};
 		let mut proxy = setup_proxy_test("{}")
 			.unwrap()
-			.with_raw_backend(dynamic.into())
+			.with_raw_backend(dynamic)
 			.with_bind(simple_bind())
 			.with_route(basic_named_route(strng::literal!("/dynamic")));
 		proxy
 			.attach_route_policy(serde_json::json!({
 				"substrateIngress": {
 					"host": control.address.to_string(),
-					"connectTargetPort": actor.address().port(),
+					"connectTargetPort": tls_addr.port(),
 				}
 			}))
 			.await;
@@ -1007,5 +1168,61 @@ mod tests {
 
 		assert_eq!(response.status(), ::http::StatusCode::SERVICE_UNAVAILABLE);
 		assert!(response.headers().get(STALE_ASSIGNMENT_HEADER).is_none());
+	}
+
+	#[tokio::test]
+	async fn rejects_missing_or_invalid_worker_spiffe_id_without_caching() {
+		for bad_spiffe_id in [
+			"",
+			"https://cluster.local/ns/ate-system/sa/ateworker",
+			"spiffe://cluster.local",
+			"not-a-spiffe-id",
+		] {
+			let control_calls = Arc::new(AtomicUsize::new(0));
+			let control = crate::test_helpers::spawn_service(ControlServer::new(MockControl {
+				pod_ips: vec!["127.0.0.1".to_owned()],
+				worker_spiffe_id: bad_spiffe_id.to_owned(),
+				calls: control_calls.clone(),
+				resumed: true,
+			}))
+			.await;
+
+			let dynamic = Backend::Dynamic(ResourceName::new("dynamic".into(), "".into()), None);
+			let mut proxy = setup_proxy_test("{}")
+				.unwrap()
+				.with_raw_backend(dynamic.into())
+				.with_bind(simple_bind())
+				.with_route(basic_named_route(strng::literal!("/dynamic")));
+			proxy
+				.attach_route_policy(serde_json::json!({
+					"substrateIngress": {
+						"host": control.address.to_string(),
+						"connectTargetPort": 8443,
+						"cacheTtl": "5s"
+					}
+				}))
+				.await;
+			let client = proxy.serve_http("bind".into());
+
+			for attempt in 1..=2 {
+				let response = send_request_headers(
+					client.clone(),
+					Method::GET,
+					"http://application.example/",
+					&[(TARGET_ACTOR_HEADER, "my-space/my-actor")],
+				)
+				.await;
+				assert_eq!(
+					response.status(),
+					::http::StatusCode::INTERNAL_SERVER_ERROR,
+					"bad worker_spiffe_id {bad_spiffe_id:?} must fail closed on attempt {attempt}"
+				);
+			}
+			assert_eq!(
+				control_calls.load(Ordering::Relaxed),
+				2,
+				"invalid worker_spiffe_id {bad_spiffe_id:?} must not be cached"
+			);
+		}
 	}
 }

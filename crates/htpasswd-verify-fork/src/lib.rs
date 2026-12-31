@@ -38,11 +38,16 @@ pub struct MD5Hash<'a> {
 
 impl Htpasswd<'static> {
 	pub fn new(bytes: &str) -> Htpasswd<'static> {
-		let lines = bytes.split('\n');
-		let hashes = lines
-			.filter_map(parse_hash_entry)
-			.map(|(username, hash)| (Cow::Owned(username.to_string()), hash.to_owned()))
-			.collect::<HashMap<_, _>>();
+		let hashes = bytes
+			.lines()
+			.rev() // first instance of a user wins
+			.filter(|line| !line.trim_start().starts_with('#'))
+			.filter_map(|line| line.trim_end().split_once(':'))
+			.map(|(username, hash)| (username, Hash::parse(hash)))
+			.collect::<HashMap<_, _>>()
+			.into_iter()
+			.filter_map(|(username, hash)| Some((Cow::Owned(username.to_string()), hash?.to_owned())))
+			.collect();
 		Htpasswd(hashes)
 	}
 }
@@ -65,13 +70,6 @@ impl<'a> Htpasswd<'a> {
 				.collect(),
 		)
 	}
-}
-
-fn parse_hash_entry(entry: &'_ str) -> Option<(Cow<'_, str>, Hash<'_>)> {
-	let separator = entry.find(':')?;
-	let username = &entry[..separator];
-	let hash_id = &entry[(separator + 1)..];
-	Hash::parse(hash_id).map(|hash| (Cow::Borrowed(username), hash))
 }
 
 /// Compares two hash encodings in constant time, so an attacker cannot learn how many
@@ -237,5 +235,42 @@ crypt_test:bGVh02xkuGli2";
 		assert!(!htpasswd.check("broken", "password"));
 		assert!(!htpasswd.0.contains_key("expensive"));
 		assert!(htpasswd.check("bcrypt_test", "password"));
+	}
+
+	#[test]
+	fn crlf_and_trailing_whitespace() {
+		let htpasswd = Htpasswd::new(&DATA.replace('\n', " \t\r\n"));
+		assert!(htpasswd.check("user", "password"));
+		assert!(htpasswd.check("bcrypt_test", "password"));
+		assert!(htpasswd.check("sha1_test", "password"));
+		assert!(htpasswd.check("crypt_test", "password"));
+	}
+
+	#[test]
+	fn first_line_decides_duplicate_user() {
+		let htpasswd = Htpasswd::new(
+			"user:$apr1$lZL6V/ci$eIMz/iKDkbtys/uU7LEK00\n\
+			 user:$apr1$7/CTEZag$omWmIgXPJYoxB3joyuq4S/\n\
+			 dave:$2y$15$nC6nErr9XZJuMJ57WyCob.EuZEjylDt2KaHfbfOtyb.EgL1I2jCVa\n\
+			 dave:$apr1$lZL6V/ci$eIMz/iKDkbtys/uU7LEK00",
+		);
+		assert!(htpasswd.check("user", "password"));
+		assert!(!htpasswd.check("user", "zaq1@WSX"));
+		assert!(!htpasswd.check("dave", "password"));
+	}
+
+	#[test]
+	fn comment_lines_are_ignored() {
+		let htpasswd = Htpasswd::new(
+			"#user:$apr1$lZL6V/ci$eIMz/iKDkbtys/uU7LEK00\n\
+			 # user2:$apr1$7/CTEZag$omWmIgXPJYoxB3joyuq4S/\n\
+			 \t#crypt_test:bGVh02xkuGli2\n\
+			 sha1_test:{SHA}W6ph5Mm5Pz8GgiULbPgzG37mj9g=",
+		);
+		assert!(!htpasswd.check("#user", "password"));
+		assert!(!htpasswd.check("# user2", "zaq1@WSX"));
+		assert!(!htpasswd.check("\t#crypt_test", "password"));
+		assert_eq!(htpasswd.0.len(), 1);
+		assert!(htpasswd.check("sha1_test", "password"));
 	}
 }

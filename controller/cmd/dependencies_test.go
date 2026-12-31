@@ -33,13 +33,12 @@ func TestDependencies(t *testing.T) {
 		{
 			entrypoint: "cmd/agentgateway",
 			tag:        "agent",
-			denied:     []string{},
-			wantToDeny: []string{
-				`^github\.com/fatih/color`,
-				`^helm\.sh/helm/v4`,
-				`^sigs\.k8s\.io/controller-runtime/pkg/client`,
-				`^github\.com/pmezard/go-difflib`,
+			denied: []string{
 				`^testing$`,
+				`^sigs\.k8s\.io/controller-runtime(/|$)`,
+			},
+			wantToDeny: []string{
+				`^github\.com/pmezard/go-difflib`,
 			},
 		},
 	}
@@ -95,6 +94,11 @@ func TestDependencies(t *testing.T) {
 	t.Run("exhaustive", func(t *testing.T) {
 		all, err := getDependencies(testutils.ControllerRootDirectory()+"/...", "integ,e2e,conformance", true)
 		assert.NoError(t, err)
+		for _, dep := range all {
+			if strings.HasPrefix(dep, "helm.sh/helm/") {
+				t.Fatalf("illegal dependency: %v", dep)
+			}
+		}
 		for _, d := range allDenials {
 			found := slices0.ContainsFunc(all, d.MatchString)
 			if !found {

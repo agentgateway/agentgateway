@@ -7,6 +7,7 @@ use std::{cmp, env};
 use agent_core::durfmt;
 use agent_core::env::ENV;
 use agent_core::prelude::*;
+use ipnet::IpNet;
 use secrecy::ExposeSecret;
 
 use crate::control::caclient;
@@ -20,8 +21,9 @@ use crate::{
 	XDSConfig, cel, client, serdes, telemetry, types,
 };
 
-const DEFAULT_UI_USER_ATTRIBUTE: &str = r#"coalesce(jwt.email, jwt.sub, apiKey["agentgateway.dev/owner"], apiKey.user, apiKey.owner, basicAuth.username, source.identity.namespace + "/" + source.identity.serviceAccount, source.subjectCn, null)"#;
+const DEFAULT_UI_USER_ATTRIBUTE: &str = r#"coalesce(coalesce(jwt.email_verified, true) in [false, "false"] ? null : jwt.email, jwt.sub, apiKey["agentgateway.dev/owner"], apiKey.user, apiKey.owner, basicAuth.username, source.identity.namespace + "/" + source.identity.serviceAccount, source.subjectCn, null)"#;
 const DEFAULT_UI_GROUP_ATTRIBUTE: &str = r#"coalesce(apiKey.group, jwt.groups[0], null)"#;
+const DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV: &str = "AGENTGATEWAY_DYNAMIC_BACKEND_BLOCKED_CIDRS";
 
 #[derive(Default)]
 struct TracingEnvOverrides {
@@ -79,7 +81,8 @@ pub fn parse_config(
 	let contents = contents.replace("# yaml-language-server: $schema", "#");
 	let contents = shellexpand::full(&contents)?;
 	let nested: NestedRawConfig = serdes::yaml::from_str(&contents).ctx("invalid config")?;
-	let raw = nested.config.unwrap_or_default();
+	let mut raw = nested.config.unwrap_or_default();
+	raw.backend.dynamic_backend_blocked_cidrs = parse_dynamic_backend_blocked_cidrs()?;
 	cel::register_custom_functions(&raw.custom_functions).ctx("invalid config.customFunctions")?;
 	let sensitive_headers = raw
 		.sensitive_headers
@@ -204,6 +207,7 @@ pub fn parse_config(
 	} else {
 		None
 	};
+	let ecc_curve = parse("ECC_CURVE")?.or(raw.ecc_curve).unwrap_or_default();
 	let ca_address = validate_uri(empty_to_none(parse("CA_ADDRESS")?).or(raw.ca_address))
 		.ctx("invalid CA_ADDRESS/config.caAddress")?;
 	let ca = if let Some(addr) = ca_address {
@@ -267,7 +271,7 @@ pub fn parse_config(
 			.unwrap_or(false);
 		Some(caclient::Config {
 			address: addr,
-			secret_ttl: Duration::from_secs(86400),
+			secret_ttl: parse_duration("SECRET_TTL")?.unwrap_or(Duration::from_secs(86400)),
 			identity: Identity::Spiffe {
 				trust_domain: td.into(),
 				namespace: ns.into(),
@@ -278,15 +282,17 @@ pub fn parse_config(
 			ca_headers: ca_headers.ctx("invalid CA_HEADER_*")?,
 			allowed_trust_domains: allowed_trust_domains.into(),
 			skip_validate_trust_domain,
+			ecc_curve,
 		})
 	} else {
 		None
 	};
 
-	let spiffe = raw
-		.spiffe
-		.and_then(|cfg| cfg.endpoint)
-		.map(|endpoint| crate::control::spiffe::Config { endpoint });
+	let spiffe = raw.spiffe.and_then(|cfg| {
+		cfg
+			.endpoint
+			.map(|endpoint| crate::control::spiffe::Config { endpoint })
+	});
 
 	let network = parse("NETWORK")?.or(raw.network).unwrap_or_default();
 
@@ -394,6 +400,7 @@ pub fn parse_config(
 		.transpose()
 		.ctx("invalid ADMIN_ADDR/config.adminAddr")?
 		.unwrap_or(Address::Localhost(ipv6_localhost_enabled, 15000));
+	let admin_ui_enabled = parse::<bool>("ADMIN_UI_ENABLED")?.unwrap_or(xds.address.is_some());
 	// Parse stats_addr from environment variable or config file
 	let stats_addr = parse::<String>("STATS_ADDR")?
 		.or(raw.stats_addr)
@@ -415,37 +422,33 @@ pub fn parse_config(
 		ThreadingMode::default()
 	};
 
-	let session_key_env = parse::<String>("SESSION_KEY")?;
-	let session_key_unset = session_key_env.is_none() && raw.session.is_none();
-	let session_encoder = if let Some(key) = session_key_env {
-		if key.trim() == "disabled" {
-			crate::http::sessionpersistence::Encoder::base64()
-		} else {
-			crate::http::sessionpersistence::Encoder::aes(key.trim())
-				.ctx("invalid session persistence key SESSION_KEY")?
-		}
-	} else {
-		match raw.session.as_ref() {
-			None => crate::http::sessionpersistence::Encoder::base64(),
-			Some(session) if session.key.expose_secret() == "disabled" => {
-				crate::http::sessionpersistence::Encoder::base64()
-			},
-			Some(session) => {
-				let key = session.key.expose_secret();
-				crate::http::sessionpersistence::Encoder::aes(key)
-					.ctx("invalid session persistence key config.session.key")?
-			},
-		}
+	let session_key = resolve_key(
+		"SESSION_KEY",
+		raw.session.as_ref().map(|s| &s.key),
+		"config.session.key",
+		Path::new(SESSION_KEY_FILE),
+	)?;
+	let session_key_unset = session_key.is_none();
+	let session_encoder = match session_key {
+		None => crate::http::sessionpersistence::Encoder::base64(),
+		Some((key, _)) if key == "disabled" => crate::http::sessionpersistence::Encoder::base64(),
+		Some((key, source)) => crate::http::sessionpersistence::Encoder::aes(&key)
+			.with_context(|| format!("invalid session persistence key {source}"))?,
 	};
 	// Browser OIDC cookie crypto is core gateway runtime config, not per-policy input.
-	let oidc_cookie_encoder = parse::<String>("OIDC_COOKIE_SECRET")?
-		.map(|key| {
-			crate::http::sessionpersistence::Encoder::aes(key.trim())
-				.ctx("invalid OIDC session cookie key OIDC_COOKIE_SECRET")
-		})
-		.transpose()?;
+	let oidc_cookie_encoder = resolve_key(
+		"OIDC_COOKIE_SECRET",
+		raw.oidc.as_ref().map(|o| &o.cookie_secret),
+		"config.oidc.cookieSecret",
+		Path::new(OIDC_COOKIE_KEY_FILE),
+	)?
+	.map(|(key, source)| {
+		crate::http::sessionpersistence::Encoder::aes(&key)
+			.with_context(|| format!("invalid OIDC session cookie key {source}"))
+	})
+	.transpose()?;
 	let dynamic_ca_cert_cache =
-		parse_dynamic_ca_cert_cache_config().ctx("invalid dynamic CA cert cache config")?;
+		parse_dynamic_ca_cert_cache_config(ecc_curve).ctx("invalid dynamic CA cert cache config")?;
 
 	let model_catalog_sources = raw.model_catalog.unwrap_or_default();
 	let database = raw
@@ -481,6 +484,7 @@ pub fn parse_config(
 		network: network.clone().into(),
 		self_identity,
 		admin_addr,
+		admin_ui_enabled,
 		stats_addr,
 		readiness_addr,
 		self_addr,
@@ -561,6 +565,10 @@ pub fn parse_config(
 			.transpose()
 			.ctx("invalid config.tracing")?,
 		metrics: telemetry::log::MetricsConfig {
+			label_value_limit: parse_default(
+				"METRICS_LABEL_VALUE_LIMIT",
+				crate::telemetry::metrics::DEFAULT_LABEL_VALUE_LIMIT,
+			)?,
 			excluded_metrics: raw
 				.metrics
 				.as_ref()
@@ -615,6 +623,7 @@ pub fn parse_config(
 				.and_then(|l| l.format.clone())
 				.unwrap_or_default(),
 			database: logging_database.clone(),
+			otel_attribute_names: raw.otel_attribute_names.unwrap_or_default(),
 				fields: logging_fields(raw.logging.as_ref().and_then(|f| f.fields.clone()))
 					.ctx("invalid config.logging.fields")?,
 				standard_attributes: Arc::new(arc_swap::ArcSwap::from_pointee(
@@ -837,14 +846,39 @@ fn parse_duration(env: &str) -> anyhow::Result<Option<Duration>> {
 		.transpose()
 }
 
-fn parse_dynamic_ca_cert_cache_config() -> anyhow::Result<crate::DynamicCaCertCacheConfig> {
+fn parse_dynamic_ca_cert_cache_config(
+	ecc_curve: crate::control::caclient::EccCurve,
+) -> anyhow::Result<crate::DynamicCaCertCacheConfig> {
 	let defaults = crate::DynamicCaCertCacheConfig::default();
 	let ttl = parse_duration("DYNAMIC_CA_CERT_CACHE_TTL")?.unwrap_or(defaults.ttl);
 	let capacity = parse::<usize>("DYNAMIC_CA_CERT_CACHE_CAPACITY")?.unwrap_or(defaults.capacity);
 	if capacity == 0 {
 		anyhow::bail!("invalid env var DYNAMIC_CA_CERT_CACHE_CAPACITY=0 (must be greater than 0)");
 	}
-	Ok(crate::DynamicCaCertCacheConfig { ttl, capacity })
+	Ok(crate::DynamicCaCertCacheConfig {
+		ttl,
+		capacity,
+		ecc_curve,
+	})
+}
+
+fn parse_dynamic_backend_blocked_cidrs() -> anyhow::Result<Vec<IpNet>> {
+	let mut cidrs = crate::defaults::dynamic_backend_blocked_cidrs();
+	let Some(value) = parse::<String>(DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV)? else {
+		return Ok(cidrs);
+	};
+	for cidr in value
+		.split(',')
+		.map(str::trim)
+		.filter(|cidr| !cidr.is_empty())
+	{
+		cidrs.push(cidr.parse().map_err(|error| {
+			anyhow::anyhow!(
+				"invalid env var {DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV}={value} ({cidr}: {error})"
+			)
+		})?);
+	}
+	Ok(cidrs)
 }
 
 pub fn empty_to_none<A: AsRef<str>>(inp: Option<A>) -> Option<A> {
@@ -1177,6 +1211,37 @@ mod parse_headers_tests {
 		let err = parse_headers("TEST_PARSE_HEADERS_").expect_err("invalid header value should fail");
 
 		assert!(err.to_string().contains("invalid header value: bad\nvalue"));
+	}
+}
+
+/// Where the deployer and standalone charts mount the session key, read when neither
+/// `SESSION_KEY` nor `config.session.key` is set.
+pub const SESSION_KEY_FILE: &str = "/var/run/secrets/agentgateway/session-key/key";
+/// Where the deployer and standalone charts mount the OIDC cookie key, read when neither
+/// `OIDC_COOKIE_SECRET` nor `config.oidc.cookieSecret` is set.
+pub const OIDC_COOKIE_KEY_FILE: &str = "/var/run/secrets/agentgateway/oidc-cookie-key/key";
+
+/// Returns a key and where it came from: the env var, else the config field, else the
+/// well-known file if it exists.
+fn resolve_key(
+	env: &str,
+	config: Option<&secrecy::SecretString>,
+	config_field: &str,
+	file: &Path,
+) -> anyhow::Result<Option<(String, String)>> {
+	if let Some(key) = parse::<String>(env)? {
+		return Ok(Some((key.trim().to_string(), env.to_string())));
+	}
+	if let Some(key) = config {
+		return Ok(Some((
+			key.expose_secret().to_string(),
+			config_field.to_string(),
+		)));
+	}
+	match fs_err::read_to_string(file) {
+		Ok(key) => Ok(Some((key.trim().to_string(), file.display().to_string()))),
+		Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+		Err(err) => Err(err.into()),
 	}
 }
 
@@ -1514,6 +1579,25 @@ config:
 				.contains("config.tracing requires otlpEndpoint"),
 			"unexpected error: {err}"
 		);
+	}
+
+	#[test]
+	fn otel_attribute_names_defaults_to_legacy() {
+		let _env_lock = lock_env();
+		let config = parse_config("{}".to_string(), None).expect("config should parse");
+		assert_eq!(
+			config.logging.otel_attribute_names,
+			crate::telemetry::semconv::OtelAttributeNames::Legacy
+		);
+
+		let config = parse_config("config:\n  otelAttributeNames: latest\n".to_string(), None)
+			.expect("config should parse");
+		assert_eq!(
+			config.logging.otel_attribute_names,
+			crate::telemetry::semconv::OtelAttributeNames::Latest
+		);
+
+		assert!(parse_config("config:\n  otelAttributeNames: Latest\n".to_string(), None).is_err());
 	}
 
 	#[test]
@@ -1861,6 +1945,32 @@ config:
 	}
 
 	#[test]
+	fn dynamic_backend_blocked_cidrs_use_defaults_and_env_additions() {
+		{
+			let _env = TestEnv::set(&[(DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV, "10.0.0.0/8, fd42::/16")]);
+			let config = parse_config("{}".to_string(), None).expect("config should parse");
+			for ip in ["127.0.0.1", "fd00:ec2::254", "10.1.2.3", "fd42::123"] {
+				let ip = ip.parse::<std::net::IpAddr>().unwrap();
+				assert!(
+					config
+						.backend
+						.dynamic_backend_blocked_cidrs
+						.iter()
+						.any(|cidr| cidr.contains(&ip))
+				);
+			}
+		}
+
+		let _env = TestEnv::set(&[(DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV, "not-a-cidr")]);
+		let error = parse_config("{}".to_string(), None).expect_err("invalid CIDR should fail");
+		assert!(
+			error
+				.to_string()
+				.contains(DYNAMIC_BACKEND_BLOCKED_CIDRS_ENV)
+		);
+	}
+
+	#[test]
 	fn session_key_env_overrides_inline_session_config() {
 		let env_key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 		let inline_key = "f1e1d1c1b1a1918171615141312111000f0e0d0c0b0a09080706050403020100";
@@ -2085,6 +2195,51 @@ config:
 		));
 	}
 
+	/// Both charts mount their key Secrets at the paths the proxy reads by default. Check what they
+	/// render, so the two cannot drift.
+	#[test]
+	fn charts_mount_keys_at_well_known_paths() {
+		for rendered in [
+			include_str!("../../../controller/test/deployer/testdata/agentgateway-out.yaml"),
+			include_str!(
+				"../../../controller/test/helm/testdata/agentgateway-standalone/session-and-oidc-keys.golden"
+			),
+		] {
+			for file in [SESSION_KEY_FILE, OIDC_COOKIE_KEY_FILE] {
+				let (dir, item) = file.rsplit_once('/').unwrap();
+				assert!(rendered.contains(&format!("mountPath: {dir}")), "{file}");
+				assert!(rendered.contains(&format!("path: {item}")), "{file}");
+			}
+		}
+	}
+
+	#[test]
+	fn resolve_key_precedence() {
+		let dir = tempfile::tempdir().unwrap();
+		let file = dir.path().join("key");
+		let config = secrecy::SecretString::from("from-config");
+		let _env = TestEnv::set(&[]);
+
+		assert_eq!(
+			resolve_key("TEST_KEY", None, "config.key", &file).unwrap(),
+			None
+		);
+		fs_err::write(&file, "from-file\n").unwrap();
+		assert_eq!(
+			resolve_key("TEST_KEY", None, "config.key", &file).unwrap(),
+			Some(("from-file".to_string(), file.display().to_string()))
+		);
+		assert_eq!(
+			resolve_key("TEST_KEY", Some(&config), "config.key", &file).unwrap(),
+			Some(("from-config".to_string(), "config.key".to_string()))
+		);
+		let _env = TestEnv::set(&[("TEST_KEY", " from-env ")]);
+		assert_eq!(
+			resolve_key("TEST_KEY", Some(&config), "config.key", &file).unwrap(),
+			Some(("from-env".to_string(), "TEST_KEY".to_string()))
+		);
+	}
+
 	#[test]
 	fn spiffe_disabled_without_endpoint() {
 		let _env = lock_env();
@@ -2107,5 +2262,27 @@ config:
 			.spiffe
 			.expect("spiffe.endpoint should enable the SPIFFE Workload API");
 		assert_eq!(spiffe.endpoint, "unix:///run/spire/agent.sock");
+	}
+
+	#[rstest::rstest]
+	#[case::verified(serde_json::json!({"email_verified": true}), "a@example.com")]
+	#[case::unset(serde_json::json!({}), "a@example.com")]
+	#[case::unverified(serde_json::json!({"email_verified": false}), "id")]
+	#[case::unverified_string(serde_json::json!({"email_verified": "false"}), "id")]
+	fn default_user_skips_unverified_email(
+		#[case] claims: serde_json::Value,
+		#[case] expected: &str,
+	) {
+		let mut inner = claims.as_object().unwrap().clone();
+		inner.insert("sub".into(), "id".into());
+		inner.insert("email".into(), "a@example.com".into());
+		let mut req = ::http::Request::new(crate::http::Body::empty());
+		req.extensions_mut().insert(crate::http::jwt::Claims {
+			inner,
+			..Default::default()
+		});
+		let user = cel::Expression::new_strict(DEFAULT_UI_USER_ATTRIBUTE).unwrap();
+		let executor = cel::Executor::new_request(&req);
+		assert_eq!(executor.eval(&user).unwrap().json().unwrap(), expected);
 	}
 }

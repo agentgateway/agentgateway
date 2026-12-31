@@ -68,7 +68,7 @@ info:
         ]
       },
       {
-        "role": "developer",
+        "role": "system",
         "content": [
           {
             "type": "text",

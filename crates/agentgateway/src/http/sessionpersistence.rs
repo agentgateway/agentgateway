@@ -1,6 +1,6 @@
 use crate::*;
 
-#[apply(schema!)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "t")]
 pub enum SessionState {
 	#[serde(rename = "http")]
@@ -22,12 +22,12 @@ impl SessionState {
 	}
 }
 
-#[apply(schema!)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 pub struct HTTPSessionState {
 	pub backend: SocketAddr,
 }
 
-#[apply(schema!)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 pub struct MCPSessionState {
 	#[serde(rename = "s")]
 	pub sessions: Vec<MCPSession>,
@@ -39,6 +39,10 @@ pub struct MCPSessionState {
 	/// Only set with AES encoding, since base64 session IDs would expose backend names to clients.
 	#[serde(default, rename = "k", skip_serializing_if = "Option::is_none")]
 	pub backend: Option<String>,
+	/// The `standardAttributes.user` that opened the session. If set, resuming requires the caller to be
+	/// the same user. Only set with AES encoding, since base64 session IDs would expose it.
+	#[serde(default, rename = "o", skip_serializing_if = "Option::is_none")]
+	pub owner: Option<serde_json::Value>,
 }
 
 fn session_id() -> String {
@@ -46,7 +50,11 @@ fn session_id() -> String {
 }
 
 impl MCPSessionState {
-	pub fn new(sessions: Vec<MCPSession>, backend: Option<String>) -> Self {
+	pub fn new(
+		sessions: Vec<MCPSession>,
+		backend: Option<String>,
+		owner: Option<serde_json::Value>,
+	) -> Self {
 		let random_identifier = if sessions.iter().any(|s| s.session.is_none()) {
 			Some(session_id())
 		} else {
@@ -56,12 +64,12 @@ impl MCPSessionState {
 			sessions,
 			random_identifier,
 			backend,
+			owner,
 		}
 	}
 }
 
-#[apply(schema!)]
-#[derive(Eq, PartialEq)]
+#[derive(Debug, Clone, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct MCPSession {
 	#[serde(default, rename = "t", skip_serializing_if = "Option::is_none")]
 	pub target_name: Option<String>,

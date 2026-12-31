@@ -14,29 +14,11 @@ async fn test_hbone_gateway_serves_metrics() -> anyhow::Result<()> {
 	agent_core::telemetry::testing::setup_test_logging();
 
 	let ca_addr = start_mock_ca_server().await?;
-	let stats_port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
-	let other_port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
+	// Keep this listener open so the stats server can't be assigned the same port.
+	let other_listener = TcpListener::bind("127.0.0.1:0").await?;
+	let other_port = other_listener.local_addr()?.port();
 
-	let gw_config = format!(
-		r#"config:
-  namespace: default
-  serviceAccount: default
-  trustDomain: cluster.local
-  caAddress: "http://{ca_addr}"
-  statsAddr: 0.0.0.0:{stats_port}
-binds:
-- port: $PORT
-  tunnelProtocol: hboneGateway
-  listeners:
-  - name: default
-    protocol: TCP
-    tcpRoutes:
-    - name: default
-      backends:
-        - host: 127.0.0.1:{other_port}
-"#
-	);
-	let gw = AgentGateway::new(gw_config).await?;
+	let (gw, stats_port) = start_metrics_gateway(ca_addr, other_port).await?;
 
 	let tcp = TcpStream::connect(("127.0.0.1", gw.port())).await?;
 	let tls = tokio_rustls::TlsConnector::from(Arc::new(client_tls_config("prometheus")))
@@ -85,6 +67,52 @@ binds:
 	Ok(())
 }
 
+async fn start_metrics_gateway(
+	ca_addr: SocketAddr,
+	other_port: u16,
+) -> anyhow::Result<(AgentGateway, u16)> {
+	const MAX_ATTEMPTS: usize = 5;
+	let mut attempt = 1;
+	loop {
+		let stats_port = tokio::net::TcpListener::bind("127.0.0.1:0")
+			.await?
+			.local_addr()?
+			.port();
+		let gw_config = format!(
+			r#"config:
+  namespace: default
+  serviceAccount: default
+  trustDomain: cluster.local
+  caAddress: "http://{ca_addr}"
+  statsAddr: 0.0.0.0:{stats_port}
+binds:
+- port: $PORT
+  tunnelProtocol: hboneGateway
+  listeners:
+  - name: default
+    protocol: TCP
+    tcpRoutes:
+    - name: default
+      backends:
+        - host: 127.0.0.1:{other_port}
+"#
+		);
+		match AgentGateway::new(gw_config).await {
+			Ok(gw) => return Ok((gw, stats_port)),
+			Err(error) if attempt < MAX_ATTEMPTS && is_addr_in_use(&error) => attempt += 1,
+			Err(error) => return Err(error),
+		}
+	}
+}
+
+fn is_addr_in_use(error: &anyhow::Error) -> bool {
+	error.chain().any(|cause| {
+		cause
+			.downcast_ref::<std::io::Error>()
+			.is_some_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
+	})
+}
+
 #[tokio::test]
 async fn test_hbone_gateway_accepts_service_hostname() -> anyhow::Result<()> {
 	use http::{Method, Request, StatusCode};
@@ -93,7 +121,7 @@ async fn test_hbone_gateway_accepts_service_hostname() -> anyhow::Result<()> {
 	agent_core::telemetry::testing::setup_test_logging();
 
 	let ca_addr = start_mock_ca_server().await?;
-	let app_port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
+	let app_port = 8080;
 	let backend_port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
 
 	let gw_config = format!(
@@ -122,6 +150,7 @@ binds:
       backends:
         - host: 127.0.0.1:{backend_port}
 - port: {app_port}
+  mode: internal
   listeners:
   - name: app
     protocol: TCP

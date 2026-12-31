@@ -38,8 +38,8 @@ use crate::transport::tls;
 use crate::types::agent::{
 	Backend, BackendReference, BackendTarget, BackendTrafficPolicy, BackendWithPolicies, Bind,
 	BindKey, BindProtocol, BindSnapshot, FrontendPolicy, Listener, ListenerProtocol, ListenerSet,
-	ListenerTarget, McpBackend, McpTarget, McpTargetSpec, PathMatch, PolicyInheritance, PolicyPhase,
-	PolicyTarget, ResourceName, Route, RouteBackendReference, RouteMatch, RouteName,
+	ListenerTarget, McpBackend, McpListCache, McpTarget, McpTargetSpec, PathMatch, PolicyInheritance,
+	PolicyPhase, PolicyTarget, ResourceName, Route, RouteBackendReference, RouteMatch, RouteName,
 	SimpleBackendReference, SseTargetSpec, StreamableHTTPTargetSpec, TCPRoute,
 	TCPRouteBackendReference, Target, TargetedPolicy,
 };
@@ -768,6 +768,8 @@ impl TestBind {
 							path: "/sse".to_string(),
 						})
 					},
+					list_cache: None,
+					list_responses: Default::default(),
 				})],
 				stateful,
 				prefix_mode: Default::default(),
@@ -822,6 +824,7 @@ impl TestBind {
 			Default::default(),
 			failure_mode,
 			vec![],
+			vec![],
 		)
 	}
 
@@ -857,6 +860,7 @@ impl TestBind {
 			prefix_mode,
 			FailureMode::FailClosed,
 			vec![],
+			vec![],
 		)
 	}
 
@@ -875,6 +879,25 @@ impl TestBind {
 			Default::default(),
 			FailureMode::FailClosed,
 			conditions,
+			vec![],
+		)
+	}
+
+	pub fn with_multiplex_mcp_backend_list_caches(
+		self,
+		name: &str,
+		servers: Vec<(&str, SocketAddr, bool)>,
+		list_caches: Vec<Option<McpListCache>>,
+	) -> Self {
+		self.with_multiplex_mcp_backend_options(
+			name,
+			servers,
+			true,
+			vec![],
+			Default::default(),
+			FailureMode::FailClosed,
+			vec![],
+			list_caches,
 		)
 	}
 
@@ -888,6 +911,7 @@ impl TestBind {
 		prefix_mode: crate::types::agent::McpPrefixMode,
 		failure_mode: FailureMode,
 		conditions: Vec<Option<Arc<crate::cel::Expression>>>,
+		list_caches: Vec<Option<McpListCache>>,
 	) -> Self {
 		let b = Backend::MCP(
 			ResourceName::new(name.into(), "".into()),
@@ -895,7 +919,8 @@ impl TestBind {
 				targets: servers
 					.iter()
 					.zip(conditions.into_iter().chain(std::iter::repeat(None)))
-					.map(|((name, addr, legacy_sse), condition)| {
+					.zip(list_caches.into_iter().chain(std::iter::repeat(None)))
+					.map(|(((name, addr, legacy_sse), condition), list_cache)| {
 						let sb = SimpleBackendReference::Backend(strng::format!("/basic-{}", addr));
 						Arc::new(McpTarget {
 							name: strng::new(name),
@@ -911,6 +936,8 @@ impl TestBind {
 									path: "/sse".to_string(),
 								})
 							},
+							list_cache,
+							list_responses: Default::default(),
 						})
 					})
 					.collect_vec(),
@@ -969,14 +996,28 @@ impl TestBind {
 			.write()
 			.insert_backend(bps.backend.name(), bps)
 	}
+	fn conversion_context(&self) -> local::ConversionContext<'_> {
+		static EMPTY_KEYS: std::sync::LazyLock<crate::http::apikey::CompiledAPIKeys> =
+			std::sync::LazyLock::new(Default::default);
+		local::ConversionContext {
+			config: &self.pi.cfg,
+			global_api_keys: &EMPTY_KEYS,
+		}
+	}
+
 	pub async fn attach_route(&mut self, p: serde_json::Value) {
 		let pol: local::LocalRoute = serde_json::from_value(p).unwrap();
 		self.routes += 1;
 		let resources = crate::resource_manager::ResourceFetcher::direct(self.pi.upstream.clone());
-		let (route, backends) =
-			local::convert_route(&resources, &self.pi.cfg, pol, self.routes, LISTENER_KEY)
-				.await
-				.unwrap();
+		let (route, backends) = local::convert_route(
+			&resources,
+			self.conversion_context(),
+			pol,
+			self.routes,
+			LISTENER_KEY,
+		)
+		.await
+		.unwrap();
 		for b in backends {
 			self
 				.pi
@@ -996,9 +1037,13 @@ impl TestBind {
 		let oidc_key = strng::format!("oidc/{}", self.policies + 1);
 		let pol: local::FilterOrPolicy = serde_json::from_value(p).unwrap();
 		let resources = crate::resource_manager::ResourceFetcher::direct(self.pi.upstream.clone());
-		let pols = local::split_policies(&resources, pol, self.pi.cfg.as_policy_context(oidc_key))
-			.await
-			.unwrap();
+		let pols = local::split_policies(
+			&resources,
+			pol,
+			self.conversion_context().as_policy_context(oidc_key),
+		)
+		.await
+		.unwrap();
 		assert!(pols.backend_policies.is_empty());
 		for v in pols.route_policies {
 			self.policies += 1;
@@ -1023,9 +1068,13 @@ impl TestBind {
 		let oidc_key = strng::format!("pol/{}", self.policies + 1);
 		let pol: local::FilterOrPolicy = serde_json::from_value(p).unwrap();
 		let resources = crate::resource_manager::ResourceFetcher::direct(self.pi.upstream.clone());
-		let pols = local::split_policies(&resources, pol, self.pi.cfg.as_policy_context(&oidc_key))
-			.await
-			.unwrap();
+		let pols = local::split_policies(
+			&resources,
+			pol,
+			self.conversion_context().as_policy_context(&oidc_key),
+		)
+		.await
+		.unwrap();
 		assert!(pols.backend_policies.is_empty());
 		for v in pols.route_policies {
 			self.policies += 1;
@@ -1049,9 +1098,13 @@ impl TestBind {
 		let oidc_key = strng::format!("oidc/{}", self.policies + 1);
 		let pol: local::FilterOrPolicy = serde_json::from_value(p).unwrap();
 		let resources = crate::resource_manager::ResourceFetcher::direct(self.pi.upstream.clone());
-		let pols = local::split_policies(&resources, pol, self.pi.cfg.as_policy_context(oidc_key))
-			.await
-			.unwrap();
+		let pols = local::split_policies(
+			&resources,
+			pol,
+			self.conversion_context().as_policy_context(oidc_key),
+		)
+		.await
+		.unwrap();
 		assert!(pols.backend_policies.is_empty());
 		for v in pols.route_policies {
 			self.policies += 1;
@@ -1111,9 +1164,14 @@ impl TestBind {
 	pub async fn attached_backend_policy(&mut self, addr: &SocketAddr, p: serde_json::Value) {
 		let pol: local::FilterOrPolicy = serde_json::from_value(p).unwrap();
 		let resources = crate::resource_manager::ResourceFetcher::direct(self.pi.upstream.clone());
-		let pols = local::split_policies_for_target(&resources, pol, None, true)
-			.await
-			.unwrap();
+		let pols = local::split_policies_for_target(
+			&resources,
+			pol,
+			self.conversion_context().as_policy_context(addr),
+			true,
+		)
+		.await
+		.unwrap();
 		for v in pols.backend_policies.into_iter() {
 			self.policies += 1;
 			self.with_policy(TargetedPolicy {

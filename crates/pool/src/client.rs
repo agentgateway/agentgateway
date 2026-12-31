@@ -10,7 +10,7 @@ use std::fmt::Debug;
 use std::future::{Future, poll_fn};
 use std::ops::DerefMut;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, SyncView};
 use std::task::{self, Context, Poll, ready};
 use std::time::Duration;
 
@@ -29,7 +29,7 @@ use super::pool::{
 	self, CheckoutResult, ClientConnectError, H2Load, HttpConnection, Key, ReservedHttp1Connection,
 	ReservedHttp2Connection,
 };
-use crate::common::{Exec, SyncWrapper, timer};
+use crate::common::{Exec, timer};
 
 type BoxSendFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
@@ -38,6 +38,11 @@ type BoxSendFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// `Client` is cheap to clone and cloning is the recommended way to share a `Client`. The
 /// underlying connection pool will be reused.
 pub struct Client<C, PK: Key> {
+	inner: Arc<ClientInner<C, PK>>,
+}
+
+#[doc(hidden)]
+pub struct ClientInner<C, PK: Key> {
 	connector: C,
 	exec: Exec,
 	h1_builder: hyper::client::conn::http1::Builder,
@@ -97,9 +102,8 @@ enum TrySendError<B> {
 #[must_use = "futures do nothing unless polled"]
 pub struct ResponseFuture {
 	#[allow(clippy::type_complexity)]
-	inner: SyncWrapper<
-		Pin<Box<dyn Future<Output = Result<Response<axum_core::body::Body>, Error>> + Send>>,
-	>,
+	inner:
+		SyncView<Pin<Box<dyn Future<Output = Result<Response<axum_core::body::Body>, Error>> + Send>>>,
 }
 
 // ===== impl Client =====
@@ -457,26 +461,20 @@ where
 			let cur_max = std::cmp::min(conn.current_max_send_streams(), expected);
 			// The peer's SETTINGS arrive asynchronously and may change at any time, so the limit is
 			// read from the connection whenever the pool reserves or releases a stream.
-			let conn = Arc::new(parking_lot::Mutex::new(Some(conn)));
+			let conn = Arc::new(parking_lot::Mutex::new(conn));
 			let peer_conn = Arc::downgrade(&conn);
 			let load = H2Load::new(cur_max, move || {
 				let conn = peer_conn.upgrade()?;
 				// This is called with the pool lock held, while polling the connection can acquire the
 				// pool lock (by dropping a stream). Do not block; fall back to the last known value.
 				let conn = conn.try_lock()?;
-				Some(std::cmp::min(
-					conn.as_ref()?.current_max_send_streams(),
-					expected,
-				))
+				Some(std::cmp::min(conn.current_max_send_streams(), expected))
 			});
 			trace!("http2 handshake complete, spawning background dispatcher task");
 			executor.execute(
-				poll_fn({
-					let driver = H2Driver(conn);
-					move |cx| driver.poll(cx)
-				})
-				.map_err(|e| debug!("client connection error: {}", e))
-				.map(|_| ()),
+				poll_fn(move |cx| Pin::new(&mut *conn.lock()).poll(cx))
+					.map_err(|e| debug!("client connection error: {}", e))
+					.map(|_| ()),
 			);
 
 			// Wait for 'conn' to ready up before we
@@ -579,17 +577,19 @@ where
 	}
 }
 
-impl<C: Clone, PK: pool::Key> Clone for Client<C, PK> {
+impl<C, PK: pool::Key> Clone for Client<C, PK> {
 	fn clone(&self) -> Client<C, PK> {
 		Client {
-			exec: self.exec.clone(),
-			h1_builder: self.h1_builder.clone(),
-			h2_builder: self.h2_builder.clone(),
-			connector: self.connector.clone(),
-			pool: self.pool.clone(),
-			connect_timeout: self.connect_timeout,
-			timer: self.timer.clone(),
+			inner: self.inner.clone(),
 		}
+	}
+}
+
+impl<C, PK: Key> std::ops::Deref for Client<C, PK> {
+	type Target = ClientInner<C, PK>;
+
+	fn deref(&self) -> &Self::Target {
+		&self.inner
 	}
 }
 
@@ -607,7 +607,7 @@ impl ResponseFuture {
 		F: Future<Output = Result<Response<axum_core::body::Body>, Error>> + Send + 'static,
 	{
 		Self {
-			inner: SyncWrapper::new(Box::pin(value)),
+			inner: SyncView::new(Box::pin(value)),
 		}
 	}
 }
@@ -622,7 +622,7 @@ impl Future for ResponseFuture {
 	type Output = Result<Response<axum_core::body::Body>, Error>;
 
 	fn poll(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
-		self.inner.get_mut().as_mut().poll(cx)
+		Pin::new(&mut self.inner).poll(cx)
 	}
 }
 
@@ -688,25 +688,6 @@ fn is_schema_secure(uri: &Uri) -> bool {
 		.scheme_str()
 		.map(|scheme_str| matches!(scheme_str, "wss" | "https"))
 		.unwrap_or_default()
-}
-
-/// Drives an HTTP/2 connection whose stream limit the pool also reads.
-/// Only the driver may drop the connection: that drops any queued requests, which return their capacity
-/// to the pool and take the pool lock, which a reader may be holding.
-struct H2Driver<C>(Arc<parking_lot::Mutex<Option<C>>>);
-
-impl<C: Future + Unpin> H2Driver<C> {
-	fn poll(&self, cx: &mut Context<'_>) -> Poll<C::Output> {
-		let mut conn = self.0.lock();
-		Pin::new(conn.as_mut().expect("connection is only taken on drop")).poll(cx)
-	}
-}
-
-impl<C> Drop for H2Driver<C> {
-	fn drop(&mut self) {
-		let conn = self.0.lock().take();
-		drop(conn);
-	}
 }
 
 #[derive(Clone)]
@@ -1099,13 +1080,15 @@ impl Builder {
 		let exec = self.exec.clone();
 		let timer = self.pool_timer.clone().expect("pool_timer must be set");
 		Client {
-			exec: exec.clone(),
-			h1_builder: self.h1_builder.clone(),
-			h2_builder: self.h2_builder.clone(),
-			connector,
-			pool: pool::Pool::<PK>::new(self.pool_config, exec, timer.clone()),
-			connect_timeout: self.connect_timeout,
-			timer,
+			inner: Arc::new(ClientInner {
+				exec: exec.clone(),
+				h1_builder: self.h1_builder.clone(),
+				h2_builder: self.h2_builder.clone(),
+				connector,
+				pool: pool::Pool::<PK>::new(self.pool_config, exec, timer.clone()),
+				connect_timeout: self.connect_timeout,
+				timer,
+			}),
 		}
 	}
 }
@@ -1171,26 +1154,5 @@ impl Error {
 
 	fn tx(src: hyper::Error) -> Self {
 		e!(SendRequest, src)
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn h2_driver_drops_connection_outside_lock() {
-		struct Conn(std::sync::Weak<parking_lot::Mutex<Option<Conn>>>);
-		impl Drop for Conn {
-			fn drop(&mut self) {
-				// Dropping the connection can take the pool lock; it must not happen under this one.
-				let shared = self.0.upgrade().expect("shared handle is alive");
-				assert!(shared.try_lock().is_some());
-			}
-		}
-		let shared = Arc::new_cyclic(|w| parking_lot::Mutex::new(Some(Conn(w.clone()))));
-		// The pool may still hold the shared handle; the driver must destroy the connection anyway.
-		drop(H2Driver(shared.clone()));
-		assert!(shared.lock().is_none());
 	}
 }

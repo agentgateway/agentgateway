@@ -1,6 +1,7 @@
-import { Button, Table, Tag } from 'antd';
+import { Button, Tag } from 'antd';
 import { Eye, ShieldCheck } from 'lucide-react';
 
+import { DataTable } from '@/components/DataTable';
 import {
 	Drawer,
 	EmptyState,
@@ -56,7 +57,7 @@ export function DumpPoliciesPage() {
 						description="No top-level policies are present in the active gateway dump."
 					/>
 				) : (
-					<Table<TargetedPolicy>
+					<DataTable<TargetedPolicy>
 						rowKey="key"
 						scroll={{ x: 860 }}
 						locale={{ emptyText: 'No top-level policies' }}
@@ -93,13 +94,16 @@ export function DumpPoliciesPage() {
 								onHeaderCell: () => ({ 'aria-label': 'Actions' }),
 								align: 'right',
 								render: (_, policy) => (
-									<Tooltip content="View policy">
-										<Button
-											aria-label={`View ${policyName(policy)}`}
-											icon={<Eye size={16} />}
-											onClick={() => setSelectedKey(policy.key)}
-										/>
-									</Tooltip>
+									<div className="row-actions">
+										<Tooltip content="View policy">
+											<Button
+												type="text"
+												aria-label={`View ${policyName(policy)}`}
+												icon={<Eye size={16} />}
+												onClick={() => setSelectedKey(policy.key)}
+											/>
+										</Tooltip>
+									</div>
 								)
 							}
 						]}
@@ -125,8 +129,10 @@ export function DumpPoliciesPage() {
 							<strong>{policyTypeLabel(selectedPolicy.policy)}</strong>
 						</div>
 					</div>
-					<FieldLabel>Policy YAML</FieldLabel>
-					<YamlBlock value={selectedPolicy} />
+					<div className="drawer-yaml-section">
+						<FieldLabel>Policy YAML</FieldLabel>
+						<YamlBlock value={selectedPolicy} />
+					</div>
 				</Drawer>
 			) : null}
 		</div>

@@ -42,5 +42,8 @@ data: {"type":"message_stop"}
   "response_id": "chatcmpl-9f2c",
   "finish_reasons": [
     "stop"
+  ],
+  "completion": [
+    "2 + 2 = 4."
   ]
 }

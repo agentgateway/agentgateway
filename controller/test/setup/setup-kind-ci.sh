@@ -28,7 +28,9 @@ CONTROLLER_IMAGE="${CONTROLLER_IMAGE:-${LOCAL_REGISTRY}/agentgateway-controller:
 PROXY_IMAGE="${PROXY_IMAGE:-${LOCAL_REGISTRY}/agentgateway-proxy:ci}"
 
 mkdir -p "$(dirname "${TIMINGS_FILE}")"
-: >"${TIMINGS_FILE}"
+if [[ "${KIND_ONLY:-}" != "true" ]]; then
+  : >"${TIMINGS_FILE}"
+fi
 
 get-tag () {
   if [[ -n "${TAG:-""}" ]]
@@ -97,6 +99,13 @@ kubeadmConfigPatches:
       extraArgs:
         "kube-api-burst": "500"
         "kube-api-qps": "250"
+  - |
+    kind: KubeProxyConfiguration
+    apiVersion: kubeproxy.config.k8s.io/v1alpha1
+    iptables:
+      minSyncPeriod: 0s
+    nftables:
+      minSyncPeriod: 0s
 networking:
   dnsSearch: []
 nodes:
@@ -138,7 +147,9 @@ step_deploy_metallb() {
   # Give this cluster some auto-assigned IPs, plus one static-only IP that
   # conformance can request without racing parallel LoadBalancer allocations.
   RANGE="["
-  for i in {0..19}; do
+  POOL_IPS4=("${STATIC_CONFORMANCE_IP}")
+  for i in {0..63}; do
+    POOL_IPS4+=("${METALLB_IPS4[1]}")
     RANGE+="${METALLB_IPS4[1]},"
     METALLB_IPS4=("${METALLB_IPS4[@]:1}")
     if [[ "${#METALLB_IPS6[@]}" != 0 ]]; then
@@ -177,6 +188,27 @@ spec:
   - default-pool
   - static-conformance-pool
 ' | kubectl apply -f -
+
+  # Route the MetalLB IPv4 pool directly via the single kind node so recycled
+  # LoadBalancer IPs do not stall waiting on L2 ARP re-resolution.
+  if [[ "${CI:-}" == "true" ]] && [[ "$(uname -s)" == "Linux" ]] && command -v ip >/dev/null 2>&1; then
+    local kind_node_ip
+    kind_node_ip="$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' "${CLUSTER_NAME}-control-plane" 2>/dev/null || true)"
+    if [[ -n "${kind_node_ip}" ]]; then
+      local ip_cmd=(ip)
+      if [[ "${EUID}" -ne 0 ]] && sudo -n true 2>/dev/null; then
+        ip_cmd=(sudo -n ip)
+      fi
+      if [[ "${EUID}" -eq 0 ]] || [[ "${ip_cmd[0]}" == "sudo" ]]; then
+        echo "Configuring ${#POOL_IPS4[@]} static MetalLB routes via ${kind_node_ip}"
+        for cidr in "${POOL_IPS4[@]}"; do
+          "${ip_cmd[@]}" route replace "${cidr}" via "${kind_node_ip}"
+        done
+      else
+        echo "Skipping static MetalLB routes (EUID=${EUID}, no passwordless sudo)" >&2
+      fi
+    fi
+  fi
 }
 
 function cidr_to_ips() {
@@ -213,7 +245,7 @@ function step_create_local_kind_registry() {
   if [[ "${running}" != 'true' ]]; then
       docker run \
         -d --restart=always -p "${KIND_REGISTRY_PORT}:5000" --name "${KIND_REGISTRY_NAME}" \
-        gcr.io/istio-testing/registry:2
+        registry.istio.io/testing/registry:2
 
     # Allow kind nodes to reach the registry
     docker network connect "kind" "${KIND_REGISTRY_NAME}"
@@ -293,8 +325,7 @@ function step_warm_test() {
   if [[ "${TEST_MODE}" == "e2e" ]]; then
     CGO_ENABLED=0 go test -trimpath -tags=e2e,agent,disable_pgv -exec=true -toolexec="${REPO_ROOT}/tools/go-compile-without-link" -vet=off ./controller/test/e2e
   elif [[ "${TEST_MODE}" == "conformance" ]]; then
-    # TODO
-    :
+    (cd "${REPO_ROOT}/controller" && CGO_ENABLED=0 go test -mod=mod -tags conformance -exec=true -toolexec="${REPO_ROOT}/tools/go-compile-without-link" -vet=off ./test/conformance/...)
   fi
 }
 
@@ -355,5 +386,9 @@ function main() {
   done
 }
 
-trap cleanup_controller_images EXIT
-main "$@"
+if [[ "${KIND_ONLY:-}" == "true" ]]; then
+  run_step "create-kind-cluster" step_create_kind_cluster
+else
+  trap cleanup_controller_images EXIT
+  main "$@"
+fi

@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	inf "sigs.k8s.io/gateway-api-inference-extension/api/v1"
+	gwv1b1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 	"sigs.k8s.io/yaml"
 
 	"github.com/agentgateway/agentgateway/api"
@@ -33,6 +34,8 @@ func TestBuildMCP(t *testing.T) {
 		// partial compares golden output even when an error is expected.
 		partial bool
 		inputs  []any
+		// references are the expected BuildAgwBackendReferences keys, checked when set.
+		references []string
 	}{
 		{
 			name: "Static MCPBackend target backend",
@@ -149,6 +152,40 @@ func TestBuildMCP(t *testing.T) {
 					},
 				},
 			},
+			references: []string{
+				"AgentgatewayBackend/test-ns/namespace-mcp-backend/AgentgatewayBackend/test-ns/namespace-mcp-backend/Service/prod-ns/prod",
+			},
+			inputs: append(
+				append(createMockMultipleNamespaceServices(), createMockNamespaceCollectionWithLabels()...),
+				mcpServiceGrant("prod-ns"),
+			),
+		},
+		{
+			name: "Namespace selector MCPBackend backend - no ReferenceGrant",
+			backend: &agentgateway.AgentgatewayBackend{
+				Name:      "namespace-mcp-backend",
+				Namespace: "test-ns",
+				Spec: agentgateway.AgentgatewayBackendSpec{
+					MCP: &agentgateway.MCPBackend{
+						Targets: []agentgateway.McpTargetSelector{
+							{
+								Selector: &agentgateway.McpSelector{
+									Namespace: &metav1.LabelSelector{},
+									Service: &metav1.LabelSelector{
+										MatchLabels: map[string]string{
+											"type": "mcp",
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			// Ungranted prod-ns and dev-ns matches get no edge.
+			references: []string{
+				"AgentgatewayBackend/test-ns/namespace-mcp-backend/AgentgatewayBackend/test-ns/namespace-mcp-backend/Service/test-ns/test",
+			},
 			inputs: append(createMockMultipleNamespaceServices(), createMockNamespaceCollectionWithLabels()...),
 		},
 		{
@@ -252,6 +289,14 @@ func TestBuildMCP(t *testing.T) {
 					MCP: &agentgateway.MCPBackend{
 						Targets: []agentgateway.McpTargetSelector{
 							{
+								// Matches before the failing selector; its Service must not get a reference edge.
+								Selector: &agentgateway.McpSelector{
+									Service: &metav1.LabelSelector{
+										MatchLabels: map[string]string{"app": "mcp-server"},
+									},
+								},
+							},
+							{
 								Selector: &agentgateway.McpSelector{
 									Service: &metav1.LabelSelector{
 										MatchLabels: map[string]string{
@@ -266,7 +311,12 @@ func TestBuildMCP(t *testing.T) {
 			},
 			expectError:   true,
 			errorContains: `invalid Service test-ns/mcp-service-invalid-target-name annotation agentgateway.dev/mcp-target-name value "invalid_target"`,
-			inputs:        []any{createMockMCPServiceWithTargetNameAnnotation("test-ns", "mcp-service-invalid-target-name", "invalid_target")},
+			// Non-nil so the references check runs: a selector error emits no Service edges.
+			references: []string{},
+			inputs: []any{
+				createMockMCPServiceWithProtocol("test-ns", "mcp-service", "app=mcp-server", "agentgateway.dev/mcp"),
+				createMockMCPServiceWithTargetNameAnnotation("test-ns", "mcp-service-invalid-target-name", "invalid_target"),
+			},
 		},
 		{
 			name: "Service selector MCPBackend backend - target name conflicts",
@@ -293,6 +343,10 @@ func TestBuildMCP(t *testing.T) {
 			expectError:   true,
 			errorContains: `MCP target "trusted" from Service other-ns/renamed conflicts with static target; ignored`,
 			partial:       true,
+			// Collision losers get no edge.
+			references: []string{
+				"AgentgatewayBackend/test-ns/conflict-mcp-backend/AgentgatewayBackend/test-ns/conflict-mcp-backend/Service/test-ns/dup",
+			},
 			inputs: func() []any {
 				renamed := createMockMCPService("other-ns", "renamed", "app=mcp-server")
 				renamed.Annotations = map[string]string{apiannotations.MCPServiceTargetName: "trusted"}
@@ -303,7 +357,7 @@ func TestBuildMCP(t *testing.T) {
 				return []any{
 					&corev1.Namespace{Name: "test-ns", Labels: map[string]string{"mcp": "shared"}},
 					&corev1.Namespace{Name: "other-ns", Labels: map[string]string{"mcp": "shared"}},
-					renamed, older, local,
+					renamed, older, local, mcpServiceGrant("other-ns"),
 				}
 			}(),
 		},
@@ -362,6 +416,10 @@ func TestBuildMCP(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testutils.BuildMockPolicyContext(t, tt.inputs)
+			if tt.references != nil {
+				got := slices.Map(agentgatewaybackend.BuildAgwBackendReferences(ctx, tt.backend), (*plugins.PolicyAttachment).ResourceName)
+				assert.Equal(t, tt.references, got)
+			}
 			result, err := agentgatewaybackend.BuildAgwBackend(ctx, tt.backend)
 			if tt.expectError {
 				assert.Error(t, err)
@@ -945,6 +1003,82 @@ func TestBuildAgwBackendReferencesIncludesCustomProviderBackendRefs(t *testing.T
 	})
 }
 
+func TestBuildAgwBackendReferencesMCPStaticServiceBackendRef(t *testing.T) {
+	static := &agentgateway.McpTarget{
+		BackendRef: &corev1.LocalObjectReference{Name: "mcp-service"},
+		Port:       8080,
+	}
+	backend := &agentgateway.AgentgatewayBackend{
+		Name:      "mcp-backend",
+		Namespace: "test-ns",
+		Spec: agentgateway.AgentgatewayBackendSpec{
+			MCP: &agentgateway.MCPBackend{
+				Targets: []agentgateway.McpTargetSelector{{Name: "tools", Static: static}},
+			},
+		},
+	}
+	want := []string{
+		"AgentgatewayBackend/test-ns/mcp-backend/AgentgatewayBackend/test-ns/mcp-backend/Service/test-ns/mcp-service",
+	}
+
+	// The Service does not exist yet.
+	ctx := testutils.BuildMockPolicyContext(t, nil)
+	got := slices.Map(agentgatewaybackend.BuildAgwBackendReferences(ctx, backend), (*plugins.PolicyAttachment).ResourceName)
+	assert.Equal(t, want, got)
+
+	// A second target on the same Service must not duplicate the krt key.
+	backend.Spec.MCP.Targets = append(backend.Spec.MCP.Targets, agentgateway.McpTargetSelector{Name: "more-tools", Static: static})
+	got = slices.Map(agentgatewaybackend.BuildAgwBackendReferences(ctx, backend), (*plugins.PolicyAttachment).ResourceName)
+	assert.Equal(t, want, got)
+}
+
+func TestBuildAgwBackendReferencesMCPSelectorWithStaticBackendRef(t *testing.T) {
+	backend := &agentgateway.AgentgatewayBackend{
+		Name:      "mcp-backend",
+		Namespace: "test-ns",
+		Spec: agentgateway.AgentgatewayBackendSpec{
+			MCP: &agentgateway.MCPBackend{
+				Targets: []agentgateway.McpTargetSelector{
+					{Name: "selected", Selector: &agentgateway.McpSelector{
+						Service: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "mcp-server"}},
+					}},
+					{Name: "static", Static: &agentgateway.McpTarget{
+						BackendRef: &corev1.LocalObjectReference{Name: "static"},
+						Port:       8080,
+					}},
+				},
+			},
+		},
+	}
+	selected := createMockMCPService("test-ns", "selected", "app=mcp-server")
+	prefix := "AgentgatewayBackend/test-ns/mcp-backend/AgentgatewayBackend/test-ns/mcp-backend/Service/test-ns/"
+
+	tests := []struct {
+		name   string
+		inputs []any
+		want   []string
+	}{
+		{
+			// The missing Service rejects the whole backend, so the selected Service has no path to a gateway.
+			name:   "missing static Service",
+			inputs: []any{selected},
+			want:   []string{prefix + "static"},
+		},
+		{
+			name:   "restored static Service",
+			inputs: []any{selected, &corev1.Service{Name: "static", Namespace: "test-ns"}},
+			want:   []string{prefix + "static", prefix + "selected"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := testutils.BuildMockPolicyContext(t, tt.inputs)
+			got := slices.Map(agentgatewaybackend.BuildAgwBackendReferences(ctx, backend), (*plugins.PolicyAttachment).ResourceName)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func shortStringPtr(s string) *agentgateway.ShortString {
 	v := s
 	return &v
@@ -1408,4 +1542,18 @@ type jsonMarshalProto struct {
 
 func (p jsonMarshalProto) MarshalJSON() ([]byte, error) {
 	return protomarshal.Marshal(p.Message)
+}
+
+func mcpServiceGrant(namespace string) *gwv1b1.ReferenceGrant {
+	return &gwv1b1.ReferenceGrant{
+		Name: "allow-mcp", Namespace: namespace,
+		Spec: gwv1b1.ReferenceGrantSpec{
+			From: []gwv1b1.ReferenceGrantFrom{{
+				Group:     gwv1b1.Group(wellknown.AgentgatewayBackendGVK.Group),
+				Kind:      gwv1b1.Kind(wellknown.AgentgatewayBackendGVK.Kind),
+				Namespace: "test-ns",
+			}},
+			To: []gwv1b1.ReferenceGrantTo{{Kind: "Service"}},
+		},
+	}
 }

@@ -10,6 +10,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { routerBasePath } from '@/basePath';
+import { registerPreload } from '@/components/lazyEditor';
 import { Shell } from '@/components/Shell';
 import { CelPage } from '@/pages/Cel';
 import { ClientSetupPage } from '@/pages/ClientSetup';
@@ -26,7 +27,9 @@ import { McpServersPage } from '@/pages/McpServers';
 import { ModelsPage } from '@/pages/Models';
 import { PlaygroundPage } from '@/pages/Playground';
 import { McpPoliciesPage, PoliciesPage } from '@/pages/Policies';
-import { ProvidersPage } from '@/pages/Providers';
+import { AboutSettingsPage } from '@/pages/settings/About';
+import { AuthenticationSettingsPage } from '@/pages/settings/AuthenticationSettings';
+import { ClientSetupSettingsPage } from '@/pages/settings/ClientSetupSettings';
 import { ObservabilitySettingsPage } from '@/pages/settings/ObservabilitySettings';
 import { SettingsLayout, settingsTabs } from '@/pages/settings/Settings';
 import { UiSettingsPage } from '@/pages/settings/UiSettings';
@@ -41,8 +44,11 @@ import '@fontsource/geist-sans/latin-700.css';
 import '@/styles.css';
 import '@/styles/analytics.css';
 
+const loadRawConfigPage = () => import('@/pages/RawConfig');
+// Loading the page module registers its editor, so preloading it preloads the editor too.
+registerPreload(loadRawConfigPage);
 const LazyRawConfigPage = React.lazy(() =>
-	import('@/pages/RawConfig').then(module => ({
+	loadRawConfigPage().then(module => ({
 		default: module.RawConfigPage
 	}))
 );
@@ -89,7 +95,19 @@ const llmGetStartedRoute = createRoute({
 const providersRoute = createRoute({
 	getParentRoute: () => appRoute,
 	path: '/llm/providers',
-	component: ProvidersPage
+	beforeLoad: ({ location }) => {
+		const provider = new URLSearchParams(location.searchStr).get('provider');
+		throw redirect({
+			to: '/llm/models',
+			replace: true,
+			hash:
+				provider === 'new'
+					? 'add=provider'
+					: provider
+						? `provider=${encodeURIComponent(provider)}`
+						: ''
+		});
+	}
 });
 
 const logsRoute = createRoute({
@@ -122,9 +140,16 @@ const costsRoute = createRoute({
 	component: CostsPage
 });
 
-const keysRoute = createRoute({
+const legacyKeysRoute = createRoute({
 	getParentRoute: () => appRoute,
 	path: '/llm/keys',
+	beforeLoad: () => {
+		throw redirect({ to: '/access/api-keys', replace: true });
+	}
+});
+const keysRoute = createRoute({
+	getParentRoute: () => appRoute,
+	path: '/access/api-keys',
 	component: KeysPage
 });
 
@@ -136,9 +161,18 @@ const playgroundRoute = createRoute({
 
 const clientSetupRoute = createRoute({
 	getParentRoute: () => appRoute,
-	path: '/llm/client-setup',
+	path: '/access/client-setup',
 	component: ClientSetupPage
 });
+const legacyClientSetupRoutes = ['/llm/client-setup', '/mcp/client-setup'].map(path =>
+	createRoute({
+		getParentRoute: () => appRoute,
+		path,
+		beforeLoad: () => {
+			throw redirect({ to: '/access/client-setup', replace: true });
+		}
+	})
+);
 
 const mcpServersRoute = createRoute({
 	getParentRoute: () => appRoute,
@@ -214,16 +248,34 @@ const settingsIndexRoute = createRoute({
 	}
 });
 
+const authenticationSettingsRoute = createRoute({
+	getParentRoute: () => appRoute,
+	path: '/access/authentication',
+	component: AuthenticationSettingsPage
+});
+
 const uiSettingsRoute = createRoute({
 	getParentRoute: () => settingsRoute,
 	path: '/ui',
 	component: UiSettingsPage
 });
 
+const clientSetupSettingsRoute = createRoute({
+	getParentRoute: () => settingsRoute,
+	path: '/client-setup',
+	component: ClientSetupSettingsPage
+});
+
 const observabilitySettingsRoute = createRoute({
 	getParentRoute: () => settingsRoute,
 	path: '/observability',
 	component: ObservabilitySettingsPage
+});
+
+const aboutSettingsRoute = createRoute({
+	getParentRoute: () => settingsRoute,
+	path: '/about',
+	component: AboutSettingsPage
 });
 
 function RawConfigRoute() {
@@ -255,19 +307,28 @@ const router = createRouter({
 			costsRoute,
 			logsRoute,
 			analyticsRoute,
+			legacyKeysRoute,
 			keysRoute,
 			playgroundRoute,
 			clientSetupRoute,
 			mcpGetStartedRoute,
 			mcpServersRoute,
 			mcpPoliciesRoute,
+			...legacyClientSetupRoutes,
 			mcpPlaygroundRoute,
 			trafficGetStartedRoute,
 			trafficGatewaysRoute,
 			trafficListenersRoute,
 			trafficRoutesRoute,
 			celRoute,
-			settingsRoute.addChildren([settingsIndexRoute, uiSettingsRoute, observabilitySettingsRoute]),
+			authenticationSettingsRoute,
+			settingsRoute.addChildren([
+				settingsIndexRoute,
+				uiSettingsRoute,
+				clientSetupSettingsRoute,
+				observabilitySettingsRoute,
+				aboutSettingsRoute
+			]),
 			rawConfigRoute
 		])
 	])

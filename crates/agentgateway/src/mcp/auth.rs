@@ -18,6 +18,10 @@ use crate::proxy::{ProxyError, dtrace};
 use crate::telemetry::metrics::{OutboundCallKind, OutboundCallSubtype};
 use crate::types::agent::{McpAuthentication, McpIDP};
 
+/// Marks a request whose path was reserved for OAuth before route policies ran.
+#[derive(Clone, Copy)]
+pub(crate) struct ReservedOAuthPath;
+
 pub(crate) fn is_well_known_endpoint(path: &str) -> bool {
 	path == "/.well-known/oauth-protected-resource"
 		|| path.starts_with("/.well-known/oauth-protected-resource/")
@@ -80,16 +84,21 @@ pub(crate) async fn handle_mcp_request(
 ) -> Result<Option<Response>, ProxyError> {
 	match req.uri().path() {
 		// TODO: indicate this is a DirectResponse
-		path if path.ends_with("client-registration") => Ok(Some(
-			client_registration(req, auth, client.clone())
-				.await
-				.map_err(|e| {
-					warn!("client_registration error: {}", e);
-					StatusCode::INTERNAL_SERVER_ERROR
-				})
-				.into_response()
-				.map(Body::new),
-		)),
+		path
+			if path.starts_with("/.well-known/oauth-authorization-server/")
+				&& path.ends_with("/client-registration") =>
+		{
+			Ok(Some(
+				client_registration(req, auth, client.clone())
+					.await
+					.map_err(|e| {
+						warn!("client_registration error: {}", e);
+						StatusCode::INTERNAL_SERVER_ERROR
+					})
+					.into_response()
+					.map(Body::new),
+			))
+		},
 		path
 			if path == "/.well-known/oauth-protected-resource"
 				|| path.starts_with("/.well-known/oauth-protected-resource/") =>
@@ -175,7 +184,8 @@ pub struct McpResourceChallenge {
 
 impl McpResourceChallenge {
 	pub fn new(req: &Request, auth: &McpAuthentication) -> Self {
-		let request_path = req.uri().path();
+		let request_uri = request_uri_for_oauth_metadata(req);
+		let request_path = request_uri.path();
 		// If the `resource` is explicitly configured, use that as the base.
 		// Otherwise, derive it from the the request URL
 		let proxy_url = auth
@@ -250,19 +260,18 @@ fn get_redirect_url(req: &Request, strip_base: &str) -> String {
 	uri
 		.path()
 		.strip_suffix(strip_base)
-		.map(|p| uri_with_path(uri.clone(), p))
+		.map(|p| crate::http::uri_with_path(&uri, p))
 		.unwrap_or(uri.to_string())
 }
 
 fn strip_oauth_protected_resource_prefix(req: &Request) -> String {
 	let uri = request_uri_for_oauth_metadata(req);
 
-	let path = uri.path().to_string();
 	const OAUTH_PREFIX: &str = "/.well-known/oauth-protected-resource";
 
 	// Remove the oauth-protected-resource prefix and keep the remaining path
-	if let Some(remaining_path) = path.strip_prefix(OAUTH_PREFIX) {
-		uri_with_path(uri, remaining_path)
+	if let Some(remaining_path) = uri.path().strip_prefix(OAUTH_PREFIX) {
+		crate::http::uri_with_path(&uri, remaining_path)
 	} else {
 		// If the prefix is not found, return the original URI
 		uri.to_string()
@@ -273,9 +282,8 @@ fn issuer_from_authorization_server_metadata_request(req: &Request) -> Option<St
 	const OAUTH_PREFIX: &str = "/.well-known/oauth-authorization-server";
 	let external_uri = request_uri_for_oauth_metadata(req);
 	let issuer_path = issuer_path_from_metadata_path(external_uri.path(), OAUTH_PREFIX)
-		.or_else(|| issuer_path_from_metadata_path(req.uri().path(), OAUTH_PREFIX))?
-		.to_string();
-	Some(uri_with_path(external_uri, &issuer_path))
+		.or_else(|| issuer_path_from_metadata_path(req.uri().path(), OAUTH_PREFIX))?;
+	Some(crate::http::uri_with_path(&external_uri, issuer_path))
 }
 
 fn rewrite_authorization_server_issuer(
@@ -319,25 +327,6 @@ fn issuer_path_from_metadata_path<'a>(path: &'a str, prefix: &str) -> Option<&'a
 	path
 		.strip_suffix(prefix)
 		.or_else(|| path.strip_suffix(&format!("{prefix}/")))
-}
-
-fn uri_with_path(uri: Uri, path: &str) -> String {
-	let mut parts = uri.into_parts();
-	let path_and_query = if path.is_empty() {
-		PathAndQuery::from_static("/")
-	} else {
-		PathAndQuery::try_from(path.to_string()).unwrap_or_else(|_| PathAndQuery::from_static("/"))
-	};
-	parts.path_and_query = Some(path_and_query);
-
-	let uri = Uri::from_parts(parts)
-		.map(|uri| uri.to_string())
-		.unwrap_or_default();
-	if path.is_empty() {
-		uri.strip_suffix('/').unwrap_or(&uri).to_string()
-	} else {
-		uri
-	}
 }
 
 fn request_uri_for_oauth_metadata(req: &Request) -> Uri {
@@ -431,8 +420,7 @@ fn authorization_server_metadata_base_uri(req: &Request, auth: &McpAuthenticatio
 		.unwrap_or_else(|| {
 			// Drop any query so endpoints appended to this base stay in the path.
 			let uri = request_uri_for_oauth_metadata(req);
-			let path = uri.path().to_string();
-			uri_with_path(uri, &path)
+			crate::http::uri_with_path(&uri, uri.path())
 		})
 }
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"istio.io/istio/pkg/config/schema/gvk"
+	"istio.io/istio/pkg/test"
 	"istio.io/istio/pkg/test/util/assert"
 	"istio.io/istio/pkg/util/smallset"
 	appsv1 "k8s.io/api/apps/v1"
@@ -20,11 +21,11 @@ import (
 	dynamicclient "k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/tools/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient/fake"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/deployer"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/collections"
 	"github.com/agentgateway/agentgateway/controller/pkg/schemes"
@@ -46,7 +47,7 @@ type failingHelmValuesGenerator struct {
 	err error
 }
 
-func (g failingHelmValuesGenerator) GetValues(context.Context, client.Object) (map[string]any, error) {
+func (g failingHelmValuesGenerator) GetValues(context.Context, common.KubeObject) (map[string]any, error) {
 	return nil, g.err
 }
 
@@ -56,11 +57,13 @@ func (g failingHelmValuesGenerator) GetCacheSyncHandlers() []cache.InformerSynce
 
 func TestGetObjsToDeploy_FormatsGatewayGVKFromKnownType(t *testing.T) {
 	expectedErr := errors.New("bad params")
+	fc := fake.NewClient(t)
+	fc.RunAndWait(test.NewStop(t))
 	d := deployer.NewDeployerWithMultipleCharts(
 		wellknown.DefaultAgwControllerName,
 		wellknown.DefaultAgwClassName,
 		nil,
-		fake.NewClient(t),
+		fc,
 		nil,
 		failingHelmValuesGenerator{err: expectedErr},
 		deployer.GatewayReleaseNameAndNamespace,
@@ -116,9 +119,9 @@ func TestDeployObjs(t *testing.T) {
 			t.Fatal("patch should not be called")
 			return errors.New("unexpected Patch call")
 		})
-		fc.RunAndWait(context.Background().Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.DeployObjs(ctx, []client.Object{cm})
+		err := d.DeployObjs(ctx, []common.KubeObject{cm})
 		assert.NoError(t, err)
 	})
 
@@ -138,9 +141,9 @@ func TestDeployObjs(t *testing.T) {
 			t.Fatal("patch should not be called")
 			return errors.New("unexpected Patch call")
 		})
-		fc.RunAndWait(context.Background().Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.DeployObjs(ctx, []client.Object{pod2})
+		err := d.DeployObjs(ctx, []common.KubeObject{pod2})
 		assert.NoError(t, err)
 	})
 
@@ -158,9 +161,9 @@ func TestDeployObjs(t *testing.T) {
 			patched = true
 			return nil
 		})
-		fc.RunAndWait(context.Background().Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.DeployObjs(ctx, []client.Object{cm})
+		err := d.DeployObjs(ctx, []common.KubeObject{cm})
 		assert.NoError(t, err)
 		assert.Equal(t, true, patched)
 	})
@@ -176,9 +179,9 @@ func TestDeployObjs(t *testing.T) {
 			t.Fatal("patch should not be called")
 			return nil
 		})
-		fc.RunAndWait(context.Background().Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.DeployObjsWithSource(ctx, []client.Object{cm}, gw)
+		err := d.DeployObjsWithSource(ctx, []common.KubeObject{cm}, gw)
 		if err == nil || !strings.Contains(err.Error(), "resource already exists and is not controlled by Gateway test-ns/test-gw") {
 			t.Fatalf("expected ownership collision, got %v", err)
 		}
@@ -205,9 +208,9 @@ func TestDeployObjs(t *testing.T) {
 			patched = true
 			return nil
 		})
-		fc.RunAndWait(context.Background().Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.DeployObjsWithSource(ctx, []client.Object{cm}, gw)
+		err := d.DeployObjsWithSource(ctx, []common.KubeObject{cm}, gw)
 		assert.NoError(t, err)
 		assert.Equal(t, true, patched)
 	})
@@ -223,9 +226,9 @@ func TestDeployObjs(t *testing.T) {
 			patched = true
 			return nil
 		})
-		fc.RunAndWait(context.Background().Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.DeployObjs(ctx, []client.Object{cm})
+		err := d.DeployObjs(ctx, []common.KubeObject{cm})
 		assert.NoError(t, err)
 		assert.Equal(t, true, patched)
 	})
@@ -253,9 +256,9 @@ func TestDeployObjs(t *testing.T) {
 			usedFieldManager = fieldManager
 			return nil
 		})
-		fc.RunAndWait(context.Background().Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.DeployObjsWithSource(ctx, []client.Object{cm}, gw)
+		err := d.DeployObjsWithSource(ctx, []common.KubeObject{cm}, gw)
 		assert.NoError(t, err)
 		assert.Equal(t, wellknown.DefaultAgwControllerName, usedFieldManager)
 	})
@@ -278,9 +281,9 @@ func TestDeployObjs(t *testing.T) {
 			usedFieldManager = fieldManager
 			return nil
 		})
-		fc.RunAndWait(context.Background().Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.DeployObjsWithSource(ctx, []client.Object{cm}, gw)
+		err := d.DeployObjsWithSource(ctx, []common.KubeObject{cm}, gw)
 		assert.NoError(t, err)
 		assert.Equal(t, wellknown.DefaultAgwControllerName, usedFieldManager)
 	})
@@ -561,10 +564,10 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw, pdb)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
 		// Desired set is empty - PDB should be pruned
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{})
 		assert.NoError(t, err)
 
 		// Verify PDB was deleted using dynamic client
@@ -581,11 +584,11 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw, pdb)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
 		// PDB is in desired set - should be kept
 		desiredPDB := createPDB(pdbName, gwName, nil)
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{desiredPDB})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{desiredPDB})
 		assert.NoError(t, err)
 
 		// Verify PDB still exists using dynamic client
@@ -604,10 +607,10 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw, pdb)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
 		// Empty desired set, but PDB belongs to a different Gateway
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{})
 		assert.NoError(t, err)
 
 		// Verify PDB was NOT deleted (different gateway label)
@@ -626,10 +629,10 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw, pdb, hpa)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
 		// Empty desired set - generated support resources should be pruned
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{})
 		assert.NoError(t, err)
 
 		// Verify support resources were deleted
@@ -654,11 +657,11 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw, pdb, hpa)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
 		// Only PDB in desired set - HPA should be pruned
 		desiredPDB := createPDB(pdbName, gwName, nil)
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{desiredPDB})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{desiredPDB})
 		assert.NoError(t, err)
 
 		// Verify PDB still exists
@@ -681,10 +684,10 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
 		// No resources exist, empty desired set
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{})
 		assert.NoError(t, err)
 	})
 
@@ -696,10 +699,10 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw, pdb, hpa)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
 		// All resources should be pruned with empty desired set
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{})
 		assert.NoError(t, err)
 
 		// Verify all were deleted
@@ -725,9 +728,9 @@ func TestPruneRemovedResources(t *testing.T) {
 		_, err := fc.Dynamic().Resource(vpaGVR).Namespace(ns).Create(ctx, vpa, metav1.CreateOptions{})
 		assert.NoError(t, err)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err = d.PruneRemovedResources(ctx, gw, []client.Object{})
+		err = d.PruneRemovedResources(ctx, gw, []common.KubeObject{})
 		assert.NoError(t, err)
 
 		_, err = fc.Dynamic().Resource(vpaGVR).Namespace(ns).Get(ctx, "test-vpa", metav1.GetOptions{})
@@ -764,9 +767,9 @@ func TestPruneRemovedResources(t *testing.T) {
 				wellknown.VerticalPodAutoscalerGVK: vpaGVR,
 			}),
 		)
-		baseClient.RunAndWait(ctx.Done())
+		baseClient.RunAndWait(test.NewStop(t))
 
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{})
 		assert.NoError(t, err)
 
 		_, err = fc.Dynamic().Resource(vpaGVR).Namespace(ns).Get(ctx, "test-vpa", metav1.GetOptions{})
@@ -780,9 +783,9 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw, deployment)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{desiredDaemonSet})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{desiredDaemonSet})
 		assert.NoError(t, err)
 
 		deploymentGVR, err := wellknown.GVKToGVR(wellknown.DeploymentGVK)
@@ -805,9 +808,9 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw, deployment)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{desiredDaemonSet})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{desiredDaemonSet})
 		assert.NoError(t, err)
 
 		deploymentGVR, err := wellknown.GVKToGVR(wellknown.DeploymentGVK)
@@ -826,9 +829,9 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw, deployment, hpa)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{desiredDaemonSet})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{desiredDaemonSet})
 		assert.NoError(t, err)
 
 		hpaGVR, err := wellknown.GVKToGVR(wellknown.HorizontalPodAutoscalerGVK)
@@ -845,9 +848,9 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw, daemonSet)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{desiredDeployment})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{desiredDeployment})
 		assert.NoError(t, err)
 
 		daemonSetGVR, err := wellknown.GVKToGVR(wellknown.DaemonSetGVK)
@@ -864,9 +867,9 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw, deployment)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{desiredDaemonSet})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{desiredDaemonSet})
 		assert.NoError(t, err)
 
 		deploymentGVR, err := wellknown.GVKToGVR(wellknown.DeploymentGVK)
@@ -885,9 +888,9 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw, deployment, daemonSet, pdb, hpa)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{})
 		assert.NoError(t, err)
 
 		deploymentGVR, err := wellknown.GVKToGVR(wellknown.DeploymentGVK)
@@ -922,9 +925,9 @@ func TestPruneRemovedResources(t *testing.T) {
 
 		fc := fake.NewClient(t, gw, deployment)
 		d := getDeployer(t, fc)
-		fc.RunAndWait(ctx.Done())
+		fc.RunAndWait(test.NewStop(t))
 
-		err := d.PruneRemovedResources(ctx, gw, []client.Object{desiredDaemonSet})
+		err := d.PruneRemovedResources(ctx, gw, []common.KubeObject{desiredDaemonSet})
 		assert.NoError(t, err)
 
 		deploymentGVR, err := wellknown.GVKToGVR(wellknown.DeploymentGVK)

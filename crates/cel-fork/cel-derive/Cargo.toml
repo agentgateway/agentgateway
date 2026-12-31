@@ -13,6 +13,10 @@ syn = { version = "3", features = ["full", "parsing"] }
 
 [lib]
 proc-macro = true
+# The expansion suite is an integration test. An empty proc-macro harness also
+# builds the CEL interpreter and its dependencies a second time for the host.
+test = false
+bench = false
 
 [dev-dependencies]
 macrotest = "1"

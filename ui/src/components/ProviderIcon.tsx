@@ -8,6 +8,7 @@ import cohereIcon from '@/assets/providers/cohere.svg';
 import copilotIcon from '@/assets/providers/copilot.svg';
 import coreweaveIcon from '@/assets/providers/coreweave.svg';
 import coreweaveDarkIcon from '@/assets/providers/coreweave-dark.svg';
+import databricksIcon from '@/assets/providers/databricks.svg';
 import deepinfraIcon from '@/assets/providers/deepinfra.svg';
 import deepseekIcon from '@/assets/providers/deepseek.svg';
 import fireworksIcon from '@/assets/providers/fireworks.svg';
@@ -25,6 +26,7 @@ import togetheraiIcon from '@/assets/providers/togetherai.svg';
 import typesafeIcon from '@/assets/providers/typesafe.svg';
 import typesafeDarkIcon from '@/assets/providers/typesafe-dark.svg';
 import vertexIcon from '@/assets/providers/vertex.svg';
+import workersaiIcon from '@/assets/providers/workersai.svg';
 import xaiIcon from '@/assets/providers/xai.svg';
 import { providerDisplayName } from '@/config';
 import type { ProviderName } from '@/types';
@@ -38,6 +40,7 @@ const providerIcons: Record<string, string> = {
 	bedrock: bedrockIcon,
 	azure: azureIcon,
 	copilot: copilotIcon,
+	databricks: databricksIcon,
 	typesafe: typesafeIcon,
 	cohere: cohereIcon,
 	ollama: ollamaIcon,
@@ -56,6 +59,7 @@ const providerIcons: Record<string, string> = {
 	perplexity: perplexityIcon,
 	nebius: nebiusIcon,
 	coreweave: coreweaveIcon,
+	workersai: workersaiIcon,
 	custom: agwIcon
 };
 
@@ -121,4 +125,16 @@ function providerInitials(provider: ProviderName | string) {
 		.map(word => word[0])
 		.join('')
 		.toUpperCase();
+}
+
+// A provider logo sized as the icon of a select option.
+export function ProviderOptionIcon(props: { src: string; mono?: boolean }) {
+	return (
+		<img
+			className={props.mono ? 'provider-option-icon provider-icon-mono' : 'provider-option-icon'}
+			src={props.src}
+			alt=""
+			aria-hidden="true"
+		/>
+	);
 }

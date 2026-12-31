@@ -1,0 +1,76 @@
+---
+source: crates/llm/src/golden_tests.rs
+assertion_line: 105
+description: src/tests/requests/messages/tool_history_without_tools.json
+info:
+  model: "anthropic.claude-sonnet-4-20250514-v1:0"
+  max_tokens: 1024
+  messages:
+    - role: assistant
+      content:
+        - type: tool_use
+          id: call_1
+          name: get_weather
+          input:
+            location: Seattle
+    - role: user
+      content:
+        - type: tool_result
+          tool_use_id: call_1
+          content: rain
+---
+{
+  "request": {
+    "contents": [
+      {
+        "role": "model",
+        "parts": [
+          {
+            "functionCall": {
+              "name": "get_weather",
+              "args": {
+                "location": "Seattle"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "functionResponse": {
+              "name": "get_weather",
+              "response": {
+                "content": "rain"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "generationConfig": {
+      "maxOutputTokens": 1024
+    }
+  },
+  "parsed": {
+    "input_format": "Messages",
+    "cache_convention": "InputIncludesCache",
+    "request_model": "anthropic.claude-sonnet-4-20250514-v1:0",
+    "provider": "vertex",
+    "streaming": false,
+    "params": {
+      "max_tokens": 1024
+    },
+    "prompt": [
+      {
+        "role": "assistant",
+        "content": ""
+      },
+      {
+        "role": "user",
+        "content": ""
+      }
+    ]
+  }
+}

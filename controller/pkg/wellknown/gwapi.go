@@ -19,6 +19,7 @@ const (
 	HTTPRouteKind        = "HTTPRoute"
 	TCPRouteKind         = "TCPRoute"
 	TLSRouteKind         = "TLSRoute"
+	UDPRouteKind         = "UDPRoute"
 	GRPCRouteKind        = "GRPCRoute"
 	GatewayKind          = "Gateway"
 	GatewayClassKind     = "GatewayClass"
@@ -34,6 +35,7 @@ const (
 
 	// Gateway API CRD names
 	TCPRouteCRDName = "tcproutes.gateway.networking.k8s.io"
+	UDPRouteCRDName = "udproutes.gateway.networking.k8s.io"
 )
 
 var (
@@ -86,6 +88,16 @@ var (
 		Group:    GatewayGroup,
 		Version:  gwv1.GroupVersion.Version,
 		Resource: "tcproutes",
+	}
+	UDPRouteGVK = schema.GroupVersionKind{
+		Group:   GatewayGroup,
+		Version: gwv1.GroupVersion.Version,
+		Kind:    UDPRouteKind,
+	}
+	UDPRouteGVR = schema.GroupVersionResource{
+		Group:    GatewayGroup,
+		Version:  gwv1.GroupVersion.Version,
+		Resource: "udproutes",
 	}
 	GRPCRouteGVK = schema.GroupVersionKind{
 		Group:   GatewayGroup,
@@ -156,6 +168,7 @@ var KnownGvkByKind = map[string]schema.GroupVersionKind{
 	HTTPRouteGVK.Kind:        HTTPRouteGVK,
 	TLSRouteGVK.Kind:         TLSRouteGVK,
 	TCPRouteGVK.Kind:         TCPRouteGVK,
+	UDPRouteGVK.Kind:         UDPRouteGVK,
 	GRPCRouteGVK.Kind:        GRPCRouteGVK,
 	ReferenceGrantGVK.Kind:   ReferenceGrantGVK,
 	BackendTLSPolicyGVK.Kind: BackendTLSPolicyGVK,

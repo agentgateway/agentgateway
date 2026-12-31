@@ -102,7 +102,7 @@ impl IncomingRequestContext {
 				auto.target = Some(authority);
 			}
 		}
-		for (k, v) in self.request.headers() {
+		for k in self.request.headers().keys() {
 			// Remove headers we do not want to propagate to the backend
 			if k == http::header::CONTENT_ENCODING
 				|| k == http::header::CONTENT_LENGTH
@@ -110,8 +110,13 @@ impl IncomingRequestContext {
 			{
 				continue;
 			}
-			if !req.headers().contains_key(k) {
-				req.headers_mut().insert(k.clone(), v.clone());
+			// Keep headers already set on the upstream request authoritative;
+			// otherwise copy every inbound value in order.
+			if req.headers().contains_key(k) {
+				continue;
+			}
+			for v in self.request.headers().get_all(k) {
+				req.headers_mut().append(k.clone(), v.clone());
 			}
 		}
 		let Some(authority) = self.authority.clone() else {
@@ -652,6 +657,29 @@ impl UpstreamGroup {
 		Ok(())
 	}
 
+	pub(crate) fn list_cache(&self, target_name: &str) -> Option<&crate::mcp::ListCache> {
+		self
+			.backend
+			.targets
+			.iter()
+			.find(|t| t.name.as_str() == target_name)
+			.map(|t| &t.list_cache)
+	}
+
+	/// Sends `request` to `target_name`, serving list requests from the target's list cache.
+	pub(crate) async fn stream(
+		&self,
+		target_name: &str,
+		con: &upstream::Upstream,
+		request: JsonRpcRequest<ClientRequest>,
+		ctx: &IncomingRequestContext,
+	) -> Result<mergestream::Messages, UpstreamError> {
+		match self.list_cache(target_name).filter(|cache| cache.enabled) {
+			Some(cache) => cache.stream(target_name, con, request, ctx).await,
+			None => con.generic_stream(target_name, request, ctx).await,
+		}
+	}
+
 	pub(crate) fn iter_named(&self) -> impl Iterator<Item = (Strng, Arc<upstream::Upstream>)> {
 		self.by_name.iter().map(|(k, v)| (k.clone(), v.clone()))
 	}
@@ -731,7 +759,9 @@ impl UpstreamGroup {
 					self.backend.stateful,
 					target.name.to_string(),
 				);
-				let client = sse::Client::new(upstream_client, path.into());
+				let client = sse::Client::new(upstream_client, path.into()).map_err(|e| {
+					mcp::Error::Unavailable(None, format!("invalid URI for target {}: {e}", target.name))
+				})?;
 
 				upstream::Upstream::McpSSE(client)
 			},
@@ -980,6 +1010,87 @@ mod tests {
 		ctx.apply(&mut req).unwrap();
 		assert_eq!(req.headers().get("authorization").unwrap(), "Bearer token");
 		assert_eq!(req.headers().get("x-request-id").unwrap(), "req-1");
+	}
+
+	fn header_values<'a>(req: &'a http::Request, name: &str) -> Vec<&'a str> {
+		req
+			.headers()
+			.get_all(name)
+			.iter()
+			.map(|v| v.to_str().unwrap())
+			.collect()
+	}
+
+	#[test]
+	fn apply_propagates_repeated_headers_in_order() {
+		let ctx = ctx_with_headers(&[
+			("cookie", "session=abc"),
+			("x-forwarded-for", "203.0.113.10"),
+			("cookie", "theme=dark"),
+			("x-forwarded-for", "198.51.100.7"),
+			("cookie", "locale=en"),
+		]);
+		let mut req = empty_upstream_req();
+		ctx.apply(&mut req).unwrap();
+		assert_eq!(
+			header_values(&req, "cookie"),
+			vec!["session=abc", "theme=dark", "locale=en"]
+		);
+		assert_eq!(
+			header_values(&req, "x-forwarded-for"),
+			vec!["203.0.113.10", "198.51.100.7"]
+		);
+	}
+
+	#[test]
+	fn apply_keeps_existing_upstream_headers_and_skips_inbound() {
+		let ctx = ctx_with_headers(&[
+			("cookie", "inbound=1"),
+			("cookie", "inbound=2"),
+			("x-forwarded-for", "203.0.113.10"),
+		]);
+		let mut req = empty_upstream_req();
+		req.headers_mut().insert(
+			"x-forwarded-for",
+			::http::HeaderValue::from_static("198.51.100.7"),
+		);
+		req
+			.headers_mut()
+			.insert("cookie", ::http::HeaderValue::from_static("upstream=1"));
+		ctx.apply(&mut req).unwrap();
+		assert_eq!(header_values(&req, "x-forwarded-for"), vec!["198.51.100.7"]);
+		assert_eq!(header_values(&req, "cookie"), vec!["upstream=1"]);
+	}
+
+	#[test]
+	fn apply_keeps_gateway_content_type_and_accept() {
+		let ctx = ctx_with_headers(&[
+			(
+				http::header::CONTENT_TYPE.as_str(),
+				"application/json; charset=utf-8",
+			),
+			(http::header::ACCEPT.as_str(), "application/json"),
+			("x-forwarded-for", "203.0.113.10"),
+		]);
+		let mut req = empty_upstream_req();
+		req.headers_mut().insert(
+			http::header::CONTENT_TYPE,
+			::http::HeaderValue::from_static("application/json"),
+		);
+		req.headers_mut().insert(
+			http::header::ACCEPT,
+			::http::HeaderValue::from_static("text/event-stream, application/json"),
+		);
+		ctx.apply(&mut req).unwrap();
+		assert_eq!(
+			header_values(&req, "content-type"),
+			vec!["application/json"]
+		);
+		assert_eq!(
+			header_values(&req, "accept"),
+			vec!["text/event-stream, application/json"]
+		);
+		assert_eq!(header_values(&req, "x-forwarded-for"), vec!["203.0.113.10"]);
 	}
 
 	fn ping_request() -> ClientRequest {

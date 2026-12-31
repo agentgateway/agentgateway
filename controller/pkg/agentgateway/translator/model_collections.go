@@ -61,6 +61,15 @@ func TranslateModel(ctx RouteContext, obj *agentgateway.AgentgatewayModel) (*age
 	if status == nil {
 		return &agentgateway.AgentgatewayModelStatus{}, resources
 	}
+	var deprecations []string
+	if policies := obj.Spec.Policies; policies != nil {
+		deprecations = plugins.PromptGuardDeprecations(policies.PromptGuard, "spec.policies.promptGuard")
+	}
+	for i, parent := range status.Parents {
+		if string(parent.ControllerName) == ctx.ControllerName {
+			status.Parents[i].Conditions = plugins.UpdateDeprecatedCondition(parent.Conditions, obj.Generation, deprecations)
+		}
+	}
 	return &agentgateway.AgentgatewayModelStatus{Parents: status.Parents}, resources
 }
 
@@ -115,13 +124,19 @@ func extractModelAncestorBackends(ctx RouteContext, model *agentgateway.Agentgat
 		if custom := concrete.Spec.Custom; custom != nil && custom.BackendRef != nil {
 			backends.Insert(backendRefToTypedNamespacedName(concrete.Namespace, custom.BackendRef))
 		}
+		add := func(ref gwv1.BackendObjectReference) {
+			collectBackendRef(concrete, ref)
+		}
 		if policies := modelBackendPolicy(concrete.Spec.Policies); policies != nil {
-			plugins.BackendReferencesFromBackendPolicy(policies, func(ref gwv1.BackendObjectReference) {
-				collectBackendRef(concrete, ref)
-			})
+			plugins.BackendReferencesFromBackendPolicy(policies, add)
+		}
+		if source, ok := ctx.modelSource(modelGVK(concrete).GroupKind()); ok && source.BackendReferences != nil {
+			source.BackendReferences(ctx.Krt, concrete, add)
 		}
 	}
-	collectConcreteModelBackends(model)
+	if model.Spec.Provider != nil {
+		collectConcreteModelBackends(model)
+	}
 
 	if vm := model.Spec.VirtualModel; vm != nil && vm.Callout != nil && vm.Callout.BackendRef != nil {
 		collectBackendRef(model, *vm.Callout.BackendRef)
@@ -537,13 +552,14 @@ func translateVirtualModel(ctx RouteContext, model *agentgateway.AgentgatewayMod
 		targets := make([]*api.ModelRoute_VirtualModel_Weighted_Target, 0, len(vm.Weighted.Targets))
 		var errs []error
 		for _, target := range vm.Weighted.Targets {
-			modelName, err := resolveModelTargetName(ctx, model, target.ModelTargetReference)
+			modelName, route, err := resolveVirtualModelTarget(ctx, model, parent, target.ModelTargetReference)
 			if err != nil {
 				errs = append(errs, err)
 				modelName = unresolvedModelTargetName(target.ModelTargetReference)
 			}
 			targets = append(targets, &api.ModelRoute_VirtualModel_Weighted_Target{
 				Model:   modelName,
+				Route:   route,
 				Weight:  uint32(ptr.NonEmptyOrDefault(target.Weight, 1)), //nolint:gosec // CEL constrains this to positive int32.
 				Invalid: err != nil,
 			})
@@ -557,7 +573,7 @@ func translateVirtualModel(ctx RouteContext, model *agentgateway.AgentgatewayMod
 		targets := make([]*api.ModelRoute_VirtualModel_Conditional_Target, 0, len(vm.Conditional.Targets))
 		var errs []error
 		for _, target := range vm.Conditional.Targets {
-			modelName, err := resolveModelTargetName(ctx, model, target.ModelTargetReference)
+			modelName, route, err := resolveVirtualModelTarget(ctx, model, parent, target.ModelTargetReference)
 			if err != nil {
 				errs = append(errs, err)
 				modelName = unresolvedModelTargetName(target.ModelTargetReference)
@@ -565,9 +581,13 @@ func translateVirtualModel(ctx RouteContext, model *agentgateway.AgentgatewayMod
 			var when *string
 			if target.When != nil {
 				when = new(string(*target.When))
+				if !plugins.IsValidCELExpression(*target.When) {
+					errs = append(errs, fmt.Errorf("'when' is not a valid CEL expression: %s", *target.When))
+				}
 			}
 			targets = append(targets, &api.ModelRoute_VirtualModel_Conditional_Target{
 				Model:   modelName,
+				Route:   route,
 				When:    when,
 				Invalid: err != nil,
 			})
@@ -580,11 +600,12 @@ func translateVirtualModel(ctx RouteContext, model *agentgateway.AgentgatewayMod
 	case vm.Callout != nil:
 		callout, err := plugins.TranslateModelCallout(modelPolicyCtx(ctx, model), model.Namespace, vm.Callout)
 		if fallback := vm.Callout.Fallback; fallback != nil {
-			modelName, ferr := resolveModelTargetName(ctx, model, *fallback)
+			modelName, route, ferr := resolveVirtualModelTarget(ctx, model, parent, *fallback)
 			if ferr != nil {
 				err = errors.Join(err, ferr)
 			} else {
 				callout.FallbackModel = &modelName
+				callout.FallbackRoute = route
 			}
 		}
 		return &api.ModelRoute_VirtualModel{
@@ -718,6 +739,13 @@ func translateModelLLMProvider(ctx RouteContext, owner *agentgateway.Agentgatewa
 	if err != nil {
 		return nil, err
 	}
+	if source, ok := ctx.modelSource(modelGVK(owner).GroupKind()); ok && source.Policies != nil {
+		extra, err := source.Policies(modelPolicyCtx(ctx, owner), owner)
+		if err != nil {
+			return nil, err
+		}
+		inlinePolicies = append(inlinePolicies, extra...)
+	}
 	provider := &api.AIBackend_Provider{Name: providerName, InlinePolicies: inlinePolicies}
 	if model.BaseURL != nil {
 		provider.BaseUrl = new(*model.BaseURL)
@@ -767,6 +795,11 @@ func translateModelLLMProvider(ctx RouteContext, owner *agentgateway.Agentgatewa
 			ApiVersion:   stringPtr(llm.Azure.ApiVersion),
 			ProjectName:  stringPtr(llm.Azure.ProjectName),
 		}}
+	case llm.Databricks != nil:
+		provider.Provider = &api.AIBackend_Provider_Databricks{Databricks: &api.AIBackend_Databricks{
+			Workspace: llm.Databricks.Workspace,
+			Model:     providerModel(selectedModel, llm.Databricks.Model),
+		}}
 	case llm.Anthropic != nil:
 		provider.Provider = &api.AIBackend_Provider_Anthropic{Anthropic: &api.AIBackend_Anthropic{Model: providerModel(selectedModel, llm.Anthropic.Model)}}
 	case llm.Gemini != nil:
@@ -788,6 +821,7 @@ func translateModelLLMProvider(ctx RouteContext, owner *agentgateway.Agentgatewa
 			Region:              ptr.NonEmptyOrDefault(llm.Bedrock.Region, "us-east-1"),
 			GuardrailIdentifier: guardrailIdentifier,
 			GuardrailVersion:    guardrailVersion,
+			EndpointPreference:  TranslateBedrockEndpointPreference(llm.Bedrock.EndpointPreference),
 		}}
 	case llm.Custom != nil:
 		formats, err := plugins.TranslateCustomProviderFormats(llm.Custom.Formats)
@@ -810,6 +844,19 @@ func translateModelLLMProvider(ctx RouteContext, owner *agentgateway.Agentgatewa
 		return nil, fmt.Errorf("no supported LLM provider configured")
 	}
 	return provider, nil
+}
+
+func TranslateBedrockEndpointPreference(preference agentgateway.BedrockEndpointPreference) api.AIBackend_BedrockEndpointPreference {
+	switch preference {
+	case agentgateway.BedrockEndpointPreferenceMantlePreferred:
+		return api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_MANTLE_PREFERRED
+	case agentgateway.BedrockEndpointPreferenceMantleOnly:
+		return api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_MANTLE_ONLY
+	case agentgateway.BedrockEndpointPreferenceRuntimeOnly:
+		return api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_RUNTIME_ONLY
+	default:
+		return api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_RUNTIME_PREFERRED
+	}
 }
 
 func translateModelPolicies(ctx RouteContext, model *agentgateway.AgentgatewayModel) ([]*api.BackendPolicySpec, error) {
@@ -842,6 +889,7 @@ func modelBackendPolicy(policies *agentgateway.ModelPolicies) *agentgateway.Back
 	backend.BackendSimple.TLS = policies.TLS
 	backend.BackendSimple.Tunnel = policies.Tunnel
 	backend.Health = policies.Health
+	backend.ExtAuth = policies.ExtAuth
 	if policies.PromptGuard != nil {
 		backend.AI = &agentgateway.BackendAI{PromptGuard: policies.PromptGuard}
 	}
@@ -899,6 +947,11 @@ func modelLLMProvider(model *agentgateway.AgentgatewayModelSpec) (*agentgateway.
 			return nil, fmt.Errorf("azure provider requires azure configuration")
 		}
 		provider.Azure = &agentgateway.AzureConfig{AzureSettings: *model.Azure}
+	case agentgateway.ModelProviderDatabricks:
+		if model.Databricks == nil {
+			return nil, fmt.Errorf("databricks provider requires databricks configuration")
+		}
+		provider.Databricks = &agentgateway.DatabricksConfig{DatabricksSettings: *model.Databricks}
 	case agentgateway.ModelProviderAnthropic:
 		provider.Anthropic = &agentgateway.AnthropicConfig{}
 	case agentgateway.ModelProviderGemini:
@@ -931,6 +984,9 @@ func validateModelBaseURL(model *agentgateway.AgentgatewayModelSpec) error {
 	}
 	if model.Provider != nil && *model.Provider == agentgateway.ModelProviderOllama && baseURL == "" {
 		return fmt.Errorf("ollama requires baseURL")
+	}
+	if model.Provider != nil && *model.Provider == agentgateway.ModelProviderWorkersAI && baseURL == "" {
+		return fmt.Errorf("workersai requires baseURL")
 	}
 	if baseURL == "" {
 		return nil
@@ -1003,14 +1059,57 @@ func modelProviderPreset(provider agentgateway.ModelProvider) (api.AIBackend_Pro
 		return api.AIBackend_PROVIDER_PRESET_NEBIUS, true
 	case agentgateway.ModelProviderCoreWeave:
 		return api.AIBackend_PROVIDER_PRESET_COREWEAVE, true
+	case agentgateway.ModelProviderWorkersAI:
+		return api.AIBackend_PROVIDER_PRESET_WORKERSAI, true
 	default:
 		return api.AIBackend_PROVIDER_PRESET_UNSPECIFIED, false
 	}
 }
 
-func resolveModelTargetName(ctx RouteContext, model *agentgateway.AgentgatewayModel, target agentgateway.ModelTargetReference) (string, error) {
-	_, modelName, err := resolveModelTarget(ctx, model, target)
-	return modelName, err
+// resolveVirtualModelTarget resolves a virtual model target to the model name it requests and,
+// for a concrete model, the key of that model's route on parent.
+func resolveVirtualModelTarget(ctx RouteContext, model *agentgateway.AgentgatewayModel, parent RouteParentReference, target agentgateway.ModelTargetReference) (string, *string, error) {
+	ref, modelName, err := resolveModelTarget(ctx, model, target)
+	if err != nil {
+		return "", nil, err
+	}
+	if ref.Spec.Provider == nil {
+		return modelName, nil, nil
+	}
+	route, ok := concreteModelRouteKey(ctx, ref, parent)
+	if !ok {
+		return "", nil, fmt.Errorf("model target %s/%s is not attached to the same parent as %s/%s", ref.Namespace, ref.Name, model.Namespace, model.Name)
+	}
+	return modelName, &route, nil
+}
+
+// concreteModelRouteKey returns the key of a route model emits into the same model table as parent.
+func concreteModelRouteKey(ctx RouteContext, model *agentgateway.AgentgatewayModel, parent RouteParentReference) (string, bool) {
+	for _, modelParent := range extractModelParentReferenceInfo(ctx, model) {
+		if modelParent.DeniedReason != nil ||
+			modelParent.ModelRouterKey != parent.ModelRouterKey ||
+			modelParent.ParentGateway != parent.ParentGateway {
+			continue
+		}
+		if parent.ModelRouterKey == "" && modelParent.ListenerKey != parent.ListenerKey {
+			continue
+		}
+		return modelRouteKey(model, modelParent), true
+	}
+	return "", false
+}
+
+func modelNameMatches(pattern, model string) bool {
+	if pattern == "*" {
+		return true
+	}
+	if prefix, ok := strings.CutSuffix(pattern, "*"); ok {
+		return strings.HasPrefix(model, prefix)
+	}
+	if suffix, ok := strings.CutPrefix(pattern, "*"); ok {
+		return strings.HasSuffix(model, suffix)
+	}
+	return pattern == model
 }
 
 func unresolvedModelTargetName(target agentgateway.ModelTargetReference) string {
@@ -1036,14 +1135,17 @@ func resolveModelTarget(ctx RouteContext, model *agentgateway.AgentgatewayModel,
 	if ref == nil {
 		return nil, "", fmt.Errorf("model target %s/%s not found", namespace, target.ModelRef.Name)
 	}
+	refPattern := effectiveModelName(ref)
 	if target.Model != nil {
+		if !modelNameMatches(refPattern, *target.Model) {
+			return nil, "", fmt.Errorf("model target %s/%s model %q does not match %q", namespace, target.ModelRef.Name, *target.Model, refPattern)
+		}
 		return ref, *target.Model, nil
 	}
-	modelName := effectiveModelName(ref)
-	if strings.Contains(modelName, "*") {
+	if strings.Contains(refPattern, "*") {
 		return nil, "", fmt.Errorf("model target %s/%s requires model when the referenced model uses a wildcard match.model", namespace, target.ModelRef.Name)
 	}
-	return ref, modelName, nil
+	return ref, refPattern, nil
 }
 
 func routeConditionMessage(condition *reporter.RouteCondition) string {
@@ -1089,7 +1191,7 @@ func modelRouteKey(model *agentgateway.AgentgatewayModel, parent RouteParentRefe
 	if parent.ParentKey.Kind == wellknown.HTTPRouteKind {
 		// An HTTPRoute rule may attach to multiple listeners on the same Gateway.
 		// Backends can be shared, but model routes carry a specific listener key.
-		key += "." + parent.ListenerKey[strings.LastIndex(parent.ListenerKey, ".")+1:]
+		key += "," + parent.ListenerKey
 	}
 	return key
 }
@@ -1101,7 +1203,7 @@ func modelBackendKey(model *agentgateway.AgentgatewayModel, parent RouteParentRe
 func modelRouteKeySuffix(parent RouteParentReference) string {
 	suffix := routeKeySuffix(parent)
 	if suffix == "" && parent.ParentKey.Kind == wellknown.HTTPRouteKind {
-		return "." + parent.ParentKey.Namespace + "." + parent.ParentKey.Name
+		return "," + parent.ParentKey.Kind + "," + parent.ParentKey.Namespace + "/" + parent.ParentKey.Name
 	}
 	return suffix
 }

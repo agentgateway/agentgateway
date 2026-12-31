@@ -20,7 +20,7 @@ pub(super) fn properties<'e>(
 			}
 		},
 		Select(e) => {
-			path.insert(0, e.field.as_str());
+			path.insert(0, e.field.as_ref());
 			properties(&e.operand.expr, all, path);
 		},
 		Comprehension(call) => {

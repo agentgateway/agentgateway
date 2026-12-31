@@ -5,15 +5,16 @@ import (
 	"fmt"
 	"strings"
 
+	"google.golang.org/protobuf/types/known/durationpb"
 	"istio.io/istio/pilot/pkg/model/kstatus"
 	"istio.io/istio/pkg/config"
 	"istio.io/istio/pkg/kube/controllers"
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/ptr"
+	"istio.io/istio/pkg/slices"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwxv1a1 "sigs.k8s.io/gateway-api/apisx/v1alpha1"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/translator"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/utils"
 	"github.com/agentgateway/agentgateway/controller/pkg/logging"
+	"github.com/agentgateway/agentgateway/controller/pkg/reports"
 	"github.com/agentgateway/agentgateway/controller/pkg/utils/kubeutils"
 	"github.com/agentgateway/agentgateway/controller/pkg/wellknown"
 )
@@ -88,23 +90,22 @@ func BuildAgwBackendReferences(
 	pc plugins.PolicyCtx,
 	backend *agentgateway.AgentgatewayBackend,
 ) []*plugins.PolicyAttachment {
-	var attachments []*plugins.PolicyAttachment
+	var attachments []plugins.PolicyAttachment
 	self := utils.TypedNamespacedName{
 		Namespace: backend.Namespace, Name: backend.Name,
 		Kind: wellknown.AgentgatewayBackendGVK.Kind,
+	}
+	add := func(backendRef utils.TypedNamespacedName) {
+		attachments = append(attachments, plugins.PolicyAttachment{Target: self, Backend: backendRef, Source: self})
 	}
 	app := func(ref gwv1.BackendObjectReference) {
 		gk := schema.GroupKind{Group: string(ptr.OrDefault(ref.Group, "")), Kind: string(ptr.OrDefault(ref.Kind, wellknown.ServiceKind))}
 		if plugins.CheckBackendRefGrant(pc, ref, backend.Namespace, gk) != nil {
 			return
 		}
-		attachments = append(attachments, &plugins.PolicyAttachment{
-			Target: self,
-			Backend: utils.TypedNamespacedName{
-				NamespacedName: types.NamespacedName{Namespace: plugins.DefaultString(ref.Namespace, backend.Namespace), Name: string(ref.Name)},
-				Kind:           plugins.DefaultString(ref.Kind, wellknown.ServiceKind),
-			},
-			Source: self,
+		add(utils.TypedNamespacedName{
+			Namespace: plugins.DefaultString(ref.Namespace, backend.Namespace), Name: string(ref.Name),
+			Kind: plugins.DefaultString(ref.Kind, wellknown.ServiceKind),
 		})
 	}
 	if backend.Spec.Policies != nil {
@@ -129,14 +130,64 @@ func BuildAgwBackendReferences(
 	}
 	if mcp := backend.Spec.MCP; mcp != nil {
 		for _, r := range mcp.Targets {
+			if r.Static != nil && r.Static.BackendRef != nil {
+				// Spec-driven like other refs, so the edge exists before the Service does. Same namespace, no grant.
+				add(utils.TypedNamespacedName{
+					Namespace: backend.Namespace, Name: r.Static.BackendRef.Name,
+					Kind: wellknown.ServiceKind,
+				})
+			}
 			if r.Static != nil && r.Static.Policies != nil {
 				plugins.BackendReferencesFromBackendPolicy(&agentgateway.BackendFull{
 					BackendSimple: *r.Static.Policies,
 				}, app)
 			}
 		}
+		addMCPSelectedServices(pc, backend.Namespace, mcp.Targets, add)
 	}
-	return attachments
+	// krt requires unique keys, and MCP targets can share a Service.
+	return slices.Reference(slices.FilterDuplicates(attachments))
+}
+
+// addMCPSelectedServices adds the selector-matched Services that TranslateMCPBackends keeps.
+// Ungranted Services and target-name collision losers are excluded, as is every match when the
+// backend has an error that stops TranslateMCPBackends from emitting it.
+func addMCPSelectedServices(
+	pc plugins.PolicyCtx,
+	namespace string,
+	targets []agentgateway.McpTargetSelector,
+	add func(utils.TypedNamespacedName),
+) {
+	var mcpTargets []*api.MCPTarget
+	services := map[*api.MCPTarget]*corev1.Service{}
+	for _, target := range targets {
+		if target.Static != nil {
+			if ref := target.Static.BackendRef; ref != nil {
+				if _, err := ResolveMCPBackendRefHost(pc, namespace, ref); err != nil {
+					// TranslateMCPBackends reports this error on the backend status.
+					return
+				}
+			}
+			// Static targets always win name collisions, so only their names matter here.
+			mcpTargets = append(mcpTargets, &api.MCPTarget{Name: string(target.Name)})
+		} else if target.Selector != nil {
+			selected, err := TranslateMCPSelectorTargets(pc, namespace, target.Selector)
+			if err != nil {
+				// TranslateMCPBackends reports this error on the backend status.
+				return
+			}
+			for _, t := range selected {
+				services[t.target] = t.service
+				mcpTargets = append(mcpTargets, t.target)
+			}
+		}
+	}
+	winners, _ := dedupeMCPTargets(namespace, mcpTargets, services)
+	for _, t := range winners {
+		if svc := services[t]; svc != nil {
+			add(utils.TypedNamespacedName{NamespacedName: config.NamespacedName(svc), Kind: wellknown.ServiceKind})
+		}
+	}
 }
 
 func appendLLMProviderBackendReferences(llm *agentgateway.LLMProvider, app func(ref gwv1.BackendObjectReference)) {
@@ -239,6 +290,24 @@ func BuildAgwBackend(
 	return nil, errors.Join(append(errs, errors.New("unknown backend"))...)
 }
 
+// backendDeprecations describes each deprecated field set on the backend, including on its LLM providers.
+func backendDeprecations(backend *agentgateway.AgentgatewayBackend) []string {
+	deprecations := plugins.BackendPolicyDeprecations(backend.Spec.Policies, "spec.policies")
+	if backend.Spec.AI == nil {
+		return deprecations
+	}
+	for i, group := range backend.Spec.AI.PriorityGroups {
+		for j, provider := range group.Providers {
+			if provider.Policies == nil || provider.Policies.AI == nil {
+				continue
+			}
+			path := fmt.Sprintf("spec.ai.groups[%d].providers[%d].policies.ai.promptGuard", i, j)
+			deprecations = append(deprecations, plugins.PromptGuardDeprecations(provider.Policies.AI.PromptGuard, path)...)
+		}
+	}
+	return deprecations
+}
+
 func TranslateAgwBackend(
 	ctx plugins.PolicyCtx,
 	backend *agentgateway.AgentgatewayBackend,
@@ -256,17 +325,22 @@ func TranslateAgwBackend(
 	}
 	if err != nil {
 		logger.Error("failed to translate backend", "backend", backend.Name, "namespace", backend.Namespace, "err", err)
-		condition.Message = fmt.Sprintf("failed to translate backend: %v", err)
+		condition.Message = reports.BoundConditionMessage(fmt.Sprintf("failed to translate backend: %v", err))
 		condition.Reason = "PartiallyValid"
 		// Policy translation can return usable output alongside diagnostics. Preserve
 		// that output, including policies that enforce failure in the data plane.
 		if len(backends) == 0 {
 			condition.Status = metav1.ConditionFalse
 			condition.Reason = "TranslationError"
-			return &agentgateway.AgentgatewayBackendStatus{
-				Conditions: kstatus.UpdateConditionIfChanged(backend.Status.Conditions, condition),
-			}, results
 		}
+	}
+
+	conditions := kstatus.UpdateConditionIfChanged(backend.Status.Conditions, condition)
+	status := &agentgateway.AgentgatewayBackendStatus{
+		Conditions: plugins.UpdateDeprecatedCondition(conditions, backend.Generation, backendDeprecations(backend)),
+	}
+	if len(backends) == 0 {
+		return status, results
 	}
 
 	gtws := references.LookupGatewaysForBackend(ctx.Krt, utils.TypedNamespacedName{
@@ -286,20 +360,26 @@ func TranslateAgwBackend(
 		}
 	}
 
-	return &agentgateway.AgentgatewayBackendStatus{
-		Conditions: kstatus.UpdateConditionIfChanged(backend.Status.Conditions, condition),
-	}, results
+	return status, results
 }
 
-func applyMCPTargetCondition(targets []*api.MCPTarget, condition *agentgateway.CELExpression) error {
-	if condition == nil {
-		return nil
-	}
+func applyMCPTargetSettings(targets []*api.MCPTarget, target agentgateway.McpTargetSelector) error {
 	for _, t := range targets {
-		t.Condition = new(string(*condition))
+		if target.Condition != nil {
+			t.Condition = new(string(*target.Condition))
+		}
+		if lc := target.ListCache; lc != nil {
+			t.ListCache = &api.MCPListCache{
+				Ttl: durationpb.New(lc.TTL.Duration),
+				Key: string(lc.Key),
+			}
+		}
 	}
-	if !plugins.IsValidCELExpression(*condition) {
-		return fmt.Errorf("MCP target condition is not a valid CEL expression: %s", *condition)
+	if target.Condition != nil && !plugins.IsValidCELExpression(*target.Condition) {
+		return fmt.Errorf("MCP target condition is not a valid CEL expression: %s", *target.Condition)
+	}
+	if lc := target.ListCache; lc != nil && !plugins.IsValidCELExpression(lc.Key) {
+		return fmt.Errorf("MCP target listCache key is not a valid CEL expression: %s", lc.Key)
 	}
 	return nil
 }
@@ -340,7 +420,7 @@ func TranslateMCPBackends(ctx plugins.PolicyCtx, be *agentgateway.AgentgatewayBa
 				}
 
 				mcpTargets = append(mcpTargets, mcpTarget)
-				if err := applyMCPTargetCondition(mcpTargets[start:], target.Condition); err != nil {
+				if err := applyMCPTargetSettings(mcpTargets[start:], target); err != nil {
 					errs = append(errs, err)
 				}
 				continue
@@ -399,7 +479,7 @@ func TranslateMCPBackends(ctx plugins.PolicyCtx, be *agentgateway.AgentgatewayBa
 				mcpTargets = append(mcpTargets, t.target)
 			}
 		}
-		if err := applyMCPTargetCondition(mcpTargets[start:], target.Condition); err != nil {
+		if err := applyMCPTargetSettings(mcpTargets[start:], target); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -576,6 +656,13 @@ func translateLLMProvider(ctx plugins.PolicyCtx, namespace string, llm *agentgat
 				ProjectName:  llm.Azure.ProjectName,
 			},
 		}
+	} else if llm.Databricks != nil {
+		provider.Provider = &api.AIBackend_Provider_Databricks{
+			Databricks: &api.AIBackend_Databricks{
+				Workspace: llm.Databricks.Workspace,
+				Model:     llm.Databricks.Model,
+			},
+		}
 	} else if llm.Anthropic != nil {
 		provider.Provider = &api.AIBackend_Provider_Anthropic{
 			Anthropic: &api.AIBackend_Anthropic{
@@ -605,23 +692,13 @@ func translateLLMProvider(ctx plugins.PolicyCtx, namespace string, llm *agentgat
 			guardrailVersion = &llm.Bedrock.Guardrail.GuardrailVersion
 		}
 
-		endpointPreference := api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_RUNTIME_PREFERRED
-		switch llm.Bedrock.EndpointPreference {
-		case agentgateway.BedrockEndpointPreferenceMantlePreferred:
-			endpointPreference = api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_MANTLE_PREFERRED
-		case agentgateway.BedrockEndpointPreferenceMantleOnly:
-			endpointPreference = api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_MANTLE_ONLY
-		case agentgateway.BedrockEndpointPreferenceRuntimeOnly:
-			endpointPreference = api.AIBackend_BEDROCK_ENDPOINT_PREFERENCE_RUNTIME_ONLY
-		}
-
 		provider.Provider = &api.AIBackend_Provider_Bedrock{
 			Bedrock: &api.AIBackend_Bedrock{
 				Model:               llm.Bedrock.Model,
 				Region:              region,
 				GuardrailIdentifier: guardrailIdentifier,
 				GuardrailVersion:    guardrailVersion,
-				EndpointPreference:  endpointPreference,
+				EndpointPreference:  translator.TranslateBedrockEndpointPreference(llm.Bedrock.EndpointPreference),
 			},
 		}
 	} else if llm.Custom != nil {

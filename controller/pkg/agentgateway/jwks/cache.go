@@ -1,11 +1,11 @@
 package jwks
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
-
-	"github.com/go-jose/go-jose/v4"
 
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/remotehttp"
 )
@@ -27,7 +27,7 @@ func (c *JwksCache) LoadJwksFromStores(stored []Keyset) error {
 	errs := make([]error, 0)
 
 	for _, keyset := range stored {
-		if _, err := ParseKeySet([]byte(keyset.JwksJSON)); err != nil {
+		if _, err := parseDocument(keyset.Kind, []byte(keyset.JwksJSON)); err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -49,17 +49,42 @@ func (c *JwksCache) GetJwks(requestKey remotehttp.FetchKey) (Keyset, bool) {
 	return keyset, ok
 }
 
-func buildKeyset(requestKey remotehttp.FetchKey, requestURL string, jwks jose.JSONWebKeySet) (Keyset, error) {
-	serializedJwks, err := MarshalKeySet(jwks)
-	if err != nil {
-		return Keyset{}, err
-	}
+func buildKeyset(source JwksSource, document string) Keyset {
 	return Keyset{
-		RequestKey: requestKey,
-		URL:        requestURL,
+		RequestKey: source.RequestKey,
+		Kind:       source.Kind,
+		URL:        source.Target.URL,
 		FetchedAt:  time.Now(),
-		JwksJSON:   string(serializedJwks),
-	}, nil
+		JwksJSON:   document,
+	}
+}
+
+// parseDocument validates a fetched document of the given kind and returns its persisted form.
+func parseDocument(kind DocumentKind, body []byte) (string, error) {
+	switch kind {
+	case DocumentKindJWKS:
+		jwks, err := ParseKeySet(body)
+		if err != nil {
+			return "", fmt.Errorf("could not decode jwks: %w", err)
+		}
+		serialized, err := MarshalKeySet(jwks)
+		if err != nil {
+			return "", err
+		}
+		return string(serialized), nil
+	case DocumentKindOIDCDiscovery:
+		document, err := ParseOIDCDiscovery(body)
+		if err != nil {
+			return "", err
+		}
+		serialized, err := json.Marshal(document)
+		if err != nil {
+			return "", err
+		}
+		return string(serialized), nil
+	default:
+		return "", fmt.Errorf("unknown document kind %q", kind)
+	}
 }
 
 func (c *JwksCache) putKeyset(keyset Keyset) {

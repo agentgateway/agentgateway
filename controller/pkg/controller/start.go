@@ -13,8 +13,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
-	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	apisettings "github.com/agentgateway/agentgateway/controller/api/settings"
@@ -23,6 +21,7 @@ import (
 	agwplugins "github.com/agentgateway/agentgateway/controller/pkg/agentgateway/plugins"
 	"github.com/agentgateway/agentgateway/controller/pkg/agentgateway/remotehttp"
 	"github.com/agentgateway/agentgateway/controller/pkg/apiclient"
+	"github.com/agentgateway/agentgateway/controller/pkg/common"
 	"github.com/agentgateway/agentgateway/controller/pkg/deployer"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk"
 	"github.com/agentgateway/agentgateway/controller/pkg/pluginsdk/krtutil"
@@ -53,10 +52,8 @@ type CertificateWatcher interface {
 	RegisterCallback(func(tls.Certificate))
 }
 
-var setupLog = ctrl.Log.WithName("setup")
-
 type StartConfig struct {
-	Manager                  manager.Manager
+	Manager                  common.Manager
 	AgwControllerName        string
 	AgentgatewayClassName    string
 	AdditionalGatewayClasses map[string]*deployer.GatewayClassInfo
@@ -96,11 +93,11 @@ type StartConfig struct {
 type ControllerBuilder struct {
 	agwSyncer *syncer.Syncer
 	cfg       StartConfig
-	mgr       ctrl.Manager
+	mgr       common.Manager
 }
 
 func NewControllerBuilder(ctx context.Context, cfg StartConfig) (*ControllerBuilder, error) {
-	setupLog.Info("initializing agentgateway extensions")
+	logger.Info("initializing agentgateway extensions")
 
 	if cfg.JWKSLookup == nil {
 		return nil, errors.New("jwks lookup is not configured")
@@ -125,7 +122,7 @@ func NewControllerBuilder(ctx context.Context, cfg StartConfig) (*ControllerBuil
 	)
 
 	if err := cfg.Manager.Add(agwSyncer); err != nil {
-		setupLog.Error(err, "unable to add agentgateway Syncer runnable")
+		logger.Error("unable to add agentgateway Syncer runnable", "error", err)
 		return nil, err
 	}
 
@@ -140,11 +137,11 @@ func NewControllerBuilder(ctx context.Context, cfg StartConfig) (*ControllerBuil
 		cfg.AgwCollections.Settings.EnableXBackend,
 	)
 	if err := cfg.Manager.Add(agwStatusSyncer); err != nil {
-		setupLog.Error(err, "unable to add agentgateway StatusSyncer runnable")
+		logger.Error("unable to add agentgateway StatusSyncer runnable", "error", err)
 		return nil, err
 	}
 
-	setupLog.Info("starting controller builder")
+	logger.Info("starting controller builder")
 	cb := &ControllerBuilder{
 		agwSyncer: agwSyncer,
 		cfg:       cfg,
@@ -159,7 +156,7 @@ func NewControllerBuilder(ctx context.Context, cfg StartConfig) (*ControllerBuil
 		}
 		return nil
 	}); err != nil {
-		setupLog.Error(err, "failed setting up healthz")
+		logger.Error("failed setting up healthz", "error", err)
 	}
 
 	return cb, nil
@@ -240,14 +237,14 @@ func (c *ControllerBuilder) Build() (*syncer.Syncer, error) {
 		CertWatcher:           c.cfg.SetupOpts.CertWatcher,
 	}
 
-	setupLog.Info("creating base gateway controller")
+	logger.Info("creating base gateway controller")
 	if err := NewBaseGatewayController(
 		gwCfg,
 		c.cfg.GatewayClassInfos,
 		c.cfg.HelmValuesGeneratorOverride,
 		c.cfg.GatewayControllerExtension,
 	); err != nil {
-		setupLog.Error(err, "unable to create gateway controller")
+		logger.Error("unable to create gateway controller", "error", err)
 		return nil, err
 	}
 

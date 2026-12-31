@@ -72,7 +72,8 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: ec135fae21e21f5a5230963218b244d7bd004d0d21da900292b3f317e4545a22
+        checksum/config: b500c50a395fcfe6f86362e4ceadc9334eeec59117f1aae33c7188aad48946b3
+        checksum/oidc-cookie-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         checksum/session-key: 2a8abfa8cb9906290437854193ca6bca41d4d4e26d1d454bd66a35158095e737
         prometheus.io/path: /metrics
         prometheus.io/port: "15020"
@@ -108,11 +109,6 @@ spec:
           value: "1"
         - name: RUST_LOG
           value: debug
-        - name: SESSION_KEY
-          valueFrom:
-            secretKeyRef:
-              key: key
-              name: agentgateway-session-key
         - name: XDS_ADDRESS
           value: http://xds.cluster.local:9978
         - name: NAMESPACE
@@ -154,9 +150,12 @@ spec:
           capabilities:
             drop:
             - ALL
+          privileged: false
           readOnlyRootFilesystem: true
           runAsNonRoot: true
           runAsUser: 10101
+          seccompProfile:
+            type: RuntimeDefault
         startupProbe:
           failureThreshold: 60
           httpGet:
@@ -173,7 +172,15 @@ spec:
         - mountPath: /var/run/secrets/xds-tokens
           name: xds-token
           readOnly: true
+        - mountPath: /var/run/secrets/agentgateway/session-key
+          name: session-key
+          readOnly: true
+        - mountPath: /var/run/secrets/agentgateway/oidc-cookie-key
+          name: oidc-cookie-key
+          readOnly: true
       securityContext:
+        seccompProfile:
+          type: RuntimeDefault
         sysctls:
         - name: net.ipv4.ip_unprivileged_port_start
           value: "0"
@@ -192,4 +199,16 @@ spec:
               path: xds-token
       - emptyDir: {}
         name: tmp
+      - name: session-key
+        secret:
+          items:
+          - key: key
+            path: key
+          secretName: agentgateway-session-key
+      - name: oidc-cookie-key
+        secret:
+          items:
+          - key: key
+            path: key
+          secretName: agentgateway-oidc-cookie-key
 status: {}

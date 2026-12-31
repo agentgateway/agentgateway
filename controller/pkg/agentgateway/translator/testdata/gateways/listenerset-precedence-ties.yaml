@@ -84,7 +84,7 @@ output:
     listener:
       bindKey: 8080/default/example
       hostname: shared.example.com
-      key: default/a.first
+      key: default/example/default/a/first
       name:
         gatewayName: example
         gatewayNamespace: default
@@ -100,7 +100,7 @@ output:
     listener:
       bindKey: 8080/default/example
       hostname: owner.example.com
-      key: default/example.owner
+      key: default/example/owner
       name:
         gatewayName: example
         gatewayNamespace: default

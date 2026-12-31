@@ -2,8 +2,10 @@
 // under Apache 2.0 license (https://github.com/Kuadrant/wasm-shim/blob/main/LICENSE)
 // TODO: https://github.com/cel-rust/cel-rust/issues/103, have this upstreamed
 
+use std::sync::Arc;
+
 use cel::extractors::{Argument, This};
-use cel::objects::StringValue;
+use cel::objects::{ListValue, StringValue};
 use cel::{Context, ExecutionError, FunctionContext, ResolveResult, Value};
 
 pub fn insert_all(ctx: &mut Context) {
@@ -125,7 +127,7 @@ pub fn join<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<
 			.as_ref()
 			.iter()
 			.map(|v| match v {
-				Value::String(s) => Ok(s.as_ref().to_string()),
+				Value::String(s) => Ok(s.as_ref()),
 				_ => Err(ExecutionError::FunctionError {
 					function: "List.join".to_owned(),
 					message: "Expects a list of String values!".to_owned(),
@@ -139,6 +141,9 @@ pub fn join<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<
 
 pub fn lower_ascii<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
 	let this: StringValue = this.load_value(ftx)?;
+	if !this.bytes().any(|b| b.is_ascii_uppercase()) {
+		return Ok(Value::String(this));
+	}
 	Ok(this.as_ref().to_ascii_lowercase().into())
 }
 
@@ -149,11 +154,9 @@ pub fn strip_prefix<'a>(
 ) -> ResolveResult<'a> {
 	let this: StringValue = this.load_value(ftx)?;
 	let prefix: StringValue = prefix.load_value(ftx)?;
-	let stripped = this
-		.as_ref()
-		.strip_prefix(prefix.as_ref())
-		.unwrap_or(this.as_ref());
-	Ok(stripped.to_string().into())
+	Ok(Value::String(
+		this.part(|s| s.strip_prefix(prefix.as_ref()).unwrap_or(s)),
+	))
 }
 
 pub fn strip_suffix<'a>(
@@ -163,21 +166,22 @@ pub fn strip_suffix<'a>(
 ) -> ResolveResult<'a> {
 	let this: StringValue = this.load_value(ftx)?;
 	let suffix: StringValue = suffix.load_value(ftx)?;
-	let stripped = this
-		.as_ref()
-		.strip_suffix(suffix.as_ref())
-		.unwrap_or(this.as_ref());
-	Ok(stripped.to_string().into())
+	Ok(Value::String(
+		this.part(|s| s.strip_suffix(suffix.as_ref()).unwrap_or(s)),
+	))
 }
 
 pub fn upper_ascii<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
 	let this: StringValue = this.load_value(ftx)?;
+	if !this.bytes().any(|b| b.is_ascii_lowercase()) {
+		return Ok(Value::String(this));
+	}
 	Ok(this.as_ref().to_ascii_uppercase().into())
 }
 
 pub fn trim<'a>(ftx: &mut FunctionContext<'a, '_>, this: This) -> ResolveResult<'a> {
 	let this: StringValue = this.load_value(ftx)?;
-	Ok(this.as_ref().trim().to_string().into())
+	Ok(Value::String(this.part(str::trim)))
 }
 
 pub fn replace<'a>(
@@ -219,37 +223,59 @@ pub fn split<'a>(
 ) -> ResolveResult<'a> {
 	let this: StringValue = this.load_value(ftx)?;
 	let sep: StringValue = sep.load_value(ftx)?;
-	match ftx.args.len() {
-		1 => Ok(
-			this
-				.as_ref()
-				.split(sep.as_ref())
-				.map(|s| Value::String(s.to_owned().into()))
-				.collect::<Vec<Value>>()
-				.into(),
-		),
+	let limit = match ftx.args.len() {
+		1 => None,
 		2 => {
 			let pos_value: Value = ftx.arg(1)?;
-			let pos = pos_value.as_signed()?;
-			let split = if pos < 0 {
-				this
-					.as_ref()
-					.split(sep.as_ref())
-					.map(|s| Value::String(s.to_owned().into()))
-					.collect::<Vec<Value>>()
-			} else {
-				this
-					.as_ref()
-					.splitn(pos as usize, sep.as_ref())
-					.map(|s| Value::String(s.to_owned().into()))
-					.collect::<Vec<Value>>()
-			};
-			Ok(split.into())
+			usize::try_from(pos_value.as_signed()?).ok()
 		},
-		_ => Err(ExecutionError::FunctionError {
-			function: "String.split".to_owned(),
-			message: format!("Expects at most 2 arguments, got {}!", ftx.args.len()),
-		}),
+		_ => {
+			return Err(ExecutionError::FunctionError {
+				function: "String.split".to_owned(),
+				message: format!("Expects at most 2 arguments, got {}!", ftx.args.len()),
+			});
+		},
+	};
+	let borrowed = match &this {
+		StringValue::Borrowed(s) => Some(*s),
+		StringValue::Shared(s) => Some(&***s),
+		StringValue::Owned(_) => None,
+	};
+	let items = match borrowed {
+		Some(s) => split_parts(s, &sep, limit)
+			.into_iter()
+			.map(Value::from)
+			.collect(),
+		None => split_parts(&this, &sep, limit)
+			.into_iter()
+			.map(|part| Value::String(Arc::<str>::from(part).into()))
+			.collect(),
+	};
+	Ok(Value::List(ListValue::PartiallyOwned(items)))
+}
+
+fn split_parts<'s>(s: &'s str, sep: &str, limit: Option<usize>) -> Vec<&'s str> {
+	match (sep.is_empty(), limit) {
+		(false, None) => s.split(sep).collect(),
+		(false, Some(n)) => s.splitn(n, sep).collect(),
+		(true, Some(0)) => vec![],
+		// An empty separator splits into characters, with the last part holding the remainder.
+		(true, limit) => {
+			let n = limit.unwrap_or(usize::MAX);
+			let mut parts = Vec::new();
+			let mut rest = s;
+			while let Some(c) = rest.chars().next()
+				&& parts.len() + 1 < n
+			{
+				let (head, tail) = rest.split_at(c.len_utf8());
+				parts.push(head);
+				rest = tail;
+			}
+			if !rest.is_empty() {
+				parts.push(rest);
+			}
+			parts
+		},
 	}
 }
 
@@ -269,15 +295,9 @@ pub fn substring<'a>(
 					message: format!("Can't have end be before the start: `{end} < {start}"),
 				});
 			}
-			Ok(
-				this
-					.as_ref()
-					.chars()
-					.skip(start)
-					.take(end - start)
-					.collect::<String>()
-					.into(),
-			)
+			Ok(Value::String(this.part(|s| {
+				&s[char_to_byte_idx(s, start)..char_to_byte_idx(s, end)]
+			})))
 		},
 		2 => {
 			let end = ftx.value(1)?.as_unsigned()?;
@@ -287,15 +307,9 @@ pub fn substring<'a>(
 					message: format!("Can't have end be before the start: `{end} < {start}"),
 				});
 			}
-			Ok(
-				this
-					.as_ref()
-					.chars()
-					.skip(start)
-					.take(end - start)
-					.collect::<String>()
-					.into(),
-			)
+			Ok(Value::String(this.part(|s| {
+				&s[char_to_byte_idx(s, start)..char_to_byte_idx(s, end)]
+			})))
 		},
 		_ => Err(ExecutionError::FunctionError {
 			function: "String.substring".to_owned(),
@@ -419,6 +433,8 @@ mod tests {
 			eval("'hello hello hello'.split(' ', -1)"),
 			json!(vec!["hello", "hello", "hello"])
 		);
+		assert_eq!(eval("'abc'.split('')"), json!(vec!["a", "b", "c"]));
+		assert_eq!(eval("'abc'.split('', 2)"), json!(vec!["a", "bc"]));
 
 		assert_eq!(eval("'tacocat'.substring(4)"), json!("cat"));
 		assert_eq!(eval("'tacocat'.substring(0, 4)"), json!("taco"));

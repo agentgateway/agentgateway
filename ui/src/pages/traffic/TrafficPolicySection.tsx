@@ -1,11 +1,9 @@
-import { Button, Tag } from 'antd';
+import { Button } from 'antd';
 import {
-	ArrowLeft,
 	Bot,
 	Braces,
 	Cable,
 	ChevronRight,
-	Clock3,
 	FileKey2,
 	Fingerprint,
 	GitBranch,
@@ -25,11 +23,20 @@ import {
 	Workflow
 } from 'lucide-react';
 import type { ComponentType } from 'react';
-import { useMemo, useState } from 'react';
+import { useContext, useId, useMemo, useState } from 'react';
 
 import { EditorValueContext } from '@/components/EditorContracts';
-import { Drawer, DrawerSaveButton, EmptyState, Tooltip, YamlBlock } from '@/components/Primitives';
+import {
+	Drawer,
+	DrawerChangedContext,
+	DrawerSaveButton,
+	EmptyState,
+	ReasonButton,
+	YamlBlock
+} from '@/components/Primitives';
+import { queryParam, writeQueryParam } from '@/drawerRouteState';
 import { PolicyEditorBody, type PolicyEditorKind, usePolicyRaw } from '@/policies/PolicyDrawer';
+import { PolicyRowContent } from '@/policies/PolicyRow';
 import { policyEnabled, policySummary, titleFromKey } from '@/policies/policyUtils';
 import { policyUi } from '@/policies/registry';
 import { useSchemaHelp } from '@/schemaHelp';
@@ -40,7 +47,8 @@ type TrafficPolicySchemaRoot =
 	| 'FilterOrPolicy'
 	| 'TCPFilterOrPolicy'
 	| 'LocalBackendPolicies'
-	| 'LocalTCPBackendPolicies';
+	| 'LocalTCPBackendPolicies'
+	| 'SimpleLocalBackendPolicies';
 
 type TrafficPolicyMeta = {
 	key: string;
@@ -59,7 +67,17 @@ const trafficPolicySections: Array<{ title: string; keys: string[] }> = [
 	{ title: 'Backend', keys: ['backendTLS', 'backendTunnel', 'backendAuth'] },
 	{
 		title: 'Security',
-		keys: ['cors', 'apiKey', 'basicAuth', 'jwtAuth', 'oidc', 'authorization', 'extAuthz', 'csrf']
+		keys: [
+			'requireAuthentication',
+			'cors',
+			'apiKey',
+			'basicAuth',
+			'jwtAuth',
+			'oidc',
+			'authorization',
+			'extAuthz',
+			'csrf'
+		]
 	},
 	{
 		title: 'Mutation',
@@ -75,7 +93,15 @@ const trafficPolicySections: Array<{ title: string; keys: string[] }> = [
 	},
 	{
 		title: 'Shaping',
-		keys: ['localRateLimit', 'remoteRateLimit', 'requestMirror', 'retry', 'timeout', 'buffer']
+		keys: [
+			'localRateLimit',
+			'remoteRateLimit',
+			'concurrencyLimit',
+			'requestMirror',
+			'retry',
+			'timeout',
+			'buffer'
+		]
 	},
 	{
 		title: 'AI',
@@ -96,10 +122,10 @@ const trafficPolicyTitles: Record<string, string> = {
 	mcpAuthentication: 'MCP authentication',
 	mcpAuthorization: 'MCP authorization',
 	mcpGuardrails: 'MCP guardrails',
-	requestHeaderModifier: 'Request headers',
+
 	requestMirror: 'Mirror',
 	requestRedirect: 'Redirect',
-	responseHeaderModifier: 'Response headers',
+
 	urlRewrite: 'URL rewrite'
 };
 
@@ -111,12 +137,9 @@ const trafficPolicyIcons: Record<string, ComponentType<{ size?: number }>> = {
 	backendAuth: LockKeyhole,
 	backendTLS: FileKey2,
 	backendTunnel: Cable,
-	basicAuth: LockKeyhole,
 	buffer: Server,
 	cors: Workflow,
-	csrf: Shield,
 	directResponse: Send,
-	extAuthz: ShieldCheck,
 	extProc: SlidersHorizontal,
 	health: RefreshCw,
 	inferenceRouting: GitBranch,
@@ -124,30 +147,40 @@ const trafficPolicyIcons: Record<string, ComponentType<{ size?: number }>> = {
 	localRateLimit: Timer,
 	mcpAuthentication: KeyRound,
 	mcpAuthorization: ShieldCheck,
-	mcpGuardrails: Shield,
 	oidc: Fingerprint,
 	remoteRateLimit: Braces,
-	requestHeaderModifier: SlidersHorizontal,
+
 	requestMirror: Network,
 	requestRedirect: Route,
-	responseHeaderModifier: SlidersHorizontal,
-	retry: RefreshCw,
-	timeout: Clock3,
-	transformations: Braces,
+
 	urlRewrite: Route
 };
 
 export function TrafficPolicySection(props: {
+	inline?: boolean;
 	title: string;
 	schemaRoot: TrafficPolicySchemaRoot;
 	policies?: Record<string, unknown> | null;
+	// Policies edited elsewhere in the enclosing form.
+	exclude?: string[];
 	onChange: (policies: Record<string, unknown> | null) => void;
 }) {
 	const help = useSchemaHelp();
-	const [drawerOpen, setDrawerOpen] = useState(false);
-	const [selected, setSelected] = useState<string | null>(null);
+	const instanceId = useId();
+	const markChanged = useContext(DrawerChangedContext);
+	const linkedPolicy = props.schemaRoot === 'LocalGatewayPolicy' ? queryParam('policy') : null;
+	const [drawerOpen, setDrawerOpen] = useState(Boolean(linkedPolicy));
+	const [selected, setSelected] = useState<string | null>(linkedPolicy);
+	function backToPolicies() {
+		if (linkedPolicy) writeQueryParam('policy', null, 'replace');
+		setSelected(null);
+	}
 	const catalog = useMemo(() => {
-		return help.objectProperties(['$defs', props.schemaRoot]).map(key => {
+		const exclude = new Set(props.exclude);
+		const keys = help
+			.objectProperties(['$defs', props.schemaRoot])
+			.filter(key => !exclude.has(key));
+		return keys.map(key => {
 			const ui = (
 				policyUi as Record<
 					string,
@@ -169,7 +202,7 @@ export function TrafficPolicySection(props: {
 				customEditor: ui?.customEditor
 			};
 		});
-	}, [help, props.schemaRoot]);
+	}, [help, props.schemaRoot, props.exclude]);
 	const items = useMemo(() => {
 		return catalog.map(policy => ({
 			...policy,
@@ -186,57 +219,74 @@ export function TrafficPolicySection(props: {
 		if (value === undefined || value === null) delete next[key];
 		else next[key] = value;
 		props.onChange(Object.keys(next).length ? next : null);
-		setSelected(null);
+		markChanged?.();
+		backToPolicies();
 	}
 
 	function closeDrawer() {
 		setDrawerOpen(false);
-		setSelected(null);
+		backToPolicies();
 	}
 
+	const policyCatalog = (
+		<TrafficPolicyCatalog
+			title={props.title}
+			grouped={grouped}
+			policies={props.policies}
+			onOpen={setSelected}
+		/>
+	);
 	return (
-		<section className="traffic-policy-section">
-			<Button
-				className="traffic-policy-summary"
-				type="text"
-				block
-				onClick={() => setDrawerOpen(true)}
-			>
-				<span className="policy-form-section-icon">
-					<Shield size={17} />
-				</span>
-				<span>
-					<strong>{props.title}</strong>
-					<small>
-						{enabled.length
-							? enabled
-									.map(policy => `${policy.title}${policy.summary ? `: ${policy.summary}` : ''}`)
-									.join(' · ')
-							: 'No policies configured'}
-					</small>
-				</span>
-				<ChevronRight size={17} />
-			</Button>
-
-			{drawerOpen && selectedMeta ? (
+		// Submits from the nested drawer reach enclosing forms through the portal.
+		<section
+			className={props.inline ? undefined : 'traffic-policy-section'}
+			onSubmit={event => event.stopPropagation()}
+		>
+			{props.inline ? (
+				policyCatalog
+			) : (
+				<Button
+					className="traffic-policy-summary"
+					type="text"
+					block
+					onClick={() => setDrawerOpen(true)}
+				>
+					<span className="policy-form-section-icon">
+						<Shield size={17} />
+					</span>
+					<span>
+						<strong>{props.title}</strong>
+						<small>
+							{enabled.length
+								? enabled
+										.map(policy => `${policy.title}${policy.summary ? `: ${policy.summary}` : ''}`)
+										.join(' · ')
+								: 'No policies configured'}
+						</small>
+					</span>
+					<ChevronRight size={17} />
+				</Button>
+			)}
+			{selectedMeta ? (
 				<TrafficPolicyEditorDrawer
 					key={selectedMeta.key}
-					formId={`traffic-policy-editor-${sanitizePolicyFormId(props.schemaRoot)}-${sanitizePolicyFormId(selectedMeta.key)}`}
+					formId={`traffic-policy-editor-${sanitizePolicyFormId(instanceId)}-${sanitizePolicyFormId(props.schemaRoot)}-${sanitizePolicyFormId(selectedMeta.key)}`}
 					policy={selectedMeta}
 					schemaRoot={props.schemaRoot}
 					policies={props.policies}
-					onBack={() => setSelected(null)}
+					onBack={backToPolicies}
 					onClose={closeDrawer}
 					onSave={value => setPolicy(selectedMeta.key, value)}
 				/>
 			) : drawerOpen ? (
-				<Drawer key="catalog" title={props.title} variant="nested" onClose={closeDrawer}>
-					<TrafficPolicyCatalog
-						title={props.title}
-						grouped={grouped}
-						policies={props.policies}
-						onOpen={setSelected}
-					/>
+				<Drawer
+					key="catalog"
+					title={props.title}
+					variant="nested"
+					onBack={closeDrawer}
+					onClose={closeDrawer}
+				>
+					{policyCatalog}
 				</Drawer>
 			) : null}
 		</section>
@@ -258,9 +308,16 @@ function TrafficPolicyCatalog(props: {
 						key={section.title}
 					>
 						<h3>{section.title}</h3>
-						<div className="traffic-policy-catalog-grid">
-							{section.policies.map(policy => (
-								<TrafficPolicyTile key={policy.key} policy={policy} onOpen={props.onOpen} />
+						<div className="policy-list">
+							{section.policies.map(({ key, ...policy }) => (
+								<button
+									key={key}
+									type="button"
+									className={policy.enabled ? 'policy-row enabled' : 'policy-row'}
+									onClick={() => props.onOpen(key)}
+								>
+									<PolicyRowContent {...policy} />
+								</button>
 							))}
 						</div>
 					</section>
@@ -278,30 +335,6 @@ function TrafficPolicyCatalog(props: {
 				</details>
 			) : null}
 		</div>
-	);
-}
-
-function TrafficPolicyTile(props: { policy: TrafficPolicyItem; onOpen: (key: string) => void }) {
-	const Icon = props.policy.icon;
-	return (
-		<Button
-			className={
-				props.policy.enabled ? 'traffic-policy-list-item enabled' : 'traffic-policy-list-item'
-			}
-			block
-			onClick={() => props.onOpen(props.policy.key)}
-		>
-			<span className="policy-icon">
-				<Icon size={17} />
-			</span>
-			<span>
-				<strong>{props.policy.title}</strong>
-				<small>{props.policy.summary || props.policy.description}</small>
-			</span>
-			<Tag color={props.policy.enabled ? 'success' : undefined}>
-				{props.policy.enabled ? 'enabled' : 'disabled'}
-			</Tag>
-		</Button>
 	);
 }
 
@@ -325,27 +358,20 @@ function TrafficPolicyEditorDrawer(props: {
 		<Drawer
 			title={props.policy.title}
 			variant="nested"
+			backLabel="Back to policies"
+			onBack={props.onBack}
 			onClose={props.onClose}
 			raw={props.policy.customEditor ? policy.raw : undefined}
 			headerActions={
-				<>
-					<Tooltip content="Back to policies">
-						<Button
-							aria-label="Back to policies"
-							icon={<ArrowLeft size={17} />}
-							onClick={props.onBack}
-						/>
-					</Tooltip>
-					<Tooltip content={enabled ? 'Delete policy' : 'Policy is not enabled'}>
-						<Button
-							danger
-							aria-label="Delete policy"
-							disabled={!enabled}
-							icon={<Trash2 size={17} />}
-							onClick={() => props.onSave(null)}
-						/>
-					</Tooltip>
-				</>
+				enabled && (
+					<ReasonButton
+						danger
+						aria-label="Delete policy"
+						tooltip="Delete policy"
+						icon={<Trash2 size={17} />}
+						onClick={() => props.onSave(null)}
+					/>
+				)
 			}
 			footer={
 				<DrawerSaveButton onClick={policy.submit}>

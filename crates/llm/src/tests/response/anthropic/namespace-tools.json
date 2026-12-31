@@ -1,0 +1,32 @@
+{
+  "id": "msg_01NamespaceToolsReply0001",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-sonnet-4-5",
+  "content": [
+    {
+      "type": "tool_use",
+      "id": "toolu_1",
+      "name": "mcp__node_repl__js",
+      "input": { "code": "3 + 3" }
+    },
+    {
+      "type": "tool_use",
+      "id": "toolu_2",
+      "name": "other_kernel__js",
+      "input": { "code": "4 + 4" }
+    },
+    {
+      "type": "tool_use",
+      "id": "toolu_3",
+      "name": "finish",
+      "input": {}
+    }
+  ],
+  "stop_reason": "tool_use",
+  "stop_sequence": null,
+  "usage": {
+    "input_tokens": 120,
+    "output_tokens": 40
+  }
+}
