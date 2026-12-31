@@ -3,7 +3,7 @@
 //! token at another. Each backend auth policy that uses this flow (such as `crossAppAccess`)
 //! keeps its own configuration API and builds a [`GrantChain`] with its [`GrantProfile`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use tracing::warn;
@@ -18,7 +18,9 @@ use crate::http::auth::AuthorizationLocation;
 use crate::types::agent::{
 	SimpleBackendReferenceWithPolicies, SimpleBackendReferenceWithPoliciesAndPath,
 };
-use crate::types::agent_xds::{Diagnostics, backend_policies_from_proto, resolve_simple_reference};
+use crate::types::agent_xds::{
+	Diagnostics, backend_policies_from_proto, permissive_cel_expression_arc, resolve_simple_reference,
+};
 use crate::types::proto::{ProtoError, agent};
 
 /// The grant a chain requests and redeems. The profile decides what the first exchange asks for,
@@ -118,17 +120,44 @@ pub(super) struct GrantEndpoint {
 	pub(super) additional_params: BTreeMap<String, Arc<cel::Expression>>,
 }
 
+/// Fields of a grant chain token endpoint, as an xDS policy sends them.
+pub(super) struct GrantEndpointProto<'a> {
+	pub(super) token_endpoint: Option<&'a agent::BackendReference>,
+	pub(super) token_endpoint_path: Option<String>,
+	pub(super) client_auth: Option<agent::OAuthClientAuth>,
+	pub(super) inline_policies: &'a [agent::BackendPolicySpec],
+	pub(super) additional_params: HashMap<String, String>,
+}
+
 impl GrantEndpoint {
+	/// Converts an xDS token endpoint. `field` names the endpoint in diagnostics, such as
+	/// `crossAppAccess.identityProvider`.
 	pub(super) fn from_proto(
-		token_endpoint: Option<&agent::BackendReference>,
-		token_endpoint_path: Option<String>,
-		client_auth: Option<agent::OAuthClientAuth>,
-		inline_policies: &[agent::BackendPolicySpec],
+		endpoint: GrantEndpointProto<'_>,
+		field: &str,
 		diagnostics: &mut Diagnostics,
 	) -> Result<Self, ProtoError> {
+		let GrantEndpointProto {
+			token_endpoint,
+			token_endpoint_path,
+			client_auth,
+			inline_policies,
+			additional_params,
+		} = endpoint;
 		let token_endpoint = token_endpoint.ok_or(ProtoError::MissingRequiredField)?;
 		let client_auth = client_auth.map(TryInto::try_into).transpose()?;
 		let policies = backend_policies_from_proto(inline_policies, diagnostics)?;
+		let additional_params = additional_params
+			.into_iter()
+			.map(|(key, expression)| {
+				let expression = permissive_cel_expression_arc(
+					diagnostics,
+					format!("{field}.additionalParams.{key}"),
+					expression,
+				);
+				(key, expression)
+			})
+			.collect();
 		Ok(Self {
 			target: SimpleBackendReferenceWithPoliciesAndPath {
 				target: SimpleBackendReferenceWithPolicies {
@@ -139,8 +168,7 @@ impl GrantEndpoint {
 			},
 			path: token_endpoint_path.unwrap_or_default(),
 			client_auth,
-			// Not carried over xDS yet.
-			additional_params: BTreeMap::new(),
+			additional_params,
 		})
 	}
 }

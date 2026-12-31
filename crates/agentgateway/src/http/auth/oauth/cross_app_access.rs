@@ -6,7 +6,9 @@ use tracing::warn;
 #[cfg(feature = "schema")]
 use super::TokenCacheConfig;
 use super::cache::InMemoryTokenCache;
-use super::grant::{self, GrantChain, GrantEndpoint, GrantPolicy, GrantProfile};
+use super::grant::{
+	self, GrantChain, GrantEndpoint, GrantEndpointProto, GrantPolicy, GrantProfile,
+};
 use super::{
 	OAuthClientAuth, OAuthTokenExchangeAuth, OAuthTokenType, TokenSpec, default_token_cache,
 	deserialize_token_cache, proto_token_type, token_cache_from_proto,
@@ -112,6 +114,19 @@ pub enum CrossAppAccessProfile {
 impl CrossAppAccessProfile {
 	fn is_default(&self) -> bool {
 		*self == Self::default()
+	}
+}
+
+impl CrossAppAccessProfile {
+	fn from_proto(profile: i32) -> Result<Self, ProtoError> {
+		use agent::cross_app_access_auth::Profile;
+		match Profile::try_from(profile) {
+			Ok(Profile::Unspecified | Profile::IdJag) => Ok(Self::IdJag),
+			Ok(Profile::IdentityChaining) => Ok(Self::IdentityChaining),
+			Err(_) => Err(ProtoError::EnumParse(
+				"unknown crossAppAccess profile".into(),
+			)),
+		}
 	}
 }
 
@@ -276,14 +291,18 @@ impl CrossAppAccessAuth {
 			None => None,
 		};
 		let config = CrossAppAccessAuthConfig {
-			identity_provider: CrossAppAccessEndpoint::from_proto(t.identity_provider, diagnostics)?,
+			identity_provider: CrossAppAccessEndpoint::from_proto(
+				t.identity_provider,
+				"crossAppAccess.identityProvider",
+				diagnostics,
+			)?,
 			resource_authorization_server: CrossAppAccessEndpoint::from_proto(
 				t.resource_authorization_server,
+				"crossAppAccess.resourceAuthorizationServer",
 				diagnostics,
 			)?,
 			audience: t.audience,
-			// TODO(mk): Carry the grant profile through xDS.
-			profile: CrossAppAccessProfile::IdJag,
+			profile: CrossAppAccessProfile::from_proto(t.profile)?,
 			resources: t.resources,
 			scopes: t.scopes,
 			access_token_scopes: t.access_token_scopes.map(|scopes| scopes.values),
@@ -319,6 +338,7 @@ pub(super) struct CrossAppAccessEndpoint {
 impl CrossAppAccessEndpoint {
 	fn from_proto(
 		t: Option<agent::cross_app_access_auth::Endpoint>,
+		field: &str,
 		diagnostics: &mut Diagnostics,
 	) -> Result<Self, ProtoError> {
 		let t = t.ok_or(ProtoError::MissingRequiredField)?;
@@ -326,10 +346,14 @@ impl CrossAppAccessEndpoint {
 			return Err(ProtoError::MissingRequiredField);
 		}
 		let endpoint = GrantEndpoint::from_proto(
-			t.token_endpoint.as_ref(),
-			t.token_endpoint_path,
-			t.client_auth,
-			&t.inline_policies,
+			GrantEndpointProto {
+				token_endpoint: t.token_endpoint.as_ref(),
+				token_endpoint_path: t.token_endpoint_path,
+				client_auth: t.client_auth,
+				inline_policies: &t.inline_policies,
+				additional_params: t.additional_params,
+			},
+			field,
 			diagnostics,
 		)?;
 		Self::try_from_grant_endpoint(endpoint, "endpoint").map_err(ProtoError::Generic)

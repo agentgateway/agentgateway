@@ -105,6 +105,34 @@ warns at load time.
   was accepted, so the problem is on the gateway's side). The reason is logged at debug level
   in `agentgateway::http::auth::oauth`.
 
+On Kubernetes, the same policy is an `AgentgatewayPolicy` (or a policy on an
+`AgentgatewayBackend`). Endpoints take a `url` or a `backendRef`, and `clientAuth` reads its
+secret from a Kubernetes `Secret`:
+
+```yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: tickets-wag
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: tickets
+  backend:
+    auth:
+      workloadAuthorizationGrant:
+        workloadIdentityProvider:
+          url: https://wip.platform.example/token
+        authorizationServer:
+          url: https://as.saas.example/token
+        audience: https://as.saas.example
+        resources:
+        - https://api.saas.example
+        scopes:
+        - tickets:read
+```
+
 ### The workload sends a WAG
 
 If the workload already has a WAG for the authorization server, the gateway only has to present
