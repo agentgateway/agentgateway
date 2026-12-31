@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use agent_core::strng;
 use base64::Engine;
@@ -166,7 +166,8 @@ impl Writer<'_> {
 		});
 	}
 
-	fn messages(&mut self, history: Vec<Item>) -> Result<Vec<messages::Message>, AIError> {
+	fn messages(&mut self, mut history: Vec<Item>) -> Result<Vec<messages::Message>, AIError> {
+		normalize_tool_ids(&mut history);
 		let mut out = Vec::new();
 		for Turn { side, items } in turns(history) {
 			let (role, content) = match side {
@@ -647,6 +648,42 @@ impl Writer<'_> {
 		if ttl.is_some() {
 			self.dropped.unsupported(path);
 		}
+	}
+}
+
+fn normalize_tool_ids(history: &mut [Item]) {
+	const PREFIX: &str = "tool_call_";
+	let mut reserved = HashSet::new();
+	let mut invalid = Vec::new();
+	for item in history {
+		let id = match &mut item.kind {
+			ItemKind::ToolCall { id, .. } | ItemKind::ToolResult { call_id: id, .. } => id,
+			_ => continue,
+		};
+		if id.is_empty()
+			|| !id
+				.bytes()
+				.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+		{
+			invalid.push(id);
+		} else if id.starts_with(PREFIX) {
+			reserved.insert(id.as_str());
+		}
+	}
+
+	let mut replacements = HashMap::new();
+	let mut next = 0usize;
+	for id in invalid {
+		let replacement = replacements.entry(std::mem::take(id)).or_insert_with(|| {
+			loop {
+				let candidate = format!("{PREFIX}{next}");
+				next += 1;
+				if !reserved.contains(candidate.as_str()) {
+					break candidate;
+				}
+			}
+		});
+		*id = replacement.clone();
 	}
 }
 

@@ -163,6 +163,48 @@ fn drops_gemini_signature_for_messages() {
 	);
 }
 
+#[test]
+fn messages_remaps_invalid_tool_ids_and_pairs_out_of_order_results() {
+	let ids = [
+		"call_1__thought__AbC1/x+Yz==",
+		"call_1__thought__AbC1+x/Yz==",
+		"工具",
+		"",
+		"tool_call_0",
+		"call-A_1",
+	];
+	let calls = ids.map(|id| {
+		json!({
+			"type": "function", "id": id, "function": {"name": "lookup", "arguments": "{}"}
+		})
+	});
+	let mut messages = vec![
+		json!({"role": "user", "content": "weather?"}),
+		json!({"role": "assistant", "tool_calls": calls}),
+	];
+	for id in ids.iter().rev() {
+		messages.push(json!({"role": "tool", "tool_call_id": id, "content": "sunny"}));
+	}
+	let (request, _) = completions_to_messages(json!({
+		"model": "claude-sonnet-4-5", "messages": messages,
+	}))
+	.expect("translates");
+	let wire = serde_json::to_value(request).expect("messages request serializes");
+	let calls = &wire["messages"][1]["content"];
+	let results = &wire["messages"][2]["content"];
+	let valid = regex::Regex::new("^[a-zA-Z0-9_-]+$").unwrap();
+	let mut seen = std::collections::HashSet::new();
+	for (i, original) in ids.iter().enumerate() {
+		let id = calls[i]["id"].as_str().expect("tool use id");
+		assert!(valid.is_match(id), "invalid tool use id {id}");
+		assert!(seen.insert(id), "duplicate tool use id {id}");
+		assert_eq!(results[ids.len() - 1 - i]["tool_use_id"], id);
+		if valid.is_match(original) {
+			assert_eq!(id, *original);
+		}
+	}
+}
+
 /// Chat Completions takes one assistant message per turn, so consecutive assistant entries join.
 #[test]
 fn joins_consecutive_assistant_messages_for_completions() {
