@@ -251,6 +251,9 @@ fn token_endpoint_auth(client: &ClientConfig) -> Option<TokenEndpointAuth> {
 		OAuthClientAuthMethod::ClientSecretBasic { .. } => Some(TokenEndpointAuth::ClientSecretBasic),
 		OAuthClientAuthMethod::ClientSecretPost { .. } => Some(TokenEndpointAuth::ClientSecretPost),
 		OAuthClientAuthMethod::PrivateKeyJwt(_) => None,
+		OAuthClientAuthMethod::ClientSecretJwt(_) => {
+			unreachable!("clientSecretJwt is only available for standalone client credentials")
+		},
 	}
 }
 

@@ -69,12 +69,49 @@ pub(crate) fn signing_alg_from_proto(alg: i32) -> Option<JwtSigningAlg> {
 	}
 }
 
+#[apply(schema_enum!)]
+#[derive(Default)]
+pub(super) enum JwtHmacAlg {
+	#[default]
+	#[serde(rename = "HS256")]
+	Hs256,
+	#[serde(rename = "HS384")]
+	Hs384,
+	#[serde(rename = "HS512")]
+	Hs512,
+}
+
+impl JwtHmacAlg {
+	fn parameters(self) -> (Algorithm, usize) {
+		match self {
+			Self::Hs256 => (Algorithm::HS256, 32),
+			Self::Hs384 => (Algorithm::HS384, 48),
+			Self::Hs512 => (Algorithm::HS512, 64),
+		}
+	}
+
+	pub(super) fn header(self) -> Header {
+		Header::new(self.parameters().0)
+	}
+}
+
 #[derive(Clone)]
 pub(crate) struct SigningKey(EncodingKey);
 
 impl SigningKey {
 	pub(crate) fn from_pem(alg: JwtSigningAlg, pem: &[u8]) -> anyhow::Result<Self> {
 		alg.encoding_key(pem).map(Self)
+	}
+
+	pub(super) fn from_hmac_secret(alg: JwtHmacAlg, secret: &[u8]) -> anyhow::Result<Self> {
+		let (algorithm, min_bytes) = alg.parameters();
+		anyhow::ensure!(
+			secret.len() >= min_bytes,
+			"{algorithm:?} requires a client secret of at least {min_bytes} bytes"
+		);
+		EncodingKey::from_secret(secret)
+			.map(Self)
+			.context("failed to load HMAC signing key")
 	}
 
 	pub(crate) fn encode<T: Serialize>(

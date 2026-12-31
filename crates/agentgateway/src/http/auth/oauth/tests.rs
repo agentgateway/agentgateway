@@ -3781,3 +3781,134 @@ fn client_credentials_rejects_public_client() {
 		"unexpected error: {err}"
 	);
 }
+
+#[rstest]
+#[case(None, jsonwebtoken::Algorithm::HS256, 32)]
+#[case(Some("HS256"), jsonwebtoken::Algorithm::HS256, 32)]
+#[case(Some("HS384"), jsonwebtoken::Algorithm::HS384, 48)]
+#[case(Some("HS512"), jsonwebtoken::Algorithm::HS512, 64)]
+#[tokio::test]
+async fn client_credentials_client_secret_jwt_authenticates(
+	#[case] alg: Option<&str>,
+	#[case] expected_alg: jsonwebtoken::Algorithm,
+	#[case] min_bytes: usize,
+) {
+	use jsonwebtoken::{DecodingKey, Validation};
+
+	crate::crypto::jwt::init();
+	let mock = MockServer::start().await;
+	Mock::given(method("POST"))
+		.and(path("/oauth/token"))
+		.respond_with(ResponseTemplate::new(200).set_body_json(json!({
+			"access_token": "m2m-token",
+			"token_type": "Bearer"
+		})))
+		.expect(2)
+		.mount(&mock)
+		.await;
+
+	let secret = "x".repeat(min_bytes);
+	let audience = format!("{}/oauth/token", mock.uri());
+	let mut config = json!({
+		"host": audience,
+		"clientAuth": {
+			"method": "clientSecretJwt",
+			"clientId": "gateway-client",
+			"clientSecret": "x".repeat(min_bytes - 1),
+			"assertionAudience": audience,
+		},
+		"scopes": ["tickets:read"],
+		"cache": {"maxEntries": 0},
+	});
+	if let Some(alg) = alg {
+		config["clientAuth"]["alg"] = json!(alg);
+	}
+	let err = serde_json::from_value::<OAuthClientCredentialsAuth>(config.clone()).unwrap_err();
+	assert!(err.to_string().contains(&format!(
+		"{expected_alg:?} requires a client secret of at least {min_bytes} bytes"
+	)));
+
+	config["clientAuth"]["clientSecret"] = json!(secret);
+	let cc: OAuthClientCredentialsAuth = serde_json::from_value(config).unwrap();
+	cc.validate_load().unwrap();
+	assert!(!format!("{:?}", cc.client_auth).contains(&secret));
+	assert!(
+		!serde_json::to_string(&cc.client_auth)
+			.unwrap()
+			.contains(&secret)
+	);
+
+	let auth = crate::http::auth::BackendAuth::new(
+		crate::http::auth::BackendAuthKind::OAuthClientCredentials(Box::new(cc)),
+	);
+	for _ in 0..2 {
+		let mut req = incoming_request();
+		crate::http::auth::apply_backend_auth(&backend_info(), &auth, &mut req)
+			.await
+			.unwrap();
+		assert_eq!(
+			req.headers()[::http::header::AUTHORIZATION],
+			"Bearer m2m-token"
+		);
+	}
+
+	let mut validation = Validation::new(expected_alg);
+	validation.set_audience(&[&audience]);
+	validation.set_issuer(&["gateway-client"]);
+	validation.sub = Some("gateway-client".into());
+	let key = DecodingKey::from_secret(secret.as_bytes()).unwrap();
+	let requests = mock.received_requests().await.unwrap();
+	let mut ids = Vec::new();
+	for request in requests {
+		assert!(!request.headers.contains_key(::http::header::AUTHORIZATION));
+		let form: HashMap<_, _> = form_urlencoded::parse(&request.body).collect();
+		assert_eq!(form["grant_type"], "client_credentials");
+		assert_eq!(form["scope"], "tickets:read");
+		assert_eq!(form["client_id"], "gateway-client");
+		assert_eq!(
+			form["client_assertion_type"],
+			CLIENT_ASSERTION_TYPE_JWT_BEARER
+		);
+		assert!(!form.contains_key("client_secret"));
+		let jwt = jsonwebtoken::decode::<serde_json::Value>(
+			form["client_assertion"].as_bytes(),
+			&key,
+			&validation,
+		)
+		.unwrap();
+		assert_eq!(jwt.header.alg, expected_alg);
+		assert_eq!(
+			jwt.claims["exp"].as_u64().unwrap() - jwt.claims["iat"].as_u64().unwrap(),
+			310
+		);
+		ids.push(jwt.claims["jti"].as_str().unwrap().to_owned());
+	}
+	assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
+fn client_credentials_client_secret_jwt_validates_config() {
+	let client_auth = json!({
+		"method": "clientSecretJwt",
+		"clientId": "gateway-client",
+		"clientSecret": "test-only-client-secret-32-bytes",
+		"assertionAudience": "https://idp.example.com/oauth/token"
+	});
+	assert!(serde_json::from_value::<OAuthClientAuth>(client_auth.clone()).is_err());
+	let mut config = json!({
+		"host": "https://idp.example.com/oauth/token",
+		"clientAuth": client_auth,
+	});
+
+	config["clientAuth"]["assertionAudience"] = json!("");
+	let cc = serde_json::from_value::<OAuthClientCredentialsAuth>(config.clone()).unwrap();
+	assert!(
+		cc.validate_load()
+			.unwrap_err()
+			.contains("assertion_audience")
+	);
+
+	config["clientAuth"]["assertionAudience"] = json!("https://idp.example.com/oauth/token");
+	config["clientAuth"]["alg"] = json!("RS256");
+	assert!(serde_json::from_value::<OAuthClientCredentialsAuth>(config).is_err());
+}
