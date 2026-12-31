@@ -1763,6 +1763,12 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 		(original != null && request != null && original !== request) ||
 		(response != null && request != null && response !== request);
 	const userAgent = stringValue(attributeValue(props.entry.attributes, 'user_agent.name'));
+	const reasoningEffort = stringValue(
+		attributeValue(props.entry.attributes, 'gen_ai.request.reasoning.level')
+	);
+	const serviceTier = stringValue(
+		attributeValue(props.entry.attributes, 'gen_ai.response.service_tier')
+	);
 	const trajectoryAnchors = trajectory.map(event => event.anchorId).join('|');
 
 	function jumpToConversation(anchorId: string) {
@@ -1856,6 +1862,8 @@ function LlmLogDetailView(props: LogDetailViewProps) {
 						{!hasRouting ? <LogField label="Model" value={primaryModel} mono /> : null}
 						{provider ? <LogField label="Provider" value={providerDisplayName(provider)} /> : null}
 						<LogField label="Operation" value={props.entry.genAi.operationName ?? 'unknown'} />
+						{reasoningEffort ? <LogField label="Reasoning effort" value={reasoningEffort} /> : null}
+						{serviceTier ? <LogField label="Service tier" value={serviceTier} /> : null}
 						<LogField label="HTTP status" value={String(props.entry.httpStatus ?? 'n/a')} />
 						{userAgent ? <LogField label="Client" value={userAgent} /> : null}
 						{identity.user ? <LogField label="User" value={identity.user} /> : null}

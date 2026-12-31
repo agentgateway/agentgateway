@@ -410,6 +410,18 @@ pub enum ReasoningEffort {
 }
 
 impl ReasoningEffort {
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Self::None => "none",
+			Self::Minimal => "minimal",
+			Self::Low => "low",
+			Self::Medium => "medium",
+			Self::High => "high",
+			Self::Xhigh => "xhigh",
+			Self::Max => "max",
+		}
+	}
+
 	/// Parses a provider effort or thinking level. Unknown values are None.
 	pub fn parse(effort: &str) -> Option<Self> {
 		Some(match effort.to_ascii_lowercase().as_str() {
@@ -426,17 +438,10 @@ impl ReasoningEffort {
 }
 
 fn reasoning_effort_to_value(effort: &Option<ReasoningEffort>) -> ::cel::Value<'_> {
-	let effort = match effort {
-		None => return ::cel::Value::Null,
-		Some(ReasoningEffort::None) => "none",
-		Some(ReasoningEffort::Minimal) => "minimal",
-		Some(ReasoningEffort::Low) => "low",
-		Some(ReasoningEffort::Medium) => "medium",
-		Some(ReasoningEffort::High) => "high",
-		Some(ReasoningEffort::Xhigh) => "xhigh",
-		Some(ReasoningEffort::Max) => "max",
-	};
-	::cel::Value::String(effort.into())
+	match effort {
+		None => ::cel::Value::Null,
+		Some(effort) => ::cel::Value::String(effort.as_str().into()),
+	}
 }
 
 impl PartialEq for LLMRequestParams {

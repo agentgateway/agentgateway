@@ -43,6 +43,18 @@ pub enum PricingTier {
 }
 
 impl PricingTier {
+	pub fn as_str(&self) -> &str {
+		match self {
+			Self::Standard => "standard",
+			Self::Flex => "flex",
+			Self::Priority => "priority",
+			Self::Reserved => "reserved",
+			Self::Ultrafast => "ultrafast",
+			Self::Fast => "fast",
+			Self::Unknown(value) => value,
+		}
+	}
+
 	/// Normalizes a provider-reported service tier. Unknown tiers are None.
 	pub fn detect(provider: &str, service_tier: &str) -> Option<Self> {
 		let tier = match (provider, service_tier) {

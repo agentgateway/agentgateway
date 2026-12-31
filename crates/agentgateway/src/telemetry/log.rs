@@ -2142,7 +2142,7 @@ impl Drop for DropOnLog {
 					ateattr::ATE_ROUTER_ROUTE_DURATION,
 					route_duration.map(Into::into),
 				),
-				// OpenTelemetry Gen AI Semantic Conventions v1.40.0
+				// OpenTelemetry Gen AI Semantic Conventions
 				("gen_ai.operation.name", operation_name.map(Into::into)),
 				(
 					"gen_ai.provider.name",
@@ -2173,6 +2173,13 @@ impl Drop for DropOnLog {
 						.as_ref()
 						.and_then(|l| l.finish_reasons.as_ref())
 						.map(ValueBag::capture_serde1),
+				),
+				(
+					"gen_ai.response.service_tier",
+					llm_response
+						.as_ref()
+						.and_then(|l| l.service_tier.as_ref())
+						.map(|tier| tier.as_str().into()),
 				),
 				("agw.ai.original_model", log.original_model.untrusted()),
 				("gen_ai.usage.input_tokens", input_tokens.map(Into::into)),
@@ -2280,6 +2287,14 @@ impl Drop for DropOnLog {
 						.as_ref()
 						.and_then(|l| l.params.top_p)
 						.map(Into::into),
+				),
+				(
+					"gen_ai.request.reasoning.level",
+					log
+						.llm_request
+						.as_ref()
+						.and_then(|l| l.params.reasoning_effort)
+						.map(|effort| effort.as_str().into()),
 				),
 				(
 					"gen_ai.request.max_tokens",
