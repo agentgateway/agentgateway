@@ -1,0 +1,14 @@
+# Merge into an existing authenticated MCP gateway. Same network namespace as the Collector.
+frontendPolicies:
+  tracing:
+    host: 127.0.0.1:4318
+    protocol: http
+    randomSampling: true
+    # CEL evaluates response fields at trace completion. Only the
+    # private collector sees the recipient, never the subject/body.
+    attributes:
+      kyde.to: mcp.tool.arguments.to
+      kyde.error: >-
+        has(mcp.tool.error) && mcp.tool.error != null ? "true" :
+        has(mcp.tool.result) && mcp.tool.result != null ?
+        (has(mcp.tool.result.isError) && mcp.tool.result.isError ? "true" : "false") : "unknown"
