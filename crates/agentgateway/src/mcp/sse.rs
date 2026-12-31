@@ -14,6 +14,7 @@ use crate::mcp::handler::RelayInputs;
 use crate::mcp::session;
 use crate::mcp::session::SessionManager;
 use crate::proxy::ProxyError;
+use crate::proxy::activation::{ActivationStart, ContinuedSession};
 use crate::*;
 
 pub struct LegacySSEService {
@@ -57,7 +58,7 @@ impl LegacySSEService {
 			return mcp::Error::InvalidSessionIdQuery.into();
 		};
 		let limit = http::buffer_limit(&request);
-		let (part, body) = request.into_parts();
+		let (mut part, body) = request.into_parts();
 		let bytes = body.into_bytes(limit).await.map_err(|e| {
 			if agent_http::is_length_limit_error(&e) {
 				mcp::Error::PayloadTooLarge(limit)
@@ -68,6 +69,7 @@ impl LegacySSEService {
 		let message = serde_json::from_slice::<ClientJsonRpcMessage>(&bytes)
 			.map_err(|err| mcp::Error::Deserialize(http::Error::new(err)))?;
 		mcp::validate_client_message(&message)?;
+		part.extensions.insert(ActivationStart::default());
 		let mut ctx = crate::mcp::upstream::IncomingRequestContext::new(&part);
 		*ctx.request.body_mut() = Some(bytes);
 
@@ -83,6 +85,9 @@ impl LegacySSEService {
 		// Here, we wait until the InitializeRequest is sent, and then establish the GET stream once it is.
 		let is_init = matches!(&message, ClientJsonRpcMessage::Request(r) if matches!(&r.request, &ClientRequest::InitializeRequest(_)));
 		let init_parts = if is_init { Some(part.clone()) } else { None };
+		if !is_init {
+			ctx.extensions_mut().insert(ContinuedSession);
+		}
 		let resp = session.send(ctx, message).await?;
 		if is_init {
 			trace!("received initialize request, establishing get stream");

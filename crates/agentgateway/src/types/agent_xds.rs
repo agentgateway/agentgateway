@@ -2810,8 +2810,31 @@ fn backend_policy_from_proto(
 				"retry is not supported for this backend".to_string(),
 			));
 		},
+		Some(bps::Kind::Activation(_)) => {
+			return Err(ProtoError::Generic(
+				"activation is only supported as a policy targeting a service or route".to_string(),
+			));
+		},
 		None => return Err(ProtoError::MissingRequiredField),
 	})
+}
+
+fn activation_from_proto(
+	a: &proto::agent::backend_policy_spec::Activation,
+) -> Result<crate::proxy::activation::Policy, ProtoError> {
+	let policy = crate::proxy::activation::Policy {
+		max_wait: a
+			.max_wait
+			.ok_or(ProtoError::MissingRequiredField)?
+			.try_into()?,
+		max_pending_requests: std::num::NonZeroU32::new(a.max_pending_requests).ok_or_else(|| {
+			ProtoError::Generic("activation.maxPendingRequests must be at least 1".to_string())
+		})?,
+	};
+	policy
+		.validate()
+		.map_err(|e| ProtoError::Generic(e.to_string()))?;
+	Ok(policy)
 }
 
 /// Converts the inline policies of an HTTP callout that supports retries. With `skip_invalid`,
@@ -4403,9 +4426,14 @@ pub(crate) fn targeted_policy_from_proto(
 			oidc_cookie_encoder,
 			diagnostics,
 		)?),
-		Some(pol::Kind::Backend(spec)) => {
-			PolicyType::Backend(backend_policy_from_proto(spec, diagnostics)?)
-		},
+		Some(pol::Kind::Backend(spec)) => PolicyType::Backend(match &spec.kind {
+			Some(proto::agent::backend_policy_spec::Kind::Activation(a)) => {
+				crate::proxy::activation::validate_target(&target)
+					.map_err(|e| ProtoError::Generic(e.to_string()))?;
+				BackendTrafficPolicy::Activation(activation_from_proto(a)?)
+			},
+			_ => backend_policy_from_proto(spec, diagnostics)?,
+		}),
 		Some(pol::Kind::Frontend(spec)) => {
 			PolicyType::Frontend(frontend_policy_from_proto(spec, diagnostics)?)
 		},
@@ -4930,6 +4958,10 @@ fn convert_header_match(
 		.collect::<Result<Vec<_>, _>>()?;
 	Ok(headers)
 }
+
+#[cfg(test)]
+#[path = "agent_xds_activation_tests.rs"]
+mod activation_tests;
 
 #[cfg(test)]
 mod tests {

@@ -34,7 +34,7 @@ use crate::types::agent::{
 	Bind, BindKey, BindProtocol, BindSnapshot, FrontendPolicy, JwtAuthentication, Listener,
 	ListenerKey, ListenerName, ListenerSet, McpAuthentication, PolicyInheritance, PolicyKey,
 	PolicyTarget, Route, RouteBackendReference, RouteGroupKey, RouteKey, RouteName, RouteSet,
-	TCPRoute, TCPRouteSet, TargetedPolicy, TrafficPolicy, UDPRoute,
+	SimpleBackend, TCPRoute, TCPRouteSet, TargetedPolicy, TrafficPolicy, UDPRoute,
 };
 use crate::types::agent_xds::Diagnostics;
 use crate::types::discovery::NamespacedHostname;
@@ -322,6 +322,8 @@ pub struct BackendPolicies {
 
 	pub health: Option<health::Policy>,
 
+	pub activation: Option<crate::proxy::activation::Policy>,
+
 	/// Internal-only override for destination endpoint selection.
 	/// Used for stateful MCP routing (session affinity).
 	/// Not exposed through config - set programmatically only.
@@ -379,6 +381,7 @@ impl BackendPolicies {
 			transformation: other.transformation.or(self.transformation),
 			session_affinity: other.session_affinity.or(self.session_affinity),
 			health: other.health.or(self.health),
+			activation: other.activation.or(self.activation),
 			override_dest: other.override_dest.or(self.override_dest),
 		}
 	}
@@ -1382,6 +1385,32 @@ impl Store {
 		)
 	}
 
+	pub(crate) fn mcp_target_activation(
+		&self,
+		inherited: Option<crate::proxy::activation::Policy>,
+		backend: Option<&SimpleBackend>,
+	) -> Option<crate::proxy::activation::Policy> {
+		let backend @ SimpleBackend::Service(..) = backend? else {
+			return None;
+		};
+		let target = backend.target();
+		let policies = [target.clone(), target.strip_section()]
+			.into_iter()
+			.flat_map(|target| self.policies_for_target_oldest_first(&PolicyTargetRef::Backend(target)))
+			.filter_map(|p| p.policy.as_backend());
+		let mut activation = inherited;
+		for policy in policies {
+			match policy {
+				BackendTrafficPolicy::InferenceRouting(_) => return None,
+				BackendTrafficPolicy::Activation(p) => {
+					activation.get_or_insert(*p);
+				},
+				_ => {},
+			}
+		}
+		activation
+	}
+
 	pub fn backend_policies(
 		&self,
 		backend: BackendTargetRef,
@@ -1510,6 +1539,9 @@ impl Store {
 				},
 				BackendTrafficPolicy::Health(p) => {
 					pol.health.get_or_insert_with(|| p.clone());
+				},
+				BackendTrafficPolicy::Activation(p) => {
+					pol.activation.get_or_insert(*p);
 				},
 				BackendTrafficPolicy::RequestMirror(p) => {
 					if pol.request_mirror.is_empty() {

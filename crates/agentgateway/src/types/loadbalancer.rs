@@ -214,8 +214,14 @@ pub struct EndpointSet<T> {
 	// Readers don't take it — they just load_full the ArcSwap.
 	action_mutex: Arc<Mutex<()>>,
 }
-fn contains_target_port(ep: &Endpoint, wanted_target: u16) -> bool {
+fn contains_target_port(
+	ep: &Endpoint,
+	svc_port: u16,
+	target_port: u16,
+	wanted_target: u16,
+) -> bool {
 	ep.port.values().any(|tp| *tp == wanted_target)
+		|| (target_port == wanted_target && !ep.port.contains_key(&svc_port))
 }
 struct Candidate {
 	endpoint: Arc<Endpoint>,
@@ -258,7 +264,7 @@ impl EndpointSet<Endpoint> {
 		};
 
 		let c = match override_dest {
-			Some(o) => self.select_override(workloads, o)?,
+			Some(o) => self.select_override(workloads, svc_port, target_port, o)?,
 			None => {
 				let (endpoint, info, workload) = self.select(affinity_key, |ewi, _| {
 					let workload = viable(workloads, target_port, svc_port, &ewi.endpoint)?;
@@ -278,11 +284,28 @@ impl EndpointSet<Endpoint> {
 		Some((c.endpoint, handle, c.workload))
 	}
 
+	pub fn has_endpoint_for_port(&self, svc_port: u16, target_port: u16) -> bool {
+		self.buckets.iter().any(|bucket| {
+			let group = bucket.load();
+			group
+				.active
+				.values()
+				.chain(group.rejected.values())
+				.any(|ewi| ewi.capacity > 0 && endpoint_supports_port(&ewi.endpoint, svc_port, target_port))
+		})
+	}
+
 	/// Explicit destination bypasses bucketing and health — search every endpoint
 	/// (active + rejected) so an evicted-but-explicitly-targeted backend is still reachable.
-	fn select_override(&self, workloads: &store::WorkloadStore, o: SocketAddr) -> Option<Candidate> {
+	fn select_override(
+		&self,
+		workloads: &store::WorkloadStore,
+		svc_port: u16,
+		target_port: u16,
+		o: SocketAddr,
+	) -> Option<Candidate> {
 		self.find_endpoint(|ep, info| {
-			if !contains_target_port(ep, o.port()) {
+			if !contains_target_port(ep, svc_port, target_port, o.port()) {
 				return None;
 			}
 			let Some(wl) = workloads.find_uid(&ep.workload_uid) else {
@@ -345,6 +368,10 @@ fn weighted_rendezvous_score(affinity_key: u64, endpoint_hash: u64, weight: u32)
 	f64::from(weight) / -uniform.ln()
 }
 
+fn endpoint_supports_port(ep: &Endpoint, svc_port: u16, target_port: u16) -> bool {
+	target_port != 0 || ep.port.contains_key(&svc_port)
+}
+
 fn viable<'a>(
 	workloads: &'a store::WorkloadStore,
 	target_port: u16,
@@ -355,7 +382,7 @@ fn viable<'a>(
 		debug!("failed to fetch workload for {}", endpoint.workload_uid);
 		return None;
 	};
-	if target_port == 0 && !endpoint.port.contains_key(&svc_port) {
+	if !endpoint_supports_port(endpoint, svc_port, target_port) {
 		trace!(
 			"filter endpoint {}, no service port {}",
 			endpoint.workload_uid, svc_port
@@ -1619,6 +1646,37 @@ mod tests {
 			.expect("current unevict timer should eventually restore the endpoint");
 		let group = eps.best_bucket();
 		assert_eq!(*group.active.get(&key).unwrap().endpoint, "backend2");
+	}
+
+	#[test]
+	fn has_endpoint_for_port_requires_capacity_and_port() {
+		let eps = EndpointSet::<Endpoint>::new_empty(1);
+		let insert = |capacity| {
+			let ep = Endpoint {
+				workload_uid: "ep".into(),
+				port: HashMap::from([(80, 8080)]),
+				status: crate::types::discovery::HealthStatus::Healthy,
+			};
+			let wl = Workload {
+				capacity,
+				..Default::default()
+			};
+			eps.insert(ep, &wl, &LocalityRanker::new(None, None));
+		};
+		assert!(!eps.has_endpoint_for_port(80, 8080));
+		insert(0);
+		assert!(!eps.has_endpoint_for_port(80, 8080));
+		insert(1);
+		assert!(eps.has_endpoint_for_port(80, 8080));
+		assert!(eps.has_endpoint_for_port(90, 9090));
+		assert!(eps.has_endpoint_for_port(80, 0));
+		assert!(!eps.has_endpoint_for_port(90, 0));
+
+		let mut group = Arc::unwrap_or_clone(eps.buckets[0].load_full());
+		group.evict("ep".into());
+		assert!(group.active.is_empty());
+		eps.buckets[0].store(Arc::new(group));
+		assert!(eps.has_endpoint_for_port(80, 8080));
 	}
 
 	async fn yield_until(mut f: impl FnMut() -> bool) -> Result<(), ()> {

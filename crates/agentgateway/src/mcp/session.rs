@@ -31,6 +31,7 @@ use crate::mcp::subscriptions::ResourceSubscription;
 use crate::mcp::upstream::{IncomingRequestContext, UpstreamError};
 use crate::mcp::{ClientError, rbac};
 use crate::proxy::ProxyError;
+use crate::proxy::activation::ActivationStart;
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::log::AsyncLog;
 use crate::types::agent::ResourceName;
@@ -89,10 +90,11 @@ impl Session {
 	/// handshake.
 	pub async fn stateless_send_and_initialize(
 		&mut self,
-		ctx: IncomingRequestContext,
+		mut ctx: IncomingRequestContext,
 		message: ClientJsonRpcMessage,
 		initialize_upstream: bool,
 	) -> Result<Response, ProxyError> {
+		ctx.extensions_mut().insert(ActivationStart::default());
 		let req_id = match &message {
 			ClientJsonRpcMessage::Request(r) => Some(r.id.clone()),
 			_ => None,
@@ -161,10 +163,10 @@ impl Session {
 					if let Some(id) = self.encode_id() {
 						self.id = id;
 					}
-					Self::handle_error(Some(RequestId::Number(0)), res, false).await?;
+					Self::handle_error(req_id.clone(), res, false).await?;
 					// Now send the initialized notification
 					let _ = Self::handle_error(
-						None,
+						req_id.clone(),
 						self
 							.send_initialized_notification_single(ctx.clone(), service_name)
 							.await,
@@ -175,12 +177,14 @@ impl Session {
 				Some(Err(err)) => return Self::handle_error(req_id, Err(err), false).await,
 				None => {
 					// We should fan out the initialize request to all MCP servers
-					let _ = self
+					let res = self
 						.send(
 							ctx.clone(),
 							ClientJsonRpcMessage::request(init_request.into(), RequestId::Number(0)),
 						)
-						.await?;
+						.await
+						.map_err(UpstreamError::Proxy);
+					Self::handle_error(req_id.clone(), res, false).await?;
 					let notification = ClientJsonRpcMessage::notification(
 						rmcp::model::InitializedNotification {
 							method: Default::default(),
@@ -188,7 +192,11 @@ impl Session {
 						}
 						.into(),
 					);
-					let _ = self.send(ctx.clone(), notification).await?;
+					let res = self
+						.send(ctx.clone(), notification)
+						.await
+						.map_err(UpstreamError::Proxy);
+					Self::handle_error(req_id.clone(), res, false).await?;
 				},
 			}
 		}
@@ -445,6 +453,13 @@ impl Session {
 			Err(UpstreamError::Http(ClientError::Status(resp))) => {
 				Err(mcp::Error::UpstreamError(Box::new(http::SyncResponse::new(*resp))).into())
 			},
+			Err(
+				UpstreamError::Proxy(ProxyError::MCP(mcp::Error::Unavailable(_, message)))
+				| UpstreamError::Http(ClientError::Proxy(ProxyError::MCP(mcp::Error::Unavailable(
+					_,
+					message,
+				)))),
+			) => Err(mcp::Error::Unavailable(req_id, message).into()),
 			Err(UpstreamError::Proxy(p)) => Err(p),
 			// Preserve backend-auth, authorization and unknown-session classification, and responses from backend
 			// policies (such as an ext_authz deny), through the MCP HTTP transport.
@@ -454,6 +469,8 @@ impl Session {
 				| ProxyError::BackendAuthenticationFailed(_)
 				| ProxyError::JwtAuthenticationFailure(_)
 				| ProxyError::McpAuthenticationFailure(_, _)
+				| ProxyError::ActivationCapacityExhausted
+				| ProxyError::RequestTimeout
 				| ProxyError::DirectResponse { .. }
 				| ProxyError::MCP(mcp::Error::UnknownSession)),
 			))) => Err(p),
@@ -1269,7 +1286,9 @@ impl Drop for SessionDropper {
 		};
 		let mut sm = self.sm.sessions.write().expect("write lock");
 		debug!("delete session {}", s.id);
-		sm.remove(s.id.as_ref());
+		let removed = sm.remove(s.id.as_ref()).map(|entry| entry.session);
+		drop(sm);
+		let s = removed.unwrap_or(s);
 		tokio::task::spawn(async move { s.delete_session(parts).await });
 	}
 }

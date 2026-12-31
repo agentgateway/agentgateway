@@ -52,6 +52,7 @@ pub struct Call {
 	pub connection: ConnectionConfig,
 	/// The target came from a dynamic backend, so loopback destinations are rejected unless allowed.
 	pub dynamic_backend: bool,
+	pub pending_demand: Option<metrics::GaugeGuard>,
 }
 
 pub struct TCPCall {
@@ -305,6 +306,9 @@ impl agent_pool::pool::Key for PoolKey {
 
 #[derive(Debug, Clone, Copy)]
 pub struct ResolvedDestination(pub SocketAddr);
+
+#[derive(Debug, Clone, Copy)]
+pub struct PinnedServiceEndpoint(pub SocketAddr);
 
 impl Transport {
 	pub fn scheme(&self) -> Scheme {
@@ -710,6 +714,7 @@ impl Client {
 					backend: None,
 				},
 				dynamic_backend,
+				pending_demand: None,
 			})
 			.await
 	}
@@ -850,6 +855,7 @@ impl Client {
 			mut req,
 			target,
 			connection,
+			pending_demand,
 			..
 		} = call;
 		async move {
@@ -920,6 +926,8 @@ impl Client {
 						.clone();
 					metrics::GaugeGuard::new(gauge)
 				});
+			let has_pending_demand = pending_demand.is_some();
+			let mut active = active.or(pending_demand);
 			let key = PoolKey(target.clone(), dest, connection, version);
 			trace!(?req, ?key, "sending request");
 			req.extensions_mut().insert(key);
@@ -998,6 +1006,12 @@ impl Client {
 				.extensions_mut()
 				.insert(transport::BufferLimit::new(buffer_limit));
 			resp.extensions_mut().insert(ResolvedDestination(dest));
+			if has_pending_demand
+				&& resp.status() == ::http::StatusCode::SWITCHING_PROTOCOLS
+				&& let Some(guard) = active.take()
+			{
+				resp.extensions_mut().insert(Arc::new(guard));
+			}
 			let trailer_observer = upstream_call.as_ref().map(|call| call.trailer_observer());
 			Ok(resp.map(|body| {
 				let mut body = http::Body::new(body).with_drop_guard(active);

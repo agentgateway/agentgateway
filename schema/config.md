@@ -357,6 +357,9 @@
 |`binds[].listeners[].routes[].policies.backendTunnel.mode`|enum|How requests are sent through the proxy.<br>Possible values: `auto`, `connect`.|
 |`binds[].listeners[].routes[].policies.backendTunnel.policies`|[`<BackendPolicies>`](#backendpolicies)|Policies to connect to the proxy backend|
 |`binds[].listeners[].routes[].policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to the backend.|
+|`binds[].listeners[].routes[].policies.activation`|object|Hold requests while the targeted Service has no endpoints, giving an external autoscaler<br>time to scale it up from zero. Applies only to HTTP, gRPC, and MCP traffic, and only to<br>`service` and route targets. Services behind an AI provider or using inference routing are not<br>held, and neither are MCP requests that continue a session or fetch authorization metadata.<br>MCP list responses from the Service are not cached. Not supported in `mcp` policies.|
+|`binds[].listeners[].routes[].policies.activation.maxWait`|string|Maximum time a request waits for the Service to gain an endpoint, from 1ms to 2m. A shorter<br>route request timeout takes precedence.|
+|`binds[].listeners[].routes[].policies.activation.maxPendingRequests`|integer|Admission threshold for held requests, from 1 to 1024. The proxy keeps one held-request count<br>per Service, shared across all its ports and routes, and holds a request only while that count<br>is below the threshold of the policy that applies to the request.|
 |`binds[].listeners[].routes[].policies.localRateLimit`|object|Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.|
 |`binds[].listeners[].routes[].policies.localRateLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`binds[].listeners[].routes[].policies.localRateLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
@@ -2005,6 +2008,9 @@
 |`policies[].policy.backendTunnel.mode`|enum|How requests are sent through the proxy.<br>Possible values: `auto`, `connect`.|
 |`policies[].policy.backendTunnel.policies`|[`<BackendPolicies>`](#backendpolicies)|Policies to connect to the proxy backend|
 |`policies[].policy.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to the backend.|
+|`policies[].policy.activation`|object|Hold requests while the targeted Service has no endpoints, giving an external autoscaler<br>time to scale it up from zero. Applies only to HTTP, gRPC, and MCP traffic, and only to<br>`service` and route targets. Services behind an AI provider or using inference routing are not<br>held, and neither are MCP requests that continue a session or fetch authorization metadata.<br>MCP list responses from the Service are not cached. Not supported in `mcp` policies.|
+|`policies[].policy.activation.maxWait`|string|Maximum time a request waits for the Service to gain an endpoint, from 1ms to 2m. A shorter<br>route request timeout takes precedence.|
+|`policies[].policy.activation.maxPendingRequests`|integer|Admission threshold for held requests, from 1 to 1024. The proxy keeps one held-request count<br>per Service, shared across all its ports and routes, and holds a request only while that count<br>is below the threshold of the policy that applies to the request.|
 |`policies[].policy.localRateLimit`|object|Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.|
 |`policies[].policy.localRateLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`policies[].policy.localRateLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
@@ -3177,6 +3183,9 @@
 |`routeGroups[].routes[].policies.backendTunnel.mode`|enum|How requests are sent through the proxy.<br>Possible values: `auto`, `connect`.|
 |`routeGroups[].routes[].policies.backendTunnel.policies`|[`<BackendPolicies>`](#backendpolicies)|Policies to connect to the proxy backend|
 |`routeGroups[].routes[].policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to the backend.|
+|`routeGroups[].routes[].policies.activation`|object|Hold requests while the targeted Service has no endpoints, giving an external autoscaler<br>time to scale it up from zero. Applies only to HTTP, gRPC, and MCP traffic, and only to<br>`service` and route targets. Services behind an AI provider or using inference routing are not<br>held, and neither are MCP requests that continue a session or fetch authorization metadata.<br>MCP list responses from the Service are not cached. Not supported in `mcp` policies.|
+|`routeGroups[].routes[].policies.activation.maxWait`|string|Maximum time a request waits for the Service to gain an endpoint, from 1ms to 2m. A shorter<br>route request timeout takes precedence.|
+|`routeGroups[].routes[].policies.activation.maxPendingRequests`|integer|Admission threshold for held requests, from 1 to 1024. The proxy keeps one held-request count<br>per Service, shared across all its ports and routes, and holds a request only while that count<br>is below the threshold of the policy that applies to the request.|
 |`routeGroups[].routes[].policies.localRateLimit`|object|Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.|
 |`routeGroups[].routes[].policies.localRateLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`routeGroups[].routes[].policies.localRateLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
@@ -5029,6 +5038,9 @@
 |`routes[].policies.backendTunnel.mode`|enum|How requests are sent through the proxy.<br>Possible values: `auto`, `connect`.|
 |`routes[].policies.backendTunnel.policies`|[`<BackendPolicies>`](#backendpolicies)|Policies to connect to the proxy backend|
 |`routes[].policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to the backend.|
+|`routes[].policies.activation`|object|Hold requests while the targeted Service has no endpoints, giving an external autoscaler<br>time to scale it up from zero. Applies only to HTTP, gRPC, and MCP traffic, and only to<br>`service` and route targets. Services behind an AI provider or using inference routing are not<br>held, and neither are MCP requests that continue a session or fetch authorization metadata.<br>MCP list responses from the Service are not cached. Not supported in `mcp` policies.|
+|`routes[].policies.activation.maxWait`|string|Maximum time a request waits for the Service to gain an endpoint, from 1ms to 2m. A shorter<br>route request timeout takes precedence.|
+|`routes[].policies.activation.maxPendingRequests`|integer|Admission threshold for held requests, from 1 to 1024. The proxy keeps one held-request count<br>per Service, shared across all its ports and routes, and holds a request only while that count<br>is below the threshold of the policy that applies to the request.|
 |`routes[].policies.localRateLimit`|object|Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.|
 |`routes[].policies.localRateLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`routes[].policies.localRateLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
@@ -6813,6 +6825,9 @@
 |`mcp.policies.backendTunnel.mode`|enum|How requests are sent through the proxy.<br>Possible values: `auto`, `connect`.|
 |`mcp.policies.backendTunnel.policies`|[`<BackendPolicies>`](#backendpolicies)|Policies to connect to the proxy backend|
 |`mcp.policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to the backend.|
+|`mcp.policies.activation`|object|Hold requests while the targeted Service has no endpoints, giving an external autoscaler<br>time to scale it up from zero. Applies only to HTTP, gRPC, and MCP traffic, and only to<br>`service` and route targets. Services behind an AI provider or using inference routing are not<br>held, and neither are MCP requests that continue a session or fetch authorization metadata.<br>MCP list responses from the Service are not cached. Not supported in `mcp` policies.|
+|`mcp.policies.activation.maxWait`|string|Maximum time a request waits for the Service to gain an endpoint, from 1ms to 2m. A shorter<br>route request timeout takes precedence.|
+|`mcp.policies.activation.maxPendingRequests`|integer|Admission threshold for held requests, from 1 to 1024. The proxy keeps one held-request count<br>per Service, shared across all its ports and routes, and holds a request only while that count<br>is below the threshold of the policy that applies to the request.|
 |`mcp.policies.localRateLimit`|object|Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.|
 |`mcp.policies.localRateLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`mcp.policies.localRateLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
@@ -7359,6 +7374,9 @@
 |`mcp.endpoints[].policies.backendTunnel.mode`|enum|How requests are sent through the proxy.<br>Possible values: `auto`, `connect`.|
 |`mcp.endpoints[].policies.backendTunnel.policies`|[`<BackendPolicies>`](#backendpolicies)|Policies to connect to the proxy backend|
 |`mcp.endpoints[].policies.backendAuth`|[`<BackendAuth>`](#backendauth)|Authentication credentials sent to the backend.|
+|`mcp.endpoints[].policies.activation`|object|Hold requests while the targeted Service has no endpoints, giving an external autoscaler<br>time to scale it up from zero. Applies only to HTTP, gRPC, and MCP traffic, and only to<br>`service` and route targets. Services behind an AI provider or using inference routing are not<br>held, and neither are MCP requests that continue a session or fetch authorization metadata.<br>MCP list responses from the Service are not cached. Not supported in `mcp` policies.|
+|`mcp.endpoints[].policies.activation.maxWait`|string|Maximum time a request waits for the Service to gain an endpoint, from 1ms to 2m. A shorter<br>route request timeout takes precedence.|
+|`mcp.endpoints[].policies.activation.maxPendingRequests`|integer|Admission threshold for held requests, from 1 to 1024. The proxy keeps one held-request count<br>per Service, shared across all its ports and routes, and holds a request only while that count<br>is below the threshold of the policy that applies to the request.|
 |`mcp.endpoints[].policies.localRateLimit`|object|Local rate limits for incoming requests. Each gateway instance enforces its own limit. For a shared limit across instances, configure a remote rate limit service.|
 |`mcp.endpoints[].policies.localRateLimit.conditional`|[]object|conditional policy entries. An entry without a condition must be the final fallback.|
 |`mcp.endpoints[].policies.localRateLimit.conditional[].condition`|string|condition must evaluate to true for this policy to execute. If unset, the policy is the fallback.|
