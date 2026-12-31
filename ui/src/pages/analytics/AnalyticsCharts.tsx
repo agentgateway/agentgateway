@@ -12,10 +12,22 @@ import {
 
 import { formatNumber } from '@/components/Primitives';
 import { formatUsd, formatUsdTick, usdAxisTicks } from '@/pages/analytics/formatUsd';
+import {
+	type AnalyticsMeasure,
+	addMeasureTotals,
+	analyticsMeasureLabel,
+	emptyMeasureTotals,
+	formatDecodeRate,
+	formatDurationMs,
+	isAverageMeasure,
+	type MeasureTotals,
+	measureValue
+} from '@/pages/analytics/measures';
+import { type AnalyticsTokenUsage, sumAnalyticsTokenUsage } from '@/pages/analytics/tokenUsage';
 import type { AnalyticsGroup, AnalyticsTimeBucket, LogFilters, TimeRange } from '@/types';
 
+export type { AnalyticsMeasure } from '@/pages/analytics/measures';
 export type AnalyticsDimension = 'model' | 'user' | 'group' | 'provider' | 'userAgent';
-export type AnalyticsMeasure = 'tokens' | 'cost' | 'requests';
 
 export const ANALYTICS_DIMENSIONS: Array<{
 	value: AnalyticsDimension;
@@ -56,14 +68,14 @@ export function AnalyticsTimelineChart(props: {
 						tickLine={false}
 					/>
 					<YAxis
-						allowDecimals
+						allowDecimals={!isAverageMeasure(props.measure)}
 						axisLine={false}
 						domain={costAxis ? [0, costAxis.ticks[costAxis.ticks.length - 1]] : undefined}
 						tick={{ fill: 'var(--muted)', fontSize: 12, fontWeight: 500 }}
 						tickFormatter={value =>
 							costAxis
 								? formatUsdTick(Number(value), costAxis.fractionDigits)
-								: formatAxisNumber(value)
+								: formatAxisNumber(value, props.measure)
 						}
 						tickLine={false}
 						ticks={costAxis?.ticks}
@@ -81,7 +93,7 @@ export function AnalyticsTimelineChart(props: {
 							fill={item.color}
 							isAnimationActive={false}
 							key={item.key}
-							stackId="analytics"
+							stackId={isAverageMeasure(props.measure) ? undefined : 'analytics'}
 						/>
 					))}
 				</RechartsBarChart>
@@ -229,7 +241,7 @@ function AnalyticsBreakdownTooltip(props: {
 			<strong>{item.name}</strong>
 			<span>
 				<i style={{ background: item.color }} />
-				{measureLabel(props.measure)}
+				{analyticsMeasureLabel(props.measure)}
 				<code>{formatMeasureValue(item.value ?? 0, props.measure)}</code>
 			</span>
 			<span>
@@ -450,16 +462,8 @@ export function analyticsTimelineData(
 			cost: 0
 		};
 	});
-	const totals = new Map<
-		string,
-		{
-			label: string;
-			requests: number;
-			tokens: number;
-			cost: number;
-			value: number;
-		}
-	>();
+	const totals = new Map<string, { label: string; totals: MeasureTotals }>();
+	const cells = new Map<string, { index: number; key: string; totals: MeasureTotals }>();
 
 	for (const bucket of buckets) {
 		const bucketStart = new Date(bucket.start).getTime();
@@ -474,38 +478,37 @@ export function analyticsTimelineData(
 		if (dimensions.length > 0 && !Object.values(values).some(Boolean)) continue;
 		const label = analyticsDisplayName(values);
 		const key = `series_${stableSeriesKey(label)}`;
-		const tokens = bucket.totalTokens;
-		const requests = bucket.requests;
 		const cost = analyticsBucketCost(bucket);
-		const value = analyticsMeasureValue({ tokens, requests, cost }, measure);
 		rows[index].requests += bucket.requests;
-		rows[index].tokens += tokens;
+		rows[index].tokens += bucket.totalTokens;
 		rows[index].cost += cost;
-		rows[index][key] = Number(rows[index][key] ?? 0) + value;
-		const existing = totals.get(key) ?? {
-			label,
-			requests: 0,
-			tokens: 0,
-			cost: 0,
-			value: 0
-		};
-		existing.requests += bucket.requests;
-		existing.tokens += tokens;
-		existing.cost += cost;
-		existing.value += value;
-		totals.set(key, existing);
+		// Merge before dividing: an average over several buckets is not the sum of their averages.
+		const cellKey = `${index}|${key}`;
+		const cell = cells.get(cellKey) ?? { index, key, totals: emptyMeasureTotals() };
+		addMeasureTotals(cell.totals, bucket, cost);
+		cells.set(cellKey, cell);
+		const series = totals.get(key) ?? { label, totals: emptyMeasureTotals() };
+		addMeasureTotals(series.totals, bucket, cost);
+		totals.set(key, series);
+	}
+	for (const cell of cells.values()) {
+		const value = measureValue(cell.totals, measure);
+		if (value != null) rows[cell.index][cell.key] = value;
 	}
 
 	const series = [...totals.entries()]
+		.map(([key, item]) => ({ key, ...item, value: measureValue(item.totals, measure) ?? 0 }))
 		.sort(
 			(a, b) =>
-				b[1].value - a[1].value || b[1].tokens - a[1].tokens || b[1].requests - a[1].requests
+				b.value - a.value ||
+				b.totals.tokens - a.totals.tokens ||
+				b.totals.requests - a.totals.requests
 		)
 		.slice(0, ANALYTICS_CHART_COLORS.length)
-		.map(([key, value], index) => ({
-			key,
-			label: value.label,
-			color: analyticsGroupColor(value.label, dimensions, index)
+		.map((item, index) => ({
+			key: item.key,
+			label: item.label,
+			color: analyticsGroupColor(item.label, dimensions, index)
 		}));
 	return { data: rows, series };
 }
@@ -525,36 +528,72 @@ export function analyticsBreakdownData(
 	dimensions: AnalyticsDimension[],
 	measure: AnalyticsMeasure
 ): AnalyticsBreakdownRow[] {
-	const merged = new Map<
-		string,
-		{ name: string; tokens: number; requests: number; cost: number }
-	>();
+	const merged = new Map<string, MeasureTotals>();
 	for (const item of usage) {
 		const values = Object.fromEntries(
 			dimensions.map(dimension => [dimension, analyticsGroupValue(item.group, dimension)])
 		);
 		if (dimensions.length > 0 && !Object.values(values).some(Boolean)) continue;
 		const name = analyticsDisplayName(values);
-		const current = merged.get(name) ?? {
-			name,
-			tokens: 0,
-			requests: 0,
-			cost: 0
-		};
-		current.tokens += item.totalTokens;
-		current.requests += item.requests;
-		current.cost += analyticsUsageCost(item);
+		const current = merged.get(name) ?? emptyMeasureTotals();
+		addMeasureTotals(current, item, analyticsUsageCost(item));
 		merged.set(name, current);
 	}
-	return [...merged.values()]
-		.map(item => ({ ...item, value: analyticsMeasureValue(item, measure) }))
-		.filter(item => item.value > 0 || item.tokens > 0 || item.requests > 0)
-		.sort((a, b) => b.value - a.value || b.tokens - a.tokens || b.requests - a.requests)
-		.map((item, index) => ({
-			...item,
-			id: `breakdown_${stableSeriesKey(item.name)}`,
-			color: analyticsGroupColor(item.name, dimensions, index)
+	const average = isAverageMeasure(measure);
+	return (
+		[...merged.entries()]
+			.map(([name, totals]) => ({
+				name,
+				tokens: totals.tokens,
+				requests: totals.requests,
+				cost: totals.cost,
+				value: measureValue(totals, measure)
+			}))
+			// A group without timing data has no average; leave it out instead of showing zero.
+			.filter(
+				(item): item is typeof item & { value: number } =>
+					item.value != null && (average || item.value > 0 || item.tokens > 0 || item.requests > 0)
+			)
+			.sort((a, b) => b.value - a.value || b.tokens - a.tokens || b.requests - a.requests)
+			.map((item, index) => ({
+				...item,
+				id: `breakdown_${stableSeriesKey(item.name)}`,
+				color: analyticsGroupColor(item.name, dimensions, index)
+			}))
+			.slice(0, 30)
+	);
+}
+
+/**
+ * Token usage per group, merged by display name like the breakdown chart and sorted by the
+ * number of tokens. Groups with no tokens are left out.
+ */
+export function analyticsTokenUsageRows(
+	usage: AnalyticsGroup[],
+	dimensions: AnalyticsDimension[]
+): Array<{ name: string; usage: AnalyticsTokenUsage }> {
+	const merged = new Map<string, AnalyticsGroup[]>();
+	for (const item of usage) {
+		const values = Object.fromEntries(
+			dimensions.map(dimension => [dimension, analyticsGroupValue(item.group, dimension)])
+		);
+		if (dimensions.length > 0 && !Object.values(values).some(Boolean)) continue;
+		const name = analyticsDisplayName(values);
+		merged.set(name, [...(merged.get(name) ?? []), item]);
+	}
+	return [...merged]
+		.map(([name, items]) => ({
+			name,
+			usage: sumAnalyticsTokenUsage(
+				items.map(item => ({ ...item, cost: analyticsUsageCost(item) }))
+			)
 		}))
+		.filter(row => row.usage.input + row.usage.output > 0)
+		.sort(
+			(a, b) =>
+				b.usage.input + b.usage.output - (a.usage.input + a.usage.output) ||
+				a.name.localeCompare(b.name)
+		)
 		.slice(0, 30);
 }
 
@@ -634,9 +673,11 @@ function truncateBreakdownLabel(value: unknown) {
 	return text.length > 30 ? `${text.slice(0, 29)}…` : text;
 }
 
-function formatAxisNumber(value: unknown) {
+function formatAxisNumber(value: unknown, measure?: AnalyticsMeasure) {
 	const number = Number(value);
 	if (!Number.isFinite(number)) return '';
+	if (measure === 'ttft') return formatDurationMs(number);
+	if (measure === 'decodeRate') return formatNumber(Math.round(number));
 	if (Math.abs(number) >= 1_000_000)
 		return `${(number / 1_000_000).toFixed(number >= 10_000_000 ? 0 : 1)}M`;
 	if (Math.abs(number) >= 1_000) return `${(number / 1_000).toFixed(number >= 10_000 ? 0 : 1)}k`;
@@ -656,24 +697,11 @@ function timelineCostAxis(data: AnalyticsTimelineRow[], series: Array<{ key: str
 	return { ...axis, width: Math.max(54, longest * 7 + 14) };
 }
 
-function measureLabel(measure: AnalyticsMeasure) {
-	if (measure === 'requests') return 'Requests';
-	if (measure === 'cost') return 'Cost';
-	return 'Tokens';
-}
-
 function formatMeasureValue(value: number, measure: AnalyticsMeasure) {
 	if (measure === 'cost') return formatUsd(value);
+	if (measure === 'ttft') return formatDurationMs(value);
+	if (measure === 'decodeRate') return formatDecodeRate(value);
 	return formatNumber(value);
-}
-
-function analyticsMeasureValue(
-	value: { tokens: number; requests: number; cost: number },
-	measure: AnalyticsMeasure
-) {
-	if (measure === 'requests') return value.requests;
-	if (measure === 'cost') return value.cost;
-	return value.tokens;
 }
 
 function analyticsBucketCost(bucket: AnalyticsTimeBucket) {
