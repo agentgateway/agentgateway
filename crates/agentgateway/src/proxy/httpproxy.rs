@@ -80,6 +80,23 @@ fn select_backend(route: &Route, _req: &Request) -> Option<RouteBackendReference
 		.cloned()
 }
 
+fn gpt_live_path(
+	route_type: RouteType,
+	provider: &str,
+	requested_path: &str,
+	path_prefix: Option<&str>,
+) -> Option<String> {
+	let is_gpt_live = route_type == RouteType::Realtime
+		&& provider == "openai"
+		&& requested_path.trim_end_matches('/').ends_with("/live/sessions");
+	is_gpt_live.then(|| {
+		format!(
+			"{}/live/sessions",
+			path_prefix.unwrap_or("/v1").trim_end_matches('/')
+		)
+	})
+}
+
 #[derive(Debug)]
 struct SelectedRouteChain {
 	routes: Vec<Arc<Route>>,
@@ -1842,6 +1859,7 @@ async fn handle_upgrade(
 	let RequestUpgrade {
 		upgrade_type,
 		upgrade,
+		is_gpt_live,
 	} = req_upgrade_type;
 	let buffer_limit = http::response_buffer_limit(&resp);
 	let resp_upgrade_type = get_upgrade_type(resp.headers());
@@ -1885,6 +1903,7 @@ async fn handle_upgrade(
 					guard_context.prompt_guard,
 					guard_context.policy_client,
 					llm,
+					is_gpt_live,
 					guard_context.req_headers,
 					guard_context.request_snapshot,
 					log.guardrails.clone(),
@@ -1892,9 +1911,16 @@ async fn handle_upgrade(
 				.await;
 				return;
 			}
-			let mut server = parse::websocket::parser(server, llm, buffer_limit).await;
+			let mut server = parse::websocket::parser(server, llm.clone(), buffer_limit).await;
+			let mut client = parse::websocket::live_client_parser(
+				TokioIo::new(req),
+				llm,
+				buffer_limit,
+				is_gpt_live,
+			)
+			.await;
 			let _ = agent_core::copy::copy_bidirectional(
-				&mut TokioIo::new(req),
+				&mut client,
 				&mut server,
 				&agent_core::copy::ConnectionResult {},
 			)
@@ -3421,13 +3447,27 @@ async fn send_backend_call(
 					// For passthrough, we only need to setup the response so we get default TLS, hostname, etc set.
 					// We do not need LLM policies nor token-based rate limits, etc.
 					// For realtime we do the same and handle everything in the Websocket handler
+					let requested_path = llm
+						.path_override
+						.as_deref()
+						.unwrap_or_else(|| req.uri().path());
+					let live_path = gpt_live_path(
+						route_type,
+						llm.provider.provider().as_str(),
+						requested_path,
+						llm.path_prefix.as_deref(),
+					);
+					let is_gpt_live = live_path.is_some();
+					if let Some(upgrade) = req_upgrade.as_mut() {
+						upgrade.is_gpt_live = is_gpt_live;
+					}
 					llm
 						.provider
 						.setup_request(
 							&mut req,
 							route_type,
 							None,
-							llm.path_override.as_deref(),
+							llm.path_override.as_deref().or(live_path.as_deref()),
 							llm.path_prefix.as_deref(),
 							llm.host_override.is_some(),
 							Some(&mut backend_call.target),
@@ -4305,10 +4345,60 @@ mod tests {
 	use wiremock::{Mock, ResponseTemplate};
 
 	use super::{
-		SpiffeBackendTLS, apply_auto_hostname, apply_llm_request_policies,
+		SpiffeBackendTLS, apply_auto_hostname, apply_llm_request_policies, gpt_live_path,
 		evaluate_dynamic_backend_target, hop_by_hop_headers, resolved_workload_target_hostname,
 		select_service_target_port, spiffe_backend_alpns,
 	};
+	use crate::llm::RouteType;
+
+	#[rstest::rstest]
+	#[case::gpt_live_default_prefix(
+		RouteType::Realtime,
+		"openai",
+		"/v1/live/sessions",
+		None,
+		Some("/v1/live/sessions")
+	)]
+	#[case::gpt_live_custom_prefix(
+		RouteType::Realtime,
+		"openai",
+		"/edge/live/sessions/",
+		Some("/edge/v1/"),
+		Some("/edge/v1/live/sessions")
+	)]
+	#[case::realtime_endpoint_is_not_live(
+		RouteType::Realtime,
+		"openai",
+		"/v1/realtime",
+		None,
+		None
+	)]
+	#[case::other_provider_is_not_live(
+		RouteType::Realtime,
+		"anthropic",
+		"/v1/live/sessions",
+		None,
+		None
+	)]
+	#[case::other_route_is_not_live(
+		RouteType::Passthrough,
+		"openai",
+		"/v1/live/sessions",
+		None,
+		None
+	)]
+	fn gpt_live_path_is_selected_only_for_openai_realtime_sessions(
+		#[case] route_type: RouteType,
+		#[case] provider: &str,
+		#[case] requested_path: &str,
+		#[case] path_prefix: Option<&str>,
+		#[case] expected: Option<&str>,
+	) {
+		assert_eq!(
+			gpt_live_path(route_type, provider, requested_path, path_prefix).as_deref(),
+			expected
+		);
+	}
 
 	#[test]
 	fn dynamic_backend_target_expression_rejects_unix_socket() {
@@ -5087,6 +5177,7 @@ fn connection_header_tokens(headers: &HeaderMap) -> Vec<HeaderName> {
 struct RequestUpgrade {
 	upgrade_type: HeaderValue,
 	upgrade: OnUpgrade,
+	is_gpt_live: bool,
 }
 
 #[derive(Clone)]
@@ -5137,6 +5228,7 @@ fn hop_by_hop_headers(req: &mut Request) -> Option<RequestUpgrade> {
 		Some(RequestUpgrade {
 			upgrade_type: t,
 			upgrade: u,
+			is_gpt_live: false,
 		})
 	} else {
 		None
