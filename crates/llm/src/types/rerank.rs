@@ -139,20 +139,32 @@ impl RequestType for Request {
 
 impl crate::types::ResponseType for Response {
 	fn to_llm_response(&self, _log_content: crate::LogContentFields) -> crate::LLMResponse {
-		// Cohere reports counts in `meta.tokens`; fall back to `billed_units.total_tokens`
-		// (e.g. Voyage's usage normalized into meta).
-		let input_tokens = self.meta.as_ref().and_then(|m| {
-			m.tokens
-				.as_ref()
-				.and_then(|t| t.input_tokens)
-				.map(|t| t as u64)
-				.or_else(|| {
-					m.billed_units
-						.as_ref()
-						.and_then(|b| b.total_tokens)
-						.map(|t| t as u64)
-				})
-		});
+		// Cohere reports counts in `meta.tokens`; fall back to `billed_units.total_tokens`.
+		// Providers without `meta` (llama.cpp, Voyage, ...) send an OpenAI-style top-level
+		// `usage` object, which lands in `rest`.
+		let input_tokens = self
+			.meta
+			.as_ref()
+			.and_then(|m| {
+				m.tokens
+					.as_ref()
+					.and_then(|t| t.input_tokens)
+					.map(|t| t as u64)
+					.or_else(|| {
+						m.billed_units
+							.as_ref()
+							.and_then(|b| b.total_tokens)
+							.map(|t| t as u64)
+					})
+			})
+			.or_else(|| {
+				let usage = self.rest.get("usage")?;
+				let count = |key: &str| {
+					let v = usage.get(key)?;
+					v.as_u64().or_else(|| v.as_f64().map(|f| f as u64))
+				};
+				count("prompt_tokens").or_else(|| count("total_tokens"))
+			});
 		crate::LLMResponse {
 			input_tokens,
 			total_tokens: input_tokens,
@@ -262,6 +274,50 @@ mod tests {
 		// Round-trip keeps the meta shape.
 		let back = serde_json::to_string(&resp).unwrap();
 		assert!(back.contains("\"input_tokens\":214"));
+	}
+
+	#[test]
+	fn top_level_usage_populates_usage_when_meta_absent() {
+		use crate::types::ResponseType;
+		let tokens = |raw: &str| {
+			parse_response_lenient(raw.as_bytes())
+				.unwrap()
+				.to_llm_response(crate::LogContentFields::default())
+		};
+
+		// llama.cpp llama-server: `usage.prompt_tokens` and `usage.total_tokens`.
+		let llama = tokens(
+			r#"{"model":"rerank-local","object":"list","usage":{"prompt_tokens":1360,"total_tokens":1360},"results":[{"index":0,"relevance_score":0.9}]}"#,
+		);
+		assert_eq!(llama.input_tokens, Some(1360));
+		assert_eq!(llama.total_tokens, Some(1360));
+
+		// `prompt_tokens` is preferred over `total_tokens`.
+		let both = tokens(r#"{"results":[],"usage":{"prompt_tokens":10,"total_tokens":12}}"#);
+		assert_eq!(both.input_tokens, Some(10));
+
+		// Voyage: only `usage.total_tokens`, with `data` instead of `results`.
+		let voyage = tokens(
+			r#"{"object":"list","data":[{"index":0,"relevance_score":0.4}],"usage":{"total_tokens":26}}"#,
+		);
+		assert_eq!(voyage.input_tokens, Some(26));
+
+		// `meta` still wins over a top-level `usage`.
+		let meta = tokens(
+			r#"{"results":[],"meta":{"tokens":{"input_tokens":5.0}},"usage":{"prompt_tokens":99}}"#,
+		);
+		assert_eq!(meta.input_tokens, Some(5));
+
+		// No usage anywhere: nothing is recorded.
+		assert_eq!(tokens(r#"{"results":[]}"#).input_tokens, None);
+	}
+
+	#[test]
+	fn top_level_usage_survives_round_trip() {
+		let raw = r#"{"results":[{"index":0,"relevance_score":0.9}],"usage":{"prompt_tokens":7,"total_tokens":7}}"#;
+		let resp = parse_response_lenient(raw.as_bytes()).unwrap();
+		let back = serde_json::to_string(&resp).unwrap();
+		assert!(back.contains(r#""usage":{"prompt_tokens":7,"total_tokens":7}"#));
 	}
 
 	#[test]
