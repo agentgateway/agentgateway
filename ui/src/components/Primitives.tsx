@@ -67,6 +67,7 @@ export const ButtonLink = createLink(Button);
 
 // Lets a drawer's form edit its value as raw YAML instead.
 export type DrawerRaw = {
+	warning?: (value: unknown) => ReactNode;
 	// Config schema node for the value, such as ['$defs', 'LocalLLMVirtualModel'].
 	// Only edits valid against it reach the form.
 	schemaPath: string[];
@@ -694,7 +695,8 @@ export function Drawer(props: {
 			: [];
 
 	// Derived from the text, so the value raw mode opens with is checked too.
-	const rawError = rawText !== null && props.raw ? checkRaw(rawText, props.raw).error : null;
+	const rawCheck = rawText !== null && props.raw ? checkRaw(rawText, props.raw) : null;
+	const rawError = rawCheck?.error;
 
 	function editRaw(text: string) {
 		setRawText(text);
@@ -850,6 +852,7 @@ export function Drawer(props: {
 									{rawError}
 								</StatusBanner>
 							) : null}
+							{!rawError && rawCheck?.value != null ? props.raw.warning?.(rawCheck.value) : null}
 							<SchemaYamlEditor
 								className="policy-yaml-editor"
 								invalid={Boolean(rawError)}

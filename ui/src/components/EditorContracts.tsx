@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { createContext, Fragment, useContext, useLayoutEffect, useState } from 'react';
 
 import { PinRawContext, StatusBanner } from '@/components/Primitives';
@@ -16,13 +17,13 @@ export function UnsupportedInForm(props: { supports: string }) {
 
 // Receives an editor's current value, so a drawer can read it without
 // submitting the form (and so without the editor's save validation).
-export const EditorValueContext = createContext<((value: unknown) => void) | null>(null);
+export const EditorValueContext = createContext<((value: unknown) => ReactNode) | null>(null);
 
 // The config schema path of the value an editor edits (see useMergedEdits).
 export const EditorSchemaContext = createContext<string[] | null>(null);
 
 export function useReportEditorValue(value: unknown) {
-	useContext(EditorValueContext)?.(value);
+	return useContext(EditorValueContext)?.(value);
 }
 
 // Structured editors save through this: `edited` is the value rebuilt from form
@@ -57,8 +58,8 @@ export function useMergedEdits<T>(original: unknown, edited: T, schemaPath?: str
 			: mergeEdits(base.original, baseline, edited, (value, at) =>
 					path ? withoutSchemaDefaults(value, path, at) : value
 				);
-	useReportEditorValue(merged.value);
-	return { value: merged.value as T, lost: merged.lost, reset };
+	const warning = useReportEditorValue(merged.value);
+	return { value: merged.value as T, lost: merged.lost, warning, reset };
 }
 
 // For a flat settings form whose value is saved as a whole: each field keeps its `original`

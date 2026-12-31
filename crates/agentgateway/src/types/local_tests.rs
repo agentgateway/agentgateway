@@ -3341,3 +3341,204 @@ binds:
 	.expect_err("a listener named like a gateway should be rejected");
 	assert!(err.to_string().contains("listener name shared"), "{err}");
 }
+
+async fn auth_warnings(yaml: &str) -> Vec<String> {
+	let mut config = normalize_test_yaml(yaml).await.unwrap();
+	for bind in &mut config.binds {
+		Arc::make_mut(&mut bind.bind).mode = crate::types::agent::BindMode::Internal;
+	}
+	let stores = store::Stores::default();
+	let state = stores
+		.binds
+		.sync_local(
+			config.binds,
+			config.listener_routes,
+			config.listener_tcp_routes,
+			config.listener_udp_routes,
+			config.policies,
+			config.backends,
+			config.route_groups,
+			Default::default(),
+		)
+		.unwrap();
+	stores
+		.read_binds()
+		.auth_policy_overlap_warnings(&state.binds)
+}
+
+#[tokio::test]
+async fn auth_policy_overlap_llm() {
+	for (gateway, route, warn) in [
+		("mode: strict", "apiKey: {mode: strict}", true),
+		("mode: permissive", "apiKey: {mode: strict}", true),
+		("mode: permissive", "requireAuthentication: [apiKey]", false),
+		(
+			"location: {header: {name: X-Key}}",
+			"apiKey: {location: {header: {name: x-key, prefix: 'Key '}}}",
+			true,
+		),
+		(
+			"location: {header: {name: x-key}}",
+			"apiKey: {location: {header: {name: x-other}}}",
+			false,
+		),
+		(
+			r#"location: {expression: 'request.headers["authorization"]'}"#,
+			"apiKey: {}",
+			false,
+		),
+		(
+			"location: {cookie: {name: session}}",
+			"apiKey: {location: {cookie: {name: session}}}",
+			true,
+		),
+		(
+			"location: {queryParameter: {name: token}}",
+			"apiKey: {location: {queryParameter: {name: Token}}}",
+			false,
+		),
+	] {
+		let warnings = auth_warnings(&format!(
+			r#"
+apiKeys: [{{key: sk-global-1234}}]
+gateways:
+  default:
+    port: 15400
+    apiKey: {{{gateway}}}
+llm:
+  models: [{{name: gpt-5, provider: openAI}}]
+  policies:
+    {route}
+"#
+		))
+		.await;
+		assert_eq!(
+			warnings.len(),
+			usize::from(warn),
+			"{gateway} {route}: {warnings:?}"
+		);
+		if warn {
+			assert!(warnings[0].contains("listener 'default'"));
+			assert!(warnings[0].contains("route 'llm:request'"));
+			assert!(warnings[0].contains("requireAuthentication: [apiKey]"));
+		}
+	}
+}
+
+#[tokio::test]
+async fn auth_policy_overlap_basic_auth() {
+	let warnings = auth_warnings(
+		r#"
+gateways:
+  default:
+    port: 15400
+    basicAuth:
+      htpasswd: "alice:{SHA}W6ph5Mm5Pz8GgiULbPgzG37mj9g="
+      authorizationLocation: {header: {name: Proxy-Authorization}}
+routes:
+- name: app
+  policies:
+    basicAuth:
+      mode: strict
+      htpasswd: "alice:{SHA}W6ph5Mm5Pz8GgiULbPgzG37mj9g="
+      authorizationLocation: {header: {name: proxy-authorization}}
+  backends: [{host: '127.0.0.1:8080'}]
+"#,
+	)
+	.await;
+	assert_eq!(warnings.len(), 1);
+	assert!(warnings[0].contains("requireAuthentication: [basicAuth]"));
+	assert!(!warnings[0].contains("401"));
+}
+
+#[tokio::test]
+async fn auth_policy_overlap_jwt() {
+	for preserve in [false, true] {
+		let warnings = auth_warnings(&format!(
+			r#"
+gateways:
+  default:
+    port: 15400
+    jwtAuth:
+      mode: permissive
+      preserveToken: {preserve}
+      issuer: https://issuer.example.com
+      jwks: '{TEST_OIDC_JWKS}'
+llm:
+  models: [{{name: gpt-5, provider: openAI}}]
+  policies:
+    jwtAuth:
+      mode: strict
+      issuer: https://issuer.example.com
+      audiences: [llm]
+      jwks: '{TEST_OIDC_JWKS}'
+"#
+		))
+		.await;
+		assert_eq!(warnings.len(), usize::from(!preserve), "{warnings:?}");
+		if !preserve {
+			assert!(warnings[0].contains("preserveToken: true"));
+			assert!(!warnings[0].contains("requireAuthentication"));
+		}
+	}
+}
+
+#[tokio::test]
+async fn auth_policy_overlap_uses_targeted_policy_priority() {
+	let config = r#"
+apiKeys: [{key: sk-global-1234}]
+gateways:
+  default:
+    port: 15400
+    apiKey: {mode: permissive}
+routes:
+- name: app
+  backends: [{host: '127.0.0.1:8080'}]
+policies:
+- name: {namespace: ns, name: a}
+  target: {route: {namespace: default, name: app}}
+  policy: {apiKey: {mode: strict}}
+- name: {namespace: ns, name: b}
+  target: {route: {namespace: default, name: app}}
+  policy: {apiKey: {location: {header: {name: x-other}}}}
+"#;
+	assert_eq!(auth_warnings(config).await.len(), 1);
+	assert!(
+		auth_warnings(&config.replace("name: a}", "name: z}"))
+			.await
+			.is_empty()
+	);
+}
+
+#[tokio::test]
+async fn auth_policy_overlap_checks_only_direct_routes() {
+	let warnings = auth_warnings(
+		r#"
+apiKeys: [{key: sk-global-1234}]
+gateways:
+  default:
+    port: 15400
+    apiKey: {mode: strict}
+routes:
+- name: direct
+  matches: [{path: {exact: /direct}}]
+  policies: {apiKey: {mode: strict}}
+- name: parent
+  matches: [{path: {exact: /one}}]
+  policies: {apiKey: {mode: strict}}
+  backends: [{routeGroup: children}]
+routeGroups:
+- name: children
+  routes:
+  - name: override
+    matches: [{path: {exact: /one}}]
+    policies: {apiKey: {location: {header: {name: X-Other}}}}
+  - name: unreachable
+    matches: [{path: {exact: /two}}]
+    policies: {apiKey: {mode: strict}}
+"#,
+	)
+	.await;
+	assert_eq!(warnings.len(), 1, "{warnings:?}");
+	assert!(warnings[0].contains("route 'direct'"));
+}

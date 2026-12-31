@@ -473,7 +473,70 @@ pub struct GatewayPolicies {
 	pub buffer: RequestPolicy<http::buffer::Buffer>,
 }
 
+enum AuthOverlap {
+	ApiKey,
+	BasicAuth,
+	Jwt,
+}
+
+impl AuthOverlap {
+	fn warning(self, listener: &str, route: &RouteName) -> String {
+		let policy = match self {
+			Self::ApiKey => "apiKey",
+			Self::BasicAuth => "basicAuth",
+			Self::Jwt => "jwtAuth",
+		};
+		let advice = match self {
+			Self::Jwt => {
+				"Set preserveToken: true on the gateway jwtAuth policy for independent validation."
+					.to_owned()
+			},
+			Self::ApiKey | Self::BasicAuth => format!(
+				"Use separate credential locations for independent checks. If gateway validation alone is sufficient, set requireAuthentication: [{policy}] before removing the route policy."
+			),
+		};
+		let name = match route.namespace.as_str() {
+			"" | "default" | "internal" => route.name.to_string(),
+			ns => format!("{ns}/{}", route.name),
+		};
+		format!(
+			"listener '{listener}' removes verified credentials before route '{name}' can read them for {policy}. A strict policy may reject these requests. {advice}"
+		)
+	}
+}
+
 impl GatewayPolicies {
+	fn auth_overlaps(&self, route: &RoutePolicies) -> Vec<AuthOverlap> {
+		let mut overlaps = Vec::new();
+		if self.api_key.iter().any(|g| {
+			route
+				.api_key
+				.iter()
+				.any(|r| g.pol.location.overlaps_removal(&r.pol.location))
+		}) {
+			overlaps.push(AuthOverlap::ApiKey);
+		}
+		if self.basic_auth.iter().any(|g| {
+			route.basic_auth.iter().any(|r| {
+				g.pol
+					.authorization_location
+					.overlaps_removal(&r.pol.authorization_location)
+			})
+		}) {
+			overlaps.push(AuthOverlap::BasicAuth);
+		}
+		if route.jwt.iter().any(|r| {
+			r.pol.mcp.is_none()
+				&& self
+					.jwt
+					.iter()
+					.any(|g| g.pol.jwt.removes_token_read_by(&r.pol.jwt))
+		}) {
+			overlaps.push(AuthOverlap::Jwt);
+		}
+		overlaps
+	}
+
 	pub fn iter(&self) -> impl Iterator<Item = &dyn PolicyExpressions> {
 		[
 			&self.cors as &dyn PolicyExpressions,
@@ -1343,6 +1406,44 @@ impl Store {
 		});
 
 		pol
+	}
+
+	pub(crate) fn auth_policy_overlap_warnings(&self, binds: &HashSet<BindKey>) -> Vec<String> {
+		let mut warnings = Vec::new();
+		for key in binds {
+			let Some(listeners) = self.listeners.get(key) else {
+				continue;
+			};
+			for listener in listeners.iter() {
+				let Some(routes) = self.get_listener_routes(&listener.key) else {
+					continue;
+				};
+				let gateway = self.gateway_policies(key, listener);
+				if gateway.api_key.is_empty() && gateway.basic_auth.is_empty() && gateway.jwt.is_empty() {
+					continue;
+				}
+				for route in routes.iter() {
+					let mut backends = route.backends.iter().filter(|b| b.weight > 0).peekable();
+					if backends.peek().is_some()
+						&& backends.all(|b| matches!(b.target, agent::RouteBackendTarget::RouteGroup(_)))
+					{
+						continue;
+					}
+					let policies = self.route_policies(&RoutePath {
+						listener: &listener.name,
+						service: route.service_key.as_ref(),
+						routes: vec![&route.name],
+						route_inlines: vec![&route.inline_policies],
+					});
+					for overlap in gateway.auth_overlaps(&policies) {
+						warnings.push(overlap.warning(&listener.name.listener_name, &route.name));
+					}
+				}
+			}
+		}
+		warnings.sort();
+		warnings.dedup();
+		warnings
 	}
 
 	// sub_backend_policies looks up the sub-backends policies. Generally, these will be queried separately

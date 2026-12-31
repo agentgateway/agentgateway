@@ -53,6 +53,7 @@ export function ApiKeyPolicyEditor(props: {
 				props.onSave(merged.value);
 			}}
 		>
+			{merged.warning}
 			<LostFieldsWarning lost={merged.lost} />
 			<AdvancedSettingRow
 				icon={<KeySquare size={17} />}

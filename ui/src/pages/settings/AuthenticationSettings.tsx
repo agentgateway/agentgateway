@@ -5,6 +5,7 @@ import type { ComponentType } from 'react';
 import { useEffect, useState } from 'react';
 
 import type { ConfigResource } from '@/api/configResourcesApi';
+import { authPolicyWarning } from '@/authPolicies';
 import { ConfigDiffSaveActions } from '@/components/ConfigDiffDrawer';
 import { CopyButton } from '@/components/CopyButton';
 import {
@@ -281,6 +282,17 @@ export function AuthenticationSettingsPage() {
 		);
 	}
 
+	const llmFeature = features.find(feature => feature.key === 'llm');
+	function llmWarning(name: string, key: SignInKey, value: unknown) {
+		if (!llmFeature?.listenerRefs.includes(name)) return;
+		return authPolicyWarning(
+			key,
+			llmFeature.policies[key],
+			[{ name, policies: { [key]: value } }],
+			'LLM'
+		);
+	}
+
 	const mcpFeature = features.find(feature => feature.key === 'mcp');
 	const warnings = [];
 	for (const { id, value } of mcpPolicies)
@@ -459,9 +471,11 @@ export function AuthenticationSettingsPage() {
 												)
 												.find(Boolean)
 										: undefined);
+								const warning = llmWarning(name, method.key, value);
 								const ownConfigs = served.filter(
 									feature =>
 										!mcpOnly &&
+										!(feature === llmFeature && warning) &&
 										Boolean(feature.policies[method.key]) &&
 										(feature.key === 'ui' ||
 											blocksAnonymous(method.key, feature.policies[method.key]))
@@ -492,6 +506,7 @@ export function AuthenticationSettingsPage() {
 												<strong>
 													{method.title}
 													{on ? <Tag color="success">On</Tag> : null}
+													{warning ? <Tag color="warning">Duplicate policy</Tag> : null}
 													{enforcing ? (
 														<Tag color="warning">
 															{blocking ? 'Required on every request' : 'Rejects other tokens'}
@@ -570,6 +585,21 @@ export function AuthenticationSettingsPage() {
 												Nothing on this gateway can use it yet.
 											</p>
 										) : null}
+										{warning && (
+											<div className="auth-method-note">
+												<StatusBanner
+													state="warn"
+													title={warning.title}
+													action={
+														<ButtonLink to="/llm/policies" hash={method.key}>
+															LLM policies
+														</ButtonLink>
+													}
+												>
+													{warning.message}
+												</StatusBanner>
+											</div>
+										)}
 										{ownConfigs.map(feature => {
 											const label = featureInfo[feature.key].label;
 											const uiReason = readOnlyReason(
@@ -723,6 +753,7 @@ export function AuthenticationSettingsPage() {
 						}
 						customEditor={policyUi[editing.key as PolicyKey]?.customEditor}
 						policyValue={editingPolicies[editing.key] ?? null}
+						warning={value => llmWarning(editing.gateway, editing.key, value)}
 						policies={editingPolicies}
 						help={help}
 						schemaRoot={

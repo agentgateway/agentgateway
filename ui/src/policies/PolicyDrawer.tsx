@@ -3,7 +3,13 @@ import { useRef, useState } from 'react';
 
 import { ConfigDiffSaveActions, ConfigSaveButton } from '@/components/ConfigDiffDrawer';
 import { EditorSchemaContext, EditorValueContext } from '@/components/EditorContracts';
-import { ConfirmDialog, Drawer, type DrawerRaw, ReasonButton } from '@/components/Primitives';
+import {
+	ConfirmDialog,
+	Drawer,
+	type DrawerRaw,
+	ReasonButton,
+	StatusBanner
+} from '@/components/Primitives';
 import type {
 	AuthCredential,
 	BackendAuth,
@@ -127,6 +133,7 @@ export function PolicyDrawer(props: {
 	applySaveDiff?: (config: GatewayConfig, value: unknown) => void;
 	onSave: (value: unknown) => void;
 	disableReason?: string;
+	warning?: (value: unknown) => { title: string; message: string } | undefined;
 	onDisable: () => void;
 }) {
 	const enabled = policyEnabled(props.policies, props.policyKey);
@@ -143,6 +150,15 @@ export function PolicyDrawer(props: {
 	const policy = usePolicyRaw({
 		formId,
 		policyValue: props.policyValue,
+		warning: value => {
+			const warning = props.warning?.(value);
+			if (!warning) return null;
+			return (
+				<StatusBanner state="warn" title={warning.title}>
+					{warning.message}
+				</StatusBanner>
+			);
+		},
 		schemaPath: ['$defs', props.schemaRoot ?? 'LocalLLMPolicy', 'properties', props.policyKey],
 		onSave: value => {
 			submittedValue.current = value;
@@ -546,6 +562,7 @@ function CustomPolicyEditor(
 // (wrap the body in EditorValueContext with `report`), and raw edits reload the
 // editor (key the body on `value`).
 export function usePolicyRaw(props: {
+	warning?: DrawerRaw['warning'];
 	formId: string;
 	policyValue: unknown;
 	schemaPath: string[];
@@ -560,6 +577,7 @@ export function usePolicyRaw(props: {
 		value,
 		report(next: unknown) {
 			reported.current = { value: next };
+			return props.warning?.(next);
 		},
 		// Saves through the editor's form (and its validation), or, without one, the value.
 		submit() {
@@ -568,6 +586,7 @@ export function usePolicyRaw(props: {
 			else props.onSave(value);
 		},
 		raw: {
+			warning: props.warning,
 			schemaPath: props.schemaPath,
 			value() {
 				if (!form() || !reported.current) return value;

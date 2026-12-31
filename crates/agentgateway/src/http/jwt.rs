@@ -603,6 +603,10 @@ impl Jwt {
 		self.location.extract(req).is_some()
 	}
 
+	pub(crate) fn removes_token_read_by(&self, other: &Self) -> bool {
+		!self.preserve_token && self.location.overlaps_removal(&other.location)
+	}
+
 	pub async fn apply(
 		&self,
 		log: Option<&mut RequestLog>,

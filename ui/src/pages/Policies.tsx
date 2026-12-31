@@ -1,13 +1,14 @@
 import { Link } from '@tanstack/react-router';
-import { Collapse } from 'antd';
+import { Button, Collapse } from 'antd';
 import { Shield, TriangleAlert } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { type PolicyResourceKind, settingsBySource } from '@/api/configResourcesApi';
+import { authPolicyWarning } from '@/authPolicies';
 import { Dropdown, PageHeader, StatusBanner, Tooltip, YamlBlock } from '@/components/Primitives';
 import { ensureLlm, ensureMcpPolicies } from '@/config';
-import { blocksAnonymous, featureGatewayListeners } from '@/credentialDisplay';
+import { blocksAnonymous, featureListenerRefs, gatewayTargets } from '@/credentialDisplay';
 import { useStickyQueryParam } from '@/drawerRouteState';
 import {
 	resetFinishedSaves,
@@ -261,27 +262,30 @@ export function PolicyCatalogPage(props: {
 	const settings = useConfigResourcesByKind(llm ? 'llm.settings' : 'mcp.settings', {
 		enabled: llm || mcp
 	});
+	const featureGateways = useMemo(() => {
+		if (!llm && !mcp) return [];
+		if (!settings.data || !gateways.data) return null;
+		const targets = gatewayTargets(gateways.data.resources);
+		const refs = featureListenerRefs(settingsBySource(settings.data.resources).merged, targets);
+		return refs.map(name => ({ name, policies: targets[name]?.listener }));
+	}, [llm, mcp, settings.data, gateways.data]);
+	function policyWarning(key: string, value: unknown) {
+		if (llm && !policyDataUnavailable && featureGateways?.length)
+			return authPolicyWarning(key, value, featureGateways);
+	}
 	const authenticationWarning = useMemo(() => {
 		if (policyDataUnavailable) return null;
 		if (!policyCatalog.some(policy => policy.key === 'requireAuthentication')) return null;
-		if (llm || mcp) {
-			if (!settings.data || !gateways.data) return null;
-			const listeners = featureGatewayListeners(
-				settingsBySource(settings.data.resources).merged,
-				gateways.data.resources
-			);
-			if (
-				listeners.length &&
-				listeners.every(
-					listener =>
-						listener &&
-						authenticationPolicyKeys.some(key =>
-							blocksAnonymous(key, (listener as Record<string, unknown>)[key])
-						)
+		if (!featureGateways) return null;
+		if (
+			featureGateways.length &&
+			featureGateways.every(({ policies: listener }) =>
+				authenticationPolicyKeys.some(key =>
+					blocksAnonymous(key, (listener as Record<string, unknown> | undefined)?.[key])
 				)
 			)
-				return null;
-		}
+		)
+			return null;
 		if (authenticationPolicyKeys.some(key => blocksAnonymous(key, policies[key]))) return null;
 		const accepts = policies.requireAuthentication;
 		if (Array.isArray(accepts) && accepts.length > 0) return null;
@@ -296,7 +300,7 @@ export function PolicyCatalogPage(props: {
 			label: 'No authentication',
 			tooltip: 'Set Require authentication so requests must carry credentials.'
 		};
-	}, [policies, policyCatalog, policyDataUnavailable, llm, mcp, settings.data, gateways.data]);
+	}, [policies, policyCatalog, policyDataUnavailable, featureGateways]);
 	const selectedMeta = policyCatalog.find(policy => policy.key === selected);
 	const selectedFileOwned = Boolean(selected && policyResources.get(selected)?.source === 'file');
 	const diffConfig = useRawGatewayConfig({
@@ -411,6 +415,22 @@ export function PolicyCatalogPage(props: {
 			{policiesDisabled ? (
 				<StatusBanner state="warn" title={props.policiesDisabledReason ?? 'Policies disabled'} />
 			) : null}
+			{policyItems.map(({ key, title }) => {
+				const warning = policyWarning(key, policies[key]);
+				if (!warning) return null;
+				return (
+					<StatusBanner
+						key={key}
+						state="warn"
+						title={warning.title}
+						action={
+							!policiesDisabled && <Button onClick={() => openPolicy(key)}>Edit {title}</Button>
+						}
+					>
+						{warning.message}
+					</StatusBanner>
+				);
+			})}
 
 			<div className="policy-section-list">
 				{groupedPolicyItems.map(section => (
@@ -477,6 +497,7 @@ export function PolicyCatalogPage(props: {
 					saveError={saveError}
 					config={diffConfig.data}
 					databaseBacked={hybrid && !selectedFileOwned}
+					warning={value => policyWarning(selected, value)}
 					onClose={closePolicy}
 					applySaveDiff={(next, value) => {
 						props.onSavePolicy(next, selected, value);
