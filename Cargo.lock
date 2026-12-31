@@ -269,6 +269,7 @@ dependencies = [
  "aws-config",
  "aws-credential-types",
  "aws-lc-rs",
+ "aws-sdk-sts",
  "aws-sigv4",
  "aws-smithy-runtime-api",
  "aws-smithy-types",
@@ -1152,6 +1153,7 @@ dependencies = [
  "base64-simd",
  "bytes",
  "bytes-utils",
+ "futures-core",
  "http",
  "http-body",
  "http-body-util",
@@ -1161,6 +1163,8 @@ dependencies = [
  "ryu",
  "serde",
  "time",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

@@ -250,6 +250,23 @@ fn test_aws_auth_cel_expressions_include_tags_and_session_name() {
 }
 
 #[test]
+fn test_aws_web_identity_cel_expressions_include_session_name() {
+	let auth: AwsAuth = serde_json::from_value(serde_json::json!({
+		"webIdentity": {
+			"roleArn": "arn:aws:iam::123456789012:role/my-role",
+			"token": {"request": {}},
+			"sessionName": {"expression": "request.headers[\"x-team\"]"}
+		}
+	}))
+	.expect("should deserialize");
+	let expressions: Vec<&str> = auth
+		.cel_expressions()
+		.map(|e| e.original_expression.as_str())
+		.collect();
+	assert_eq!(expressions, vec![r#"request.headers["x-team"]"#]);
+}
+
+#[test]
 fn test_aws_session_name_rejects_invalid_expression() {
 	let result = serde_json::from_value::<AwsAssumeRole>(serde_json::json!({
 		"roleArn": "arn:aws:iam::123456789012:role/my-role",

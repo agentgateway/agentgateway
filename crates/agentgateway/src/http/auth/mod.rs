@@ -493,9 +493,7 @@ pub async fn apply_late_backend_auth(
 		return Ok(());
 	};
 
-	aws::sign_request(client, req, aws_auth)
-		.await
-		.map_err(ProxyError::BackendAuthenticationFailed)
+	aws::sign_request(client, req, aws_auth).await
 }
 
 #[apply(schema!)]
