@@ -11,7 +11,7 @@ use headers::HeaderMapExt;
 use http::Method;
 use http::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, HOST, TRANSFER_ENCODING};
 use once_cell::sync::Lazy;
-use openapiv3::{OpenAPI, Parameter, ReferenceOr, RequestBody};
+use openapiv3::{OpenAPI, Parameter, QueryStyle, ReferenceOr, RequestBody};
 use percent_encoding::{AsciiSet, utf8_percent_encode};
 use regex::Regex;
 use rmcp::model::{
@@ -34,6 +34,9 @@ pub struct UpstreamOpenAPICall {
 	pub allowed_headers: HashSet<String>,
 	#[serde(default)]
 	pub content_type: Option<String>,
+	/// Query parameters declared with `style: deepObject`.
+	#[serde(default)]
+	pub deep_object_query: HashSet<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -357,6 +360,18 @@ pub(crate) fn parse_openapi_schema(
 								.map(|headers| headers.iter().map(|(name, _, _)| name.clone()).collect())
 								.unwrap_or_default();
 
+							let deep_object_query: HashSet<String> = parameters
+								.iter()
+								.filter_map(|parameter| match parameter {
+									Parameter::Query {
+										parameter_data,
+										style: QueryStyle::DeepObject,
+										..
+									} => Some(parameter_data.name.clone()),
+									_ => None,
+								})
+								.collect();
+
 							for (param_type, props) in param_schemas {
 								let sub_schema = JsonSchema {
 									required: props
@@ -407,6 +422,7 @@ pub(crate) fn parse_openapi_schema(
 								path: path.clone(),
 								allowed_headers,
 								content_type: request_content_type,
+								deep_object_query,
 							};
 							Ok((tool, upstream))
 						},
@@ -588,6 +604,32 @@ fn encode_query_value(value: &str) -> Cow<'_, str> {
 		value,
 		percent_encoding::NON_ALPHANUMERIC,
 	))
+}
+
+/// Serializes a `style: deepObject` query parameter, e.g. `filters[area]=x`.
+/// OpenAPI leaves nested values undefined. Nested objects become `filters[a][b]=x` and arrays
+/// use indexes, `filters[ids][0]=x`, as oapi-codegen produces; kin-openapi rejects repeated keys.
+fn deep_object_pairs(key: &str, value: &Value, pairs: &mut Vec<String>) {
+	match value {
+		Value::Null => {},
+		Value::Bool(b) => pairs.push(format!("{}={b}", encode_query_value(key))),
+		Value::Number(n) => pairs.push(format!("{}={n}", encode_query_value(key))),
+		Value::String(s) => pairs.push(format!(
+			"{}={}",
+			encode_query_value(key),
+			encode_query_value(s)
+		)),
+		Value::Array(items) => {
+			for (i, item) in items.iter().filter(|item| !item.is_null()).enumerate() {
+				deep_object_pairs(&format!("{key}[{i}]"), item, pairs);
+			}
+		},
+		Value::Object(fields) => {
+			for (field, item) in fields {
+				deep_object_pairs(&format!("{key}[{field}]"), item, pairs);
+			}
+		},
+	}
 }
 
 #[derive(Debug)]
@@ -843,6 +885,11 @@ impl Handler {
 			query_params
 				.iter()
 				.flat_map(|(k, v)| {
+					if v.is_object() && info.deep_object_query.contains(k) {
+						let mut pairs = Vec::new();
+						deep_object_pairs(k, v, &mut pairs);
+						return pairs;
+					}
 					let key = encode_query_value(k);
 					match v {
 						Value::Array(a) => a
