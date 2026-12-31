@@ -2978,6 +2978,7 @@ fn oidc_from_proto(
 						.is_some_and(|secret| !secrecy::ExposeSecret::expose_secret(secret).is_empty())
 				},
 				http::auth::oauth::OAuthClientAuthMethod::PrivateKeyJwt(_) => true,
+				http::auth::oauth::OAuthClientAuthMethod::ClientSecretJwt(_) => false,
 			};
 			if !has_credential {
 				return Err(ProtoError::Generic(

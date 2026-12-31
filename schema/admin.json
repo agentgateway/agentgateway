@@ -3075,7 +3075,7 @@
         },
         "clientAuth": {
           "description": "Client authentication used when calling the token endpoint.",
-          "$ref": "#/$defs/OAuthClientAuth"
+          "$ref": "#/$defs/RawClientCredentialsAuth"
         },
         "audiences": {
           "description": "`audience` parameters naming the target services at the authorization server.",
@@ -3177,6 +3177,76 @@
       "required": [
         "clientAuth",
         "authorizationLocation"
+      ]
+    },
+    "RawClientCredentialsAuth": {
+      "description": "The standalone client credentials grant also accepts shared-secret assertions.",
+      "$ref": "#/$defs/RawClientCredentialsAuthMethod"
+    },
+    "RawClientCredentialsAuthMethod": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RawClientSecretJwt"
+        },
+        {
+          "$ref": "#/$defs/RawOAuthClientAuthConfig"
+        }
+      ]
+    },
+    "RawClientSecretJwt": {
+      "oneOf": [
+        {
+          "description": "HMAC client assertion signed with the OAuth client secret (RFC 7523).",
+          "type": "object",
+          "properties": {
+            "clientId": {
+              "description": "`client_id` parameter identifying the gateway at the authorization server.",
+              "type": "string"
+            },
+            "alg": {
+              "description": "HMAC signing algorithm. Defaults to HS256.",
+              "$ref": "#/$defs/JwtHmacAlg",
+              "default": "HS256"
+            },
+            "clientSecret": {
+              "$ref": "#/$defs/FileOrInline"
+            },
+            "assertionAudience": {
+              "description": "Audience expected by the authorization server in the client assertion.",
+              "type": "string"
+            },
+            "method": {
+              "type": "string",
+              "const": "clientSecretJwt"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "clientId",
+            "alg",
+            "clientSecret",
+            "assertionAudience"
+          ]
+        }
+      ]
+    },
+    "JwtHmacAlg": {
+      "type": "string",
+      "enum": [
+        "HS256",
+        "HS384",
+        "HS512"
+      ]
+    },
+    "RawOAuthClientAuthConfig": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RawOAuthClientAuth"
+        },
+        {
+          "$ref": "#/$defs/RawDefaultClientSecretBasicAuth"
+        }
       ]
     },
     "CrossAppAccessAuth": {

@@ -8145,8 +8145,11 @@ These types are used by many fields. Fields of these types link here instead of 
 |`<BackendAuth>.oauthClientCredentials.path`|string|Token endpoint path on the backend; defaults to "/".|
 |`<BackendAuth>.oauthClientCredentials.clientAuth`|object|Client authentication used when calling the token endpoint.|
 |`<BackendAuth>.oauthClientCredentials.clientAuth.clientId`|string|`client_id` parameter identifying the gateway at the authorization server.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.alg`|enum|HMAC signing algorithm. Defaults to HS256.<br>Possible values: `HS256`, `HS384`, `HS512`.|
 |`<BackendAuth>.oauthClientCredentials.clientAuth.clientSecret`|object||
 |`<BackendAuth>.oauthClientCredentials.clientAuth.clientSecret.file`|string|Path to a file on disk to load the value from.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.assertionAudience`|string|Audience expected by the authorization server in the client assertion.|
+|`<BackendAuth>.oauthClientCredentials.clientAuth.method`|enum|Possible values: `clientSecretJwt`.|
 |`<BackendAuth>.oauthClientCredentials.clientAuth.method`|enum|Possible values: `clientSecretBasic`.|
 |`<BackendAuth>.oauthClientCredentials.clientAuth.method`|enum|Possible values: `clientSecretPost`.|
 |`<BackendAuth>.oauthClientCredentials.clientAuth.signingKey`|object|PEM-encoded private signing key (RSA or EC, matching `alg`).|

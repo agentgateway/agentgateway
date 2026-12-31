@@ -4,12 +4,14 @@ use std::time::Duration;
 use anyhow::Context;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use jsonwebtoken::Header;
 use rustls::pki_types::PrivateKeyDer;
 use rustls::pki_types::pem::PemObject;
 use secrecy::{ExposeSecret, SecretString};
+use serde::Deserialize;
 use tracing::warn;
 
-use super::super::jws::{JwtSigningAlg, SigningKey, signing_alg_from_proto};
+use super::super::jws::{JwtHmacAlg, JwtSigningAlg, SigningKey, signing_alg_from_proto};
 use super::super::{jwt_claim_times, unix_timestamp_now};
 use crate::http::oauth::{CLIENT_ASSERTION_TYPE_JWT_BEARER, encode_client_secret_basic};
 use crate::serdes::FileOrInline;
@@ -61,6 +63,68 @@ impl<'de> serde::Deserialize<'de> for OAuthClientAuth {
 enum RawOAuthClientAuthConfig {
 	Tagged(RawOAuthClientAuth),
 	DefaultClientSecretBasic(RawDefaultClientSecretBasicAuth),
+}
+
+/// The standalone client credentials grant also accepts shared-secret assertions.
+#[derive(serde::Deserialize)]
+#[serde(transparent)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub(super) struct RawClientCredentialsAuth(RawClientCredentialsAuthMethod);
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+enum RawClientCredentialsAuthMethod {
+	ClientSecretJwt(RawClientSecretJwt),
+	Shared(RawOAuthClientAuthConfig),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, tag = "method")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+enum RawClientSecretJwt {
+	/// HMAC client assertion signed with the OAuth client secret (RFC 7523).
+	#[serde(rename_all = "camelCase")]
+	ClientSecretJwt {
+		/// `client_id` parameter identifying the gateway at the authorization server.
+		client_id: String,
+		/// HMAC signing algorithm. Defaults to HS256.
+		#[serde(default)]
+		alg: JwtHmacAlg,
+		#[cfg_attr(feature = "schema", schemars(with = "FileOrInline"))]
+		#[serde(deserialize_with = "crate::serdes::deser_watched_secret")]
+		client_secret: SecretString,
+		/// Audience expected by the authorization server in the client assertion.
+		assertion_audience: String,
+	},
+}
+
+pub(super) fn deserialize_client_credentials_auth<'de, D>(
+	deserializer: D,
+) -> Result<OAuthClientAuth, D::Error>
+where
+	D: serde::Deserializer<'de>,
+{
+	let auth = match RawClientCredentialsAuth::deserialize(deserializer)?.0 {
+		RawClientCredentialsAuthMethod::Shared(raw) => {
+			raw.try_into().map_err(serde::de::Error::custom)?
+		},
+		RawClientCredentialsAuthMethod::ClientSecretJwt(RawClientSecretJwt::ClientSecretJwt {
+			client_id,
+			client_secret,
+			alg,
+			assertion_audience,
+		}) => OAuthClientAuth {
+			client_id,
+			method: OAuthClientAuthMethod::ClientSecretJwt(ClientSecretJwt {
+				signing_key: SigningKey::from_hmac_secret(alg, client_secret.expose_secret().as_bytes())
+					.map_err(serde::de::Error::custom)?,
+				alg,
+				assertion_audience,
+			}),
+		},
+	};
+	Ok(auth)
 }
 
 #[derive(Clone, serde::Deserialize)]
@@ -223,6 +287,17 @@ pub enum OAuthClientAuthMethod {
 	/// `privateKeyJwt` client assertion (RFC 7523).
 	#[serde(rename_all = "camelCase")]
 	PrivateKeyJwt(PrivateKeyJwt),
+	/// HMAC client assertion signed with the OAuth client secret.
+	ClientSecretJwt(ClientSecretJwt),
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientSecretJwt {
+	#[serde(skip)]
+	signing_key: SigningKey,
+	alg: JwtHmacAlg,
+	assertion_audience: String,
 }
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
@@ -439,6 +514,11 @@ impl OAuthClientAuth {
 					return Err("oauth client_secret must not be empty".into());
 				}
 			},
+			OAuthClientAuthMethod::ClientSecretJwt(jwt) => {
+				if jwt.assertion_audience.is_empty() {
+					return Err("oauth client_secret_jwt assertion_audience must not be empty".into());
+				}
+			},
 			OAuthClientAuthMethod::PrivateKeyJwt(key) => {
 				if key.assertion_audience.as_deref().is_none_or(str::is_empty) {
 					return Err("oauth private_key_jwt assertion_audience must not be empty".into());
@@ -555,6 +635,24 @@ pub(super) fn sign_client_assertion(
 	client_id: &str,
 	private_key: &PrivateKeyJwt,
 ) -> anyhow::Result<String> {
+	let aud = private_key
+		.assertion_audience
+		.as_deref()
+		.filter(|aud| !aud.is_empty())
+		.context("oauth private_key_jwt assertion_audience must not be empty")?;
+
+	let mut header = private_key.alg.header(private_key.kid.clone());
+	header.x5c = private_key.x5c.clone();
+	header.x5t_s256 = private_key.x5t_s256.clone();
+	encode_client_assertion(client_id, aud, &header, &private_key.signing_key)
+}
+
+fn encode_client_assertion(
+	client_id: &str,
+	aud: &str,
+	header: &Header,
+	signing_key: &SigningKey,
+) -> anyhow::Result<String> {
 	#[derive(serde::Serialize)]
 	struct ClientAssertionClaims<'a> {
 		iss: &'a str,
@@ -566,11 +664,6 @@ pub(super) fn sign_client_assertion(
 		exp: u64,
 	}
 
-	let aud = private_key
-		.assertion_audience
-		.as_deref()
-		.filter(|aud| !aud.is_empty())
-		.context("oauth private_key_jwt assertion_audience must not be empty")?;
 	let now = unix_timestamp_now()?;
 	let times = jwt_claim_times(now, CLIENT_ASSERTION_LIFETIME, CLIENT_ASSERTION_CLOCK_SKEW)?;
 	let claims = ClientAssertionClaims {
@@ -583,12 +676,8 @@ pub(super) fn sign_client_assertion(
 		exp: times.expires_at,
 	};
 
-	let mut header = private_key.alg.header(private_key.kid.clone());
-	header.x5c = private_key.x5c.clone();
-	header.x5t_s256 = private_key.x5t_s256.clone();
-	private_key
-		.signing_key
-		.encode(&header, &claims)
+	signing_key
+		.encode(header, &claims)
 		.context("failed to sign client assertion")
 }
 
@@ -601,7 +690,7 @@ pub(crate) struct TokenEndpointCredentials {
 }
 
 impl OAuthClientAuth {
-	/// Builds the credentials for one token endpoint request. A `privateKeyJwt` assertion is
+	/// Builds the credentials for one token endpoint request. A JWT client assertion is
 	/// signed fresh on every call.
 	pub(crate) fn token_endpoint_credentials(&self) -> anyhow::Result<TokenEndpointCredentials> {
 		let mut credentials = TokenEndpointCredentials {
@@ -622,16 +711,30 @@ impl OAuthClientAuth {
 			},
 			OAuthClientAuthMethod::PrivateKeyJwt(private_key) => {
 				let assertion = sign_client_assertion(&self.client_id, private_key)?;
-				// client_id is OPTIONAL per RFC 7521, but many providers require it
-				// alongside the assertion; include it for interop.
-				credentials.form.push(("client_id", self.client_id.clone()));
-				credentials.form.push((
-					"client_assertion_type",
-					CLIENT_ASSERTION_TYPE_JWT_BEARER.to_string(),
-				));
-				credentials.form.push(("client_assertion", assertion));
+				credentials.form = client_assertion_form(&self.client_id, assertion);
+			},
+			OAuthClientAuthMethod::ClientSecretJwt(jwt) => {
+				let assertion = encode_client_assertion(
+					&self.client_id,
+					&jwt.assertion_audience,
+					&jwt.alg.header(),
+					&jwt.signing_key,
+				)?;
+				credentials.form = client_assertion_form(&self.client_id, assertion);
 			},
 		}
 		Ok(credentials)
 	}
+}
+
+fn client_assertion_form(client_id: &str, assertion: String) -> Vec<(&'static str, String)> {
+	// client_id is OPTIONAL per RFC 7521, but many providers require it alongside the assertion.
+	vec![
+		("client_id", client_id.to_owned()),
+		(
+			"client_assertion_type",
+			CLIENT_ASSERTION_TYPE_JWT_BEARER.to_owned(),
+		),
+		("client_assertion", assertion),
+	]
 }

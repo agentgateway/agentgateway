@@ -42,6 +42,11 @@ pub struct OAuthClientCredentialsAuth {
 
 	// ----- Authorization server client authentication -----
 	/// Client authentication used when calling the token endpoint.
+	#[serde(deserialize_with = "super::client_auth::deserialize_client_credentials_auth")]
+	#[cfg_attr(
+		feature = "schema",
+		schemars(with = "super::client_auth::RawClientCredentialsAuth")
+	)]
 	pub(super) client_auth: OAuthClientAuth,
 
 	// ----- Token request parameters -----
