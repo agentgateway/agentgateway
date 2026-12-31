@@ -127,6 +127,20 @@ spec:
               value: {{ .Values.controller.service.ports.agwGrpc | quote }}
             {{- /* Note: Unlike kgateway, agentgateway proxy images use AgentgatewayDefaultTag
                  from pkg/deployer/wellknown.go rather than AGW_DEFAULT_IMAGE_* env vars. */}}
+            {{- with .Values.discovery.resourceNamespaces }}
+            {{- if not (kindIs "slice" .) }}{{ fail "discovery.resourceNamespaces must be a list" }}{{ end }}
+            {{- range . }}
+            {{- if or (not (kindIs "string" .)) (gt (len .) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .)) }}
+            {{- fail "invalid namespace in discovery.resourceNamespaces" }}
+            {{- end }}
+            {{- end }}
+            - name: AGW_DISCOVERY_RESOURCE_NAMESPACES
+              value: {{ join "," (uniq .) | quote }}
+            {{- end }}
+            {{- if .Values.discovery.excludeIstioNamespace }}
+            - name: AGW_DISCOVERY_EXCLUDE_ISTIO_NAMESPACE
+              value: "true"
+            {{- end }}
             - name: AGW_DISCOVERY_NAMESPACE_SELECTORS
               value: {{ .Values.discoveryNamespaceSelectors | toJson | quote }}
             {{- /* Control-plane-wide Istio mesh defaults */}}

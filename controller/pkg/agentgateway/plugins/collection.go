@@ -5,6 +5,7 @@ import (
 	"istio.io/istio/pilot/pkg/serviceregistry/ambient"
 	"istio.io/istio/pkg/config/schema/gvr"
 	istiokube "istio.io/istio/pkg/kube"
+	"istio.io/istio/pkg/kube/controllers"
 	"istio.io/istio/pkg/kube/kclient"
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/kube/kubetypes"
@@ -142,12 +143,15 @@ func NewAgwCollections(
 		}}
 	})
 
-	configMaps := krt.WrapClient(
-		kclient.NewFiltered[*corev1.ConfigMap](client, kubetypes.Filter{
-			ObjectFilter: client.ObjectFilter(),
-		}),
-		krtOptions.ToOptions("informer/ConfigMaps")...,
-	)
+	namespaces := settings.DiscoveryResourceNamespaces
+	if len(namespaces) > 0 {
+		namespaces = append(slices.Clone(namespaces), systemNamespace)
+	}
+	secrets := resourceCollection[*corev1.Secret](client, namespaces, apiclient.SecretsFieldSelector, "informer/Secrets", krtOptions)
+	if len(namespaces) > 0 && !settings.DiscoveryExcludeIstioNamespace && settings.IstioNamespace != "" {
+		namespaces = append(namespaces, settings.IstioNamespace)
+	}
+	configMaps := resourceCollection[*corev1.ConfigMap](client, namespaces, "", "informer/ConfigMaps", krtOptions)
 	var clusterTrustBundles krt.Collection[*certificatesv1.ClusterTrustBundle]
 	servesCTB, err := apiclient.ServesResource(client, wellknown.ClusterTrustBundleGVR)
 	if err != nil {
@@ -193,13 +197,7 @@ func NewAgwCollections(
 			ObjectFilter:    client.ObjectFilter(),
 		}, krtOptions.ToOptions("informer/Pods")...),
 
-		Secrets: krt.WrapClient(
-			kclient.NewFiltered[*corev1.Secret](client, kubetypes.Filter{
-				FieldSelector: apiclient.SecretsFieldSelector,
-				ObjectFilter:  client.ObjectFilter(),
-			}),
-			krtOptions.ToOptions("informer/Secrets")...,
-		),
+		Secrets:             secrets,
 		ConfigMaps:          configMaps,
 		ClusterTrustBundles: clusterTrustBundles,
 		Services: krt.WrapClient(
@@ -281,4 +279,22 @@ func (c *AgwCollections) ModelKinds() []schema.GroupVersionKind {
 	}
 	slices.SortBy(kinds[1:], schema.GroupVersionKind.String)
 	return kinds
+}
+
+func resourceCollection[T controllers.ComparableObject](client istiokube.Client, namespaces []string, selector, name string, opts krtutil.KrtOptions) krt.Collection[T] {
+	filter := kclient.Filter{ObjectFilter: client.ObjectFilter(), FieldSelector: selector}
+	if len(namespaces) == 0 {
+		return krt.NewFilteredInformer[T](client, filter, opts.ToOptions(name)...)
+	}
+	parts := make([]krt.Collection[T], 0, len(namespaces))
+	seen := map[string]bool{}
+	for _, ns := range namespaces {
+		if ns == "" || seen[ns] {
+			continue
+		}
+		seen[ns] = true
+		filter.Namespace = ns
+		parts = append(parts, krt.NewFilteredInformer[T](client, filter, opts.ToOptions(name+"/"+ns)...))
+	}
+	return krt.JoinCollection(parts, opts.ToOptions(name)...)
 }
