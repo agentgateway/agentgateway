@@ -11,7 +11,7 @@ credential_list:
     api_key: os.environ/OPENAI_API_KEY
   credential_info: {}
 general_settings:
-  master_key: os.environ/LITELLM_MASTER_KEY
+  store_model_in_db: true
 environment_variables:
   LOG_LEVEL: info
 custom_section:

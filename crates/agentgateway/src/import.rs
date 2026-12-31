@@ -407,6 +407,7 @@ impl ConfigImporter for LiteLlmImporter {
 	fn import(&self, input: &str) -> anyhow::Result<ImportPlan> {
 		let config: LiteLlmConfig =
 			crate::yaml::from_str(input).context("invalid LiteLLM configuration")?;
+		ensure_no_litellm_master_key(&config)?;
 		if config.model_list.is_empty() {
 			bail!("LiteLLM configuration does not contain any model_list entries");
 		}
@@ -797,6 +798,53 @@ fn report_litellm_cache_value(
 		},
 		_ => {},
 	}
+}
+
+/// Stops the import when the source LiteLLM proxy is protected by a master key.
+///
+/// A LiteLLM proxy with a master key rejects requests that do not carry a valid key, while the
+/// generated agentgateway configuration has no inbound authentication. Emitting it would silently
+/// turn an authenticated proxy into an open one, so the import fails instead and tells the operator
+/// to configure agentgateway authentication separately. LiteLLM loads `environment_variables` into
+/// the process environment at startup, so `LITELLM_MASTER_KEY` there enables the same protection.
+///
+/// Any non-null value, including an `os.environ/...` reference or an empty string, is treated as a
+/// declared key so the check fails closed. The key value is never included in the error.
+fn ensure_no_litellm_master_key(config: &LiteLlmConfig) -> anyhow::Result<()> {
+	let declared = [
+		(
+			"general_settings.master_key",
+			config.general_settings.get("master_key"),
+		),
+		(
+			"environment_variables.LITELLM_MASTER_KEY",
+			config.environment_variables.get("LITELLM_MASTER_KEY"),
+		),
+	]
+	.into_iter()
+	.filter(|(_, value)| value.is_some_and(|value| !value.is_null()))
+	.map(|(source_path, _)| source_path)
+	.collect::<Vec<_>>();
+	if declared.is_empty() {
+		return Ok(());
+	}
+
+	let header_guidance = match config.general_settings.get("litellm_key_header_name") {
+		None | Some(Value::Null) => String::new(),
+		Some(Value::String(header)) if !header.trim().is_empty() => format!(
+			" LiteLLM read client keys from the {header:?} header (general_settings.litellm_key_header_name); if clients will keep sending keys in that header, set the agentgateway policy location to read it."
+		),
+		Some(_) => " general_settings.litellm_key_header_name is set but is not a valid header name; confirm which header clients send keys in before configuring agentgateway authentication."
+			.to_string(),
+	};
+	bail!(
+		"LiteLLM configuration declares a proxy master key ({}), so the source proxy only accepts authenticated requests. \
+		 The import was stopped before writing a configuration because the generated agentgateway configuration has no inbound authentication and would accept unauthenticated requests. \
+		 LiteLLM master and virtual keys are not migrated: configure agentgateway inbound authentication (for example an apiKey, jwtAuth, or basicAuth policy) separately with mode: strict, \
+		 because these policies default to optional mode and accept requests without credentials, \
+		 then import a copy of the source configuration without the master key settings.{header_guidance}",
+		declared.join(", ")
+	)
 }
 
 fn report_litellm_database(findings: &mut Vec<ImportFinding>, source_path: &str) {
@@ -2840,5 +2888,170 @@ router_settings:
 	#[test]
 	fn lists_registered_sources_in_stable_order() {
 		assert_eq!(available_sources(), vec!["litellm"]);
+	}
+
+	const LEAK_CANARY: &str = "sk-master-key-must-not-leak";
+
+	fn master_key_import_error(input: &str) -> String {
+		let error = import_config("litellm", input)
+			.expect_err("an import with a LiteLLM master key must stop before emitting a config");
+		let message = format!("{error:#}");
+		assert!(
+			!message.contains(LEAK_CANARY),
+			"master key value leaked into the error: {message}"
+		);
+		message
+	}
+
+	#[test]
+	fn stops_import_when_general_settings_declares_master_key() {
+		let message = master_key_import_error(&format!(
+			r#"
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+general_settings:
+  master_key: {LEAK_CANARY}
+"#
+		));
+		assert!(message.contains("general_settings.master_key"), "{message}");
+		assert!(message.contains("inbound authentication"), "{message}");
+		assert!(
+			message.contains("mode: strict"),
+			"auth policies default to optional mode, so the guidance must require strict mode: {message}"
+		);
+		assert!(
+			!message.contains("environment_variables.LITELLM_MASTER_KEY"),
+			"{message}"
+		);
+		assert!(!message.contains("litellm_key_header_name"), "{message}");
+	}
+
+	#[test]
+	fn stops_import_when_environment_variables_declare_master_key() {
+		let message = master_key_import_error(&format!(
+			r#"
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+environment_variables:
+  LITELLM_MASTER_KEY: {LEAK_CANARY}
+"#
+		));
+		assert!(
+			message.contains("environment_variables.LITELLM_MASTER_KEY"),
+			"{message}"
+		);
+		assert!(
+			!message.contains("general_settings.master_key"),
+			"{message}"
+		);
+	}
+
+	#[test]
+	fn stops_import_for_master_key_environment_reference_and_reports_every_source() {
+		let message = master_key_import_error(
+			r#"
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+environment_variables:
+  LITELLM_MASTER_KEY: os.environ/UPSTREAM_SECRET
+"#,
+		);
+		assert!(
+			message.contains("general_settings.master_key, environment_variables.LITELLM_MASTER_KEY"),
+			"{message}"
+		);
+		assert!(!message.contains("UPSTREAM_SECRET"), "{message}");
+	}
+
+	#[test]
+	fn stops_import_for_empty_master_key_to_fail_closed() {
+		let message = master_key_import_error(
+			r#"
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+general_settings:
+  master_key: ""
+"#,
+		);
+		assert!(message.contains("general_settings.master_key"), "{message}");
+	}
+
+	#[test]
+	fn includes_custom_key_header_in_master_key_guidance() {
+		let message = master_key_import_error(&format!(
+			r#"
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+general_settings:
+  master_key: {LEAK_CANARY}
+  litellm_key_header_name: X-Litellm-Key
+"#
+		));
+		assert!(message.contains("\"X-Litellm-Key\""), "{message}");
+		assert!(message.contains("litellm_key_header_name"), "{message}");
+	}
+
+	#[test]
+	fn flags_non_string_custom_key_header_in_master_key_guidance() {
+		let message = master_key_import_error(&format!(
+			r#"
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+general_settings:
+  master_key: {LEAK_CANARY}
+  litellm_key_header_name: 42
+"#
+		));
+		assert!(message.contains("not a valid header name"), "{message}");
+	}
+
+	#[test]
+	fn stops_for_master_key_before_reporting_missing_models() {
+		let message = master_key_import_error(&format!(
+			r#"
+general_settings:
+  master_key: {LEAK_CANARY}
+"#
+		));
+		assert!(message.contains("general_settings.master_key"), "{message}");
+	}
+
+	#[test]
+	fn imports_when_master_key_is_explicitly_null() {
+		let result = import_config(
+			"litellm",
+			r#"
+model_list:
+- model_name: chat
+  litellm_params:
+    model: openai/gpt-4o
+general_settings:
+  master_key: null
+environment_variables:
+  LITELLM_MASTER_KEY: null
+"#,
+		)
+		.expect("a null master key does not enable LiteLLM authentication");
+		assert!(
+			result
+				.findings
+				.iter()
+				.any(|finding| finding.source_path == "general_settings.master_key"),
+			"the null setting should still be reported for review"
+		);
 	}
 }

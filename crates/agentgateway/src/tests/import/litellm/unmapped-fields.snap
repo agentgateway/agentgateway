@@ -32,7 +32,7 @@ findings:
   - sourcePath: "credential_list[0]"
     status: manual
     message: "LiteLLM credential \"shared\" is not referenced by an imported model and was not emitted"
-  - sourcePath: general_settings.master_key
+  - sourcePath: general_settings.store_model_in_db
     status: manual
     message: Requires manual review and was not emitted
   - sourcePath: environment_variables.LOG_LEVEL
