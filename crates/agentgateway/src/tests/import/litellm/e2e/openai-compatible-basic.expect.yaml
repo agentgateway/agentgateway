@@ -1,0 +1,19 @@
+upstreams:
+  primary: {}
+requests:
+- body:
+    model: chat
+    messages:
+    - role: user
+      content: hi
+  expect:
+    status: 200
+    body:
+      choices:
+      - message:
+          content: Sorry, I couldn't find the name of the LLM provider. Could you please provide more information or context?
+    upstream: primary
+    upstreamBody:
+      model: gpt-4o
+    upstreamHeaders:
+      authorization: Bearer upstream-key
