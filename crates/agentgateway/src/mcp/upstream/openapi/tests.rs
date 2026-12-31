@@ -440,6 +440,54 @@ async fn test_call_tool_get_with_header() {
 	);
 }
 
+#[rstest]
+#[case(12, true)]
+#[case(0, false)]
+#[tokio::test]
+async fn test_call_tool_scalar_headers(#[case] page: i32, #[case] preview: bool) {
+	let (server, mut handler) = setup().await;
+	let spec: OpenAPI = serde_json::from_value(json!({
+		"openapi": "3.0.3",
+		"info": {"title": "Items", "version": "1.0"},
+		"paths": {"/items": {"get": {
+			"operationId": "listItems",
+			"parameters": [
+				{"in": "header", "name": "X-Page", "required": true, "schema": {"type": "integer"}},
+				{"in": "header", "name": "X-Preview", "required": true, "schema": {"type": "boolean"}},
+				{"in": "header", "name": "X-Ratio", "required": true, "schema": {"type": "number"}},
+				{"in": "header", "name": "X-Tag", "required": true, "schema": {"type": "string"}}
+			],
+			"responses": {"200": {"description": "ok"}}
+		}}}
+	}))
+	.unwrap();
+	handler.tools = parse_openapi_schema(&spec).unwrap().into();
+	Mock::given(method("GET"))
+		.and(path("/items"))
+		.respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+		.expect(1)
+		.mount(&server)
+		.await;
+
+	let args = json!({
+		"header": {"X-Page": page, "X-Preview": preview, "X-Ratio": 0.75, "X-Tag": "a"}
+	});
+	handler
+		.call_tool(
+			"listItems",
+			Some(args.as_object().unwrap().clone()),
+			&IncomingRequestContext::empty(),
+		)
+		.await
+		.unwrap();
+	let requests = server.received_requests().await.unwrap();
+	let headers = &requests[0].headers;
+	assert_eq!(headers["X-Page"], page.to_string());
+	assert_eq!(headers["X-Preview"], preview.to_string());
+	assert_eq!(headers["X-Ratio"], "0.75");
+	assert_eq!(headers["X-Tag"], "a");
+}
+
 #[tokio::test]
 async fn test_call_tool_omits_null_query_values() {
 	let (server, handler) = setup().await;
@@ -706,21 +754,26 @@ async fn test_call_tool_upstream_internal_error() {
 	assert!(err.to_string().contains(&error_response.to_string()));
 }
 
+#[rstest]
+#[case(json!(null))]
+#[case(json!(["a", "b"]))]
+#[case(json!({"id": 12345}))]
+#[case(json!("invalid\nvalue"))]
 #[tokio::test]
-async fn test_call_tool_invalid_header_value() {
+async fn test_call_tool_invalid_header_value(#[case] value: Value) {
 	let (server, handler) = setup().await;
 
 	let user_id = "header-issue";
 	Mock::given(method("GET"))
 		.and(path(format!("/users/{user_id}")))
+		.and(HeaderNotPresent::new("X-Request-ID"))
 		.respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": user_id })))
 		.mount(&server)
 		.await;
 
-	// Intentionally provide a non-string header value
 	let args = json!({
-			"path": { "user_id": user_id },
-			"header": { "X-Request-ID": 12345 }
+		"path": { "user_id": user_id },
+		"header": { "X-Request-ID": value }
 	});
 
 	let result = handler
