@@ -4733,6 +4733,7 @@ mod tests {
 						tls_handshake: None,
 						unverified_workload: None,
 						connect_headers: http::HeaderMap::new(),
+						connect_authority: None,
 					}
 				))
 				.is_ok()
@@ -4749,6 +4750,7 @@ mod tests {
 						tls_handshake: None,
 						unverified_workload: None,
 						connect_headers: http::HeaderMap::new(),
+						connect_authority: None,
 					}
 				))
 				.is_ok()
@@ -4765,6 +4767,7 @@ mod tests {
 						tls_handshake: None,
 						unverified_workload: None,
 						connect_headers: http::HeaderMap::new(),
+						connect_authority: None,
 					}
 				))
 				.is_err()

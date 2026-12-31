@@ -1222,12 +1222,19 @@
           "default": null
         },
         "tls": {
-          "description": "The TLS handshake of the downstream connection, when agentgateway terminated TLS on it:\nthe cipher suites and key exchange groups the client offered, and the version, cipher suite\nand key exchange group that were negotiated. Absent on a plaintext connection and on TLS\npassed through to the backend.",
+          "description": "The TLS handshake of the downstream connection, when agentgateway terminated TLS on it:\nthe server name (SNI), cipher suites, and key exchange groups the client offered, and the\nversion, cipher suite, and key exchange group that were negotiated. Absent on a plaintext\nconnection and on TLS passed through to the backend.",
           "type": [
             "object",
             "null"
           ],
           "properties": {
+            "sni": {
+              "description": "The server name (SNI) the client sent in its ClientHello, when present.\nUnlike `destination.hostname`, which HTTP processing replaces with the normalized HTTP\nauthority host, this retains the TLS handshake server name for request-phase policies.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "version": {
               "description": "The negotiated protocol version: `1.3` or `1.2`.",
               "type": [
@@ -1299,6 +1306,13 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "connectAuthority": {
+          "description": "HTTP CONNECT target authority (`host:port`), when this stream originated from a CONNECT\ntunnel. Absent otherwise. Prefer this over `source.connectHeaders[\"host\"]` because HTTP/2\nCONNECT requests carry the target in `:authority` without a `Host` header.\n\nLike `source.connectHeaders`, this value is client-requested at the CONNECT layer rather\nthan an authenticated upstream identity.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false

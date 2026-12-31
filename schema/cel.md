@@ -166,7 +166,8 @@
 |`source.subject`|string|The subject from the downstream certificate, if available.|
 |`source.subjectCn`|string|The CN of the subject from the downstream certificate, if available.|
 |`source.certificate`|string|PEM of the downstream client certificate. Present only when the client presented a certificate during the TLS handshake.|
-|`source.tls`|object|The TLS handshake of the downstream connection, when agentgateway terminated TLS on it:<br>the cipher suites and key exchange groups the client offered, and the version, cipher suite<br>and key exchange group that were negotiated. Absent on a plaintext connection and on TLS<br>passed through to the backend.|
+|`source.tls`|object|The TLS handshake of the downstream connection, when agentgateway terminated TLS on it:<br>the server name (SNI), cipher suites, and key exchange groups the client offered, and the<br>version, cipher suite, and key exchange group that were negotiated. Absent on a plaintext<br>connection and on TLS passed through to the backend.|
+|`source.tls.sni`|string|The server name (SNI) the client sent in its ClientHello, when present.<br>Unlike `destination.hostname`, which HTTP processing replaces with the normalized HTTP<br>authority host, this retains the TLS handshake server name for request-phase policies.|
 |`source.tls.version`|string|The negotiated protocol version: `1.3` or `1.2`.|
 |`source.tls.cipherSuite`|string|The negotiated cipher suite, such as `TLS13_AES_256_GCM_SHA384` or<br>`TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384`.|
 |`source.tls.keyExchangeGroup`|string|The negotiated key exchange group, such as `X25519_MLKEM768` or `X25519`. Absent when the<br>handshake ran no key exchange, as when a TLS 1.2 session is resumed.|
@@ -177,6 +178,7 @@
 |`source.unverifiedWorkload.namespace`|string|The namespace of the source workload.|
 |`source.unverifiedWorkload.serviceAccount`|string|The service account of the source workload.|
 |`source.connectHeaders`|object|HTTP CONNECT request headers, when this stream originated from a CONNECT<br>tunnel. Empty otherwise. Exposed in CEL as `source.connectHeaders`, which<br>supports the same accessors as `request.headers` (indexing, `join()`,<br>`split()`, etc.).<br><br>CONNECT headers are client-supplied and unauthenticated at the transport<br>layer, so trust decisions should validate the values (e.g. signature or<br>issuer checks) rather than trusting header presence alone.|
+|`source.connectAuthority`|string|HTTP CONNECT target authority (`host:port`), when this stream originated from a CONNECT<br>tunnel. Absent otherwise. Prefer this over `source.connectHeaders["host"]` because HTTP/2<br>CONNECT requests carry the target in `:authority` without a `Host` header.<br><br>Like `source.connectHeaders`, this value is client-requested at the CONNECT layer rather<br>than an authenticated upstream identity.|
 |`destination`|object|`destination` contains attributes about the downstream request destination at agentgateway.|
 |`destination.address`|string|The IP address of the downstream request destination at agentgateway.|
 |`destination.port`|integer|The port of the downstream request destination at agentgateway.|

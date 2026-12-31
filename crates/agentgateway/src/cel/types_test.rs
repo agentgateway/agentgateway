@@ -80,6 +80,7 @@ fn build_test_request() -> crate::http::Request {
 		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: http::HeaderMap::new(),
+		connect_authority: None,
 	};
 	req.extensions_mut().insert(source);
 
@@ -676,6 +677,7 @@ fn test_extension_or_direct_serialization() {
 		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: http::HeaderMap::new(),
+		connect_authority: None,
 	};
 	let ext_or_direct: ExtensionOrDirect<SourceContext> = ExtensionOrDirect::Direct(Some(&value));
 	let json = serde_json::to_value(&ext_or_direct).expect("failed to serialize");
@@ -716,6 +718,7 @@ fn test_source_connect_headers() {
 		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: headers,
+		connect_authority: None,
 	};
 	let exec = ExecutorSerde {
 		source: Some(src),
@@ -738,6 +741,7 @@ fn test_source_connect_headers() {
 		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: http::HeaderMap::new(),
+		connect_authority: None,
 	};
 	let exec_empty = ExecutorSerde {
 		source: Some(src_empty),
@@ -774,6 +778,7 @@ fn test_source_connect_headers_sensitive_redacted_in_debug() {
 		tls_handshake: None,
 		unverified_workload: None,
 		connect_headers: headers,
+		connect_authority: None,
 	};
 	let debug = format!("{src:?}");
 	assert!(
@@ -784,4 +789,53 @@ fn test_source_connect_headers_sensitive_redacted_in_debug() {
 		debug.contains("custom-value"),
 		"non-sensitive header should still be visible in Debug: {debug}"
 	);
+}
+
+#[test]
+fn test_source_connect_authority_and_tls_sni() {
+	let src = SourceContext {
+		address: "10.0.0.1".parse().unwrap(),
+		port: 12345,
+		raw_address: "10.0.0.1".parse().unwrap(),
+		raw_port: 12345,
+		tls_info: None,
+		tls_handshake: Some(Arc::new(crate::transport::tls::TlsHandshakeInfo {
+			sni: Some("api.example.test".into()),
+			version: Some("1.3".into()),
+			..Default::default()
+		})),
+		unverified_workload: None,
+		connect_headers: http::HeaderMap::new(),
+		connect_authority: Some("api.example.test:443".into()),
+	};
+	let exec = ExecutorSerde {
+		source: Some(src),
+		..Default::default()
+	};
+	let executor = exec.as_executor();
+	let expr = Expression::new_strict(
+		r#"has(source.connectAuthority) && source.connectAuthority == "api.example.test:443" && has(source.tls.sni) && source.tls.sni == "api.example.test""#,
+	)
+	.expect("failed to compile");
+	assert!(executor.eval_bool(&expr));
+
+	let src_direct = SourceContext {
+		address: "10.0.0.1".parse().unwrap(),
+		port: 12345,
+		raw_address: "10.0.0.1".parse().unwrap(),
+		raw_port: 12345,
+		tls_info: None,
+		tls_handshake: Some(Arc::new(crate::transport::tls::TlsHandshakeInfo::default())),
+		unverified_workload: None,
+		connect_headers: http::HeaderMap::new(),
+		connect_authority: None,
+	};
+	let exec_direct = ExecutorSerde {
+		source: Some(src_direct),
+		..Default::default()
+	};
+	let executor_direct = exec_direct.as_executor();
+	let absent = Expression::new_strict(r#"!has(source.connectAuthority) && !has(source.tls.sni)"#)
+		.expect("failed to compile");
+	assert!(executor_direct.eval_bool(&absent));
 }
