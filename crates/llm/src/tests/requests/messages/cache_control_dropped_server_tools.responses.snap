@@ -9,9 +9,8 @@ info:
       content:
         - type: document
           source:
-            type: text
-            media_type: text/plain
-            data: document body
+            type: url
+            url: "https://example.com/omitted.pdf"
           cache_control:
             type: ephemeral
         - type: text
@@ -80,8 +79,8 @@ info:
         "role": "user",
         "content": [
           {
-            "type": "input_text",
-            "text": "document body"
+            "type": "input_file",
+            "file_url": "https://example.com/omitted.pdf"
           },
           {
             "type": "input_text",

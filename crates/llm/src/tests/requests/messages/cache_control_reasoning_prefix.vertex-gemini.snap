@@ -13,17 +13,15 @@ info:
       content:
         - type: document
           source:
-            type: text
-            media_type: text/plain
-            data: omitted
+            type: url
+            url: "https://example.com/omitted.pdf"
           cache_control:
             type: ephemeral
             ttl: 1h
         - type: document
           source:
-            type: text
-            media_type: text/plain
-            data: omitted
+            type: url
+            url: "https://example.com/omitted.pdf"
           cache_control:
             type: ephemeral
             ttl: 1h
@@ -36,9 +34,8 @@ info:
           signature: signature
         - type: document
           source:
-            type: text
-            media_type: text/plain
-            data: omitted
+            type: url
+            url: "https://example.com/omitted.pdf"
           cache_control:
             type: ephemeral
             ttl: 1h
@@ -55,17 +52,15 @@ info:
       content:
         - type: document
           source:
-            type: text
-            media_type: text/plain
-            data: omitted
+            type: url
+            url: "https://example.com/omitted.pdf"
           cache_control:
             type: ephemeral
             ttl: 1h
         - type: document
           source:
-            type: text
-            media_type: text/plain
-            data: omitted
+            type: url
+            url: "https://example.com/omitted.pdf"
           cache_control:
             type: ephemeral
             ttl: 5m
@@ -79,10 +74,16 @@ info:
         "role": "user",
         "parts": [
           {
-            "text": "omitted"
+            "fileData": {
+              "mimeType": "application/pdf",
+              "fileUri": "https://example.com/omitted.pdf"
+            }
           },
           {
-            "text": "omitted"
+            "fileData": {
+              "mimeType": "application/pdf",
+              "fileUri": "https://example.com/omitted.pdf"
+            }
           },
           {
             "text": "Before current reasoning"
@@ -91,10 +92,16 @@ info:
             "text": "Before previous reasoning"
           },
           {
-            "text": "omitted"
+            "fileData": {
+              "mimeType": "application/pdf",
+              "fileUri": "https://example.com/omitted.pdf"
+            }
           },
           {
-            "text": "omitted"
+            "fileData": {
+              "mimeType": "application/pdf",
+              "fileUri": "https://example.com/omitted.pdf"
+            }
           },
           {
             "text": "Uncached suffix"

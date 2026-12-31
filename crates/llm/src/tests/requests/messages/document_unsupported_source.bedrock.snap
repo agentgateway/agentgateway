@@ -23,6 +23,15 @@ info:
         "role": "user",
         "content": [
           {
+            "document": {
+              "format": "txt",
+              "name": "document",
+              "source": {
+                "bytes": "QSBjdXN0b20tY29udGVudCBkb2N1bWVudC4="
+              }
+            }
+          },
+          {
             "text": "Summarize the document."
           }
         ]
@@ -46,11 +55,6 @@ info:
         "role": "user",
         "content": "Summarize the document."
       }
-    ]
-  },
-  "translation": {
-    "unsupported": [
-      "messages[0].content[0]"
     ]
   }
 }
