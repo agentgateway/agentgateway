@@ -484,6 +484,7 @@ mod requests {
 			"async_tools",
 			&[BEDROCK, COMPLETIONS, GEMINI, VERTEX_GEMINI],
 		),
+		("tool-output-media", &[COMPLETIONS]),
 	];
 	const COUNT_TOKENS_REQUESTS: &[(&str, &[&str])] = &[
 		("basic", &[ANTHROPIC, VERTEX]),

@@ -102,6 +102,18 @@ info:
             "text": "orphaned output"
           }
         ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "image_url",
+            "image_url": {
+              "url": "https://example.com/radar.png",
+              "detail": "auto"
+            }
+          }
+        ]
       }
     ],
     "model": "gpt-4o",
@@ -145,11 +157,6 @@ info:
         "role": "assistant",
         "content": "Let me check."
       }
-    ]
-  },
-  "translation": {
-    "unsupported": [
-      "input[3].content[1]"
     ]
   }
 }
