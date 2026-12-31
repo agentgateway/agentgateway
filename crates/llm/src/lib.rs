@@ -899,6 +899,11 @@ pub struct PromptCachingConfig {
 	/// Message offset used when choosing where to place cache markers.
 	#[serde(rename = "cacheMessageOffset")]
 	pub cache_message_offset: usize,
+
+	/// TTL written on every cache marker, the client's included, for models whose catalog prices
+	/// that TTL; unset keeps today's behavior.
+	#[serde(rename = "ttl", default, skip_serializing_if = "Option::is_none")]
+	pub ttl: Option<String>,
 }
 
 impl Default for PromptCachingConfig {
@@ -909,6 +914,7 @@ impl Default for PromptCachingConfig {
 			cache_tools: false,
 			min_tokens: Some(1024),
 			cache_message_offset: 0,
+			ttl: None,
 		}
 	}
 }

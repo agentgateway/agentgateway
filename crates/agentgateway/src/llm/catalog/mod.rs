@@ -340,6 +340,13 @@ impl agent_llm::model_catalog::ModelCatalogHandle for ModelCatalog {
 	fn get_model_tags(&self, model_id: &str) -> Option<Arc<std::collections::BTreeSet<String>>> {
 		self.state.load().snapshot.get_model_tags(model_id)
 	}
+	fn model_supports_cache_ttl(&self, model_id: &str, ttl: &str) -> bool {
+		self
+			.state
+			.load()
+			.snapshot
+			.model_supports_cache_ttl(model_id, ttl)
+	}
 }
 
 impl agent_llm::model_catalog::ModelCatalogHandle for CatalogSnapshot {
@@ -349,12 +356,17 @@ impl agent_llm::model_catalog::ModelCatalogHandle for CatalogSnapshot {
 	fn get_model_tags(&self, model_id: &str) -> Option<Arc<std::collections::BTreeSet<String>>> {
 		self.get_model_tags(model_id)
 	}
+	fn model_supports_cache_ttl(&self, model_id: &str, ttl: &str) -> bool {
+		self.model_supports_cache_ttl(model_id, ttl)
+	}
 }
 
 pub struct CatalogSnapshot {
 	catalog: Option<CatalogData>,
 	/// Precomputed `model_id -> tags` (merged across providers) for O(1) attribute lookups.
 	model_tags: std::collections::HashMap<String, Arc<std::collections::BTreeSet<String>>>,
+	/// Precomputed `model_id -> priced cache_write_details TTL keys` (merged across providers).
+	model_cache_ttls: std::collections::HashMap<String, std::collections::BTreeSet<String>>,
 	/// Precomputed CEL view of each model, keyed by provider then model ID.
 	model_info: std::collections::HashMap<String, std::collections::HashMap<String, Arc<ModelInfo>>>,
 }
@@ -384,6 +396,13 @@ impl CatalogSnapshot {
 		self.model_tags.get(model_id).cloned()
 	}
 
+	fn model_supports_cache_ttl(&self, model_id: &str, ttl: &str) -> bool {
+		self
+			.model_cache_ttls
+			.get(model_id)
+			.is_some_and(|ttls| ttls.contains(ttl))
+	}
+
 	fn from_catalogs(catalogs: impl IntoIterator<Item = CatalogData>) -> Self {
 		let mut base: Option<CatalogData> = None;
 		let mut overlays = Vec::new();
@@ -410,6 +429,30 @@ impl CatalogSnapshot {
 			.filter(|(_, m)| !m.tags.is_empty())
 			.map(|(id, m)| (id.clone(), Arc::new(m.tags.clone())))
 			.collect();
+		let mut model_cache_ttls: std::collections::HashMap<
+			String,
+			std::collections::BTreeSet<String>,
+		> = std::collections::HashMap::new();
+		for provider in merged.providers.values() {
+			for (id, m) in &provider.models {
+				let mut ttls = m
+					.rates
+					.cache_write_details
+					.keys()
+					.chain(
+						m.tiers
+							.iter()
+							.flat_map(|t| t.rates.cache_write_details.keys()),
+					)
+					.peekable();
+				if ttls.peek().is_some() {
+					model_cache_ttls
+						.entry(id.clone())
+						.or_default()
+						.extend(ttls.cloned());
+				}
+			}
+		}
 		let model_info = merged
 			.providers
 			.iter()
@@ -425,6 +468,7 @@ impl CatalogSnapshot {
 		CatalogSnapshot {
 			catalog: Some(merged),
 			model_tags,
+			model_cache_ttls,
 			model_info,
 		}
 	}
@@ -433,6 +477,7 @@ impl CatalogSnapshot {
 		CatalogSnapshot {
 			catalog: None,
 			model_tags: std::collections::HashMap::new(),
+			model_cache_ttls: std::collections::HashMap::new(),
 			model_info: std::collections::HashMap::new(),
 		}
 	}
@@ -1350,6 +1395,19 @@ mod tests {
 			thinking_for("global.anthropic.claude-fable-5-1"),
 			serde_json::Value::Null
 		);
+	}
+
+	#[test]
+	fn snapshot_reads_cache_write_ttls_from_the_catalog() {
+		let json = r#"{"providers":{"aws.bedrock":{"models":{
+			"anthropic.claude-opus-4-5":{"rates":{"cacheWriteDetails":{"1h":"10.00"}}},
+			"anthropic.claude-3-haiku":{"rates":{"cacheWrite":"0.30"}}
+		}}}}"#;
+		let snapshot = CatalogSnapshot::parse(json).unwrap();
+		assert!(snapshot.model_supports_cache_ttl("anthropic.claude-opus-4-5", "1h"));
+		assert!(!snapshot.model_supports_cache_ttl("anthropic.claude-opus-4-5", "12h"));
+		assert!(!snapshot.model_supports_cache_ttl("anthropic.claude-3-haiku", "1h"));
+		assert!(!snapshot.model_supports_cache_ttl("unknown.model", "1h"));
 	}
 
 	#[test]

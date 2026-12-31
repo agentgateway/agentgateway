@@ -10,20 +10,32 @@ use crate::types::messages::typed as messages;
 use crate::{AIError, StreamingUsageGuard, parse, types};
 
 /// Client cache marks take precedence: when the request already has any, the policy adds none, so
-/// it can never place a default TTL mark ahead of a longer client TTL.
+/// it can never place a default TTL mark ahead of a longer client TTL. When `caching.ttl` is set
+/// and the catalog prices that TTL for the request model, every cache marker (including client
+/// markers) gets that TTL.
 pub fn apply_prompt_caching(
 	req: &mut types::messages::Request,
 	caching: &crate::PromptCachingConfig,
+	catalog: crate::model_catalog::Catalog<'_>,
 ) {
+	let ttl = crate::model_catalog::resolve_cache_ttl(
+		caching,
+		req.model.as_deref().unwrap_or_default(),
+		catalog,
+	);
 	if has_cache_control(req) {
+		if let Some(ttl) = ttl {
+			set_cache_control_ttl(req, ttl);
+		}
 		return;
 	}
+	let make_mark = || match ttl {
+		Some(ttl) => serde_json::json!({"type": "ephemeral", "ttl": ttl}),
+		None => serde_json::json!({"type": "ephemeral"}),
+	};
 	let mark = |block: Option<&mut serde_json::Value>| {
 		if let Some(block) = block.and_then(serde_json::Value::as_object_mut) {
-			block.insert(
-				"cache_control".into(),
-				serde_json::json!({"type": "ephemeral"}),
-			);
+			block.insert("cache_control".into(), make_mark());
 		}
 	};
 	if caching.cache_system
@@ -70,7 +82,63 @@ pub fn apply_prompt_caching(
 			.rev()
 			.find(|tool| tool.rest["defer_loading"] != true)
 	{
-		tool.cache_control = Some(serde_json::json!({"type": "ephemeral"}));
+		tool.cache_control = Some(make_mark());
+	}
+}
+
+fn set_cache_control_ttl(req: &mut types::messages::Request, ttl: &str) {
+	if let Some(obj) = req
+		.cache_control
+		.as_mut()
+		.and_then(serde_json::Value::as_object_mut)
+	{
+		obj.insert("ttl".into(), serde_json::Value::String(ttl.to_string()));
+	}
+	if let Some(types::messages::TextBlock::Array(parts)) = &mut req.system {
+		for part in parts {
+			set_nested_cache_control_ttl(part.fields_mut(), ttl);
+		}
+	}
+	for message in &mut req.messages {
+		if let Some(types::messages::ContentBlock::Array(parts)) = &mut message.content {
+			for part in parts {
+				set_nested_cache_control_ttl(part.fields_mut(), ttl);
+			}
+		}
+	}
+	for tool in req.tools.iter_mut().flatten() {
+		if let Some(obj) = tool
+			.cache_control
+			.as_mut()
+			.and_then(serde_json::Value::as_object_mut)
+		{
+			obj.insert("ttl".into(), serde_json::Value::String(ttl.to_string()));
+		}
+	}
+}
+
+fn set_nested_cache_control_ttl(value: &mut serde_json::Value, ttl: &str) {
+	match value {
+		serde_json::Value::Array(blocks) => {
+			for block in blocks {
+				set_nested_cache_control_ttl(block, ttl);
+			}
+		},
+		serde_json::Value::Object(block) => {
+			if let Some(obj) = block
+				.get_mut("cache_control")
+				.and_then(serde_json::Value::as_object_mut)
+			{
+				obj.insert("ttl".into(), serde_json::Value::String(ttl.to_string()));
+			}
+			let children = types::messages::cache_control_children(block);
+			for field in children {
+				if let Some(child) = block.get_mut(*field) {
+					set_nested_cache_control_ttl(child, ttl);
+				}
+			}
+		},
+		_ => {},
 	}
 }
 
@@ -357,8 +425,16 @@ mod tests {
 	}
 
 	fn apply(req: serde_json::Value, caching: &crate::PromptCachingConfig) -> serde_json::Value {
+		apply_with_catalog(req, caching, None)
+	}
+
+	fn apply_with_catalog(
+		req: serde_json::Value,
+		caching: &crate::PromptCachingConfig,
+		catalog: crate::model_catalog::Catalog<'_>,
+	) -> serde_json::Value {
 		let mut req: types::messages::Request = serde_json::from_value(req).unwrap();
-		apply_prompt_caching(&mut req, caching);
+		apply_prompt_caching(&mut req, caching, catalog);
 		serde_json::to_value(&req).unwrap()
 	}
 
@@ -554,6 +630,123 @@ mod tests {
 		assert!(output.contains(r#""completion_tokens":21"#), "{output}");
 		assert!(!output.contains(r#""finish_reason":""#), "{output}");
 	}
+
+	#[test]
+	fn apply_prompt_caching_enforces_ttl_for_catalog_priced_model() {
+		let catalog = crate::model_catalog::TestCatalog::new([])
+			.with_cache_ttls([("claude-opus-4-5", &["1h"][..])]);
+		let caching = crate::PromptCachingConfig {
+			cache_tools: true,
+			min_tokens: None,
+			ttl: Some("1h".into()),
+			..Default::default()
+		};
+
+		// Client marker without ttl -> rewritten to 1h; no extra markers added.
+		let out = apply_with_catalog(
+			serde_json::json!({
+				"model": "claude-opus-4-5",
+				"cache_control": {"type": "ephemeral"},
+				"system": [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}],
+				"messages": [
+					{"role": "user", "content": [{"type": "text", "text": "hi", "cache_control": {"type": "ephemeral"}}]},
+					{"role": "assistant", "content": [{"type": "text", "text": "hello"}]},
+					{"role": "user", "content": "next"}
+				],
+				"tools": [{"name": "t", "input_schema": {"type": "object"}, "cache_control": {"type": "ephemeral"}}]
+			}),
+			&caching,
+			Some(&catalog),
+		);
+		let mark_1h = serde_json::json!({"type": "ephemeral", "ttl": "1h"});
+		assert_eq!(out["cache_control"], mark_1h);
+		assert_eq!(out["system"][0]["cache_control"], mark_1h);
+		assert_eq!(out["messages"][0]["content"][0]["cache_control"], mark_1h);
+		assert!(
+			out["messages"][1]["content"][0]
+				.get("cache_control")
+				.is_none()
+		);
+		assert_eq!(out["tools"][0]["cache_control"], mark_1h);
+
+		// Client marker with 5m -> rewritten to 1h.
+		let out = apply_with_catalog(
+			serde_json::json!({
+				"model": "claude-opus-4-5",
+				"system": [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral", "ttl": "5m"}}],
+				"messages": [
+					{"role": "user", "content": "hi"},
+					{"role": "user", "content": "next"}
+				]
+			}),
+			&caching,
+			Some(&catalog),
+		);
+		assert_eq!(out["system"][0]["cache_control"], mark_1h);
+		assert!(out["messages"][0]["content"].is_string());
+
+		// Policy-added markers -> carry 1h (Messages and Completions->Messages).
+		let out = apply_with_catalog(
+			serde_json::json!({
+				"model": "claude-opus-4-5",
+				"system": "You are helpful.",
+				"messages": [
+					{"role": "user", "content": "Hello"},
+					{"role": "user", "content": "How are you?"}
+				],
+				"tools": [{"name": "get_weather", "input_schema": {"type": "object"}}]
+			}),
+			&caching,
+			Some(&catalog),
+		);
+		assert_eq!(out["system"][0]["cache_control"], mark_1h);
+		assert_eq!(out["messages"][0]["content"][0]["cache_control"], mark_1h);
+		assert_eq!(out["tools"][0]["cache_control"], mark_1h);
+
+		let completions: types::completions::Request = serde_json::from_value(serde_json::json!({
+			"model": "claude-opus-4-5",
+			"messages": [
+				{"role": "system", "content": "You are helpful."},
+				{"role": "user", "content": "Hello"},
+				{"role": "assistant", "content": "Hi!"},
+				{"role": "user", "content": "How are you?"}
+			],
+			"tools": [{"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object"}}}]
+		}))
+		.unwrap();
+		let completions_out: serde_json::Value = serde_json::to_value(
+			from_completions::translate(&completions, Some(&caching), Some(&catalog)).unwrap(),
+		)
+		.unwrap();
+		assert_eq!(completions_out["system"][0]["cache_control"], mark_1h);
+		assert_eq!(
+			completions_out["messages"][1]["content"][0]["cache_control"],
+			mark_1h
+		);
+		assert_eq!(completions_out["tools"][0]["cache_control"], mark_1h);
+
+		// Uncatalogued model -> client marker unchanged, policy markers omit ttl.
+		let uncatalogued_client = serde_json::json!({
+			"model": "claude-unknown",
+			"system": [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral", "ttl": "5m"}}],
+			"messages": [{"role": "user", "content": "hi"}]
+		});
+		let out = apply_with_catalog(uncatalogued_client.clone(), &caching, Some(&catalog));
+		assert_eq!(out, uncatalogued_client);
+
+		// ttl unset -> client marker unchanged even when catalog prices 1h.
+		let caching_no_ttl = crate::PromptCachingConfig {
+			min_tokens: None,
+			..Default::default()
+		};
+		let client_5m = serde_json::json!({
+			"model": "claude-opus-4-5",
+			"system": [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral", "ttl": "5m"}}],
+			"messages": [{"role": "user", "content": "hi"}]
+		});
+		let out = apply_with_catalog(client_5m.clone(), &caching_no_ttl, Some(&catalog));
+		assert_eq!(out, client_5m);
+	}
 }
 
 fn anthropic_error_type(status: ::http::StatusCode) -> &'static str {
@@ -608,16 +801,28 @@ fn write_request(
 ) -> Result<messages::Request, AIError> {
 	let mut xlated = messages::Request::from_ir(request, (catalog, dropped))?;
 	if let Some(caching) = prompt_caching {
-		apply_typed_prompt_caching(&mut xlated, caching);
+		apply_typed_prompt_caching(&mut xlated, caching, catalog);
 	}
 	Ok(xlated)
 }
 
-fn apply_typed_prompt_caching(req: &mut messages::Request, caching: &crate::PromptCachingConfig) {
+fn apply_typed_prompt_caching(
+	req: &mut messages::Request,
+	caching: &crate::PromptCachingConfig,
+	catalog: crate::model_catalog::Catalog<'_>,
+) {
+	let ttl = crate::model_catalog::resolve_cache_ttl(caching, &req.model, catalog);
 	if has_typed_cache_control(req) {
+		if let Some(ttl) = ttl {
+			set_typed_cache_control_ttl(req, ttl);
+		}
 		return;
 	}
-	let mark = || Some(messages::CacheControlEphemeral::Ephemeral { ttl: None });
+	let mark = || {
+		Some(messages::CacheControlEphemeral::Ephemeral {
+			ttl: ttl.map(str::to_string),
+		})
+	};
 	if caching.cache_system
 		&& let Some(messages::SystemPrompt::Text(text)) = &mut req.system
 		&& caching
@@ -653,6 +858,51 @@ fn apply_typed_prompt_caching(req: &mut messages::Request, caching: &crate::Prom
 	}
 }
 
+fn set_typed_cache_control_ttl(req: &mut messages::Request, ttl: &str) {
+	let set = |cc: &mut Option<messages::CacheControlEphemeral>| {
+		if let Some(messages::CacheControlEphemeral::Ephemeral { ttl: existing }) = cc {
+			*existing = Some(ttl.to_string());
+		}
+	};
+	set(&mut req.cache_control);
+	if let Some(messages::SystemPrompt::Blocks(blocks)) = &mut req.system {
+		for messages::SystemContentBlock::Text { cache_control, .. } in blocks {
+			set(cache_control);
+		}
+	}
+	for message in &mut req.messages {
+		for block in &mut message.content {
+			if let messages::ContentBlock::ToolResult {
+				content: messages::ToolResultContent::Array(parts),
+				..
+			} = block
+			{
+				for part in parts {
+					match part {
+						messages::ToolResultContentPart::Text { cache_control, .. }
+						| messages::ToolResultContentPart::Image { cache_control, .. }
+						| messages::ToolResultContentPart::Document { cache_control, .. }
+						| messages::ToolResultContentPart::SearchResult { cache_control, .. }
+						| messages::ToolResultContentPart::ToolReference { cache_control, .. } => {
+							set(cache_control);
+						},
+						messages::ToolResultContentPart::Unknown => {},
+					}
+				}
+			}
+			if let Some(cache_control) = content_cache_control(block) {
+				set(cache_control);
+			}
+		}
+	}
+	for tool in req.tools.iter_mut().flatten() {
+		match tool {
+			messages::Tool::Custom(tool) => set(&mut tool.cache_control),
+			messages::Tool::Server(tool) => set(&mut tool.cache_control),
+		}
+	}
+}
+
 fn has_typed_cache_control(req: &mut messages::Request) -> bool {
 	let system = matches!(&req.system, Some(messages::SystemPrompt::Blocks(blocks))
 		if blocks.iter().any(|messages::SystemContentBlock::Text { cache_control, .. }| cache_control.is_some()));
@@ -678,7 +928,7 @@ fn has_typed_cache_control(req: &mut messages::Request) -> bool {
 		.iter()
 		.flatten()
 		.any(|tool| tool.cache_control().is_some());
-	system || content || tools
+	req.cache_control.is_some() || system || content || tools
 }
 
 fn content_cache_control(

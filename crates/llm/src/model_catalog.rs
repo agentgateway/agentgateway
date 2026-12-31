@@ -76,15 +76,28 @@ pub(crate) fn anthropic_thinking_capabilities(
 pub trait ModelCatalogHandle: Send + Sync {
 	fn model_has_tag(&self, model_id: &str, tag: &str) -> bool;
 	fn get_model_tags(&self, model_id: &str) -> Option<Arc<BTreeSet<String>>>;
+	fn model_supports_cache_ttl(&self, model_id: &str, ttl: &str) -> bool;
 }
 
 /// Borrowed catalog handle threaded through the request path; `None` when no catalog is loaded.
 pub type Catalog<'a> = Option<&'a dyn ModelCatalogHandle>;
 
+pub(crate) fn resolve_cache_ttl<'a>(
+	caching: &'a crate::PromptCachingConfig,
+	model: &str,
+	catalog: Catalog<'_>,
+) -> Option<&'a str> {
+	let ttl = caching.ttl.as_deref()?;
+	catalog
+		.is_some_and(|c| c.model_supports_cache_ttl(model, ttl))
+		.then_some(ttl)
+}
+
 /// Test double answering from a fixed `model -> tags` map.
 #[cfg(test)]
 pub(crate) struct TestCatalog {
 	models: std::collections::HashMap<String, BTreeSet<String>>,
+	cache_ttls: std::collections::HashMap<String, BTreeSet<String>>,
 }
 
 #[cfg(test)]
@@ -95,7 +108,19 @@ impl TestCatalog {
 				.into_iter()
 				.map(|(m, tags)| (m.to_string(), tags.iter().map(|s| s.to_string()).collect()))
 				.collect(),
+			cache_ttls: std::collections::HashMap::new(),
 		}
+	}
+
+	pub(crate) fn with_cache_ttls<'a, M: IntoIterator<Item = (&'a str, &'a [&'a str])>>(
+		mut self,
+		models: M,
+	) -> Self {
+		self.cache_ttls = models
+			.into_iter()
+			.map(|(m, ttls)| (m.to_string(), ttls.iter().map(|s| s.to_string()).collect()))
+			.collect();
+		self
 	}
 }
 
@@ -107,5 +132,12 @@ impl ModelCatalogHandle for TestCatalog {
 
 	fn get_model_tags(&self, model_id: &str) -> Option<Arc<BTreeSet<String>>> {
 		self.models.get(model_id).map(|t| Arc::new(t.clone()))
+	}
+
+	fn model_supports_cache_ttl(&self, model_id: &str, ttl: &str) -> bool {
+		self
+			.cache_ttls
+			.get(model_id)
+			.is_some_and(|ttls| ttls.contains(ttl))
 	}
 }
