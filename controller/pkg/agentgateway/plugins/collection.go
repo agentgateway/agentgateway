@@ -5,6 +5,7 @@ import (
 	"istio.io/istio/pilot/pkg/serviceregistry/ambient"
 	"istio.io/istio/pkg/config/schema/gvr"
 	istiokube "istio.io/istio/pkg/kube"
+	"istio.io/istio/pkg/kube/controllers"
 	"istio.io/istio/pkg/kube/kclient"
 	"istio.io/istio/pkg/kube/krt"
 	"istio.io/istio/pkg/kube/kubetypes"
@@ -210,13 +211,9 @@ func NewAgwCollections(
 			krtOptions.ToOptions("informer/EndpointSlices")...),
 
 		// Istio resources
-		WorkloadEntries: krt.WrapClient(
-			kclient.NewDelayedInformer[*networkingclient.WorkloadEntry](client, gvr.WorkloadEntry, kubetypes.StandardInformer, kclient.Filter{ObjectFilter: client.ObjectFilter()}),
-			krtOptions.ToOptions("informer/WorkloadEntries")...),
-		ServiceEntries: krt.WrapClient(
-			kclient.NewDelayedInformer[*networkingclient.ServiceEntry](client, gvr.ServiceEntry, kubetypes.StandardInformer, kclient.Filter{ObjectFilter: client.ObjectFilter()}),
-			krtOptions.ToOptions("informer/ServiceEntries")...),
-		MeshConfig: meshConfig,
+		WorkloadEntries: newDelayedCollectionIfVersionServed[*networkingclient.WorkloadEntry](client, gvr.WorkloadEntry, krtOptions, "WorkloadEntries"),
+		ServiceEntries:  newDelayedCollectionIfVersionServed[*networkingclient.ServiceEntry](client, gvr.ServiceEntry, krtOptions, "ServiceEntries"),
+		MeshConfig:      meshConfig,
 
 		// Gateway API resources
 		GatewayClasses:     gatewayClasses,
@@ -250,6 +247,69 @@ func NewAgwCollections(
 	agwCollections.SetupIndexes()
 
 	return agwCollections, nil
+}
+
+func newDelayedCollectionIfVersionServed[T controllers.ComparableObject](
+	client apiclient.Client,
+	target schema.GroupVersionResource,
+	krtOptions krtutil.KrtOptions,
+	name string,
+) krt.Collection[T] {
+	if servesOnlyOtherVersion(client, target) {
+		return krt.NewDisabledCollection[T](krtOptions.ToOptions("disable/" + name)...)
+	}
+	return krt.WrapClient(
+		kclient.NewDelayedInformer[T](client, target, kubetypes.StandardInformer, kclient.Filter{ObjectFilter: client.ObjectFilter()}),
+		krtOptions.ToOptions("informer/"+name)...,
+	)
+}
+
+// servesOnlyOtherVersion reports whether discovery exposes target.Resource under a
+// different version of target.Group without serving target.Version (for example,
+// clusters running older Istio CRDs that serve v1alpha3/v1beta1 without v1).
+// Istio's delayed-informer CRD watcher keys only on CRD name, so starting a v1
+// informer on such a cluster enters a 404 watch loop. When the group/resource is
+// absent entirely, we still register the delayed informer so installing the v1 CRD
+// later activates the watch dynamically.
+func servesOnlyOtherVersion(client istiokube.Client, target schema.GroupVersionResource) bool {
+	servesTarget, err := apiclient.ServesResource(client, target)
+	if err != nil {
+		logger.Warn("failed to discover API resource, keeping delayed watch",
+			"group_version", target.GroupVersion().String(), "resource", target.Resource, "err", err)
+		return false
+	}
+	if servesTarget {
+		return false
+	}
+	groups, err := client.Kube().Discovery().ServerGroups()
+	if err != nil {
+		logger.Warn("failed to discover API groups, keeping delayed watch",
+			"group", target.Group, "resource", target.Resource, "err", err)
+		return false
+	}
+	for _, g := range groups.Groups {
+		if g.Name != target.Group {
+			continue
+		}
+		for _, v := range g.Versions {
+			if v.Version == target.Version {
+				continue
+			}
+			alt := schema.GroupVersionResource{Group: target.Group, Version: v.Version, Resource: target.Resource}
+			servesAlt, err := apiclient.ServesResource(client, alt)
+			if err != nil {
+				logger.Warn("failed to discover API resource, keeping delayed watch",
+					"group_version", alt.GroupVersion().String(), "resource", alt.Resource, "err", err)
+				return false
+			}
+			if servesAlt {
+				logger.Warn("cluster serves resource without required API version, disabling watch",
+					"group_version", target.GroupVersion().String(), "found_version", v.Version, "resource", target.Resource)
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *AgwCollections) SetupIndexes() {
