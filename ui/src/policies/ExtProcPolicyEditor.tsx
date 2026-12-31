@@ -94,22 +94,25 @@ export function ExtProcPolicyEditor(props: {
 		} catch {
 			metadataContext = undefined;
 		}
-		return cleanEmpty({
-			...target,
-			failureMode,
-			processingOptions: {
-				requestBodyMode,
-				responseBodyMode,
-				requestHeaderMode,
-				responseHeaderMode,
-				requestTrailerMode,
-				responseTrailerMode,
-				allowModeOverride: allowModeOverride ? true : undefined
+		return cleanEmpty(
+			{
+				...target,
+				failureMode,
+				processingOptions: {
+					requestBodyMode,
+					responseBodyMode,
+					requestHeaderMode,
+					responseHeaderMode,
+					requestTrailerMode,
+					responseTrailerMode,
+					allowModeOverride: allowModeOverride ? true : undefined
+				},
+				requestAttributes: requestFields,
+				responseAttributes: responseFields,
+				metadataContext
 			},
-			requestAttributes: requestFields,
-			responseAttributes: responseFields,
-			metadataContext
-		}) as ExtProcDraft;
+			['policies', 'metadataContext']
+		) as ExtProcDraft;
 	}
 
 	function validateAttributes() {

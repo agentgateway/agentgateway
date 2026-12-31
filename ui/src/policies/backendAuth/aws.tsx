@@ -43,7 +43,7 @@ export function awsDraftToValue(draft: AwsDraft): unknown {
 			...shared
 		});
 	}
-	return cleanEmpty({ ...shared, assumeRole: draft.assumeRole ?? undefined }) ?? {};
+	return cleanEmpty({ ...shared, assumeRole: draft.assumeRole }, ['assumeRole']);
 }
 
 export function AwsFields(props: {

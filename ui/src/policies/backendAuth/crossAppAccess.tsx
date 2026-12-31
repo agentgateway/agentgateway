@@ -79,15 +79,18 @@ export function crossAppAccessDraftFrom(value: unknown): CrossAppAccessDraft {
 }
 
 export function crossAppAccessDraftToValue(draft: CrossAppAccessDraft): unknown {
-	const value = (cleanEmpty({
-		identityProvider: serverDraftToValue(draft.identityProvider),
-		resourceAuthorizationServer: serverDraftToValue(draft.resourceServer),
-		audience: draft.audience.trim(),
-		resources: authListValues(draft.resources),
-		scopes: authListValues(draft.scopes),
-		subjectToken: tokenSourceDraftToValue(draft.subjectToken),
-		cache: cacheDraftToValue(draft.cache)
-	}) ?? {}) as Record<string, unknown>;
+	const value = (cleanEmpty(
+		{
+			identityProvider: serverDraftToValue(draft.identityProvider),
+			resourceAuthorizationServer: serverDraftToValue(draft.resourceServer),
+			audience: draft.audience.trim(),
+			resources: authListValues(draft.resources),
+			scopes: authListValues(draft.scopes),
+			subjectToken: tokenSourceDraftToValue(draft.subjectToken),
+			cache: cacheDraftToValue(draft.cache)
+		},
+		['policies']
+	) ?? {}) as Record<string, unknown>;
 	const customScopes = authListValues(draft.accessTokenScopes);
 	if (draft.accessTokenScopesMode === 'none') value.accessTokenScopes = [];
 	else if (draft.accessTokenScopesMode === 'custom' && customScopes.length)

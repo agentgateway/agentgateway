@@ -43,14 +43,17 @@ export function McpAuthenticationPolicyEditor(props: {
 	const merged = useMergedEdits(props.authentication, preview);
 
 	function build() {
-		return cleanEmpty({
-			mode,
-			issuer: issuer.trim(),
-			audiences: authListValues(audiences),
-			clientId: clientId.trim() || null,
-			jwks: keys.value,
-			resourceMetadata: resourceMetadata.trim() ? parseYamlText(resourceMetadata) : {}
-		}) as McpAuthenticationDraft;
+		return cleanEmpty(
+			{
+				mode,
+				issuer: issuer.trim(),
+				audiences: authListValues(audiences),
+				clientId: clientId.trim() || null,
+				jwks: keys.value,
+				resourceMetadata: resourceMetadata.trim() ? parseYamlText(resourceMetadata) : {}
+			},
+			['resourceMetadata']
+		) as McpAuthenticationDraft;
 	}
 
 	function safeBuild() {
