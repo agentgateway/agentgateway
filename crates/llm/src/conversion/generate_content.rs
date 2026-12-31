@@ -144,7 +144,7 @@ pub mod from_completions {
 			.and_then(Value::as_u64)
 			.map(|top_k| usize::try_from(top_k).unwrap_or(usize::MAX));
 		let thinking_config = read_thinking_config(req, &mut request, &mut dropped);
-		read_id_signatures(&mut request.history);
+		read_id_signatures(&mut request.history)?;
 		read_function_results(&mut request.history, req);
 		let request = generate_content::GenerateContentRequest::from_ir(
 			request,
@@ -368,8 +368,13 @@ pub mod from_completions {
 		ir::generate_content::extension_media_type(named).map(str::to_string)
 	}
 
+	/// Each tool result can repeat the full ID of the call it answers; bound the total copied so a
+	/// small request cannot expand into a huge one.
+	const MAX_COPIED_ID_BYTES: usize = 8 * 1024 * 1024;
+
 	/// Prefer exact IDs because parallel calls can share a base ID.
-	fn read_id_signatures(history: &mut [ir::Item]) {
+	fn read_id_signatures(history: &mut [ir::Item]) -> Result<(), AIError> {
+		let mut copied_bytes = 0usize;
 		let mut call_ids = HashSet::new();
 		let mut by_base = HashMap::new();
 		for item in history {
@@ -390,12 +395,17 @@ pub mod from_completions {
 					if !call_ids.contains(call_id.as_str())
 						&& let Some(&id) = by_base.get(split_tool_call_id(call_id).0)
 					{
+						copied_bytes += id.len();
+						if copied_bytes > MAX_COPIED_ID_BYTES {
+							return Err(AIError::RequestTooLarge);
+						}
 						id.clone_into(call_id);
 					}
 				},
 				_ => {},
 			}
 		}
+		Ok(())
 	}
 }
 

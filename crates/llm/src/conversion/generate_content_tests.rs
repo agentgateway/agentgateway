@@ -387,13 +387,14 @@ fn custom_call_input_is_not_sent_as_args() {
 	);
 }
 
-#[test]
-fn function_response_name_copies_are_bounded() {
-	let name = "f".repeat(1024 * 1024);
+#[rstest::rstest]
+#[case::name("f".repeat(1024 * 1024), "call_1".to_string())]
+#[case::id("f".to_string(), format!("call_1__thought__{}", "s".repeat(1024 * 1024 - 17)))]
+fn function_response_copies_are_bounded(#[case] name: String, #[case] id: String) {
 	let results = |count: usize| {
 		let mut messages = vec![
 			json!({ "role": "user", "content": "x" }),
-			json!({ "role": "assistant", "tool_calls": [{ "id": "call_1", "type": "function",
+			json!({ "role": "assistant", "tool_calls": [{ "id": id, "type": "function",
 				"function": { "name": name, "arguments": "{}" } }] }),
 		];
 		messages.extend(
