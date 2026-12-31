@@ -461,6 +461,7 @@ fn message_name(message: &ClientJsonRpcMessage) -> Option<&str> {
 		ClientRequest::ReadResourceRequest(r) => Some(&r.params.uri),
 		ClientRequest::SubscribeRequest(r) => Some(&r.params.uri),
 		ClientRequest::UnsubscribeRequest(r) => Some(&r.params.uri),
+		ClientRequest::CustomRequest(r) => mcp::events::request_name(r),
 		ClientRequest::GetTaskRequest(r) => Some(&r.params.task_id),
 		ClientRequest::UpdateTaskRequest(r) => Some(&r.params.task_id),
 		ClientRequest::CancelTaskRequest(r) => Some(&r.params.task_id),
@@ -555,6 +556,12 @@ fn validate_request_protocol(
 		.as_ref()
 		.or(body_version.as_ref())
 		.is_some_and(is_modern_version);
+	if !declares_modern_version
+		&& let Some(method) = message_method(message)
+		&& method.starts_with("events/")
+	{
+		return Err(mcp::Error::MethodNotFound(request_id, method.to_string()).into());
+	}
 	if declares_modern_version && header_version.is_none() {
 		return Err(mcp::Error::InvalidProtocolVersion.into());
 	}

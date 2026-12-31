@@ -30,7 +30,7 @@ use crate::mcp::router::McpBackendGroup;
 use crate::mcp::streamablehttp::{RequestProtocol, ServerSseMessage};
 use crate::mcp::subscriptions::ResourceSubscription;
 use crate::mcp::upstream::{IncomingRequestContext, UpstreamError};
-use crate::mcp::{ClientError, FailureMode, MCPInfo, apps, mergestream, rbac, upstream};
+use crate::mcp::{ClientError, FailureMode, MCPInfo, apps, events, mergestream, rbac, upstream};
 use crate::proxy::httpproxy::PolicyClient;
 use crate::telemetry::log::AsyncLog;
 use crate::types::agent::{McpPrefixMode, McpServerOverrides, ResourceName};
@@ -45,11 +45,25 @@ const GENERIC_STREAM_FUTURE_SIZE: usize = 3 * 1024;
 // Pagination state is carried by the client using the same base64/AES encoder as sessions.
 // Encode a list of per-target cursors; absent targets are finished.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct ListCursor {
+pub(super) struct ListCursor {
 	#[serde(rename = "t")]
-	target_name: String,
+	pub target_name: String,
 	#[serde(rename = "c")]
-	cursor: String,
+	pub cursor: String,
+}
+
+impl ListCursor {
+	pub(super) fn encode(
+		mut cursors: Vec<Self>,
+		multiplex: bool,
+		encoder: &Encoder,
+	) -> Result<Option<String>, ClientError> {
+		if !multiplex || cursors.is_empty() {
+			return Ok(cursors.pop().map(|entry| entry.cursor));
+		}
+		let json = serde_json::to_string(&cursors).map_err(ClientError::new)?;
+		Ok(Some(encoder.encrypt(&json).map_err(ClientError::new)?))
+	}
 }
 
 fn empty_list_result(request: &ClientRequest) -> Option<fn() -> ServerResult> {
@@ -61,6 +75,9 @@ fn empty_list_result(request: &ClientRequest) -> Option<fn() -> ServerResult> {
 			|| ListResourceTemplatesResult::default().into()
 		},
 		ClientRequest::ListSkillsRequest(_) => || ListSkillsResult::default().into(),
+		ClientRequest::CustomRequest(r) if r.method == events::LIST => {
+			|| events::ListEventsResult::default().into()
+		},
 		_ => return None,
 	})
 }
@@ -89,7 +106,7 @@ fn list_next_cursor_mut(result: &mut ServerResult) -> Option<&mut Option<String>
 	}
 }
 
-fn resource_name(prefix_names: bool, target: &str, name: &str) -> String {
+pub(super) fn resource_name(prefix_names: bool, target: &str, name: &str) -> String {
 	if prefix_names {
 		format!("{target}{DELIMITER}{name}")
 	} else {
@@ -116,15 +133,15 @@ fn duplicate_names<'a>(enabled: bool, names: impl Iterator<Item = &'a str>) -> H
 
 /// Split per-target list results and, when rejecting duplicates, drop names
 /// served by more than one target.
-fn per_target_deduped<T>(
+pub(super) fn per_target_deduped<T>(
 	streams: Vec<(Strng, ServerResult)>,
 	reject_duplicates: bool,
-	extract: impl Fn(ServerResult) -> Result<Vec<T>, ClientError>,
+	mut extract: impl FnMut(&Strng, ServerResult) -> Result<Vec<T>, ClientError>,
 	name: impl for<'a> Fn(&'a T) -> &'a str,
 ) -> Result<Vec<(Strng, Vec<T>)>, ClientError> {
 	let per_target = streams
 		.into_iter()
-		.map(|(server_name, s)| Ok((server_name, extract(s)?)))
+		.map(|(server_name, s)| extract(&server_name, s).map(|items| (server_name, items)))
 		.collect::<Result<Vec<_>, ClientError>>()?;
 	let duplicates = duplicate_names(
 		reject_duplicates,
@@ -146,7 +163,7 @@ fn per_target_deduped<T>(
 	)
 }
 
-fn incompatible_upstream_result(method: &str) -> ClientError {
+pub(super) fn incompatible_upstream_result(method: &str) -> ClientError {
 	ClientError::new(anyhow::anyhow!(
 		"upstream returned a result incompatible with `{method}`"
 	))
@@ -307,6 +324,7 @@ pub(super) fn parse_task_id<'a>(
 /// What kind of name is being resolved to a target (`prefixMode: never`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResolveKind {
+	Event,
 	Tool,
 	Prompt,
 }
@@ -314,6 +332,7 @@ pub(crate) enum ResolveKind {
 impl ResolveKind {
 	fn as_str(&self) -> &'static str {
 		match self {
+			ResolveKind::Event => "event",
 			ResolveKind::Tool => "tool",
 			ResolveKind::Prompt => "prompt",
 		}
@@ -332,6 +351,12 @@ impl ResolveKind {
 			extensions.insert(m.clone());
 		}
 		match self {
+			ResolveKind::Event => rmcp::model::CustomRequest {
+				method: events::LIST.into(),
+				params: params.map(|p| serde_json::json!(p)),
+				extensions,
+			}
+			.into(),
 			ResolveKind::Tool => ClientRequest::ListToolsRequest(rmcp::model::ListToolsRequest {
 				params,
 				extensions,
@@ -342,26 +367,6 @@ impl ResolveKind {
 				extensions,
 				..Default::default()
 			}),
-		}
-	}
-
-	fn next_cursor(&self, result: &ServerResult) -> Option<String> {
-		match (self, result) {
-			(ResolveKind::Tool, ServerResult::ListToolsResult(r)) => r.next_cursor.clone(),
-			(ResolveKind::Prompt, ServerResult::ListPromptsResult(r)) => r.next_cursor.clone(),
-			_ => None,
-		}
-	}
-
-	fn contains_name(&self, result: &ServerResult, name: &str) -> bool {
-		match (self, result) {
-			(ResolveKind::Tool, ServerResult::ListToolsResult(r)) => {
-				r.tools.iter().any(|t| t.name == name)
-			},
-			(ResolveKind::Prompt, ServerResult::ListPromptsResult(r)) => {
-				r.prompts.iter().any(|p| p.name == name)
-			},
-			_ => false,
 		}
 	}
 }
@@ -437,12 +442,23 @@ impl Relay {
 		target: &str,
 		stream: Messages,
 		cel: CelExecWrapper,
+		delivery: Option<events::Delivery>,
 	) -> Messages {
 		let target = target.to_string();
 		let default_target_name = self.upstreams.default_target_name.clone();
 		let policies = self.policies.clone();
 		let list_cache = self.upstreams.list_cache(&target).cloned();
-		stream.map_server_messages(move |message| {
+		stream.filter_map_messages_result(move |message| {
+			if let Some(delivery) = &delivery {
+				return Some(delivery.rewrite(message));
+			}
+			// Event notifications are scoped to their authorized events/stream request.
+			if let ServerJsonRpcMessage::Notification(n) = &message
+				&& let ServerNotification::CustomNotification(note) = &n.notification
+				&& note.method.starts_with("notifications/events/")
+			{
+				return None;
+			}
 			if let Some(list_cache) = &list_cache {
 				list_cache.observe(&message);
 			}
@@ -477,12 +493,12 @@ impl Relay {
 					&cel,
 				)
 			};
-			apps::rewrite_tool_list_ui_meta(
+			Some(Ok(apps::rewrite_tool_list_ui_meta(
 				default_target_name.is_none(),
 				&target,
 				&mut resource_allowed,
 				message,
-			)
+			)))
 		})
 	}
 
@@ -492,8 +508,8 @@ impl Relay {
 		self.upstreams.is_multiplexing && self.upstreams.prefix_mode == McpPrefixMode::Never
 	}
 
-	/// Whether tool/prompt names are exposed to clients with a target prefix.
-	fn prefix_names(&self) -> bool {
+	/// Whether tool, prompt, and event names are exposed to clients with a target prefix.
+	pub(super) fn prefix_names(&self) -> bool {
 		self.upstreams.default_target_name.is_none() && !self.needs_resolution()
 	}
 
@@ -619,23 +635,29 @@ impl Relay {
 			else {
 				return Ok(false);
 			};
-			if !matches!(
-				(kind, &result),
-				(ResolveKind::Tool, ServerResult::ListToolsResult(_))
-					| (ResolveKind::Prompt, ServerResult::ListPromptsResult(_))
-			) {
-				return Err(UpstreamError::Unavailable(format!(
-					"upstream returned a result incompatible with `{}`",
-					match kind {
-						ResolveKind::Tool => "tools/list",
-						ResolveKind::Prompt => "prompts/list",
-					}
-				)));
-			}
-			if kind.contains_name(&result, name) {
+			let (found, next) = match (kind, result) {
+				(ResolveKind::Tool, ServerResult::ListToolsResult(page)) => {
+					(page.tools.iter().any(|t| t.name == name), page.next_cursor)
+				},
+				(ResolveKind::Prompt, ServerResult::ListPromptsResult(page)) => (
+					page.prompts.iter().any(|p| p.name == name),
+					page.next_cursor,
+				),
+				(ResolveKind::Event, result) => {
+					let page = events::ListEventsResult::try_from(result)?;
+					(page.events.iter().any(|e| e.name == name), page.next_cursor)
+				},
+				_ => {
+					return Err(UpstreamError::Unavailable(format!(
+						"upstream returned a result incompatible with `{}s/list`",
+						kind.as_str()
+					)));
+				},
+			};
+			if found {
 				return Ok(true);
 			}
-			cursor = kind.next_cursor(&result);
+			cursor = next;
 			if cursor.is_none() {
 				return Ok(false);
 			}
@@ -648,7 +670,9 @@ impl Relay {
 
 	/// Consume a response stream until the first result, error data, or end.
 	/// `Ok(None)` means the target rejected the list method as unsupported.
-	async fn first_response(stream: Messages) -> Result<Option<ServerResult>, UpstreamError> {
+	pub(super) async fn first_response(
+		stream: Messages,
+	) -> Result<Option<ServerResult>, UpstreamError> {
 		let mut stream = std::pin::pin!(stream);
 		while let Some(msg) = stream.next().await {
 			match msg {
@@ -892,7 +916,7 @@ impl Relay {
 			let per_target = per_target_deduped(
 				streams,
 				reject_duplicates,
-				|s| match s {
+				|_, s| match s {
 					ServerResult::ListToolsResult(ltr) => Ok(ltr.tools),
 					_ => Err(incompatible_upstream_result("tools/list")),
 				},
@@ -949,6 +973,7 @@ impl Relay {
 				let ServerResult::InitializeResult(mut ir) = result else {
 					return Err(incompatible_upstream_result("initialize"));
 				};
+				events::filter_capabilities(&mut ir.capabilities, false);
 				upstreams.record_extensions(name.as_str(), ir.capabilities.extensions.as_ref());
 				if !stateful {
 					let caps = &mut ir.capabilities;
@@ -973,9 +998,10 @@ impl Relay {
 			let mut notifications = UpstreamNotifications::default();
 
 			for (server_name, v) in s {
-				let ServerResult::InitializeResult(r) = v else {
+				let ServerResult::InitializeResult(mut r) = v else {
 					return Err(incompatible_upstream_result("initialize"));
 				};
+				events::filter_capabilities(&mut r.capabilities, false);
 				upstreams.record_extensions(server_name.as_str(), r.capabilities.extensions.as_ref());
 				// Stateless: no GET stream to deliver notifications on, so advertise none.
 				if stateful {
@@ -1014,9 +1040,10 @@ impl Relay {
 				let Some((_, result)) = s.into_iter().next() else {
 					return Err(incompatible_upstream_result("server/discover"));
 				};
-				let ServerResult::DiscoverResult(dr) = result else {
+				let ServerResult::DiscoverResult(mut dr) = result else {
 					return Err(incompatible_upstream_result("server/discover"));
 				};
+				events::filter_capabilities(&mut dr.capabilities, true);
 				// Cache hints describe the gateway's presented server, not the upstream.
 				// Gateway routing/backend config can change without client invalidation.
 				return Ok(
@@ -1038,6 +1065,7 @@ impl Relay {
 				// a `subscriptions/listen` stream, which needs no session, so unlike `merge_initialize`
 				// this ignores the backend's `stateful` setting.
 				notifications.add(&r.capabilities);
+				events::filter_capabilities(&mut r.capabilities, true);
 				if let Some(ext) = r.capabilities.extensions.take()
 					&& !ext.is_empty()
 				{
@@ -1070,7 +1098,7 @@ impl Relay {
 			let per_target = per_target_deduped(
 				streams,
 				reject_duplicates,
-				|s| match s {
+				|_, s| match s {
 					ServerResult::ListPromptsResult(lpr) => Ok(lpr.prompts),
 					_ => Err(incompatible_upstream_result("prompts/list")),
 				},
@@ -1564,6 +1592,7 @@ impl Relay {
 		let guardrails = self.build_guardrails_ctx(&r, &ctx, vec![service_name.to_string()]);
 		let mcp_log = mcp_log.or_else(|| ctx.extensions().get::<AsyncLog<MCPInfo>>().cloned());
 		let cel = CelExecWrapper::from(ctx.clone());
+		let delivery = events::Delivery::from_request(&r, self.prefix_names(), service_name);
 		let is_directory = matches!(&r.request, ClientRequest::ReadResourceDirectoryRequest(_));
 		let mut stream = self.rewrite_outbound_server_messages(
 			service_name,
@@ -1573,6 +1602,7 @@ impl Relay {
 			)
 			.await?,
 			cel.clone(),
+			delivery,
 		);
 		if is_directory {
 			// Authorize each entry against the upstream's URI.
@@ -1681,7 +1711,7 @@ impl Relay {
 		for (name, result) in fut_results {
 			match result {
 				Ok(s) => {
-					let s = self.rewrite_outbound_server_messages(name.as_str(), s, cel.clone());
+					let s = self.rewrite_outbound_server_messages(name.as_str(), s, cel.clone(), None);
 					let s = track_outbound_server_requests_for_downstream(
 						name.clone(),
 						s,
@@ -1757,18 +1787,58 @@ impl Relay {
 
 	pub async fn send_list(
 		&self,
-		mut r: JsonRpcRequest<ClientRequest>,
+		r: JsonRpcRequest<ClientRequest>,
 		ctx: IncomingRequestContext,
 		merge: Box<MergeFn>,
 		encoder: Encoder,
 	) -> Result<Response, UpstreamError> {
+		let method = r.request.method().to_owned();
+		let multiplex = self.is_multiplexing();
+		let cursor_encoder = encoder.clone();
+		let merge: Box<MergeFn> = Box::new(move |mut results, cel| {
+			let mut cursors = Vec::new();
+			for (name, result) in &mut results {
+				let cursor =
+					list_next_cursor_mut(result).ok_or_else(|| incompatible_upstream_result(&method))?;
+				if let Some(cursor) = cursor.take() {
+					cursors.push(ListCursor {
+						target_name: name.to_string(),
+						cursor,
+					});
+				}
+			}
+			let mut result = merge(results, cel)?;
+			*list_next_cursor_mut(&mut result).ok_or_else(|| incompatible_upstream_result(&method))? =
+				ListCursor::encode(cursors, multiplex, &cursor_encoder)?;
+			Ok(result)
+		});
+		self.send_paginated(r, ctx, merge, &encoder).await
+	}
+
+	pub(super) async fn send_paginated(
+		&self,
+		mut r: JsonRpcRequest<ClientRequest>,
+		ctx: IncomingRequestContext,
+		merge: Box<MergeFn>,
+		encoder: &Encoder,
+	) -> Result<Response, UpstreamError> {
 		let mut upstream_cursors = HashMap::new();
 		let multiplex = self.is_multiplexing();
 		let mut target_names = None;
-		let method = r.request.method().to_string();
-		let params = list_params_mut(&mut r.request)
-			.ok_or_else(|| UpstreamError::InvalidRequest("expected a list request".into()))?;
-		if multiplex && let Some(cursor) = params.as_ref().and_then(|p| p.cursor.as_ref()) {
+		let event_params;
+		let params = match &mut r.request {
+			ClientRequest::CustomRequest(req) if req.method == events::LIST => {
+				event_params = req
+					.params_as::<PaginatedRequestParams>()
+					.map_err(|_| UpstreamError::InvalidRequest("invalid list cursor".into()))?;
+				event_params.as_ref()
+			},
+			req => list_params_mut(req)
+				.ok_or_else(|| UpstreamError::InvalidRequest("expected a list request".into()))?
+				.as_ref(),
+		};
+		let cursor = params.and_then(|p| p.cursor.as_deref());
+		if multiplex && let Some(cursor) = cursor {
 			let invalid = || UpstreamError::InvalidRequest("invalid list cursor".to_string());
 			let decoded = encoder.decrypt(cursor).map_err(|_| invalid())?;
 			let cursors: Vec<ListCursor> = serde_json::from_slice(&decoded).map_err(|_| invalid())?;
@@ -1786,38 +1856,23 @@ impl Relay {
 			}
 			target_names = Some(upstream_cursors.keys().cloned().collect());
 		}
-		let merge: Box<MergeFn> = Box::new(move |mut results, cel| {
-			let mut cursors = Vec::new();
-			for (name, result) in &mut results {
-				let cursor =
-					list_next_cursor_mut(result).ok_or_else(|| incompatible_upstream_result(&method))?;
-				if let Some(cursor) = cursor {
-					cursors.push(ListCursor {
-						target_name: name.to_string(),
-						cursor: cursor.clone(),
-					});
-				}
-			}
-			let mut result = merge(results, cel)?;
-			let cursor = if cursors.is_empty() {
-				None
-			} else if !multiplex {
-				cursors.pop().map(|entry| entry.cursor)
-			} else {
-				let json = serde_json::to_string(&cursors).map_err(ClientError::new)?;
-				Some(encoder.encrypt(&json).map_err(ClientError::new)?)
-			};
-			*list_next_cursor_mut(&mut result).ok_or_else(|| incompatible_upstream_result(&method))? =
-				cursor;
-			Ok(result)
-		});
 		self
 			.send_fanout_to(r, ctx, merge, target_names, |name, r| {
 				let mut r = r.clone();
 				if let Some(cursor) = upstream_cursors.get(name) {
-					let params =
-						list_params_mut(&mut r.request).expect("cursor only applies to list requests");
-					params.get_or_insert_default().cursor = Some(cursor.clone());
+					match &mut r.request {
+						ClientRequest::CustomRequest(req) => {
+							req.params = Some(serde_json::json!(
+								PaginatedRequestParams::default().with_cursor(Some(cursor.clone()))
+							))
+						},
+						req => {
+							list_params_mut(req)
+								.expect("cursor only applies to list requests")
+								.get_or_insert_default()
+								.cursor = Some(cursor.clone())
+						},
+					}
 				}
 				r
 			})
@@ -1854,7 +1909,7 @@ impl Relay {
 		let streams = streams
 			.into_iter()
 			.map(|(name, s)| {
-				let s = self.rewrite_outbound_server_messages(name.as_str(), s, cel.clone());
+				let s = self.rewrite_outbound_server_messages(name.as_str(), s, cel.clone(), None);
 				let s = track_outbound_server_requests_for_downstream(
 					name.clone(),
 					s,

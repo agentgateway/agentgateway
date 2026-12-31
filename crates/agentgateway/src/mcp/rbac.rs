@@ -12,7 +12,7 @@ use crate::*;
 
 #[apply(schema!)]
 pub struct McpAuthorization(
-	/// CEL authorization rules for MCP tools, prompts, and resources.
+	/// CEL authorization rules for MCP tools, prompts, resources, tasks, and events.
 	RuleSet,
 );
 
@@ -76,6 +76,8 @@ pub enum ResourceType {
 	Prompt(ResourceId),
 	/// The resource being accessed
 	Resource(ResourceId),
+	/// The event being listed or subscribed to.
+	Event(ResourceId),
 	/// The task being accessed (SEP-2663); `name` is the task ID.
 	Task(ResourceId),
 }
@@ -86,6 +88,7 @@ impl cel::DynamicType for ResourceType {
 			ResourceType::Tool(t) => ("tool", t),
 			ResourceType::Prompt(t) => ("prompt", t),
 			ResourceType::Resource(t) => ("resource", t),
+			ResourceType::Event(t) => ("event", t),
 			ResourceType::Task(t) => ("task", t),
 		};
 		Value::Map(MapValue::Borrow(VecMap::from_iter([(
@@ -99,6 +102,7 @@ impl cel::DynamicType for ResourceType {
 			(ResourceType::Tool(t), "tool") => Some(t.materialize()),
 			(ResourceType::Prompt(t), "prompt") => Some(t.materialize()),
 			(ResourceType::Resource(t), "resource") => Some(t.materialize()),
+			(ResourceType::Event(t), "event") => Some(t.materialize()),
 			(ResourceType::Task(t), "task") => Some(t.materialize()),
 			_ => None,
 		}

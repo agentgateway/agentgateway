@@ -1,6 +1,7 @@
 mod apps;
 pub(crate) mod auth;
 pub(crate) mod dns_rebinding;
+mod events;
 pub(crate) mod guardrails;
 mod handler;
 mod listcache;
@@ -67,9 +68,8 @@ impl agent_http::BodyExtension for CachedRequest {}
 /// Application-defined "over quota" code (MCP defines none); shared with the guardrail mapping.
 pub(crate) const RESOURCE_EXHAUSTED: ErrorCode = ErrorCode(-32003);
 
-/// Method names of rmcp's typed `ClientRequest` variants. Keep this list in sync with rmcp rev
-/// bumps; only `CustomRequest` and failed typed parses consult it, so drift cannot 404 typed
-/// requests.
+/// Known methods for custom requests and failed typed parses. Keep in sync with rmcp
+/// and locally handled extensions.
 pub(crate) fn is_known_client_request_method(method: &str) -> bool {
 	matches!(
 		method,
@@ -94,6 +94,11 @@ pub(crate) fn is_known_client_request_method(method: &str) -> bool {
 			| GetTaskMethod::VALUE
 			| UpdateTaskMethod::VALUE
 			| CancelTaskMethod::VALUE
+			| events::LIST
+			| events::POLL
+			| events::STREAM
+			| events::SUBSCRIBE
+			| events::UNSUBSCRIBE
 	)
 }
 
@@ -381,6 +386,7 @@ impl Error {
 					Error::SendError(Some(id), ..) | Error::Unavailable(Some(id), _) => {
 						(id.clone(), ErrorCode::INTERNAL_ERROR)
 					},
+					Error::Authorization(id, kind, _) if kind == "event" => (id.clone(), ErrorCode(-32024)),
 					Error::Authorization(id, _, _) => (id.clone(), ErrorCode::INVALID_PARAMS),
 					Error::VersionMismatch(Some(id))
 					| Error::HeaderBodyMismatch(Some(id), _)
@@ -533,6 +539,7 @@ pub enum MCPOperation {
 	Prompt,
 	Resource,
 	ResourceTemplates,
+	Event,
 	Task,
 }
 
@@ -549,6 +556,7 @@ impl Display for MCPOperation {
 			MCPOperation::Prompt => write!(f, "prompt"),
 			MCPOperation::Resource => write!(f, "resource"),
 			MCPOperation::ResourceTemplates => write!(f, "templates"),
+			MCPOperation::Event => write!(f, "event"),
 			MCPOperation::Task => write!(f, "task"),
 		}
 	}
@@ -628,6 +636,8 @@ pub struct MCPInfo {
 	pub prompt: Option<ResourceId>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub resource: Option<ResourceId>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub event: Option<ResourceId>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub task: Option<MCPTask>,
 	/// The terminal tools/list result returned to the client, if available.
@@ -731,6 +741,13 @@ impl MCPInfo {
 					info.set_resource(target, uri);
 				}
 			},
+			ClientRequest::CustomRequest(request) => {
+				if let Some(name) = events::request_name(request)
+					&& let Some((target, name)) = mcp_request_name(backend, name)
+				{
+					info.set_event(target, name);
+				}
+			},
 			ClientRequest::GetTaskRequest(request) => {
 				if let Some((target, id)) = mcp_request_task(backend, &request.params.task_id) {
 					info.set_task(target, id);
@@ -757,6 +774,7 @@ impl MCPInfo {
 			&& self.tool.is_none()
 			&& self.prompt.is_none()
 			&& self.resource.is_none()
+			&& self.event.is_none()
 			&& self.task.is_none()
 			&& self.tools_list.is_none()
 			&& self.prompts_list.is_none()
@@ -772,6 +790,8 @@ impl MCPInfo {
 			Some(MCPOperation::Prompt)
 		} else if self.resource.is_some() {
 			Some(MCPOperation::Resource)
+		} else if self.event.is_some() {
+			Some(MCPOperation::Event)
 		} else if self.task.is_some() {
 			Some(MCPOperation::Task)
 		} else {
@@ -786,6 +806,7 @@ impl MCPInfo {
 			.map(|tool| tool.target.as_str())
 			.or_else(|| self.prompt.as_ref().map(ResourceId::target))
 			.or_else(|| self.resource.as_ref().map(ResourceId::target))
+			.or_else(|| self.event.as_ref().map(ResourceId::target))
 			.or_else(|| self.task.as_ref().map(MCPTask::target))
 	}
 
@@ -796,10 +817,11 @@ impl MCPInfo {
 			.map(|tool| tool.name.as_str())
 			.or_else(|| self.prompt.as_ref().map(ResourceId::name))
 			.or_else(|| self.resource.as_ref().map(ResourceId::name))
+			.or_else(|| self.event.as_ref().map(ResourceId::name))
 			.or_else(|| self.task.as_ref().map(MCPTask::name))
 	}
 
-	/// The tool or prompt name. Resource URIs and task IDs are omitted, as they would grow the
+	/// The tool, prompt, or event name. Resource URIs and task IDs are omitted, as they would grow the
 	/// metric label set without bound.
 	pub fn metric_resource_name(&self) -> Option<&str> {
 		self
@@ -807,11 +829,13 @@ impl MCPInfo {
 			.as_ref()
 			.map(|tool| tool.name.as_str())
 			.or_else(|| self.prompt.as_ref().map(ResourceId::name))
+			.or_else(|| self.event.as_ref().map(ResourceId::name))
 	}
 
 	pub fn set_tool(&mut self, target: String, name: String) {
 		self.prompt = None;
 		self.resource = None;
+		self.event = None;
 		self.task = None;
 		match self.tool.as_mut() {
 			Some(tool) => {
@@ -831,6 +855,7 @@ impl MCPInfo {
 	pub fn set_prompt(&mut self, target: String, name: String) {
 		self.tool = None;
 		self.resource = None;
+		self.event = None;
 		self.task = None;
 		self.prompt = Some(ResourceId::new(target, name));
 	}
@@ -838,14 +863,24 @@ impl MCPInfo {
 	pub fn set_resource(&mut self, target: String, name: String) {
 		self.tool = None;
 		self.prompt = None;
+		self.event = None;
 		self.task = None;
 		self.resource = Some(ResourceId::new(target, name));
+	}
+
+	pub fn set_event(&mut self, target: String, name: String) {
+		self.tool = None;
+		self.prompt = None;
+		self.resource = None;
+		self.task = None;
+		self.event = Some(ResourceId::new(target, name));
 	}
 
 	pub fn set_task(&mut self, target: String, task_id: String) {
 		self.tool = None;
 		self.prompt = None;
 		self.resource = None;
+		self.event = None;
 		self.task = Some(MCPTask::new(target, task_id));
 	}
 
@@ -960,6 +995,10 @@ impl From<&ResourceType> for MCPInfo {
 			},
 			ResourceType::Resource(resource) => Self {
 				resource: Some(resource.clone()),
+				..Default::default()
+			},
+			ResourceType::Event(event) => Self {
+				event: Some(event.clone()),
 				..Default::default()
 			},
 			ResourceType::Task(task) => Self {

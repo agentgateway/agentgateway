@@ -2705,6 +2705,7 @@ pub fn full_example_executor() -> ExecutorSerde {
 			}),
 			prompt: None,
 			resource: None,
+			event: None,
 			task: None,
 			tools_list: None,
 			prompts_list: None,
