@@ -527,7 +527,7 @@ function CustomProviderSettings(props: {
 						{props.help.field<CustomProvider>(
 							'CustomProvider',
 							'formats',
-							'Select each API shape this custom provider supports. Optional path overrides are appended to the base URL.'
+							'Paths starting with / replace the base URL path. Relative paths are appended to it.'
 						)}
 					</p>
 				</div>
