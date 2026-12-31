@@ -109,6 +109,7 @@ type PolicyStatus struct {
 
 	// Status for each ancestor that is affected by this policy.
 	// +kubebuilder:validation:MaxItems=16
+	// +listType=atomic
 	// +required
 	Ancestors []PolicyAncestorStatus `json:"ancestors"`
 }

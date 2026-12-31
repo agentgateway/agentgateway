@@ -16,6 +16,9 @@ import (
 // +kubebuilder:metadata:labels={app=agentgateway,app.kubernetes.io/name=agentgateway}
 // +kubebuilder:resource:categories=agentgateway,shortName=agmodel
 // +kubebuilder:subresource:status
+// +kubebuilder:selectablefield:JSONPath=".spec.provider"
+// +kubebuilder:selectablefield:JSONPath=".spec.visibility"
+// +kubebuilder:selectablefield:JSONPath=".spec.match.model"
 type AgentgatewayModel struct {
 	metav1.TypeMeta `json:",inline"`
 	// metadata for the object
@@ -68,6 +71,7 @@ type AgentgatewayModelSpec struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +required
+	// +listType=atomic
 	ParentRefs []gwv1.ParentReference `json:"parentRefs"`
 
 	// Conditions for selecting this model from client requests.
@@ -344,6 +348,7 @@ type WeightedModelRouting struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +required
+	// +listType=atomic
 	Targets []WeightedModelTarget `json:"targets"`
 }
 
@@ -362,6 +367,7 @@ type FailoverModelRouting struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +required
+	// +listType=atomic
 	Targets []FailoverModelTarget `json:"targets"`
 }
 
@@ -387,6 +393,7 @@ type ConditionalModelRouting struct {
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:XValidation:message="conditional targets without when must be last",rule="self.filter(e, !has(e.when)).size() <= 1 && (!self.exists(e, !has(e.when)) || !has(self[size(self) - 1].when))"
 	// +required
+	// +listType=atomic
 	Targets []ConditionalModelTarget `json:"targets"`
 }
 
@@ -449,6 +456,7 @@ type CalloutCache struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +required
+	// +listType=atomic
 	Key []CELExpression `json:"key"`
 
 	// Duration string, such as `5m`, or a CEL expression that returns the
@@ -482,6 +490,8 @@ type AgentgatewayModelStatus struct {
 	// Status for each Gateway parent to which this model is attached.
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
+	// +listType=map
+	// +listMapKey=controllerName
 	Parents []gwv1.RouteParentStatus `json:"parents,omitempty"`
 }
 

@@ -55,13 +55,14 @@ linters:
             - dependenttags
             - duplicatemarkers
             - forbiddenmarkers
+            - jsontags
             - nofloats
             - nophase
             - nonullable
             - noreferences
             - notimestamp
             - optionalorrequired
-            - jsontags
+            - ssatags
             - statusoptional
             - statussubresource
             - uniquemarkers

@@ -265,6 +265,7 @@ spec:
                   - name
                   type: object
                 type: array
+                x-kubernetes-list-type: atomic
               horizontalPodAutoscaler:
                 description: |-
                   Creates a `HorizontalPodAutoscaler`
@@ -337,6 +338,7 @@ spec:
                     items:
                       type: string
                     type: array
+                    x-kubernetes-list-type: atomic
                   caAddress:
                     description: Address of the Istio CA. If unset, defaults to `https://istiod.istio-system.svc:15012`.
                     type: string
@@ -405,6 +407,7 @@ spec:
                           type: object
                       type: object
                     type: array
+                    x-kubernetes-list-type: atomic
                 type: object
               podDisruptionBudget:
                 description: |-

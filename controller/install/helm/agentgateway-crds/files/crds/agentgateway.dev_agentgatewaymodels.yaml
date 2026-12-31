@@ -357,6 +357,7 @@ spec:
                 maxItems: 16
                 minItems: 1
                 type: array
+                x-kubernetes-list-type: atomic
               policies:
                 description: Policies applied to this concrete model.
                 properties:
@@ -524,6 +525,7 @@ spec:
                             maxItems: 64
                             minItems: 1
                             type: array
+                            x-kubernetes-list-type: atomic
                           secretRef:
                             description: |-
                               Credential source for Azure credentials, defaulting to a Kubernetes
@@ -873,6 +875,7 @@ spec:
                             maxItems: 64
                             minItems: 1
                             type: array
+                            x-kubernetes-list-type: atomic
                           backendRef:
                             description: Backend for this policy; mutually exclusive
                               with `url`.
@@ -1173,6 +1176,7 @@ spec:
                             maxItems: 64
                             minItems: 1
                             type: array
+                            x-kubernetes-list-type: atomic
                           scopes:
                             description: Scopes sent to the token endpoint.
                             items:
@@ -1180,6 +1184,7 @@ spec:
                             maxItems: 64
                             minItems: 1
                             type: array
+                            x-kubernetes-list-type: atomic
                           url:
                             description: |-
                               HTTP(S) endpoint for this policy; mutually exclusive with `backendRef`. `https` enables
@@ -1307,6 +1312,7 @@ spec:
                             maxItems: 64
                             minItems: 1
                             type: array
+                            x-kubernetes-list-type: atomic
                           backendRef:
                             description: Backend for this policy; mutually exclusive
                               with `url`.
@@ -1625,6 +1631,7 @@ spec:
                             maxItems: 64
                             minItems: 1
                             type: array
+                            x-kubernetes-list-type: atomic
                           scopes:
                             description: Scopes sent to the token endpoint.
                             items:
@@ -1632,6 +1639,7 @@ spec:
                             maxItems: 64
                             minItems: 1
                             type: array
+                            x-kubernetes-list-type: atomic
                           subjectToken:
                             description: |-
                               Subject token / assertion source and type. Defaults to Authorization Bearer, AccessToken.
@@ -1809,6 +1817,7 @@ spec:
                             maxItems: 256
                             minItems: 1
                             type: array
+                            x-kubernetes-list-type: atomic
                         required:
                         - matchExpressions
                         type: object
@@ -2794,6 +2803,7 @@ spec:
                                           maxItems: 16
                                           minItems: 1
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                         caCertificateRefs:
                                           description: |-
                                             Trust roots for `Inline` TLS; they take precedence over the mTLS credential's `ca.crt`. Not
@@ -2862,6 +2872,7 @@ spec:
                                             - X25519_MLKEM768
                                             type: string
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                         mtlsCertificateRef:
                                           description: |-
                                             Client identity for `Inline` mutual TLS. Supply `tls.crt` and `tls.key` in the credential
@@ -2956,6 +2967,7 @@ spec:
                                           maxItems: 16
                                           minItems: 1
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                       type: object
                                       x-kubernetes-validations:
                                       - message: insecureSkipVerify All and caCertificateRefs
@@ -3274,6 +3286,7 @@ spec:
                                           maxItems: 16
                                           minItems: 1
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                         caCertificateRefs:
                                           description: |-
                                             Trust roots for `Inline` TLS; they take precedence over the mTLS credential's `ca.crt`. Not
@@ -3342,6 +3355,7 @@ spec:
                                             - X25519_MLKEM768
                                             type: string
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                         mtlsCertificateRef:
                                           description: |-
                                             Client identity for `Inline` mutual TLS. Supply `tls.crt` and `tls.key` in the credential
@@ -3436,6 +3450,7 @@ spec:
                                           maxItems: 16
                                           minItems: 1
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                       type: object
                                       x-kubernetes-validations:
                                       - message: insecureSkipVerify All and caCertificateRefs
@@ -3781,6 +3796,7 @@ spec:
                                           maxItems: 16
                                           minItems: 1
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                         caCertificateRefs:
                                           description: |-
                                             Trust roots for `Inline` TLS; they take precedence over the mTLS credential's `ca.crt`. Not
@@ -3849,6 +3865,7 @@ spec:
                                             - X25519_MLKEM768
                                             type: string
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                         mtlsCertificateRef:
                                           description: |-
                                             Client identity for `Inline` mutual TLS. Supply `tls.crt` and `tls.key` in the credential
@@ -3943,6 +3960,7 @@ spec:
                                           maxItems: 16
                                           minItems: 1
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                       type: object
                                       x-kubernetes-validations:
                                       - message: insecureSkipVerify All and caCertificateRefs
@@ -4232,6 +4250,7 @@ spec:
                                           maxItems: 64
                                           minItems: 1
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                         secretRef:
                                           description: |-
                                             Credential source for Azure credentials, defaulting to a Kubernetes
@@ -4574,6 +4593,7 @@ spec:
                                       maxItems: 16
                                       minItems: 1
                                       type: array
+                                      x-kubernetes-list-type: atomic
                                     caCertificateRefs:
                                       description: |-
                                         Trust roots for `Inline` TLS; they take precedence over the mTLS credential's `ca.crt`. Not
@@ -4642,6 +4662,7 @@ spec:
                                         - X25519_MLKEM768
                                         type: string
                                       type: array
+                                      x-kubernetes-list-type: atomic
                                     mtlsCertificateRef:
                                       description: |-
                                         Client identity for `Inline` mutual TLS. Supply `tls.crt` and `tls.key` in the credential
@@ -4735,6 +4756,7 @@ spec:
                                       maxItems: 16
                                       minItems: 1
                                       type: array
+                                      x-kubernetes-list-type: atomic
                                   type: object
                                   x-kubernetes-validations:
                                   - message: insecureSkipVerify All and caCertificateRefs
@@ -4875,6 +4897,7 @@ spec:
                                     - Ssn
                                     type: string
                                   type: array
+                                  x-kubernetes-list-type: atomic
                                 matches:
                                   description: |-
                                     Regex patterns to match against the request or response.
@@ -4884,6 +4907,7 @@ spec:
                                     minLength: 1
                                     type: string
                                   type: array
+                                  x-kubernetes-list-type: atomic
                               type: object
                             response:
                               description: |-
@@ -4919,6 +4943,7 @@ spec:
                                     - value
                                     type: object
                                   type: array
+                                  x-kubernetes-list-type: atomic
                                 message:
                                   description: |-
                                     Custom response message to return to the client. If not specified, defaults to
@@ -5067,6 +5092,7 @@ spec:
                                     - value
                                     type: object
                                   type: array
+                                  x-kubernetes-list-type: atomic
                                 headers:
                                   additionalProperties:
                                     description: A Common Expression Language (CEL)
@@ -5125,6 +5151,7 @@ spec:
                         maxItems: 8
                         minItems: 1
                         type: array
+                        x-kubernetes-list-type: atomic
                       response:
                         description: Prompt guards to apply to responses returned
                           by the LLM provider.
@@ -5612,6 +5639,7 @@ spec:
                                           maxItems: 16
                                           minItems: 1
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                         caCertificateRefs:
                                           description: |-
                                             Trust roots for `Inline` TLS; they take precedence over the mTLS credential's `ca.crt`. Not
@@ -5680,6 +5708,7 @@ spec:
                                             - X25519_MLKEM768
                                             type: string
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                         mtlsCertificateRef:
                                           description: |-
                                             Client identity for `Inline` mutual TLS. Supply `tls.crt` and `tls.key` in the credential
@@ -5774,6 +5803,7 @@ spec:
                                           maxItems: 16
                                           minItems: 1
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                       type: object
                                       x-kubernetes-validations:
                                       - message: insecureSkipVerify All and caCertificateRefs
@@ -6092,6 +6122,7 @@ spec:
                                           maxItems: 16
                                           minItems: 1
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                         caCertificateRefs:
                                           description: |-
                                             Trust roots for `Inline` TLS; they take precedence over the mTLS credential's `ca.crt`. Not
@@ -6160,6 +6191,7 @@ spec:
                                             - X25519_MLKEM768
                                             type: string
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                         mtlsCertificateRef:
                                           description: |-
                                             Client identity for `Inline` mutual TLS. Supply `tls.crt` and `tls.key` in the credential
@@ -6254,6 +6286,7 @@ spec:
                                           maxItems: 16
                                           minItems: 1
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                       type: object
                                       x-kubernetes-validations:
                                       - message: insecureSkipVerify All and caCertificateRefs
@@ -6556,6 +6589,7 @@ spec:
                                           maxItems: 64
                                           minItems: 1
                                           type: array
+                                          x-kubernetes-list-type: atomic
                                         secretRef:
                                           description: |-
                                             Credential source for Azure credentials, defaulting to a Kubernetes
@@ -6898,6 +6932,7 @@ spec:
                                       maxItems: 16
                                       minItems: 1
                                       type: array
+                                      x-kubernetes-list-type: atomic
                                     caCertificateRefs:
                                       description: |-
                                         Trust roots for `Inline` TLS; they take precedence over the mTLS credential's `ca.crt`. Not
@@ -6966,6 +7001,7 @@ spec:
                                         - X25519_MLKEM768
                                         type: string
                                       type: array
+                                      x-kubernetes-list-type: atomic
                                     mtlsCertificateRef:
                                       description: |-
                                         Client identity for `Inline` mutual TLS. Supply `tls.crt` and `tls.key` in the credential
@@ -7059,6 +7095,7 @@ spec:
                                       maxItems: 16
                                       minItems: 1
                                       type: array
+                                      x-kubernetes-list-type: atomic
                                   type: object
                                   x-kubernetes-validations:
                                   - message: insecureSkipVerify All and caCertificateRefs
@@ -7199,6 +7236,7 @@ spec:
                                     - Ssn
                                     type: string
                                   type: array
+                                  x-kubernetes-list-type: atomic
                                 matches:
                                   description: |-
                                     Regex patterns to match against the request or response.
@@ -7208,6 +7246,7 @@ spec:
                                     minLength: 1
                                     type: string
                                   type: array
+                                  x-kubernetes-list-type: atomic
                               type: object
                             response:
                               description: |-
@@ -7243,6 +7282,7 @@ spec:
                                     - value
                                     type: object
                                   type: array
+                                  x-kubernetes-list-type: atomic
                                 message:
                                   description: |-
                                     Custom response message to return to the client. If not specified, defaults to
@@ -7391,6 +7431,7 @@ spec:
                                     - value
                                     type: object
                                   type: array
+                                  x-kubernetes-list-type: atomic
                                 headers:
                                   additionalProperties:
                                     description: A Common Expression Language (CEL)
@@ -7444,6 +7485,7 @@ spec:
                         maxItems: 8
                         minItems: 1
                         type: array
+                        x-kubernetes-list-type: atomic
                       streaming:
                         description: |-
                           Apply prompt guards to streaming responses and realtime websocket messages.
@@ -7475,6 +7517,7 @@ spec:
                         maxItems: 16
                         minItems: 1
                         type: array
+                        x-kubernetes-list-type: atomic
                       caCertificateRefs:
                         description: |-
                           Trust roots for `Inline` TLS; they take precedence over the mTLS credential's `ca.crt`. Not
@@ -7540,6 +7583,7 @@ spec:
                           - X25519_MLKEM768
                           type: string
                         type: array
+                        x-kubernetes-list-type: atomic
                       mtlsCertificateRef:
                         description: |-
                           Client identity for `Inline` mutual TLS. Supply `tls.crt` and `tls.key` in the credential
@@ -7626,6 +7670,7 @@ spec:
                         maxItems: 16
                         minItems: 1
                         type: array
+                        x-kubernetes-list-type: atomic
                     type: object
                     x-kubernetes-validations:
                     - message: insecureSkipVerify All and caCertificateRefs may not
@@ -7891,6 +7936,7 @@ spec:
                             maxItems: 16
                             minItems: 1
                             type: array
+                            x-kubernetes-list-type: atomic
                           maxEntries:
                             description: |-
                               Maximum number of callout responses to keep in the cache. If unset, this
@@ -8062,6 +8108,7 @@ spec:
                         maxItems: 64
                         minItems: 1
                         type: array
+                        x-kubernetes-list-type: atomic
                         x-kubernetes-validations:
                         - message: conditional targets without when must be last
                           rule: self.filter(e, !has(e.when)).size() <= 1 && (!self.exists(e,
@@ -8132,6 +8179,7 @@ spec:
                         maxItems: 64
                         minItems: 1
                         type: array
+                        x-kubernetes-list-type: atomic
                     required:
                     - targets
                     type: object
@@ -8192,6 +8240,7 @@ spec:
                         maxItems: 64
                         minItems: 1
                         type: array
+                        x-kubernetes-list-type: atomic
                     required:
                     - targets
                     type: object
@@ -8387,10 +8436,17 @@ spec:
                   type: object
                 maxItems: 16
                 type: array
+                x-kubernetes-list-map-keys:
+                - controllerName
+                x-kubernetes-list-type: map
             type: object
         required:
         - spec
         type: object
+    selectableFields:
+    - jsonPath: .spec.provider
+    - jsonPath: .spec.visibility
+    - jsonPath: .spec.match.model
     served: true
     storage: true
     subresources:
