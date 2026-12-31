@@ -306,6 +306,13 @@ impl LocalClient {
 			.config
 			.budget_policy
 			.apply_registration(config.budget_registration)?;
+		let warnings = self
+			.stores
+			.read_binds()
+			.auth_policy_overlap_warnings(&next_binds.binds);
+		for warning in warnings {
+			warn!("{warning}");
+		}
 		self
 			.config
 			.config_reload_status

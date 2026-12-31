@@ -60,6 +60,7 @@ export function BasicAuthPolicyEditor(props: {
 				props.onSave(merged.value);
 			}}
 		>
+			{merged.warning}
 			<LostFieldsWarning lost={merged.lost} />
 			{!identifyOnly && (
 				<ValidationMode basic value={mode} onChange={setMode} tooltip={tip('mode')} />

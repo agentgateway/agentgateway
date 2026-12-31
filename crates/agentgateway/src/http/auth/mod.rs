@@ -600,6 +600,15 @@ impl AuthorizationLocation {
 		Ok(())
 	}
 
+	pub(crate) fn overlaps_removal(&self, reader: &Self) -> bool {
+		match (self, reader) {
+			(Self::Header { name: a, .. }, Self::Header { name: b, .. }) => a == b,
+			(Self::QueryParameter { name: a }, Self::QueryParameter { name: b }) => a == b,
+			(Self::Cookie { name: a }, Self::Cookie { name: b }) => a == b,
+			_ => false,
+		}
+	}
+
 	pub fn insert(&self, req: &mut Request, value: &str) -> Result<(), ProxyError> {
 		match self {
 			AuthorizationLocation::Header { name, prefix } => {

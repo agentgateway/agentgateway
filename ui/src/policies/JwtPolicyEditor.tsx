@@ -90,6 +90,7 @@ export function JwtPolicyEditor(props: {
 				save();
 			}}
 		>
+			{merged.warning}
 			<LostFieldsWarning lost={merged.lost} />
 			{identifyOnly ? null : (
 				<ValidationMode

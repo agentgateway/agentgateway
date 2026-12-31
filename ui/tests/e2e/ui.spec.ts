@@ -2608,3 +2608,97 @@ test('costs and logs hash navigation stays on the current route when a base elem
 	await expect(page).toHaveURL(/\/llm\/logs\?log=log-1#conversation-step-4$/);
 	await expect(page.locator('#conversation-step-4')).toBeInViewport();
 });
+
+async function editRawPolicy(page: Page, value: string) {
+	const drawer = page.getByRole('dialog');
+	await drawer.locator('.monaco-editor .view-lines').first().click();
+	await page.keyboard.press('Control+a');
+	await page.keyboard.press('Backspace');
+	await page.keyboard.insertText(value);
+	await expect(drawer.locator('.status-banner.bad')).toHaveCount(0);
+}
+
+test('warns about overlapping gateway and LLM API keys while editing the policy', async ({
+	page
+}) => {
+	const config = sameOriginGatewayConfig();
+	config.apiKeys = [{ key: 'global-example-123456789' }];
+	config.gateways = { public: { port: 8080, apiKey: { mode: 'strict' } } };
+	const llm = config.llm as { policies: Record<string, unknown> };
+	llm.policies = {
+		apiKey: { mode: 'strict', location: { header: { name: 'authorization', prefix: 'Bearer ' } } }
+	};
+	await mockGateway(page, config);
+	await page.goto('/access/authentication');
+	const card = page.locator('#apiKey');
+	await expect(card).toContainText('Duplicate policy');
+	const detail = card.locator('.status-banner.warn');
+	await expect(detail).toContainText('LLM also configures API key');
+	await detail.getByRole('link', { name: 'LLM policies' }).click();
+	await expect(page).toHaveURL(/\/llm\/policies#apiKey$/);
+
+	const title = 'API key is already configured on the gateway';
+	const banner = page.locator('.page-stack .status-banner.warn').filter({ hasText: title });
+	await expect(banner).toContainText('Require authentication before removing');
+	const drawer = page.getByRole('dialog');
+	const warning = drawer.locator('.status-banner.warn').filter({ hasText: title });
+	await expect(warning).toContainText('may reject');
+	const header = drawer.getByPlaceholder('authorization', { exact: true });
+	await header.fill('X-Route');
+	await expect(warning).toHaveCount(0);
+	await header.fill('Authorization');
+	await expect(warning).toBeVisible();
+	await drawer.getByText('Optional', { exact: true }).click();
+	await expect(warning).toContainText('skips the check');
+	await drawer.getByRole('button', { name: 'Raw', exact: true }).click();
+	await expect(warning).toContainText('skips the check');
+	await editRawPolicy(page, 'location: {header: {name: x-custom}}');
+	await expect(warning).toHaveCount(0);
+	await editRawPolicy(page, 'mode: strict');
+	await expect(warning).toContainText('may reject');
+});
+
+test('warns about a new API key policy before saving it', async ({ page }) => {
+	const config = sameOriginGatewayConfig();
+	config.apiKeys = [{ key: 'global-example-123456789' }];
+	config.gateways = { public: { port: 8080, apiKey: { mode: 'permissive' } } };
+	(config.llm as { policies: Record<string, unknown> }).policies = {
+		requireAuthentication: ['apiKey']
+	};
+	await mockGateway(page, config);
+	await page.goto('/llm/policies');
+	const apiKeys = page.getByRole('button', { name: /^API keys/ });
+	await expect(apiKeys).toBeVisible();
+	const warning = page
+		.locator('.status-banner.warn')
+		.filter({ hasText: 'API key is already configured on the gateway' });
+	await expect(warning).toHaveCount(0);
+	await apiKeys.click();
+	await expect(warning).toBeVisible();
+});
+
+test('rechecks token preservation while editing the gateway JWT policy', async ({ page }) => {
+	const config = sameOriginGatewayConfig();
+	const jwt = {
+		issuer: 'https://issuer.example.com',
+		jwks: { url: 'https://issuer.example.com/keys' }
+	};
+	config.gateways = { public: { port: 8080, jwtAuth: { ...jwt, mode: 'permissive' } } };
+	(config.llm as { policies: Record<string, unknown> }).policies = {
+		jwtAuth: { ...jwt, audiences: ['llm'], mode: 'strict' }
+	};
+	await mockGateway(page, config);
+	await page.goto('/access/authentication');
+	const jwtCard = page.locator('#jwtAuth');
+	await expect(jwtCard).toContainText('preserveToken');
+	await jwtCard.getByRole('button', { name: 'Edit', exact: true }).click();
+	const drawer = page.getByRole('dialog');
+	const warning = drawer.locator('.status-banner.warn').filter({ hasText: 'preserveToken' });
+	await expect(warning).toContainText('LLM also configures JWT');
+	await expect(warning).not.toContainText('Require authentication');
+	await drawer.getByRole('button', { name: 'Raw', exact: true }).click();
+	await editRawPolicy(page, JSON.stringify({ ...jwt, mode: 'permissive', preserveToken: true }));
+	await expect(warning).toHaveCount(0);
+	await editRawPolicy(page, JSON.stringify({ ...jwt, mode: 'permissive' }));
+	await expect(warning).toBeVisible();
+});
