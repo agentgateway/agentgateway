@@ -1,0 +1,40 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/vertex-gemini/stream_max_tokens.json
+---
+event: message_start
+data: {"type":"message_start","message":{"id":"gemini-stream-max-tokens","type":"message","role":"assistant","content":[],"model":"gemini-2.5-flash","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Paris began as Lutetia, "}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a Roman town on the Seine"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"max_tokens","stop_sequence":null},"usage":{"input_tokens":9,"output_tokens":16}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+
+
+{
+  "input_tokens": 9,
+  "output_tokens": 16,
+  "total_tokens": 25,
+  "provider_model": "gemini-2.5-flash",
+  "response_id": "gemini-stream-max-tokens",
+  "finish_reasons": [
+    "MAX_TOKENS"
+  ],
+  "completion": [
+    "Paris began as Lutetia, a Roman town on the Seine"
+  ]
+}

@@ -316,6 +316,9 @@ pub struct LLMRequest {
 	/// a JSON array rather than SSE.
 	#[serde(skip)]
 	pub gemini_json_stream: bool,
+	/// The provider sends every request to one configured path.
+	#[serde(skip)]
+	pub has_path_override: bool,
 }
 
 #[derive(Debug, Clone)]

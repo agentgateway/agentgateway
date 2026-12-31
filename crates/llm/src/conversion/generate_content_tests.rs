@@ -371,7 +371,7 @@ fn legacy_function_result_without_content_is_sent() {
 }
 
 #[test]
-fn custom_call_input_is_not_sent_as_args() {
+fn custom_call_input_is_sent_as_one_argument() {
 	let g = to_gemini(json!({
 		"model": "gemini-2.5-flash",
 		"messages": [
@@ -383,7 +383,7 @@ fn custom_call_input_is_not_sent_as_args() {
 	}));
 	assert_eq!(
 		g["contents"][1]["parts"][0]["functionCall"],
-		json!({ "name": "run", "args": {} })
+		json!({ "name": "run", "args": { "input": "{\"x\":1}" } })
 	);
 }
 
@@ -505,11 +505,11 @@ fn thought_signature_round_trips_through_tool_call_id() {
 }
 
 #[rstest::rstest]
-#[case::both_signed("a__thought__first", Some("first"))]
-#[case::only_second_signed("a", None)]
+#[case::both_signed("a__thought__first", "first")]
+#[case::only_second_signed("a", "skip_thought_signature_validator")]
 fn thought_signatures_stay_with_calls_that_share_a_base_id(
 	#[case] first_id: &str,
-	#[case] first_signature: Option<&str>,
+	#[case] first_signature: &str,
 ) {
 	let g = to_gemini(json!({
 		"model": "gemini-3-pro",
@@ -526,7 +526,7 @@ fn thought_signatures_stay_with_calls_that_share_a_base_id(
 		]
 	}));
 	let parts = &g["contents"][1]["parts"];
-	assert_eq!(parts[0]["thoughtSignature"].as_str(), first_signature);
+	assert_eq!(parts[0]["thoughtSignature"], first_signature);
 	assert_eq!(parts[1]["thoughtSignature"], "second");
 	assert_eq!(
 		g["contents"][2]["parts"],
@@ -1941,7 +1941,7 @@ fn responses_signature_stays_on_its_call_when_ids_repeat() {
 		"candidates": [{
 			"content": { "role": "model", "parts": [
 				{ "functionCall": { "id": "a", "name": "lookup", "args": {} } },
-				{ "functionCall": { "id": "a", "name": "lookup", "args": {} }, "thoughtSignature": "second" }
+				{ "functionCall": { "id": "a", "name": "fetch", "args": {} }, "thoughtSignature": "second" }
 			] },
 			"finishReason": "STOP"
 		}]
@@ -1950,8 +1950,10 @@ fn responses_signature_stays_on_its_call_when_ids_repeat() {
 	let reply = client_json(response.as_ref());
 	let mut input = vec![json!({ "role": "user", "content": "Run it twice." })];
 	input.extend(reply["output"].as_array().expect("output").iter().cloned());
-	input.push(json!({ "type": "function_call_output", "call_id": "a", "output": "1" }));
-	input.push(json!({ "type": "function_call_output", "call_id": "a", "output": "2" }));
+	let calls = reply["output"].as_array().expect("output").iter();
+	input.extend(calls.filter(|item| item["type"] == "function_call").map(|call| {
+		json!({ "type": "function_call_output", "call_id": call["call_id"], "output": call["name"] })
+	}));
 	let request: types::responses::Request = serde_json::from_value(json!({
 		"model": "gemini-3-pro",
 		"input": input
@@ -1965,31 +1967,64 @@ fn responses_signature_stays_on_its_call_when_ids_repeat() {
 		.iter()
 		.map(|part| part.get("thoughtSignature").cloned())
 		.collect();
-	assert_eq!(signatures, [None, Some(json!("second"))]);
+	assert_eq!(
+		signatures,
+		[
+			Some(json!("skip_thought_signature_validator")),
+			Some(json!("second"))
+		]
+	);
+	let results: Vec<_> = body["contents"][2]["parts"]
+		.as_array()
+		.expect("result parts")
+		.iter()
+		.map(|part| {
+			let result = &part["functionResponse"];
+			(
+				result["name"].clone(),
+				result["response"]["content"].clone(),
+			)
+		})
+		.collect();
+	let results_of = |name: &str| (json!(name), json!(name));
+	assert_eq!(results, [results_of("lookup"), results_of("fetch")]);
+}
+
+#[test]
+fn responses_custom_tool_output_without_its_call_is_refused() {
+	let request: types::responses::Request = serde_json::from_value(json!({
+		"model": "gemini-3-pro",
+		"input": [
+			{ "role": "user", "content": "Rename foo to bar." },
+			{ "type": "custom_tool_call_output", "call_id": "call_1", "output": "Done." }
+		]
+	}))
+	.expect("valid responses request");
+	assert!(matches!(
+		from_responses::translate(&request),
+		Err(AIError::UnsupportedConversion(_))
+	));
 }
 
 #[rstest::rstest]
-#[case::call_and_output(json!([
-	{ "role": "user", "content": "Rename foo to bar." },
-	{ "type": "custom_tool_call", "id": "ctc_1", "call_id": "call_1", "name": "apply_patch", "input": "*** Begin Patch" },
-	{ "type": "custom_tool_call_output", "call_id": "call_1", "output": "Done." }
-]))]
-#[case::output_without_call(json!([
-	{ "role": "user", "content": "Rename foo to bar." },
-	{ "type": "custom_tool_call_output", "call_id": "call_1", "output": "Done." }
-]))]
-fn responses_custom_tool_history_is_refused(#[case] input: Value) {
-	let request: types::responses::Request =
-		serde_json::from_value(json!({ "model": "gemini-3-pro", "input": input }))
-			.expect("valid responses request");
-	match from_responses::translate(&request) {
-		Err(AIError::UnsupportedConversion(reason)) => assert_eq!(
-			reason.as_str(),
-			"responses custom tool call history cannot be represented by gemini generateContent"
-		),
-		Err(other) => panic!("expected a refusal, got {other:?}"),
-		Ok(_) => panic!("expected a refusal"),
-	}
+#[case::unsigned([None, None], [Some("skip_thought_signature_validator"), None])]
+#[case::empty([Some(""), Some("")], [Some("skip_thought_signature_validator"), None])]
+#[case::first_signed([Some("sig"), None], [Some("sig"), None])]
+#[case::second_signed([None, Some("sig")], [Some("skip_thought_signature_validator"), Some("sig")])]
+fn an_unsigned_first_call_skips_the_signature_check(
+	#[case] signatures: [Option<&str>; 2],
+	#[case] expected: [Option<&str>; 2],
+) {
+	let calls = signatures.map(|signature| {
+		json!({ "id": "c", "type": "function", "function": { "name": "f", "arguments": "{}" },
+			"extra_content": { "google": { "thought_signature": signature } } })
+	});
+	let g = to_gemini(json!({
+		"model": "gemini-3-pro",
+		"messages": [{ "role": "user", "content": "x" }, { "role": "assistant", "tool_calls": calls }]
+	}));
+	let sent = [0, 1].map(|i| g["contents"][1]["parts"][i]["thoughtSignature"].as_str());
+	assert_eq!(sent, expected);
 }
 
 #[rstest::rstest]

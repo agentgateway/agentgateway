@@ -2314,6 +2314,14 @@ mod responses {
 			VERTEX_GEMINI_TO_COMPLETIONS,
 			"response/vertex-gemini/stream_thinking_tools.json",
 		),
+		(
+			VERTEX_GEMINI_TO_MESSAGES,
+			"response/vertex-gemini/stream_thinking_tools.json",
+		),
+		(
+			VERTEX_GEMINI_TO_RESPONSES,
+			"response/vertex-gemini/stream_thinking_tools.json",
+		),
 	];
 
 	#[tokio::test]
@@ -2487,10 +2495,14 @@ mod responses {
 			);
 		}
 		for name in VERTEX_GEMINI_STREAM_RESPONSES {
-			cases.push((
-				VERTEX_GEMINI_TO_COMPLETIONS,
-				format!("response/vertex-gemini/{name}.json"),
-			));
+			cases.extend(
+				[
+					VERTEX_GEMINI_TO_COMPLETIONS,
+					VERTEX_GEMINI_TO_MESSAGES,
+					VERTEX_GEMINI_TO_RESPONSES,
+				]
+				.map(|route| (route, format!("response/vertex-gemini/{name}.json"))),
+			);
 		}
 		for (name, routes) in RESPONSES_STREAM_RESPONSES {
 			cases.extend(
@@ -2598,6 +2610,25 @@ mod responses {
 					"input-model",
 					reporter,
 					LOG_CONTENT,
+				)
+			}),
+			VERTEX_GEMINI_TO_MESSAGES => response.map(|body| {
+				conversion::generate_content::to_messages::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					"input-model",
+					reporter,
+					LOG_CONTENT,
+				)
+			}),
+			VERTEX_GEMINI_TO_RESPONSES => response.map(|body| {
+				conversion::generate_content::to_responses::translate_stream(
+					body,
+					BUFFER_LIMIT,
+					"input-model",
+					reporter,
+					LOG_CONTENT,
+					None,
 				)
 			}),
 			RESPONSES_TO_RESPONSES => response.map(|body| {

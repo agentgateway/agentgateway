@@ -258,7 +258,7 @@ fn sends_messages_tool_history() {
 		request["contents"],
 		json!([
 			{"role": "user", "parts": [{"text": "weather?"}]},
-			{"role": "model", "parts": [{"functionCall": {"name": "get_weather", "args": {"city": "Paris"}}}]},
+			{"role": "model", "parts": [{"functionCall": {"name": "get_weather", "args": {"city": "Paris"}}, "thoughtSignature": "skip_thought_signature_validator"}]},
 			{"role": "user", "parts": [{"functionResponse": {"name": "get_weather", "response": {"content": "sunny"}}}]},
 		])
 	);
@@ -428,6 +428,19 @@ fn messages_to_gemini(request: Value) -> (Value, Vec<(String, DropReason)>) {
 		serde_json::to_value(request).expect("gemini request serializes"),
 		paths(dropped.list),
 	)
+}
+
+#[test]
+fn an_empty_reply_id_is_replaced() {
+	let (reply, _) = read_reply(
+		json!({"responseId": "", "candidates": [{"content": {"role": "model",
+		"parts": [{"functionCall": {"name": "f", "args": {}}}]}}]}),
+	);
+	assert_ne!(reply.id, "");
+	let ir::ReplyPart::ToolCall { id, .. } = &reply.parts[0] else {
+		panic!("expected a tool call");
+	};
+	assert_eq!(*id, format!("call_{}_0", reply.id));
 }
 
 fn read_reply(reply: Value) -> (ir::Reply, Vec<(String, DropReason)>) {

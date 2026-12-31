@@ -1,6 +1,5 @@
 ---
 source: crates/llm/src/golden_tests.rs
-assertion_line: 105
 description: src/tests/requests/messages/tool_history_without_tools.json
 info:
   model: "anthropic.claude-sonnet-4-20250514-v1:0"
@@ -31,7 +30,8 @@ info:
               "args": {
                 "location": "Seattle"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },

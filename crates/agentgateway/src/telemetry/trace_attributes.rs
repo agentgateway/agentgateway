@@ -201,6 +201,7 @@ fn llm_request() -> llm::LLMRequest {
 		provider: strng::literal!("openai"),
 		streaming: true,
 		gemini_json_stream: false,
+		has_path_override: false,
 		params: llm::LLMRequestParams {
 			temperature: Some(0.5),
 			top_p: Some(0.5),

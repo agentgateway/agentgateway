@@ -300,8 +300,6 @@ struct ChatTranslation {
 	input: InputFormat,
 	/// Upstream chat wire format used for request, response, stream, and error translation.
 	output: ChatFormat,
-	/// Whether streamed replies translate back; a streamed request skips an entry that cannot.
-	streams: bool,
 }
 
 /// Result of translating a chat request before it is sent upstream.
@@ -356,18 +354,7 @@ struct ChatStreamContext {
 /// translations before broader fallbacks.
 static CHAT_TRANSLATIONS: LazyLock<Vec<ChatTranslation>> = LazyLock::new(|| {
 	const fn chat(input: InputFormat, output: ChatFormat) -> ChatTranslation {
-		ChatTranslation {
-			input,
-			output,
-			streams: true,
-		}
-	}
-	const fn buffered(input: InputFormat, output: ChatFormat) -> ChatTranslation {
-		ChatTranslation {
-			input,
-			output,
-			streams: false,
-		}
+		ChatTranslation { input, output }
 	}
 	vec![
 		// Direct passthrough
@@ -383,9 +370,8 @@ static CHAT_TRANSLATIONS: LazyLock<Vec<ChatTranslation>> = LazyLock::new(|| {
 		chat(InputFormat::Completions, ChatFormat::GeminiGenerateContent),
 		chat(InputFormat::Completions, ChatFormat::OpenAICompletions),
 		chat(InputFormat::Messages, ChatFormat::AnthropicMessages),
-		// Streamed replies still go through the compat shim below.
-		buffered(InputFormat::Messages, ChatFormat::GeminiGenerateContent),
-		buffered(InputFormat::Responses, ChatFormat::GeminiGenerateContent),
+		chat(InputFormat::Messages, ChatFormat::GeminiGenerateContent),
+		chat(InputFormat::Responses, ChatFormat::GeminiGenerateContent),
 		// Missing: Bedrock --> Bedrock
 		//
 		// Completions
@@ -944,6 +930,25 @@ impl ChatTranslation {
 						ctx.log_content,
 					)
 				}),
+				InputFormat::Messages => resp.map(|b| {
+					conversion::generate_content::to_messages::translate_stream(
+						b,
+						ctx.buffer_limit,
+						&ctx.model,
+						ctx.logger,
+						ctx.log_content,
+					)
+				}),
+				InputFormat::Responses => resp.map(|b| {
+					conversion::generate_content::to_responses::translate_stream(
+						b,
+						ctx.buffer_limit,
+						&ctx.model,
+						ctx.logger,
+						ctx.log_content,
+						ctx.namespaces,
+					)
+				}),
 				_ => resp,
 			},
 		}
@@ -1303,6 +1308,7 @@ impl AIProvider {
 		input_format: InputFormat,
 		request_model: &str,
 		streaming: bool,
+		has_path_override: bool,
 		catalog: agent_llm::model_catalog::Catalog<'_>,
 	) -> Result<&'static ChatTranslation, AIError> {
 		let supported = self.supported_chat_formats(request_model, catalog);
@@ -1314,7 +1320,7 @@ impl AIProvider {
 			.peekable();
 		let buffered_only = candidates.peek().is_some();
 		candidates
-			.find(|translation| translation.streams || !streaming)
+			.find(|translation| !streaming || self.can_stream(translation, has_path_override))
 			.ok_or_else(|| {
 				let provider = self.provider();
 				AIError::UnsupportedConversion(if buffered_only {
@@ -1323,6 +1329,20 @@ impl AIProvider {
 					strng::format!("from {input_format:?} to provider {provider} (supported: {supported:?})")
 				})
 			})
+	}
+
+	/// Gemini streams from a different path, so one configured path cannot serve both. Messages and
+	/// Responses skip it when streaming; Completions uses it as configured.
+	fn can_stream(&self, translation: &ChatTranslation, has_path_override: bool) -> bool {
+		let fixed_path = has_path_override
+			|| matches!(self, Self::Custom(provider)
+				if provider.path_for_route(RouteType::GenerateContent).is_some());
+		!fixed_path
+			|| translation.output != ChatFormat::GeminiGenerateContent
+			|| !matches!(
+				translation.input,
+				InputFormat::Messages | InputFormat::Responses
+			)
 	}
 
 	pub fn supports_format(&self, format: custom::ProviderFormat, request_model: &str) -> bool {
@@ -1996,6 +2016,7 @@ impl AIProvider {
 		}
 	}
 
+	#[allow(clippy::too_many_arguments)]
 	pub async fn process_completions_request(
 		&self,
 		backend_info: &crate::http::auth::BackendInfo,
@@ -2003,6 +2024,7 @@ impl AIProvider {
 		req: Request,
 		tokenize: bool,
 		log: &mut Option<&mut RequestLog>,
+		has_path_override: bool,
 		catalog: agent_llm::model_catalog::Catalog<'_>,
 	) -> Result<RequestResult, AIError> {
 		let (parts, managed_body, mut req) = self
@@ -2045,12 +2067,14 @@ impl AIProvider {
 				managed_body,
 				tokenize,
 				log,
+				has_path_override,
 				catalog,
 				types::ChatRequest::Completions,
 			)
 			.await
 	}
 
+	#[allow(clippy::too_many_arguments)]
 	pub async fn process_messages_request(
 		&self,
 		backend_info: &crate::http::auth::BackendInfo,
@@ -2058,6 +2082,7 @@ impl AIProvider {
 		req: Request,
 		tokenize: bool,
 		log: &mut Option<&mut RequestLog>,
+		has_path_override: bool,
 		catalog: agent_llm::model_catalog::Catalog<'_>,
 	) -> Result<RequestResult, AIError> {
 		let (parts, managed_body, mut req) = self
@@ -2076,12 +2101,14 @@ impl AIProvider {
 				managed_body,
 				tokenize,
 				log,
+				has_path_override,
 				catalog,
 				types::ChatRequest::Messages,
 			)
 			.await
 	}
 
+	#[allow(clippy::too_many_arguments)]
 	pub async fn process_gemini_request(
 		&self,
 		backend_info: &crate::http::auth::BackendInfo,
@@ -2089,6 +2116,7 @@ impl AIProvider {
 		req: Request,
 		tokenize: bool,
 		log: &mut Option<&mut RequestLog>,
+		has_path_override: bool,
 		catalog: agent_llm::model_catalog::Catalog<'_>,
 	) -> Result<RequestResult, AIError> {
 		// The Gemini wire body carries neither model nor a stream flag; both come from the
@@ -2115,6 +2143,7 @@ impl AIProvider {
 				managed_body,
 				tokenize,
 				log,
+				has_path_override,
 				catalog,
 				|req| types::ChatRequest::GenerateContent(req.inner),
 			)
@@ -2261,6 +2290,7 @@ impl AIProvider {
 			.await
 	}
 
+	#[allow(clippy::too_many_arguments)]
 	pub async fn process_responses_request(
 		&self,
 		backend_info: &crate::http::auth::BackendInfo,
@@ -2268,6 +2298,7 @@ impl AIProvider {
 		req: Request,
 		tokenize: bool,
 		log: &mut Option<&mut RequestLog>,
+		has_path_override: bool,
 		catalog: agent_llm::model_catalog::Catalog<'_>,
 	) -> Result<RequestResult, AIError> {
 		let (mut parts, managed_body, mut req) = self
@@ -2292,6 +2323,7 @@ impl AIProvider {
 				managed_body,
 				tokenize,
 				log,
+				has_path_override,
 				catalog,
 				types::ChatRequest::Responses,
 			)
@@ -2749,6 +2781,7 @@ impl AIProvider {
 		mut managed_body: Body,
 		tokenize: bool,
 		log: &mut Option<&mut RequestLog>,
+		has_path_override: bool,
 		catalog: agent_llm::model_catalog::Catalog<'_>,
 		chat_request: F,
 	) -> Result<RequestResult, AIError>
@@ -2760,8 +2793,13 @@ impl AIProvider {
 			.model()
 			.as_deref()
 			.ok_or_else(|| AIError::MissingField("model not specified".into()))?;
-		let chat_translation =
-			self.chat_translation(original_format, request_model, streaming, catalog)?;
+		let chat_translation = self.chat_translation(
+			original_format,
+			request_model,
+			streaming,
+			has_path_override,
+			catalog,
+		)?;
 		let provider_format = chat_translation.provider_format();
 		let prepared = self
 			.prepare_request(
@@ -2798,6 +2836,7 @@ impl AIProvider {
 			},
 		)?;
 		llm_info.provider_state = rendered.provider_state;
+		llm_info.has_path_override = has_path_override;
 		// Couldn't find a better place to apply it, needs to be after rendered. but before generating the request.
 		let body = match policies {
 			Some(p) => p.apply_final_transformations(rendered.body, log)?,
@@ -3486,8 +3525,13 @@ impl AIProvider {
 			));
 		}
 
-		let translation =
-			self.chat_translation(req.input_format, &req.request_model, req.streaming, catalog)?;
+		let translation = self.chat_translation(
+			req.input_format,
+			&req.request_model,
+			req.streaming,
+			req.has_path_override,
+			catalog,
+		)?;
 		translation.render_response(
 			bytes,
 			&ChatResponseContext {
@@ -3518,6 +3562,7 @@ impl AIProvider {
 		let input_format = req.input_format;
 		let gemini_json_stream = req.gemini_json_stream;
 		let streaming = req.streaming;
+		let has_path_override = req.has_path_override;
 		let bedrock_tool_name_map = bedrock_tool_name_map(&req).cloned();
 		let namespaces = namespace_tool_map(&req).cloned();
 		let chat_translation = if input_format.is_chat() {
@@ -3525,6 +3570,7 @@ impl AIProvider {
 				input_format,
 				&model,
 				streaming,
+				has_path_override,
 				model_catalog.as_deref().map(|c| c.as_handle()),
 			)?)
 		} else {
@@ -3796,8 +3842,13 @@ impl AIProvider {
 		catalog: agent_llm::model_catalog::Catalog<'_>,
 	) -> Result<Bytes, AIError> {
 		if req.input_format.is_chat() {
-			let translation =
-				self.chat_translation(req.input_format, &req.request_model, req.streaming, catalog)?;
+			let translation = self.chat_translation(
+				req.input_format,
+				&req.request_model,
+				req.streaming,
+				req.has_path_override,
+				catalog,
+			)?;
 			return translation.error(
 				bytes,
 				status,

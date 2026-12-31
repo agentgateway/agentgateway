@@ -109,3 +109,10 @@ response/responses/stream-truncated_tool_call.json
 
 response/responses/stream.json
   output_messages[0].finish_reason: "completed" (responses-responses) | "tool_use" (responses-messages) | "tool_calls" (responses-completions)
+
+response/vertex-gemini/stream_thinking_tools.json
+  output_messages[0].content[0].id: "call_gemini-stream-thoughts_0__thought__"… (vertex-gemini-completions) | "call_gemini-stream-thoughts_0" (vertex-gemini-messages, vertex-gemini-responses)
+  output_messages[0].finish_reason: "tool_calls" (vertex-gemini-completions) | "tool_use" (vertex-gemini-messages) | "completed" (vertex-gemini-responses)
+
+response/vertex-gemini/stream_tool.json
+  output_messages[0].finish_reason: "tool_calls" (vertex-gemini-completions) | "tool_use" (vertex-gemini-messages) | "completed" (vertex-gemini-responses)

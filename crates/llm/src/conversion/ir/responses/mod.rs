@@ -60,7 +60,7 @@ const fn read_speed(tier: &responses::ServiceTierResponses) -> Option<Speed> {
 	}
 }
 
-fn item_id(prefix: &str) -> String {
+pub fn item_id(prefix: &str) -> String {
 	format!("{prefix}_{:016x}", rand::rng().random::<u64>())
 }
 

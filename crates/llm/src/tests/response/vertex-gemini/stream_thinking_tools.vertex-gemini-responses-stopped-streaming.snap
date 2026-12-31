@@ -1,0 +1,58 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: "response/vertex-gemini/stream_thinking_tools.json, stopped after 2 of 4 events"
+---
+event: event
+data: {"type":"response.created","sequence_number":1,"response":{"created_at":123,"id":"gemini-stream-thoughts","model":"gemini-2.5-flash","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.in_progress","sequence_number":2,"response":{"created_at":123,"id":"gemini-stream-thoughts","model":"gemini-2.5-flash","object":"response","output":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.output_item.added","sequence_number":3,"output_index":0,"item":{"type":"reasoning","id":"rs_xxx","summary":[],"status":"in_progress"}}
+
+event: event
+data: {"type":"response.reasoning_text.delta","sequence_number":4,"item_id":"rs_xxx","output_index":0,"content_index":0,"delta":"Comparing the cities by hemisphere and season."}
+
+event: event
+data: {"type":"response.reasoning_text.done","sequence_number":5,"item_id":"rs_xxx","output_index":0,"content_index":0,"text":"Comparing the cities by hemisphere and season."}
+
+event: event
+data: {"type":"response.output_item.done","sequence_number":6,"output_index":0,"item":{"type":"reasoning","id":"rs_xxx","summary":[],"content":[{"type":"reasoning_text","text":"Comparing the cities by hemisphere and season."}],"status":"completed"}}
+
+event: event
+data: {"type":"response.output_item.added","sequence_number":7,"output_index":1,"item":{"type":"message","content":[],"id":"msg_xxx","role":"assistant","status":"in_progress"}}
+
+event: event
+data: {"type":"response.content_part.added","sequence_number":8,"item_id":"msg_xxx","output_index":1,"content_index":0,"part":{"type":"output_text","annotations":[],"logprobs":null,"text":""}}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":9,"item_id":"msg_xxx","output_index":1,"content_index":0,"delta":"Lima is in summer, so it is the "}
+
+event: event
+data: {"type":"response.output_text.delta","sequence_number":10,"item_id":"msg_xxx","output_index":1,"content_index":0,"delta":"warmest — café weather, 日本語 too 🚀. "}
+
+event: event
+data: {"type":"response.output_text.done","sequence_number":11,"item_id":"msg_xxx","output_index":1,"content_index":0,"text":"Lima is in summer, so it is the warmest — café weather, 日本語 too 🚀. ","logprobs":null}
+
+event: event
+data: {"type":"response.content_part.done","sequence_number":12,"item_id":"msg_xxx","output_index":1,"content_index":0,"part":{"type":"output_text","annotations":[],"logprobs":null,"text":"Lima is in summer, so it is the warmest — café weather, 日本語 too 🚀. "}}
+
+event: event
+data: {"type":"response.output_item.done","sequence_number":13,"output_index":1,"item":{"type":"message","content":[{"type":"output_text","annotations":[],"logprobs":null,"text":"Lima is in summer, so it is the warmest — café weather, 日本語 too 🚀. "}],"id":"msg_xxx","role":"assistant","status":"incomplete"}}
+
+event: event
+data: {"type":"response.failed","sequence_number":14,"response":{"created_at":123,"error":{"code":"server_error","message":"Stream ended before the reply finished"},"id":"gemini-stream-thoughts","model":"gemini-2.5-flash","object":"response","output":[{"type":"reasoning","id":"rs_xxx","summary":[],"content":[{"type":"reasoning_text","text":"Comparing the cities by hemisphere and season."}],"status":"completed"},{"type":"message","content":[{"type":"output_text","annotations":[],"logprobs":null,"text":"Lima is in summer, so it is the warmest — café weather, 日本語 too 🚀. "}],"id":"msg_xxx","role":"assistant","status":"incomplete"}],"status":"failed","usage":{"input_tokens":42,"input_tokens_details":{"cached_tokens":0},"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":42}}}
+
+
+
+{
+  "input_tokens": 42,
+  "output_tokens": 0,
+  "total_tokens": 42,
+  "provider_model": "gemini-2.5-flash",
+  "response_id": "gemini-stream-thoughts",
+  "completion": [
+    "Lima is in summer, so it is the warmest — café weather, 日本語 too 🚀. "
+  ]
+}

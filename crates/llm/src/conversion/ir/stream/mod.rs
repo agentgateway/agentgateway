@@ -160,6 +160,11 @@ pub trait WriteEvents {
 		false
 	}
 
+	/// Whether events are queued, which `fail_too_large` discards.
+	fn has_queued(&self) -> bool {
+		false
+	}
+
 	fn output(&mut self) -> &mut BytesMut;
 }
 
@@ -174,6 +179,8 @@ pub struct StreamState {
 	pub logged: LogBudget,
 	/// What the reader and writer left out, until the reply is logged.
 	pub drops: Drops,
+	/// The reply outgrew the buffer limit before its last event reached the client.
+	pub discarded_event: bool,
 	phase: Phase,
 }
 
@@ -332,6 +339,7 @@ impl<R: ReadEvents, W: WriteEvents> Translation<R, W> {
 			}
 			// One provider event can open many items, so the budget is checked after each.
 			if writer.held_bytes() > buffer_limit {
+				state.discarded_event = writer.has_queued();
 				writer.fail_too_large();
 				state.phase = Phase::Finished;
 			}

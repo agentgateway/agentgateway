@@ -103,7 +103,8 @@ info:
               "args": {
                 "id": "r-1"
               }
-            }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
           }
         ]
       },

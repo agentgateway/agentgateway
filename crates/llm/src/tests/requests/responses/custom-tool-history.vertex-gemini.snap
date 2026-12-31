@@ -27,7 +27,48 @@ info:
       output: Done.
 ---
 {
-  "error": "unsupported conversion: responses custom tool call history cannot be represented by gemini generateContent",
+  "request": {
+    "contents": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Rename foo to bar in main.py."
+          }
+        ]
+      },
+      {
+        "role": "model",
+        "parts": [
+          {
+            "functionCall": {
+              "name": "apply_patch",
+              "args": {
+                "input": "*** Begin Patch\n*** Update File: main.py\n-foo\n+bar\n*** End Patch"
+              }
+            },
+            "thoughtSignature": "skip_thought_signature_validator"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "parts": [
+          {
+            "functionResponse": {
+              "name": "apply_patch",
+              "response": {
+                "content": "Done."
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "generationConfig": {
+      "maxOutputTokens": 256
+    }
+  },
   "parsed": {
     "input_format": "Responses",
     "cache_convention": "InputIncludesCache",
@@ -42,6 +83,11 @@ info:
         "role": "user",
         "content": "Rename foo to bar in main.py."
       }
+    ]
+  },
+  "translation": {
+    "unsupported": [
+      "tools[0]"
     ]
   }
 }

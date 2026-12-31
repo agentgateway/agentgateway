@@ -1888,6 +1888,7 @@ impl From<llm::LLMRequest> for LLMContext {
 			prompt,
 			provider_state: _,
 			gemini_json_stream: _,
+			has_path_override: _,
 		} = info;
 		LLMContext {
 			streaming,
