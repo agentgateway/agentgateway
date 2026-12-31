@@ -2933,6 +2933,12 @@ pub struct TracingConfig {
 	pub export: Option<crate::telemetry::otlp::OtlpExport>,
 }
 
+impl TracingConfig {
+	pub fn validate(&self) -> anyhow::Result<()> {
+		crate::telemetry::otlp::validate(&self.target, self.protocol, &self.path)
+	}
+}
+
 fn default_otlp_path() -> String {
 	"/v1/traces".to_string()
 }

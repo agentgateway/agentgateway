@@ -3860,6 +3860,7 @@ type OtlpAccessLog struct {
 
 	// OTLP/HTTP path to use. This is only applicable
 	// when `protocol` is `HTTP`. If unset, this defaults to `/v1/logs`.
+	// +kubebuilder:validation:Pattern=`^/[^\x00-\x20<>\x60\x7f#]*$`
 	// +optional
 	Path *LongString `json:"path,omitempty"`
 
@@ -3949,6 +3950,7 @@ type Tracing struct {
 
 	// OTLP path to use. This is only applicable when
 	// `protocol` is `HTTP`. If unset, this defaults to `/v1/traces`.
+	// +kubebuilder:validation:Pattern=`^/[^\x00-\x20<>\x60\x7f#]*$`
 	// +optional
 	Path *LongString `json:"path,omitempty"`
 
