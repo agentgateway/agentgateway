@@ -583,6 +583,15 @@ fn normalize_url_path(prefix: &str, path: &str) -> String {
 	}
 }
 
+fn header_param_value(value: &Value) -> Option<Cow<'_, str>> {
+	match value {
+		Value::String(s) => Some(Cow::Borrowed(s)),
+		Value::Number(n) => Some(Cow::Owned(n.to_string())),
+		Value::Bool(b) => Some(Cow::Borrowed(if *b { "true" } else { "false" })),
+		Value::Null | Value::Array(_) | Value::Object(_) => None,
+	}
+}
+
 fn encode_query_value(value: &str) -> Cow<'_, str> {
 	Cow::from(utf8_percent_encode(
 		value,
@@ -906,10 +915,10 @@ impl Handler {
 				continue;
 			}
 
-			if let Some(s_val) = value.as_str() {
+			if let Some(s_val) = header_param_value(value) {
 				match (
 					HeaderName::from_bytes(key.as_bytes()),
-					HeaderValue::from_str(s_val),
+					HeaderValue::from_str(&s_val),
 				) {
 					(Ok(header_name), Ok(header_value)) => {
 						// Ingore if header is protected
@@ -941,8 +950,8 @@ impl Handler {
 				}
 			} else {
 				warn!(
-					"Header parameter '{}' for tool '{}' is not a string (value: {:?}), skipping",
-					key, name, value
+					"Unsupported type for header parameter '{}' in tool '{}', skipping",
+					key, name
 				);
 			}
 		}
