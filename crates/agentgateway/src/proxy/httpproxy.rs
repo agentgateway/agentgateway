@@ -80,6 +80,23 @@ fn select_backend(route: &Route, _req: &Request) -> Option<RouteBackendReference
 		.cloned()
 }
 
+fn gpt_live_path(
+	route_type: RouteType,
+	provider: &str,
+	requested_path: &str,
+	path_prefix: Option<&str>,
+) -> Option<String> {
+	let is_gpt_live = route_type == RouteType::Realtime
+		&& provider == "openai"
+		&& requested_path.trim_end_matches('/').ends_with("/live/sessions");
+	is_gpt_live.then(|| {
+		format!(
+			"{}/live/sessions",
+			path_prefix.unwrap_or("/v1").trim_end_matches('/')
+		)
+	})
+}
+
 #[derive(Debug)]
 struct SelectedRouteChain {
 	routes: Vec<Arc<Route>>,
@@ -3434,15 +3451,13 @@ async fn send_backend_call(
 						.path_override
 						.as_deref()
 						.unwrap_or_else(|| req.uri().path());
-					let is_gpt_live = route_type == RouteType::Realtime
-						&& llm.provider.provider().as_str() == "openai"
-						&& requested_path.trim_end_matches('/').ends_with("/live/sessions");
-					let live_path = is_gpt_live.then(|| {
-						format!(
-							"{}/live/sessions",
-							llm.path_prefix.as_deref().unwrap_or("/v1").trim_end_matches('/')
-						)
-					});
+					let live_path = gpt_live_path(
+						route_type,
+						llm.provider.provider().as_str(),
+						requested_path,
+						llm.path_prefix.as_deref(),
+					);
+					let is_gpt_live = live_path.is_some();
 					if let Some(upgrade) = req_upgrade.as_mut() {
 						upgrade.is_gpt_live = is_gpt_live;
 					}
@@ -4330,10 +4345,60 @@ mod tests {
 	use wiremock::{Mock, ResponseTemplate};
 
 	use super::{
-		SpiffeBackendTLS, apply_auto_hostname, apply_llm_request_policies,
+		SpiffeBackendTLS, apply_auto_hostname, apply_llm_request_policies, gpt_live_path,
 		evaluate_dynamic_backend_target, hop_by_hop_headers, resolved_workload_target_hostname,
 		select_service_target_port, spiffe_backend_alpns,
 	};
+	use crate::llm::RouteType;
+
+	#[rstest::rstest]
+	#[case::gpt_live_default_prefix(
+		RouteType::Realtime,
+		"openai",
+		"/v1/live/sessions",
+		None,
+		Some("/v1/live/sessions")
+	)]
+	#[case::gpt_live_custom_prefix(
+		RouteType::Realtime,
+		"openai",
+		"/edge/live/sessions/",
+		Some("/edge/v1/"),
+		Some("/edge/v1/live/sessions")
+	)]
+	#[case::realtime_endpoint_is_not_live(
+		RouteType::Realtime,
+		"openai",
+		"/v1/realtime",
+		None,
+		None
+	)]
+	#[case::other_provider_is_not_live(
+		RouteType::Realtime,
+		"anthropic",
+		"/v1/live/sessions",
+		None,
+		None
+	)]
+	#[case::other_route_is_not_live(
+		RouteType::Passthrough,
+		"openai",
+		"/v1/live/sessions",
+		None,
+		None
+	)]
+	fn gpt_live_path_is_selected_only_for_openai_realtime_sessions(
+		#[case] route_type: RouteType,
+		#[case] provider: &str,
+		#[case] requested_path: &str,
+		#[case] path_prefix: Option<&str>,
+		#[case] expected: Option<&str>,
+	) {
+		assert_eq!(
+			gpt_live_path(route_type, provider, requested_path, path_prefix).as_deref(),
+			expected
+		);
+	}
 
 	#[test]
 	fn dynamic_backend_target_expression_rejects_unix_socket() {

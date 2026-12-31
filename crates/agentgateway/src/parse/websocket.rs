@@ -767,6 +767,7 @@ pub async fn guarded_realtime_proxy<C, S>(
 #[cfg(test)]
 mod tests {
 	use serde_json::json;
+	use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 	use super::*;
 
@@ -900,6 +901,59 @@ mod tests {
 		assert_eq!(response.usage_lines[0].input_audio_tokens, Some(5));
 		assert_eq!(response.usage_lines[0].output_audio_tokens, Some(7));
 		assert_eq!(response.finish_reasons.as_ref().map(|v| v[0].as_str()), Some("close_requested"));
+	}
+
+	#[tokio::test]
+	async fn live_client_parser_records_session_start_and_forwards_the_frame() {
+		let log: AsyncLog<LLMInfo> = AsyncLog::default();
+		log.store(Some(LLMInfo::new(Default::default(), Default::default())));
+		let (mut peer, client) = tokio::io::duplex(4096);
+		let mut parser = live_client_parser(client, log.clone(), 4096, true).await;
+		let event = br#"{"type":"session.start","session":{"model":"gpt-live-1.1"}}"#;
+		let frame = encode_ws_text_frame_masked(event, [1, 2, 3, 4]);
+
+		peer.write_all(&frame).await.unwrap();
+		peer.shutdown().await.unwrap();
+		let mut forwarded = Vec::new();
+		parser.read_to_end(&mut forwarded).await.unwrap();
+
+		assert_eq!(forwarded.as_slice(), frame.as_ref());
+		let info = log.load_clone().expect("log initialized");
+		assert_eq!(info.request.request_model.as_str(), "gpt-live-1.1");
+	}
+
+	#[tokio::test]
+	async fn websocket_parser_accumulates_usage_from_received_response_frames() {
+		let log: AsyncLog<LLMInfo> = AsyncLog::default();
+		log.store(Some(LLMInfo::new(Default::default(), Default::default())));
+		let (mut peer, server) = tokio::io::duplex(4096);
+		let mut parser = parser(server, log.clone(), 4096).await;
+		let frames = [
+			encode_ws_text_frame(
+				br#"{"type":"response.done","response":{"model":"gpt-realtime","usage":{"input_tokens":10,"output_tokens":4,"total_tokens":14,"input_token_details":{"audio_tokens":6}}}}"#,
+			),
+			encode_ws_text_frame(
+				br#"{"type":"response.done","response":{"model":"gpt-realtime","usage":{"input_tokens":8,"output_tokens":3,"total_tokens":11,"input_token_details":{"audio_tokens":5}}}}"#,
+			),
+		];
+		let expected = frames
+			.iter()
+			.flat_map(|frame| frame.iter().copied())
+			.collect::<Vec<_>>();
+		for frame in &frames {
+			peer.write_all(frame).await.unwrap();
+		}
+		peer.shutdown().await.unwrap();
+		let mut forwarded = Vec::new();
+		parser.read_to_end(&mut forwarded).await.unwrap();
+
+		assert_eq!(forwarded, expected);
+		let response = log.load_clone().expect("log initialized").response;
+		assert_eq!(response.input_tokens, Some(18));
+		assert_eq!(response.output_tokens, Some(7));
+		assert_eq!(response.total_tokens, Some(25));
+		assert_eq!(response.input_audio_tokens, Some(11));
+		assert_eq!(response.usage_lines.len(), 2);
 	}
 
 	#[test]
