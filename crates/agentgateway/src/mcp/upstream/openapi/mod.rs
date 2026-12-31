@@ -256,6 +256,7 @@ fn parameter_merge_name(parameter: &Parameter) -> String {
 pub(crate) fn parse_openapi_schema(
 	open_api: &OpenAPI,
 ) -> Result<Vec<(Tool, UpstreamOpenAPICall)>, ParseError> {
+	let derived_names = derived_tool_names(open_api);
 	let tool_defs: Result<Vec<_>, _> = open_api
 		.paths
 		.iter()
@@ -270,8 +271,8 @@ pub(crate) fn parse_openapi_schema(
 						|(method, op)| -> Result<(Tool, UpstreamOpenAPICall), ParseError> {
 							let name = op
 								.operation_id
-								.clone()
-								.unwrap_or_else(|| derive_tool_name(method, path));
+								.as_ref()
+								.unwrap_or_else(|| &derived_names[&(path.as_str(), method)]);
 
 							// Build the schema
 							let mut final_schema = JsonSchema::default();
@@ -392,7 +393,7 @@ pub(crate) fn parse_openapi_schema(
 								Some(Cow::Owned(
 									op.description
 										.as_ref()
-										.unwrap_or_else(|| op.summary.as_ref().unwrap_or(&name))
+										.unwrap_or_else(|| op.summary.as_ref().unwrap_or(name))
 										.to_string(),
 								)),
 								Arc::new(final_json),
@@ -425,6 +426,48 @@ pub(crate) fn parse_openapi_schema(
 	}
 }
 
+const MAX_TOOL_NAME_LEN: usize = 128;
+
+fn derived_tool_names(open_api: &OpenAPI) -> HashMap<(&str, &str), String> {
+	let mut used = HashSet::new();
+	let mut derived = Vec::new();
+	for (path, method, op) in open_api.operations() {
+		if let Some(id) = &op.operation_id {
+			used.insert(Cow::Borrowed(id.as_str()));
+		} else {
+			derived.push((path, method));
+		}
+	}
+
+	derived.sort_unstable();
+	let mut names = HashMap::with_capacity(derived.len());
+	let mut collisions = Vec::new();
+	for (path, method) in derived {
+		let base = derive_tool_name(method, path);
+		if used.insert(Cow::Owned(base.clone())) {
+			names.insert((path, method), base);
+		} else {
+			collisions.push(((path, method), base));
+		}
+	}
+
+	let mut next_suffix = HashMap::new();
+	for (key, base) in &collisions {
+		let next = next_suffix.entry(base).or_insert(2usize);
+		loop {
+			let suffix = format!("-{next}");
+			*next += 1;
+			let prefix = &base[..base.len().min(MAX_TOOL_NAME_LEN - suffix.len())];
+			let name = format!("{prefix}{suffix}");
+			if used.insert(Cow::Owned(name.clone())) {
+				names.insert(*key, name);
+				break;
+			}
+		}
+	}
+	names
+}
+
 /// Tool name for an operation without an `operationId`: the method followed by
 /// each path segment with its first letter uppercased, e.g.
 /// `GET /v1/products/{productId}` becomes `getV1ProductsProductId`.
@@ -443,7 +486,7 @@ fn derive_tool_name(method: &str, path: &str) -> String {
 			'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-' => c,
 			_ => '_',
 		})
-		.take(128)
+		.take(MAX_TOOL_NAME_LEN)
 		.collect()
 }
 

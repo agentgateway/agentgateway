@@ -2616,3 +2616,96 @@ async fn initialize_falls_back_when_client_requests_modern_only_version() {
 fn test_derive_tool_name(#[case] verb: &str, #[case] route: &str, #[case] expected: &str) {
 	assert_eq!(super::derive_tool_name(verb, route), expected);
 }
+
+fn openapi_with_paths(paths: Value) -> OpenAPI {
+	serde_json::from_value(json!({
+		"openapi": "3.0.3",
+		"info": {"title": "Reports", "version": "1.0"},
+		"paths": paths,
+	}))
+	.unwrap()
+}
+
+#[rstest]
+#[case::explicit_first(false)]
+#[case::derived_first(true)]
+#[tokio::test]
+async fn test_derived_tool_name_preserves_explicit_operation_id(#[case] reverse: bool) {
+	let responses = json!({"200": {"description": "ok"}});
+	let mut spec = openapi_with_paths(json!({
+		"/summary": {"get": {"operationId": "getReportsDaily", "responses": responses}},
+		"/reports/daily": {"get": {"responses": responses}},
+	}));
+	if reverse {
+		spec.paths.paths.reverse();
+	}
+	let (server, mut handler) = setup().await;
+	handler.tools = parse_openapi_schema(&spec).unwrap().into();
+	Mock::given(method("GET"))
+		.respond_with(|req: &Request| {
+			ResponseTemplate::new(200).set_body_json(json!({"report": req.url.path()}))
+		})
+		.mount(&server)
+		.await;
+
+	let tools = handler.tools();
+	assert_eq!(tools.len(), 2);
+	for (name, route) in [
+		("getReportsDaily", "/summary"),
+		("getReportsDaily-2", "/reports/daily"),
+	] {
+		let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+		assert_eq!(tool.description.as_deref(), Some(name));
+		let result = handler
+			.call_tool(&tool.name, None, &IncomingRequestContext::empty())
+			.await
+			.unwrap();
+		assert_eq!(result.structured_content.unwrap(), json!({"report": route}));
+	}
+}
+
+#[rstest]
+#[case::forward(false)]
+#[case::reversed(true)]
+fn test_derived_tool_names_skip_reserved_suffixes(#[case] reverse: bool) {
+	let responses = json!({"200": {"description": "ok"}});
+	let get = json!({"get": {"responses": responses}});
+	let mut spec = openapi_with_paths(json!({
+		"/reports/daily": get,
+		"/reportsDaily": get,
+		"/other": {"get": {"operationId": "getReportsDaily-2", "responses": responses}},
+		"/reports/daily-3": get,
+		"/stock.v2": get,
+		"/stock_v2": get,
+	}));
+	if reverse {
+		spec.paths.paths.reverse();
+	}
+	let tools = parse_openapi_schema(&spec).unwrap();
+	let names: HashMap<_, _> = tools
+		.iter()
+		.map(|(tool, call)| (call.path.as_str(), tool.name.as_ref()))
+		.collect();
+	assert_eq!(names["/reports/daily"], "getReportsDaily");
+	assert_eq!(names["/reportsDaily"], "getReportsDaily-4");
+	assert_eq!(names["/other"], "getReportsDaily-2");
+	assert_eq!(names["/reports/daily-3"], "getReportsDaily-3");
+	assert_eq!(names["/stock.v2"], "getStock_v2");
+	assert_eq!(names["/stock_v2"], "getStock_v2-2");
+}
+
+#[test]
+fn test_derived_tool_names_leave_room_for_suffix_after_truncation() {
+	let prefix = "x".repeat(125);
+	let get = json!({"get": {"responses": {"200": {"description": "ok"}}}});
+	let spec = openapi_with_paths(json!({
+		(format!("/{prefix}/a")): get,
+		(format!("/{prefix}/b")): get,
+		(format!("/{prefix}/c")): get,
+	}));
+	let tools = parse_openapi_schema(&spec).unwrap();
+	let base = format!("getX{}", "x".repeat(124));
+	assert_eq!(tools[0].0.name, base);
+	assert_eq!(tools[1].0.name, format!("{}-2", &base[..126]));
+	assert_eq!(tools[2].0.name, format!("{}-3", &base[..126]));
+}
