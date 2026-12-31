@@ -48,18 +48,21 @@ export function TracingPolicyEditor(props: {
 
 	const merged = useMergedEdits(
 		original,
-		cleanEmpty({
-			...target,
-			protocol,
-			path: protocol === 'http' ? path.trim() : undefined,
-			randomSampling: samplingValue(randomSampling),
-			clientSampling: samplingValue(clientSampling),
-			parentNotSampled: samplingValue(parentNotSampled),
-			filter: filter.trim(),
-			attributes: Object.keys(attributes).length ? attributes : undefined,
-			resources: Object.keys(resources).length ? resources : undefined,
-			remove
-		}) as TracingConfig
+		cleanEmpty(
+			{
+				...target,
+				protocol,
+				path: protocol === 'http' ? path.trim() : undefined,
+				randomSampling: samplingValue(randomSampling),
+				clientSampling: samplingValue(clientSampling),
+				parentNotSampled: samplingValue(parentNotSampled),
+				filter: filter.trim(),
+				attributes: Object.keys(attributes).length ? attributes : undefined,
+				resources: Object.keys(resources).length ? resources : undefined,
+				remove
+			},
+			['policies']
+		) as TracingConfig
 	);
 	const policy = merged.value;
 

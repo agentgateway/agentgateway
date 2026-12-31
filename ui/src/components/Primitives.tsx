@@ -53,6 +53,7 @@ import {
 	schemaRequires
 } from '@/configValidation';
 import { contentKeys } from '@/contentKeys';
+import { isRecord } from '@/policies/policyUtils';
 import { useSchemaHelp } from '@/schemaHelp';
 
 // antd marks select search inputs autocomplete="new-password", which opens browser and
@@ -237,9 +238,13 @@ function withoutEmptyStrings(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(withoutEmptyStrings);
 	if (!value || typeof value !== 'object') return value;
 	return Object.fromEntries(
-		Object.entries(value).flatMap(([key, item]) =>
-			typeof item === 'string' && !item.trim() ? [] : [[key, withoutEmptyStrings(item)]]
-		)
+		Object.entries(value).flatMap(([key, item]) => {
+			if (typeof item === 'string' && !item.trim()) return [];
+			// Header and query matches can explicitly match an empty string.
+			if (key === 'value' && isRecord(item) && ('exact' in item || 'regex' in item))
+				return [[key, item]];
+			return [[key, withoutEmptyStrings(item)]];
+		})
 	);
 }
 

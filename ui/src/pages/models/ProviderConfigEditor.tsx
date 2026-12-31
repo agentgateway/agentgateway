@@ -758,9 +758,9 @@ function AwsCredentials(props: {
 			aws: {
 				accessKeyId: merged.accessKeyId ?? '',
 				secretAccessKey: merged.secretAccessKey ?? '',
-				region: aws?.region ?? null,
-				sessionToken: merged.sessionToken || null,
-				serviceName: aws?.serviceName ?? null
+				region: aws?.region || undefined,
+				sessionToken: merged.sessionToken || undefined,
+				serviceName: aws?.serviceName || undefined
 			}
 		});
 	}
@@ -790,21 +790,25 @@ function AwsCredentials(props: {
 				/>
 				{mode === 'static' ? (
 					<div className="credential-grid">
-						<Input
-							value={accessKeyId}
-							onChange={event => saveStatic({ accessKeyId: event.target.value })}
-							placeholder="AWS access key ID"
-						/>
-						<SecretInput
-							value={secretAccessKey}
-							onChange={event => saveStatic({ secretAccessKey: event.target.value })}
-							placeholder="AWS secret access key"
-						/>
-						<Input
-							value={sessionToken}
-							onChange={event => saveStatic({ sessionToken: event.target.value || null })}
-							placeholder="Session token (optional)"
-						/>
+						<Field label="Access key ID" missing={!accessKeyId.trim()}>
+							<Input
+								value={accessKeyId}
+								onChange={event => saveStatic({ accessKeyId: event.target.value })}
+								placeholder="AKIA..."
+							/>
+						</Field>
+						<Field label="Secret access key" missing={!secretAccessKey.trim()}>
+							<SecretInput
+								value={secretAccessKey}
+								onChange={event => saveStatic({ secretAccessKey: event.target.value })}
+							/>
+						</Field>
+						<Field label="Session token (optional)">
+							<Input
+								value={sessionToken}
+								onChange={event => saveStatic({ sessionToken: event.target.value || null })}
+							/>
+						</Field>
 					</div>
 				) : null}
 			</div>

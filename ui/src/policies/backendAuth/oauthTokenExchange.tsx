@@ -89,26 +89,29 @@ export function oauthTokenExchangeDraftToValue(draft: OAuthTokenExchangeDraft): 
 	const exchange = draft.grantType === 'tokenExchange';
 	const params = authPairs(draft.additionalParams);
 	return (
-		cleanEmpty({
-			...endpointDraftToValue(draft.endpoint),
-			clientAuth: clientAuthDraftToValue(draft.clientAuth),
-			grantType: draft.grantType,
-			subjectToken: tokenSourceDraftToValue(draft.subjectToken),
-			actorToken:
-				exchange && draft.actor
-					? {
-							...tokenSourceDraftToValue(draft.actorToken),
-							enforceMayAct: draft.enforceMayAct || undefined
-						}
-					: undefined,
-			audiences: authListValues(draft.audiences),
-			scopes: authListValues(draft.scopes),
-			resources: authListValues(draft.resources),
-			requestedTokenType: exchange ? draft.requestedTokenType.trim() : undefined,
-			additionalParams: params.length ? Object.fromEntries(params) : undefined,
-			authorizationLocation: authorizationLocationToValue(draft.location),
-			cache: cacheDraftToValue(draft.cache)
-		}) ?? {}
+		cleanEmpty(
+			{
+				...endpointDraftToValue(draft.endpoint),
+				clientAuth: clientAuthDraftToValue(draft.clientAuth),
+				grantType: draft.grantType,
+				subjectToken: tokenSourceDraftToValue(draft.subjectToken),
+				actorToken:
+					exchange && draft.actor
+						? {
+								...tokenSourceDraftToValue(draft.actorToken),
+								enforceMayAct: draft.enforceMayAct || undefined
+							}
+						: undefined,
+				audiences: authListValues(draft.audiences),
+				scopes: authListValues(draft.scopes),
+				resources: authListValues(draft.resources),
+				requestedTokenType: exchange ? draft.requestedTokenType.trim() : undefined,
+				additionalParams: params.length ? Object.fromEntries(params) : undefined,
+				authorizationLocation: authorizationLocationToValue(draft.location),
+				cache: cacheDraftToValue(draft.cache)
+			},
+			['policies']
+		) ?? {}
 	);
 }
 

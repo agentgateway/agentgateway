@@ -27,7 +27,7 @@ export function ProviderEditor(props: {
 	const [saveAttempted, setSaveAttempted] = useState(false);
 	const merged = useMergedEdits(
 		props.previousName ? props.initial : undefined,
-		cleanEmpty(provider) as LlmProvider | undefined,
+		cleanEmpty(provider, ['defaults']) as LlmProvider | undefined,
 		['$defs', 'LocalLLMProvider']
 	);
 	const preview = merged.value;
@@ -172,6 +172,6 @@ export function ProviderEditor(props: {
 
 function removeProviderAuth(defaults: LlmProvider['defaults']) {
 	if (!defaults) return null;
-	const next = { ...defaults, auth: null };
+	const { auth: _auth, ...next } = defaults;
 	return Object.values(next).some(value => value !== null && value !== undefined) ? next : null;
 }

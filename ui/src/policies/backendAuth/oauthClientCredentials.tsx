@@ -62,16 +62,19 @@ export function oauthClientCredentialsDraftFrom(value: unknown): OAuthClientCred
 export function oauthClientCredentialsDraftToValue(draft: OAuthClientCredentialsDraft): unknown {
 	const params = authPairs(draft.additionalParams);
 	return (
-		cleanEmpty({
-			...endpointDraftToValue(draft.endpoint),
-			clientAuth: clientAuthDraftToValue(draft.clientAuth),
-			audiences: authListValues(draft.audiences),
-			scopes: authListValues(draft.scopes),
-			resources: authListValues(draft.resources),
-			additionalParams: params.length ? Object.fromEntries(params) : undefined,
-			authorizationLocation: authorizationLocationToValue(draft.location),
-			cache: cacheDraftToValue(draft.cache)
-		}) ?? {}
+		cleanEmpty(
+			{
+				...endpointDraftToValue(draft.endpoint),
+				clientAuth: clientAuthDraftToValue(draft.clientAuth),
+				audiences: authListValues(draft.audiences),
+				scopes: authListValues(draft.scopes),
+				resources: authListValues(draft.resources),
+				additionalParams: params.length ? Object.fromEntries(params) : undefined,
+				authorizationLocation: authorizationLocationToValue(draft.location),
+				cache: cacheDraftToValue(draft.cache)
+			},
+			['policies']
+		) ?? {}
 	);
 }
 

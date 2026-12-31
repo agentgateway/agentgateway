@@ -95,37 +95,41 @@ export function ExtAuthzPolicyEditor(props: {
 	}
 
 	function buildExtAuthz() {
-		return cleanEmpty({
-			...target,
-			failureMode: failureMode === 'denyWithStatus' ? { denyWithStatus: denyStatus } : failureMode,
-			includeRequestHeaders: requestHeaders,
-			includeRequestBody: includeBody
-				? {
-						maxRequestBytes: maxRequestBytes === '' ? undefined : Number(maxRequestBytes),
-						allowPartialMessage: allowPartialMessage ? true : undefined,
-						packAsBytes: protocolMode === 'grpc' && packAsBytes ? true : undefined
-					}
-				: undefined,
-			protocol:
-				protocolMode === 'grpc'
+		return cleanEmpty(
+			{
+				...target,
+				failureMode:
+					failureMode === 'denyWithStatus' ? { denyWithStatus: denyStatus } : failureMode,
+				includeRequestHeaders: requestHeaders,
+				includeRequestBody: includeBody
 					? {
-							grpc: {
-								context,
-								// Without metadata the gateway forwards JWT claims, so an
-								// emptied map stays.
-								metadata: metadata ?? (grpc.metadata ? {} : undefined)
-							}
+							maxRequestBytes: maxRequestBytes === '' ? undefined : Number(maxRequestBytes),
+							allowPartialMessage: allowPartialMessage ? true : undefined,
+							packAsBytes: protocolMode === 'grpc' && packAsBytes ? true : undefined
 						}
-					: {
-							http: {
-								path: httpPath,
-								redirect: httpRedirect,
-								includeResponseHeaders: uniqueNames(includeResponseHeaders),
-								addRequestHeaders: headers,
-								metadata
+					: undefined,
+				protocol:
+					protocolMode === 'grpc'
+						? {
+								grpc: {
+									context,
+									// Without metadata the gateway forwards JWT claims, so an
+									// emptied map stays.
+									metadata: metadata ?? (grpc.metadata ? {} : undefined)
+								}
 							}
-						}
-		}) as ExtAuthzDraft;
+						: {
+								http: {
+									path: httpPath,
+									redirect: httpRedirect,
+									includeResponseHeaders: uniqueNames(includeResponseHeaders),
+									addRequestHeaders: headers,
+									metadata
+								}
+							}
+			},
+			['policies']
+		) as ExtAuthzDraft;
 	}
 
 	function validateSettings() {

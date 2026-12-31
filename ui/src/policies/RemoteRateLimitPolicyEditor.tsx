@@ -86,11 +86,14 @@ export function RemoteRateLimitPolicyEditor(props: {
 
 	function build() {
 		return {
-			...(cleanEmpty({
-				...target,
-				domain,
-				failureMode: failureMode === 'failClosed' ? undefined : failureMode
-			}) as RemoteRateLimitDraft),
+			...(cleanEmpty(
+				{
+					...target,
+					domain,
+					failureMode: failureMode === 'failClosed' ? undefined : failureMode
+				},
+				['policies']
+			) as RemoteRateLimitDraft),
 			descriptors: descriptors.map(descriptor => ({
 				entries: descriptor.entries
 					.filter(([key, value]) => key.trim() || value.trim())

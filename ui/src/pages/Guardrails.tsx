@@ -1140,59 +1140,59 @@ function buildGuardFields(guard: GuardDraft): GuardObject {
 			return buildRegexGuard(guard);
 		case 'webhook':
 			return withRejection(guard, {
-				webhook: cleanEmpty({
-					target: cleanEmpty({ host: guard.target.trim(), policies: guard.policies }),
+				webhook: {
+					target: { host: guard.target.trim(), policies: guard.policies },
 					...remoteValue(guard)
-				})
+				}
 			});
 		case 'openAIModeration':
 			return withRejection(guard, {
-				openAIModeration: cleanEmpty({
+				openAIModeration: {
 					...remoteValue(guard),
 					model: guard.model.trim() || undefined,
 					policies: guard.policies
-				})
+				}
 			});
 		case 'bedrockGuardrails':
 			return withRejection(guard, {
-				bedrockGuardrails: cleanEmpty({
+				bedrockGuardrails: {
 					...remoteValue(guard),
 					guardrailIdentifier: guard.guardrailIdentifier.trim(),
 					guardrailVersion: guard.guardrailVersion.trim(),
 					region: guard.region.trim(),
 					policies: guard.policies
-				})
+				}
 			});
 		case 'googleModelArmor':
 			return withRejection(guard, {
-				googleModelArmor: cleanEmpty({
+				googleModelArmor: {
 					...remoteValue(guard),
 					templateId: guard.templateId.trim(),
 					projectId: guard.projectId.trim(),
 					location: guard.location.trim() || undefined,
 					policies: guard.policies
-				})
+				}
 			});
 		case 'azureContentSafety':
 			return withRejection(guard, {
-				azureContentSafety: cleanEmpty({
+				azureContentSafety: {
 					...remoteValue(guard),
 					endpoint: guard.endpoint.trim(),
 					policies: guard.policies,
-					analyzeText: cleanEmpty({
+					analyzeText: {
 						severityThreshold: guard.severityThreshold.trim()
 							? Number(guard.severityThreshold)
 							: undefined,
 						apiVersion: guard.analyzeApiVersion.trim() || undefined,
 						blocklistNames: guard.blocklistNames.map(name => name.trim()).filter(Boolean),
 						haltOnBlocklistHit: guard.haltOnBlocklistHit || undefined
-					}),
+					},
 					detectJailbreak: guard.detectJailbreak
-						? cleanEmpty({
+						? {
 								apiVersion: guard.jailbreakApiVersion.trim() || undefined
-							})
+							}
 						: undefined
-				})
+				}
 			});
 	}
 }
@@ -1226,16 +1226,19 @@ function buildRegexGuard(guard: RegexGuardDraft): GuardObject {
 }
 
 function withRejection(guard: GuardDraftBase, value: Record<string, unknown>): GuardObject {
-	return cleanEmpty({
-		...value,
-		rejection:
-			guard.rejectionStatus.trim() || guard.rejectionBody.trim()
-				? {
-						status: guard.rejectionStatus.trim() ? Number(guard.rejectionStatus) : undefined,
-						body: guard.rejectionBody.trim() || undefined
-					}
-				: undefined
-	}) as GuardObject;
+	return cleanEmpty(
+		{
+			...value,
+			rejection:
+				guard.rejectionStatus.trim() || guard.rejectionBody.trim()
+					? {
+							status: guard.rejectionStatus.trim() ? Number(guard.rejectionStatus) : undefined,
+							body: guard.rejectionBody.trim() || undefined
+						}
+					: undefined
+		},
+		['policies']
+	) as GuardObject;
 }
 
 function emptyGuardDraft(kind: GuardKind = 'builtin'): SupportedGuardDraft {

@@ -144,15 +144,17 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 	return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
-export function cleanEmpty(value: unknown): unknown {
+// Preserve the contents of named fields at any depth when they hold user data
+// or configuration already built by another editor.
+export function cleanEmpty(value: unknown, preserve: readonly string[] = []): unknown {
 	if (Array.isArray(value)) {
-		const next = value.map(cleanEmpty).filter(item => item !== undefined);
+		const next = value.map(item => cleanEmpty(item, preserve)).filter(item => item !== undefined);
 		return next.length > 0 ? next : undefined;
 	}
 	if (!isRecord(value)) return value === '' || value === null ? undefined : value;
 	const next: Record<string, unknown> = {};
 	for (const [key, item] of Object.entries(value)) {
-		const cleaned = cleanEmpty(item);
+		const cleaned = item != null && preserve.includes(key) ? item : cleanEmpty(item, preserve);
 		if (cleaned !== undefined) next[key] = cleaned;
 	}
 	// Empty objects can enable features or select configuration variants.

@@ -861,14 +861,17 @@ function ModelEditor(props: {
 					upstreamMode,
 					explicitModel,
 					customModelExpression
-				)
+				),
+				[
+					'auth',
+					'metadata',
+					'matches',
+					'defaults',
+					'overrides',
+					'requestHeaders',
+					'responseHeaders'
+				]
 			) as LlmModel | undefined);
-	// Literal headers can intentionally carry empty strings.
-	if (built && !fixedAndTransformed) {
-		if (policyPatch.value.requestHeaders) built.requestHeaders = policyPatch.value.requestHeaders;
-		if (policyPatch.value.responseHeaders)
-			built.responseHeaders = policyPatch.value.responseHeaders;
-	}
 	const merged = useMergedEdits(props.previousId ? props.initial : undefined, built, [
 		'$defs',
 		'LocalLLMModels'
@@ -1684,7 +1687,7 @@ function VirtualModelEditor(props: {
 		.filter(name => name !== model.name && name !== props.previousName);
 	const merged = useMergedEdits(
 		props.previousName ? props.initial : undefined,
-		cleanEmpty(model) as LlmVirtualModel | undefined,
+		cleanEmpty(model, ['metadata']) as LlmVirtualModel | undefined,
 		['$defs', 'LocalLLMVirtualModel']
 	);
 	const preview = merged.value;
