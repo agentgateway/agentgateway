@@ -33,6 +33,7 @@ export function corsNeedsUpdate(
 	target: CorsTarget,
 	origin = currentOrigin()
 ) {
+	if (import.meta.env.MODE === 'demo') return false;
 	if (!cors) return true;
 	return (
 		!hasValue(cors.allowOrigins, origin) ||

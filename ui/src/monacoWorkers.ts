@@ -18,6 +18,8 @@ export function configureConfigMonacoWorkers() {
 			if (label === 'yaml') {
 				return new YamlWorker();
 			}
+			// The artifact viewer blocks blob workers. Use Monaco's local diff engine.
+			if (import.meta.env.PR_DEMO) throw new Error('Using local editor in PR preview');
 			return new EditorWorker();
 		}
 	};

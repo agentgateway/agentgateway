@@ -1,0 +1,38 @@
+{
+	"title": "Review guide",
+	"intro": "Try these examples with sample data. Reload to reset your edits.",
+	"stops": [
+		{
+			"title": "LLM policy · CORS",
+			"path": "/llm/policies#cors",
+			"hint": "Check both allowed origins. Select PUT, then View diff to inspect the change."
+		},
+		{
+			"title": "Model · demo-chat",
+			"path": "/llm/models#edit=demo-chat",
+			"hint": "Check the shared provider and outgoing model in the prefilled form."
+		},
+		{
+			"title": "MCP server · docs",
+			"path": "/mcp/servers?server=docs",
+			"hint": "Inspect the server URL and transport settings."
+		},
+		{
+			"title": "Raw configuration",
+			"path": "/raw-config",
+			"hint": "Check how saved edits appear in the gateway YAML."
+		}
+	],
+	"configPatch": {
+		"llm": {
+			"policies": {
+				"cors": {
+					"allowOrigins": [
+						"https://support.example.com",
+						"https://preview.example.com"
+					]
+				}
+			}
+		}
+	}
+}

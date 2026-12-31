@@ -11,6 +11,10 @@ export async function sendChatCompletion(args: {
 	signal?: AbortSignal;
 	headers?: Record<string, string>;
 }) {
+	if (import.meta.env.MODE === 'demo') {
+		const { demoChat } = await import('@/demo/api');
+		return demoChat(args.model);
+	}
 	const url = `${args.baseUrl.replace(/\/$/, '')}/v1/chat/completions`;
 	const headers: Record<string, string> = {
 		...args.headers,
@@ -88,6 +92,10 @@ export async function sendMcpJsonRpc(args: {
 	auth: McpAuth;
 	body: unknown;
 }) {
+	if (import.meta.env.MODE === 'demo') {
+		const { demoMcp } = await import('@/demo/api');
+		return demoMcp(args.body);
+	}
 	const headers: Record<string, string> = {
 		Accept: 'application/json, text/event-stream',
 		'Content-Type': 'application/json'
