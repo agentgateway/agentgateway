@@ -210,7 +210,7 @@ fn llm_request() -> llm::LLMRequest {
 			max_tokens: Some(100),
 			encoding_format: Some(strng::literal!("float")),
 			dimensions: Some(8),
-			..Default::default()
+			reasoning_effort: Some(agent_llm::ReasoningEffort::High),
 		},
 		prompt: None,
 		provider_state: None,
@@ -234,6 +234,7 @@ fn llm_response() -> llm::LLMResponse {
 		pages: Some(1),
 		provider_model: Some(strng::literal!("model")),
 		response_id: Some(strng::literal!("id")),
+		service_tier: Some(strng::literal!("default")),
 		finish_reasons: Some(vec![strng::literal!("stop")]),
 		first_token: Some(now),
 		last_token_at: Some(now),

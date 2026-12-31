@@ -1983,13 +1983,7 @@ fn cost_status_to_value(c: &Option<llm::catalog::CostLookupStatus>) -> Value<'_>
 fn service_tier_to_value(c: &Option<llm::catalog::PricingTier>) -> Value<'_> {
 	match c {
 		None => Value::Null,
-		Some(llm::catalog::PricingTier::Standard) => Value::String("standard".into()),
-		Some(llm::catalog::PricingTier::Flex) => Value::String("flex".into()),
-		Some(llm::catalog::PricingTier::Priority) => Value::String("priority".into()),
-		Some(llm::catalog::PricingTier::Reserved) => Value::String("reserved".into()),
-		Some(llm::catalog::PricingTier::Ultrafast) => Value::String("ultrafast".into()),
-		Some(llm::catalog::PricingTier::Fast) => Value::String("fast".into()),
-		Some(llm::catalog::PricingTier::Unknown(value)) => Value::String(value.as_str().into()),
+		Some(tier) => Value::String(tier.as_str().into()),
 	}
 }
 

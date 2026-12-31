@@ -197,6 +197,10 @@
           "type": "double"
         },
         {
+          "name": "gen_ai.request.reasoning.level",
+          "type": "string"
+        },
+        {
           "name": "gen_ai.request.seed",
           "type": "int"
         },
@@ -218,6 +222,10 @@
         },
         {
           "name": "gen_ai.response.model",
+          "type": "string"
+        },
+        {
+          "name": "gen_ai.response.service_tier",
           "type": "string"
         },
         {

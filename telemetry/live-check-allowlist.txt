@@ -7,3 +7,6 @@ missing_attribute ate.actor.uid
 missing_attribute ate.atespace
 missing_attribute ate.router.resume
 missing_attribute ate.router.route.duration
+
+# Added upstream after semantic-conventions-genai v0.1.0.
+missing_attribute gen_ai.response.service_tier

@@ -64,12 +64,14 @@ Attributes on the request span with `otelAttributeNames: latest`. An attribute i
 | `gen_ai.request.max_tokens` | — | — |
 | `gen_ai.request.model` | — | — |
 | `gen_ai.request.presence_penalty` | — | — |
+| `gen_ai.request.reasoning.level` | — | — |
 | `gen_ai.request.seed` | — | — |
 | `gen_ai.request.temperature` | — | — |
 | `gen_ai.request.top_p` | — | — |
 | `gen_ai.response.finish_reasons` | — | — |
 | `gen_ai.response.id` | — | — |
 | `gen_ai.response.model` | — | — |
+| `gen_ai.response.service_tier` | — | — |
 | `gen_ai.usage.audio.input_tokens` | `gen_ai.usage.input_audio_tokens` | — |
 | `gen_ai.usage.audio.output_tokens` | `gen_ai.usage.output_audio_tokens` | — |
 | `gen_ai.usage.cache_read.input_tokens` | — | — |
