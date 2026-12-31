@@ -5,6 +5,7 @@ use agent_core::{strng, telemetry, version};
 use agentgateway::app::Bound;
 use agentgateway::types::agent::ListenerTarget;
 use agentgateway::{BackendConfig, Config, ConfigStoreMode, LoggingFormat, client, serdes};
+use anyhow::Context;
 use tracing::{error, info};
 
 use crate::{RunArgs, read_config_contents, running_in_kubernetes};
@@ -54,14 +55,13 @@ pub(crate) fn execute(args: RunArgs) -> anyhow::Result<()> {
 			} else {
 				info!("version: {}", version::BuildInfo::new().version);
 			}
+			let client = client::Client::new(&config.dns, None, config.backend.clone(), None)
+				.with_callouts(&config.callouts)
+				.context("invalid callouts config")?;
 			let database_pool = match config.database.as_ref() {
-				Some(database) => Some(
-					agentgateway::database::DatabasePool::connect_with_max_connections(
-						&database.url,
-						database.max_connections,
-					)
-					.await?,
-				),
+				Some(database) => {
+					Some(agentgateway::database::DatabasePool::connect_with_config(database, &client).await?)
+				},
 				None => None,
 			};
 			if let Some(pool) = database_pool.clone() {
@@ -92,7 +92,7 @@ pub(crate) fn execute(args: RunArgs) -> anyhow::Result<()> {
 						.as_ref()
 						.filter(|database| cfg == *database)
 						.and(database_pool.clone());
-					match agentgateway::telemetry::log_store::setup_with_pool(cfg, pool).await {
+					match agentgateway::telemetry::log_store::setup_with_pool(cfg, pool, &client).await {
 						Ok(store) => Some(store),
 						Err(err) => {
 							error!(?err, "failed to initialize request log database");

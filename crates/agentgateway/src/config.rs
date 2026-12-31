@@ -44,6 +44,17 @@ fn normalize_database_config(
 	if database.max_connections == Some(0) {
 		anyhow::bail!("{field}.maxConnections must be greater than zero");
 	}
+	if database.auth.is_some() && !crate::database::is_postgres_url(&database.url) {
+		anyhow::bail!("{field}.auth requires a postgres url");
+	}
+	if let Some(crate::database::DatabaseAuth::Aws(aws)) = &database.auth {
+		if aws.service_name().is_some() {
+			anyhow::bail!("{field}.auth.aws.serviceName is not supported");
+		}
+		if aws.cel_expressions().next().is_some() {
+			anyhow::bail!("{field}.auth.aws does not support CEL expressions");
+		}
+	}
 	Ok(database)
 }
 
@@ -64,6 +75,9 @@ fn resolve_logging_database(
 	let Some(explicit) = logging.connection() else {
 		if logging.max_connections.is_some() {
 			anyhow::bail!("{FIELD}.maxConnections requires {FIELD}.url");
+		}
+		if logging.auth.is_some() {
+			anyhow::bail!("{FIELD}.auth requires {FIELD}.url");
 		}
 		if logging.enabled == Some(true) && primary.is_none() {
 			anyhow::bail!("{FIELD}.enabled=true requires {FIELD}.url or config.database.url");
@@ -1786,6 +1800,10 @@ config:
 		r#"{logging: {database: {url: "sqlite::memory:"}}}"#,
 		Some(("sqlite::memory:", None))
 	)]
+	#[case::explicit_url_with_auth(
+		r#"{logging: {database: {url: "postgres://logs.example/database", auth: {aws: {}}}}}"#,
+		Some((LOGS, None))
+	)]
 	// Without a url, the store falls back to the primary database, however the block is written.
 	#[case::fallback_missing(
 		r#"{database: {url: "postgres://config.example/database"}}"#,
@@ -1865,6 +1883,26 @@ config:
 	#[case::max_connections_without_url(
 		r#"{database: {url: "postgres://config.example/database"}, logging: {database: {maxConnections: 3}}}"#,
 		"config.logging.database.maxConnections requires config.logging.database.url"
+	)]
+	#[case::auth_without_url(
+		r#"{database: {url: "postgres://config.example/database"}, logging: {database: {auth: {aws: {}}}}}"#,
+		"config.logging.database.auth requires config.logging.database.url"
+	)]
+	#[case::auth_with_sqlite(
+		r#"{database: {url: "sqlite::memory:", auth: {aws: {}}}}"#,
+		"config.database.auth requires a postgres url"
+	)]
+	#[case::logging_auth_with_sqlite(
+		r#"{logging: {database: {url: "sqlite::memory:", auth: {aws: {}}}}}"#,
+		"config.logging.database.auth requires a postgres url"
+	)]
+	#[case::aws_service_name(
+		r#"{database: {url: "postgres://db.example/app", auth: {aws: {serviceName: rds}}}}"#,
+		"config.database.auth.aws.serviceName is not supported"
+	)]
+	#[case::aws_cel_expression(
+		r#"{database: {url: "postgres://db.example/app", auth: {aws: {assumeRole: {roleArn: "arn:aws:iam::123456789012:role/db", sessionName: {expression: "jwt.sub"}}}}}}"#,
+		"config.database.auth.aws does not support CEL expressions"
 	)]
 	#[case::enabled_without_any_database(
 		r#"{logging: {database: {enabled: true}}}"#,

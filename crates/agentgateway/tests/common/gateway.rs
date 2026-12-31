@@ -88,6 +88,7 @@ impl AgentGateway {
 				Some(
 					agentgateway::config_store::setup(
 						config.database.as_ref().expect("hybrid database config"),
+						&agentgateway::client::Client::new(&config.dns, None, Default::default(), None),
 					)
 					.await
 					.unwrap(),
