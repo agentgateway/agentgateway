@@ -27,7 +27,7 @@ Attributes on the request span with `otelAttributeNames: latest`. An attribute i
 | `http.request.method` | — | — |
 | `http.response.status_code` | — | — |
 | `network.protocol.version` | — | — |
-| `rpc.status_code` | `grpc.status` | — |
+| `rpc.status_code` | `grpc.status`, `mcp.error.code` | — |
 | `rpc.system.name` | — | — |
 | `server.address` | — | — |
 | `server.port` | — | — |
@@ -83,7 +83,6 @@ Attributes on the request span with `otelAttributeNames: latest`. An attribute i
 
 | Attribute | Legacy name | Condition |
 | --- | --- | --- |
-| `agw.mcp.error.code` | `mcp.error.code` | — |
 | `agw.mcp.error.message` | `mcp.error.message` | — |
 | `agw.mcp.resource.type` | `mcp.resource.type` | — |
 | `agw.mcp.target` | `mcp.target` | — |

@@ -13,6 +13,7 @@ pub(crate) mod attribute {
 	pub const HTTP_REQUEST_RESEND_COUNT: &str = "http.request.resend_count";
 	pub const HTTP_RESPONSE_STATUS_CODE: &str = "http.response.status_code";
 	pub const NETWORK_PROTOCOL_VERSION: &str = "network.protocol.version";
+	pub const RPC_STATUS_CODE: &str = "rpc.status_code";
 	pub const RPC_SYSTEM_NAME: &str = "rpc.system.name";
 	pub const SERVER_ADDRESS: &str = "server.address";
 	pub const SERVER_PORT: &str = "server.port";
@@ -65,11 +66,12 @@ macro_rules! renames {
 		}
 
 		#[cfg(any(test, feature = "schema"))]
-		pub(crate) fn legacy_attribute(key: &str) -> Option<&'static str> {
-			match key {
-				$($latest => Some($legacy),)*
-				_ => None,
-			}
+		pub(crate) fn legacy_attributes(key: &str) -> Vec<&'static str> {
+			[$(($legacy, $latest),)*]
+				.into_iter()
+				.filter(|(_, latest)| *latest == key)
+				.map(|(legacy, _)| legacy)
+				.collect()
 		}
 	};
 }
@@ -101,7 +103,7 @@ renames! {
 	"inferencepool.selected_endpoint" => "agw.inferencepool.selected_endpoint",
 	"mcp.target" => "agw.mcp.target",
 	"mcp.resource.type" => "agw.mcp.resource.type",
-	"mcp.error.code" => "agw.mcp.error.code",
+	"mcp.error.code" => "rpc.status_code",
 	"mcp.error.message" => "agw.mcp.error.message",
 	"a2a.method" => "a2a.method.name",
 	"a2a.context.id" => "gen_ai.conversation.id",
@@ -122,6 +124,19 @@ fn latest_value<'a>(legacy: &str, value: Option<ValueBag<'a>>) -> Option<ValueBa
 			None => method,
 		}),
 		_ => value,
+	}
+}
+
+/// Sets the MCP JSON-RPC error code that `mcp.error.code` became, as text.
+/// https://github.com/open-telemetry/semantic-conventions-genai/blob/v0.1.0/model/mcp/common.yaml
+pub(crate) fn apply_mcp_status_code<'a>(
+	attributes: &mut [(&'a str, Option<ValueBag<'a>>)],
+	code: Option<&'a str>,
+) {
+	for (key, value) in attributes {
+		if *key == attribute::RPC_STATUS_CODE && value.as_ref().is_some_and(|v| v.to_str().is_none()) {
+			*value = code.map(Into::into);
+		}
 	}
 }
 
@@ -245,6 +260,26 @@ pub(crate) fn grpc_status_code(code: tonic::Code) -> &'static str {
 	}
 }
 
+/// https://github.com/open-telemetry/semantic-conventions/blob/v1.45.0/docs/rpc/grpc.md#server
+pub(crate) fn grpc_server_error(code: tonic::Code) -> bool {
+	use tonic::Code;
+	matches!(
+		code,
+		Code::Unknown
+			| Code::DeadlineExceeded
+			| Code::Unimplemented
+			| Code::Internal
+			| Code::Unavailable
+			| Code::DataLoss
+	)
+}
+
+/// https://github.com/open-telemetry/semantic-conventions-genai/blob/v0.1.0/model/mcp/common.yaml
+/// (`mcp.server.status.attributes`)
+pub(crate) fn mcp_server_error(code: i32) -> bool {
+	!matches!(code, -32700 | -32600 | -32601 | -32602 | -32002)
+}
+
 pub(crate) fn protocol_version(version: &Version) -> Option<&'static str> {
 	match *version {
 		Version::HTTP_09 => Some("0.9"),
@@ -310,8 +345,11 @@ mod tests {
 		assert_eq!(latest_attribute("http.method"), None);
 		assert_eq!(latest_attribute("a2a.task.state"), None);
 
-		assert_eq!(legacy_attribute("agw.jwt.sub"), Some("jwt.sub"));
-		assert_eq!(legacy_attribute("rpc.status_code"), Some("grpc.status"));
+		assert_eq!(legacy_attributes("agw.jwt.sub"), ["jwt.sub"]);
+		assert_eq!(
+			legacy_attributes("rpc.status_code"),
+			["grpc.status", "mcp.error.code"]
+		);
 		for (legacy, latest) in [
 			(
 				"gen_ai.usage.reasoning_tokens",
@@ -334,10 +372,10 @@ mod tests {
 			("a2a.context.id", "gen_ai.conversation.id"),
 		] {
 			assert_eq!(latest_attribute(legacy), Some(latest));
-			assert_eq!(legacy_attribute(latest), Some(legacy));
+			assert_eq!(legacy_attributes(latest), [legacy]);
 		}
-		assert_eq!(legacy_attribute("server.address"), None);
-		assert_eq!(legacy_attribute("route"), None);
+		assert!(legacy_attributes("server.address").is_empty());
+		assert!(legacy_attributes("route").is_empty());
 	}
 
 	#[test]

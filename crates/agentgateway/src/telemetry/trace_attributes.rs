@@ -52,8 +52,8 @@ impl RequestKind {
 #[derive(Debug, Clone)]
 pub struct SpanAttribute {
 	pub name: String,
-	/// The name emitted with `otelAttributeNames: legacy`, when it differs.
-	pub legacy_name: Option<&'static str>,
+	/// The names emitted with `otelAttributeNames: legacy`, when they differ.
+	pub legacy_names: Vec<&'static str>,
 	pub kind: RequestKind,
 	/// Set when the attribute is only emitted under a condition the synthetic requests do not
 	/// exercise.
@@ -275,6 +275,8 @@ fn a2a(log: &mut RequestLog) {
 	log.a2a_response = Some(a2a::ResponseInfo {
 		outcome: a2a::ResponseOutcome::Error,
 		error_code: Some(1),
+		error_reason: Some(strng::literal!("TASK_NOT_FOUND")),
+		error_message: Some("Task not found".to_string()),
 		result_kind: Some(strng::literal!("task")),
 		task_state: Some(strng::literal!("completed")),
 		context_id: Some(strng::literal!("context")),
@@ -394,7 +396,7 @@ pub async fn span_attributes() -> anyhow::Result<Vec<SpanAttribute>> {
 	let mut out: Vec<SpanAttribute> = found
 		.into_iter()
 		.map(|(name, (kind, value_type))| SpanAttribute {
-			legacy_name: super::semconv::legacy_attribute(&name),
+			legacy_names: super::semconv::legacy_attributes(&name),
 			name,
 			kind,
 			condition: None,
@@ -405,7 +407,7 @@ pub async fn span_attributes() -> anyhow::Result<Vec<SpanAttribute>> {
 		if !out.iter().any(|a| a.name == *name) {
 			out.push(SpanAttribute {
 				name: name.to_string(),
-				legacy_name: super::semconv::legacy_attribute(name),
+				legacy_names: super::semconv::legacy_attributes(name),
 				kind: *kind,
 				condition: Some(condition),
 				value_type: None,
