@@ -21,6 +21,7 @@ use crate::{LogBudget, StreamingUsageGuard};
 /// Defer Copilot's `error` finish reason until usage, `[DONE]`, or EOF so usage can still be read.
 pub struct StreamReader {
 	started: bool,
+	has_output: bool,
 	pending_ending: Option<Ending>,
 	logged_tools: Option<HashMap<u32, LoggedTool>>,
 	has_usage: bool,
@@ -51,6 +52,7 @@ impl StreamReader {
 	pub fn new(log_tool_calls: bool) -> Self {
 		Self {
 			started: false,
+			has_output: false,
 			pending_ending: None,
 			logged_tools: log_tool_calls.then(HashMap::new),
 			has_usage: false,
@@ -87,11 +89,19 @@ impl ReadEvents for StreamReader {
 				);
 			}
 			if state.ending.is_none() {
-				// `[DONE]` alone still means the provider completed the reply.
-				let ending = self.pending_ending.take().unwrap_or(Ending {
-					reason: Some(StopReason::Completed),
+				state.ending = Some(if let Some(ending) = self.pending_ending.take() {
+					Ok(ending)
+				} else if self.has_output {
+					Ok(Ending {
+						reason: Some(StopReason::Completed),
+					})
+				} else {
+					Err(ProviderError {
+						kind: ProviderErrorKind::Server,
+						message: "could not read content or a finish reason from the upstream response"
+							.to_string(),
+					})
 				});
-				state.ending = Some(Ok(ending));
 			}
 			return Ok(Progress::Done);
 		}
@@ -250,10 +260,16 @@ impl StreamReader {
 		state: &mut StreamState,
 		emit: &mut impl FnMut(Event<'_>, &mut StreamState),
 	) {
+		let mut has_output = false;
 		#[expect(deprecated, reason = "report drops of the predecessor to tool_calls")]
 		if delta.function_call.is_some() {
+			has_output = true;
 			state.drops.unread("choices[0].delta.function_call");
 		}
+		let emit = &mut |event: Event<'_>, state: &mut StreamState| {
+			has_output = true;
+			emit(event, state);
+		};
 		if let Some(reasoning) = delta.reasoning() {
 			emit(Event::Reasoning(reasoning.into()), state);
 		}
@@ -308,6 +324,7 @@ impl StreamReader {
 				state,
 			);
 		}
+		self.has_output |= has_output;
 	}
 
 	/// Content and refusal are separate parts, but Chat Completions does not mark where one ends.

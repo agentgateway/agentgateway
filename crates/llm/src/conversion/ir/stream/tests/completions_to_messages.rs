@@ -816,9 +816,13 @@ fn starts_with_metadata_only_chunk() {
 #[case::done_only(vec![done()])]
 fn done_without_reply_metadata(#[case] pieces: Vec<Piece>) {
 	let output = run(pieces);
+	assert_eq!(shapes(&output), ["message_start", "error"]);
 	assert_eq!(
-		shapes(&output),
-		["message_start", "message_delta", "message_stop"]
+		output.sent()[1]["error"],
+		json!({
+			"type": "api_error",
+			"message": "could not read content or a finish reason from the upstream response",
+		})
 	);
 	let telemetry = telemetry(&output);
 	assert_eq!(telemetry.get("provider_model"), None);
