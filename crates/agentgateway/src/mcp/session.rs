@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, OnceLock};
@@ -233,38 +232,6 @@ impl Session {
 	) -> Result<Self, mcp::Error> {
 		self.relay = Arc::new(inputs.build(ctx, Some(&self.relay))?);
 		Ok(self)
-	}
-
-	async fn authorize_prompt_request<'a, 'b: 'a>(
-		&'a self,
-		name: &'b str,
-		method: &Strng,
-		log: &AsyncLog<mcp::MCPInfo>,
-		cel: &rbac::CelExecWrapper,
-		ctx: &IncomingRequestContext,
-		meta: Option<&RequestMetaObject>,
-	) -> Result<(Cow<'a, str>, &'b str), UpstreamError> {
-		let (service_name, prompt) = self
-			.relay
-			.resolve_resource_name(ResolveKind::Prompt, name, ctx, meta)
-			.await?;
-		log.non_atomic_mutate(|l| {
-			l.set_prompt(service_name.to_string(), prompt.to_string());
-		});
-		if !self.relay.policies.validate(
-			&rbac::ResourceType::Prompt(rbac::ResourceId::new(
-				service_name.to_string(),
-				prompt.to_string(),
-			)),
-			method,
-			cel,
-		) {
-			return Err(UpstreamError::Authorization {
-				resource_type: "prompt".to_string(),
-				resource_name: name.to_string(),
-			});
-		}
-		Ok((service_name, prompt))
 	}
 
 	fn authorize_resource_request(
@@ -760,15 +727,47 @@ impl Session {
 					ClientRequest::SubscribeRequest(sr) => {
 						let uri = sr.params.uri.clone();
 						let (service_name, original_uri) = self.relay.parse_resource_uri(&uri)?;
-						self.authorize_resource_request(service_name, &original_uri, &method, &log, &cel)?;
-						sr.params.uri = original_uri;
+						log.non_atomic_mutate(|l| {
+							l.set_resource(service_name.to_string(), original_uri.clone());
+						});
+						sr.params.uri = original_uri.clone();
+						Box::pin(self.authorize_with_ctx(
+							service_name,
+							&method,
+							&mut sr.params,
+							&mut sr.extensions,
+							&mut ctx,
+							rbac::ResourceType::Resource(rbac::ResourceId::new(
+								service_name.to_string(),
+								original_uri,
+							)),
+							"resource",
+							&uri,
+						))
+						.await?;
 						Box::pin(self.relay.send_single(r, ctx, service_name, None)).await
 					},
 					ClientRequest::UnsubscribeRequest(ur) => {
 						let uri = ur.params.uri.clone();
 						let (service_name, original_uri) = self.relay.parse_resource_uri(&uri)?;
-						self.authorize_resource_request(service_name, &original_uri, &method, &log, &cel)?;
-						ur.params.uri = original_uri;
+						log.non_atomic_mutate(|l| {
+							l.set_resource(service_name.to_string(), original_uri.clone());
+						});
+						ur.params.uri = original_uri.clone();
+						Box::pin(self.authorize_with_ctx(
+							service_name,
+							&method,
+							&mut ur.params,
+							&mut ur.extensions,
+							&mut ctx,
+							rbac::ResourceType::Resource(rbac::ResourceId::new(
+								service_name.to_string(),
+								original_uri,
+							)),
+							"resource",
+							&uri,
+						))
+						.await?;
 						Box::pin(self.relay.send_single(r, ctx, service_name, None)).await
 					},
 
@@ -893,23 +892,53 @@ impl Session {
 								.extensions
 								.get::<RequestMetaObject>()
 								.and_then(non_empty_meta);
-							let (service_name, prompt_name) = Box::pin(self.authorize_prompt_request(
-								&name,
+							let (service_name, prompt_name) = self
+								.relay
+								.resolve_resource_name(ResolveKind::Prompt, &name, &ctx, resolve_meta)
+								.await?;
+							let service_name = service_name.into_owned();
+							let prompt_name = prompt_name.to_string();
+							log.non_atomic_mutate(|l| {
+								l.set_prompt(service_name.clone(), prompt_name.clone());
+							});
+							cr.params.r#ref = Reference::for_prompt(prompt_name.clone());
+							Box::pin(self.authorize_with_ctx(
+								&service_name,
 								&method,
-								&log,
-								&cel,
-								&ctx,
-								resolve_meta,
+								&mut cr.params,
+								&mut cr.extensions,
+								&mut ctx,
+								rbac::ResourceType::Prompt(rbac::ResourceId::new(
+									service_name.clone(),
+									prompt_name,
+								)),
+								"prompt",
+								&name,
 							))
 							.await?;
-							cr.params.r#ref = Reference::for_prompt(prompt_name.to_string());
 							Box::pin(self.relay.send_single(r, ctx, &service_name, None)).await
 						},
 						Reference::Resource(resource) => {
 							let uri = resource.uri.clone();
 							let (service_name, original_uri) = self.relay.parse_resource_uri(&uri)?;
-							self.authorize_resource_request(service_name, &original_uri, &method, &log, &cel)?;
-							cr.params.r#ref = Reference::for_resource(original_uri);
+							log.non_atomic_mutate(|l| {
+								l.set_resource(service_name.to_string(), original_uri.clone());
+							});
+							cr.params.r#ref = Reference::for_resource(original_uri.clone());
+							Box::pin(self.authorize_with_ctx(
+								service_name,
+								&method,
+								&mut cr.params,
+								&mut cr.extensions,
+								&mut ctx,
+								rbac::ResourceType::Resource(rbac::ResourceId::new(
+									service_name.to_string(),
+									original_uri,
+								)),
+								"resource",
+								&uri,
+							))
+							.await?;
 							Box::pin(self.relay.send_single(r, ctx, service_name, None)).await
 						},
 						_ => Err(UpstreamError::InvalidMethod(method.to_string())),

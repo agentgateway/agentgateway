@@ -159,15 +159,7 @@ impl McpGuardrails {
 
 	/// Config warnings to surface at load time (xds diagnostics or logs).
 	pub fn load_warnings(&self) -> Vec<String> {
-		let mut out = Vec::new();
-		for m in methods::REQUEST_PHASE_UNSUPPORTED {
-			if self.runs_request(m) {
-				out.push(format!(
-					"mcpGuardrails: methods match {m:?} with a request phase, but only the response phase runs for this method"
-				));
-			}
-		}
-		let mut bad_patterns: Vec<_> = self
+		let mut out: Vec<_> = self
 			.processors
 			.iter()
 			.flat_map(|d| d.methods.keys())
@@ -178,8 +170,7 @@ impl McpGuardrails {
 				)
 			})
 			.collect();
-		bad_patterns.sort();
-		out.append(&mut bad_patterns);
+		out.sort();
 		out
 	}
 }
@@ -551,14 +542,12 @@ processors:
 	}
 
 	#[test]
-	fn warns_on_request_phase_for_unsupported_methods() {
-		// A catchall request phase matches subscribe/unsubscribe/complete, none of
-		// which run the request hook.
-		let warnings = ext_with_methods(&[("*", Phase::Full)]).load_warnings();
-		assert_eq!(warnings.len(), 3, "{warnings:?}");
-		assert!(warnings[0].contains("resources/subscribe"));
-
-		// Response-only and supported-method configs are clean.
+	fn catchall_request_phase_has_no_unsupported_method_warnings() {
+		assert!(
+			ext_with_methods(&[("*", Phase::Full)])
+				.load_warnings()
+				.is_empty()
+		);
 		assert!(
 			ext_with_methods(&[("*", Phase::Response), ("tools/call", Phase::Full)])
 				.load_warnings()
