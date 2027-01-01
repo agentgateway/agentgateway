@@ -102,6 +102,9 @@ func openaiParsePricing(r io.Reader) (*ModelCatalog, []string, error) {
 		}
 		model := models[id]
 		rates := &model.Rates
+		hasTokenRates := func() bool {
+			return rates.Input != "" || rates.Output != "" || rates.InputAudio != "" || rates.OutputAudio != ""
+		}
 		for i, h := range header {
 			var dst *Money
 			switch {
@@ -117,7 +120,7 @@ func openaiParsePricing(r io.Reader) (*ModelCatalog, []string, error) {
 			case h == "Cached input" && modality != "Audio":
 				dst = &rates.CacheRead
 			// Token-billed models list an estimated per-minute cost; only bill by the minute without token rates.
-			case h == "Estimated cost" && rates.Input == "" && rates.Output == "":
+			case h == "Estimated cost" && !hasTokenRates():
 				dst = &rates.PerAudioMinute
 			default:
 				continue
@@ -145,6 +148,9 @@ func openaiParsePricing(r io.Reader) (*ModelCatalog, []string, error) {
 				return nil, nil, fmt.Errorf("duplicate OpenAI %s price for %s", h, id)
 			}
 			*dst = Money(d.String())
+		}
+		if hasTokenRates() {
+			rates.PerAudioMinute = ""
 		}
 		if !model.Rates.IsZero() {
 			models[id] = model
