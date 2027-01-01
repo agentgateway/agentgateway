@@ -126,6 +126,7 @@ fn writes_reply_service_tier(#[case] tier: &str, #[case] expected: Option<&str>)
 		usage: None,
 		speed: None,
 		service_tier: Some(tier.to_string()),
+		stop_details: None,
 	};
 	let mut dropped = Drops::new(true);
 	let Ok(response) = types::messages::typed::MessagesResponse::from_ir(

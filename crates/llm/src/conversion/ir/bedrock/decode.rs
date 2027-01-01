@@ -28,6 +28,7 @@ impl ReadIntoIr<ir::Reply> for bedrock::ConverseResponse {
 			stop_reason,
 			usage,
 			trace,
+			additional_model_response_fields,
 			..
 		} = self;
 		if let Some(guardrail) = trace.as_ref().and_then(|trace| trace.guardrail.as_ref()) {
@@ -47,6 +48,8 @@ impl ReadIntoIr<ir::Reply> for bedrock::ConverseResponse {
 			usage: usage.as_ref().map(Usage::from),
 			speed: None,
 			service_tier: None,
+			stop_details: additional_model_response_fields
+				.and_then(|mut fields| bedrock::take_stop_details(&mut fields)),
 		})
 	}
 }

@@ -476,7 +476,10 @@ impl Call {
 }
 
 fn end(state: &mut StreamState, reason: Option<StopReason>) -> Progress {
-	state.ending = Some(Ok(Ending { reason }));
+	state.ending = Some(Ok(Ending {
+		reason,
+		stop_details: None,
+	}));
 	Progress::Done
 }
 

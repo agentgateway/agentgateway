@@ -107,6 +107,7 @@ fn reasoning_reply(stop_reason: StopReason) -> Reply {
 		usage: None,
 		speed: None,
 		service_tier: None,
+		stop_details: None,
 	}
 }
 

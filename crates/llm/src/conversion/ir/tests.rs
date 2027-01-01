@@ -1416,6 +1416,7 @@ fn records_responses_reply_drops() {
 		usage: None,
 		speed: None,
 		service_tier: Some("turbo".to_string()),
+		stop_details: None,
 	};
 	let mut dropped = ir::Drops::new(true);
 	let Ok(_) = responses::Response::from_ir(reply, &mut dropped);

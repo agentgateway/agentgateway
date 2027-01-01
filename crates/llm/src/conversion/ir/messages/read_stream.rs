@@ -182,11 +182,17 @@ impl ReadEvents for StreamReader {
 								.and_then(Result::ok)
 								.and_then(|ending| ending.reason)
 						});
-					state.ending = Some(Ok(Ending { reason }));
+					state.ending = Some(Ok(Ending {
+						reason,
+						stop_details: None,
+					}));
 				}
 			},
 			Wire::MessageStop => {
-				state.ending.get_or_insert(Ok(Ending { reason: None }));
+				state.ending.get_or_insert(Ok(Ending {
+					reason: None,
+					stop_details: None,
+				}));
 				return Ok(Progress::Done);
 			},
 			Wire::Error { error } => return Err(error.into()),

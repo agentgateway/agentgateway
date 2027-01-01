@@ -42,6 +42,7 @@ impl ReadIntoIr<ir::Reply> for responses::Response {
 			usage: self.usage.as_ref().map(Usage::from),
 			speed,
 			service_tier,
+			stop_details: None,
 		})
 	}
 }

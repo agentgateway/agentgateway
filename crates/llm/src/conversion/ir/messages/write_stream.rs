@@ -157,7 +157,11 @@ impl WriteEvents for StreamWriter {
 
 	fn finish(&mut self, ending: Option<Ending>, usage: Option<ir::Usage>, drops: &mut Drops) {
 		// Leave the stream unterminated so the client can detect truncation.
-		let Some(Ending { reason }) = ending else {
+		let Some(Ending {
+			reason,
+			stop_details,
+		}) = ending
+		else {
 			return;
 		};
 		self.close_thinking();
@@ -185,6 +189,7 @@ impl WriteEvents for StreamWriter {
 			delta: MessageDelta {
 				stop_reason: Some(stop_reason),
 				stop_sequence,
+				stop_details,
 			},
 			usage: MessageDeltaUsage {
 				input_tokens: Some(usage.as_ref().map_or(0, |u| u.input_tokens)),

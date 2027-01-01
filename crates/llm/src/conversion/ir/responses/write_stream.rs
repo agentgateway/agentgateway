@@ -283,9 +283,16 @@ impl WriteEvents for StreamWriter {
 
 	/// Leave truncated replies open so clients can detect the interruption.
 	fn finish(&mut self, ending: Option<Ending>, usage: Option<Usage>, drops: &mut Drops) {
-		let Some(Ending { reason }) = ending else {
+		let Some(Ending {
+			reason,
+			stop_details,
+		}) = ending
+		else {
 			return;
 		};
+		if stop_details.is_some() {
+			drops.unsupported("stop_details");
+		}
 		if let Some(StopReason::StopSequence(Some(_))) = reason {
 			drops.unsupported("stop_sequence");
 		}

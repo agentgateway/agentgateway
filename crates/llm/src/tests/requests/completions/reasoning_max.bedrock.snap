@@ -30,7 +30,10 @@ info:
       "output_config": {
         "effort": "xhigh"
       }
-    }
+    },
+    "additionalModelResponseFieldPaths": [
+      "/stop_details"
+    ]
   },
   "parsed": {
     "input_format": "Completions",

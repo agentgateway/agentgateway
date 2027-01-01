@@ -152,7 +152,10 @@ info:
           }
         }
       ]
-    }
+    },
+    "additionalModelResponseFieldPaths": [
+      "/stop_details"
+    ]
   },
   "parsed": {
     "input_format": "Messages",

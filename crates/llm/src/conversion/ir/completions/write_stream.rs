@@ -103,7 +103,14 @@ impl WriteEvents for StreamWriter {
 
 	/// If the provider sent no ending, send only `[DONE]`.
 	fn finish(&mut self, ending: Option<Ending>, usage: Option<ir::Usage>, drops: &mut Drops) {
-		if let Some(Ending { reason }) = ending {
+		if let Some(Ending {
+			reason,
+			stop_details,
+		}) = ending
+		{
+			if stop_details.is_some() {
+				drops.unsupported("stop_details");
+			}
 			if reason == Some(StopReason::SchemaEnforcementFailed) {
 				return self.end_with_error(schema_enforcement_error());
 			}

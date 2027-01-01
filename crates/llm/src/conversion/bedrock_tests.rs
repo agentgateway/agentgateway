@@ -2677,3 +2677,30 @@ fn test_responses_file_input_to_bedrock_returns_error(
 	let err = super::from_responses::translate(&req, &provider, None, None, None).unwrap_err();
 	assert!(err.to_string().contains(expected), "{err}");
 }
+
+#[rstest::rstest]
+#[case::refused(
+	json!({"stop_details": {"type": "refusal", "category": "cyber"}}),
+	json!({"type": "refusal", "category": "cyber"})
+)]
+#[case::not_named(json!({"stop_details": null}), json!(null))]
+#[case::not_returned(json!(null), json!(null))]
+fn test_messages_refusal_keeps_stop_details(
+	#[case] additional: serde_json::Value,
+	#[case] expected: serde_json::Value,
+) {
+	let bytes = Bytes::from(
+		json!({
+			"output": {"message": {"role": "assistant", "content": []}},
+			"stopReason": "content_filtered",
+			"usage": {"inputTokens": 1, "outputTokens": 0, "totalTokens": 1},
+			"additionalModelResponseFields": additional,
+		})
+		.to_string(),
+	);
+	let response =
+		super::from_messages::translate_response(&bytes, "anthropic.claude-opus-4-6-v1", None).unwrap();
+	let response: serde_json::Value = serde_json::from_slice(&response.serialize().unwrap()).unwrap();
+	assert_eq!(response["stop_reason"], "refusal");
+	assert_eq!(response["stop_details"], expected);
+}

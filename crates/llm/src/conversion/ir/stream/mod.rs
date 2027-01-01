@@ -124,6 +124,7 @@ pub enum Progress {
 pub struct Ending {
 	/// `None` means the reader saw the reply end but couldn't determine why.
 	pub reason: Option<StopReason>,
+	pub stop_details: Option<serde_json::Value>,
 }
 
 pub trait WriteEvents {

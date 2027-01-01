@@ -143,9 +143,12 @@ impl ReadEvents for StreamReader {
 			},
 			"messageStop" => {
 				if let Ok(stop) = serde_json::from_slice::<MessageStopEvent>(payload) {
-					if stop
-						.additional_model_response_fields
-						.is_some_and(|fields| !fields.is_null())
+					let mut additional = stop.additional_model_response_fields.unwrap_or_default();
+					let stop_details = bedrock::take_stop_details(&mut additional);
+					if !additional.is_null()
+						&& additional
+							.as_object()
+							.is_none_or(|fields| !fields.is_empty())
 					{
 						state.drops.unread("additionalModelResponseFields");
 					}
@@ -161,6 +164,7 @@ impl ReadEvents for StreamReader {
 							)
 							.ok()
 							.map(read_stop_reason),
+							stop_details,
 						}),
 					};
 					self.unlogged_stop_reason =

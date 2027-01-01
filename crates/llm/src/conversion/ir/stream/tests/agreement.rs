@@ -212,6 +212,7 @@ fn messages_stream_writes_as_buffered(
 	}
 	let ending = Ending {
 		reason: Some(stop_reason.clone()),
+		stop_details: None,
 	};
 	writer.finish(Some(ending), usage, &mut drops);
 	let streamed = read_message(std::str::from_utf8(writer.output()).unwrap());
@@ -224,6 +225,7 @@ fn messages_stream_writes_as_buffered(
 		usage,
 		speed: None,
 		service_tier: None,
+		stop_details: None,
 	};
 	let Ok(buffered) =
 		MessagesResponse::from_ir(reply, (ir::messages::ReplyOptions::default(), &mut drops));
@@ -259,6 +261,7 @@ impl Collector {
 			usage,
 			speed,
 			service_tier,
+			stop_details: None,
 		}
 	}
 

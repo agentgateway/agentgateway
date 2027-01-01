@@ -35,6 +35,7 @@ impl ReadIntoIr<ir::Reply> for messages::MessagesResponse {
 			usage: Some(read_usage(&usage, input_audio_tokens, output_audio_tokens)),
 			speed: super::read_served_speed(usage.speed.as_ref()),
 			service_tier: usage.service_tier,
+			stop_details: None,
 		})
 	}
 }

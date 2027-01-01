@@ -1,0 +1,26 @@
+---
+source: crates/llm/src/golden_tests.rs
+description: src/tests/response/bedrock/refusal.bin
+---
+event: message_start
+data: {"type":"message_start","message":{"id":"msg_xxx","type":"message","role":"assistant","content":[],"model":"input-model","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null,"stop_details":{"type":"refusal","category":"cyber","explanation":"The request was declined."}},"usage":{"input_tokens":12,"output_tokens":0}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+
+
+{
+  "input_tokens": 12,
+  "output_tokens": 0,
+  "total_tokens": 12,
+  "finish_reasons": [
+    "content_filtered"
+  ],
+  "completion": [
+    ""
+  ]
+}

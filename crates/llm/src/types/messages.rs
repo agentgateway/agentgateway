@@ -1468,6 +1468,8 @@ pub mod typed {
 		/// Which custom stop sequence was generated, if any.
 		/// This value will be a non-null string if one of your custom stop sequences was generated.
 		pub stop_sequence: Option<String>,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub stop_details: Option<serde_json::Value>,
 		/// Billing and rate-limit usage.
 		/// Anthropic's API bills and rate-limits by token counts, as tokens represent the underlying
 		/// cost to our systems.
@@ -1498,6 +1500,7 @@ pub mod typed {
 				content: Vec::new(),
 				stop_reason: None,
 				stop_sequence: None,
+				stop_details: None,
 				usage: Usage::default(),
 				input_audio_tokens: None,
 				output_audio_tokens: None,
@@ -1636,6 +1639,8 @@ pub mod typed {
 		/// Which custom stop sequence was generated, if any.
 		/// This value will be a non-null string if one of your custom stop sequences was generated.
 		pub stop_sequence: Option<String>,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		pub stop_details: Option<serde_json::Value>,
 	}
 
 	/// Response body for the Messages API.
