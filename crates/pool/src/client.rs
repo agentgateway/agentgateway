@@ -19,7 +19,9 @@ use futures_util::future::{Either, FutureExt, TryFutureExt, select};
 use futures_util::pin_mut;
 use http::uri::Scheme;
 use hyper::body::{Body, Bytes, Frame, SizeHint};
-use hyper::header::{CONTENT_LENGTH, HOST, HeaderValue, TRAILER, TRANSFER_ENCODING};
+use hyper::header::{
+	CONTENT_LENGTH, COOKIE, HOST, HeaderMap, HeaderValue, TRAILER, TRANSFER_ENCODING,
+};
 use hyper::rt::Timer;
 use hyper::{Method, Request, Response, Uri, Version};
 use tracing::{debug, trace, warn};
@@ -234,6 +236,7 @@ where
 					.headers_mut()
 					.insert(TRANSFER_ENCODING, HeaderValue::from_static("chunked"));
 			}
+			combine_cookie_headers(req.headers_mut());
 
 			let uri = req.uri().clone();
 			req.headers_mut().entry(HOST).or_insert_with(|| {
@@ -681,6 +684,48 @@ fn get_non_default_port(uri: &Uri) -> Option<http::uri::Port<&str>> {
 		(Some(80), false) => None,
 		_ => uri.port(),
 	}
+}
+
+fn combine_cookie_headers(headers: &mut HeaderMap) {
+	let (mut combined, sensitive) = {
+		let cookies = headers.get_all(COOKIE);
+		let mut iter = cookies.iter();
+		let Some(first) = iter.next() else {
+			return;
+		};
+		let Some(second) = iter.next() else {
+			return;
+		};
+
+		let mut sensitive = first.is_sensitive() || second.is_sensitive();
+		let mut non_empty_count = usize::from(!first.is_empty()) + usize::from(!second.is_empty());
+		let mut byte_len = first.len() + second.len();
+		for v in iter {
+			sensitive |= v.is_sensitive();
+			if !v.is_empty() {
+				non_empty_count += 1;
+				byte_len += v.len();
+			}
+		}
+
+		if non_empty_count == 0 {
+			(HeaderValue::from_static(""), sensitive)
+		} else {
+			let mut buf = Vec::with_capacity(byte_len + (non_empty_count - 1) * 2);
+			for v in cookies.iter().filter(|v| !v.is_empty()) {
+				if !buf.is_empty() {
+					buf.extend_from_slice(b"; ");
+				}
+				buf.extend_from_slice(v.as_bytes());
+			}
+			let hv = HeaderValue::from_maybe_shared(Bytes::from(buf))
+				.expect("combined cookie values remain valid header bytes");
+			(hv, sensitive)
+		}
+	};
+
+	combined.set_sensitive(sensitive);
+	headers.insert(COOKIE, combined);
 }
 
 fn is_schema_secure(uri: &Uri) -> bool {
@@ -1154,5 +1199,57 @@ impl Error {
 
 	fn tx(src: hyper::Error) -> Self {
 		e!(SendRequest, src)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn combine_cookie_headers_leaves_zero_or_one_untouched() {
+		let mut headers = HeaderMap::new();
+		combine_cookie_headers(&mut headers);
+		assert!(!headers.contains_key(COOKIE));
+
+		let mut val = HeaderValue::from_static("a=1; b=2");
+		val.set_sensitive(true);
+		headers.insert(COOKIE, val);
+		combine_cookie_headers(&mut headers);
+		let all: Vec<_> = headers.get_all(COOKIE).iter().collect();
+		assert_eq!(all.len(), 1);
+		assert_eq!(all[0].as_bytes(), b"a=1; b=2");
+		assert!(all[0].is_sensitive());
+	}
+
+	#[test]
+	fn combine_cookie_headers_joins_multiple_and_preserves_bytes_and_sensitivity() {
+		let mut headers = HeaderMap::new();
+		headers.append(COOKIE, HeaderValue::from_bytes(b"a=1").unwrap());
+		headers.append(COOKIE, HeaderValue::from_static(""));
+		let mut sensitive_cookie = HeaderValue::from_bytes(b"b=\xff").unwrap();
+		sensitive_cookie.set_sensitive(true);
+		headers.append(COOKIE, sensitive_cookie);
+		headers.append(COOKIE, HeaderValue::from_bytes(b"c=3").unwrap());
+
+		combine_cookie_headers(&mut headers);
+
+		let all: Vec<_> = headers.get_all(COOKIE).iter().collect();
+		assert_eq!(all.len(), 1);
+		assert_eq!(all[0].as_bytes(), b"a=1; b=\xff; c=3");
+		assert!(all[0].is_sensitive());
+	}
+
+	#[test]
+	fn combine_cookie_headers_handles_all_empty() {
+		let mut headers = HeaderMap::new();
+		headers.append(COOKIE, HeaderValue::from_static(""));
+		headers.append(COOKIE, HeaderValue::from_static(""));
+
+		combine_cookie_headers(&mut headers);
+
+		let all: Vec<_> = headers.get_all(COOKIE).iter().collect();
+		assert_eq!(all.len(), 1);
+		assert_eq!(all[0].as_bytes(), b"");
 	}
 }
