@@ -1,10 +1,9 @@
 use agent_core::strng::{self, Strng};
 use rmcp::model::{
-	CallToolRequestMethod, CompleteRequestMethod, ConstString, GetPromptRequestMethod,
-	GetSkillRequestMethod, ListPromptsRequestMethod, ListResourceTemplatesRequestMethod,
-	ListResourcesRequestMethod, ListSkillsRequestMethod, ListToolsRequestMethod,
-	ReadResourceDirectoryRequestMethod, ReadResourceRequestMethod, SubscribeRequestMethod,
-	UnsubscribeRequestMethod,
+	CallToolRequestMethod, ConstString, GetPromptRequestMethod, GetSkillRequestMethod,
+	ListPromptsRequestMethod, ListResourceTemplatesRequestMethod, ListResourcesRequestMethod,
+	ListSkillsRequestMethod, ListToolsRequestMethod, ReadResourceDirectoryRequestMethod,
+	ReadResourceRequestMethod,
 };
 
 // Method names for the non-fanout requests that carry a mutable body. The
@@ -28,11 +27,3 @@ pub const SKILLS_GET: Strng = strng::literal!(GetSkillRequestMethod::VALUE);
 // A single-target read, but its result is a listing filtered per child like the lists above.
 pub const RESOURCES_DIRECTORY_READ: Strng =
 	strng::literal!(ReadResourceDirectoryRequestMethod::VALUE);
-
-// Single-target methods that don't run the request-phase hook yet; only the
-// response phase fires for them.
-pub const REQUEST_PHASE_UNSUPPORTED: &[&str] = &[
-	SubscribeRequestMethod::VALUE,
-	UnsubscribeRequestMethod::VALUE,
-	CompleteRequestMethod::VALUE,
-];

@@ -9639,6 +9639,131 @@ async fn mcp_guardrails_task_update_request() {
 }
 
 #[tokio::test]
+#[allow(deprecated)]
+async fn mcp_guardrails_subscribe_unsubscribe_and_complete_request() {
+	use std::sync::Mutex as StdMutex;
+
+	use protos::ext_mcp::authorization_error::Code;
+
+	use crate::test_helpers::extmcpmock::{
+		closure_mock, pass_request, pass_response, reject_request,
+	};
+
+	let seen: Arc<StdMutex<Vec<(String, String)>>> = Arc::new(StdMutex::new(Vec::new()));
+	let extmcp_mock = {
+		let seen = seen.clone();
+		closure_mock(
+			move |req| {
+				let body =
+					String::from_utf8_lossy(req.mcp_request.as_deref().unwrap_or_default()).into_owned();
+				seen
+					.lock()
+					.unwrap()
+					.push((req.method.clone(), body.clone()));
+				if body.contains("blocked") {
+					reject_request(Code::PermissionDenied, format!("blocked {}", req.method))
+				} else {
+					pass_request()
+				}
+			},
+			|_| pass_response(),
+		)
+		.spawn()
+		.await
+	};
+
+	let mock = mock_streamable_http_server(true).await;
+	let policy = guardrails_test_support::policy_with(
+		extmcp_mock.address,
+		crate::mcp::guardrails::FailureMode::FailClosed,
+		std::collections::HashMap::from([("*".to_string(), crate::mcp::guardrails::Phase::Request)]),
+		std::collections::HashMap::new(),
+	);
+	let (_bind, io) = setup_proxy_policies(&mock, true, false, vec![policy]).await;
+	let client = mcp_streamable_client(io).await;
+
+	let err = client
+		.subscribe(rmcp::model::SubscribeRequestParams::new("memo://blocked"))
+		.await
+		.expect_err("subscribe should be rejected by request-phase guardrail");
+	assert!(
+		err.to_string().contains("blocked resources/subscribe"),
+		"{err}"
+	);
+
+	client
+		.subscribe(rmcp::model::SubscribeRequestParams::new("memo://insights"))
+		.await
+		.expect("allowed subscribe should succeed");
+
+	let err = client
+		.unsubscribe(rmcp::model::UnsubscribeRequestParams::new("memo://blocked"))
+		.await
+		.expect_err("unsubscribe should be rejected by request-phase guardrail");
+	assert!(
+		err.to_string().contains("blocked resources/unsubscribe"),
+		"{err}"
+	);
+
+	client
+		.unsubscribe(rmcp::model::UnsubscribeRequestParams::new(
+			"memo://insights",
+		))
+		.await
+		.expect("allowed unsubscribe should succeed");
+
+	let err = client
+		.complete(rmcp::model::CompleteRequestParams::new(
+			rmcp::model::Reference::for_prompt("example_prompt"),
+			rmcp::model::ArgumentInfo::new("message", "blocked"),
+		))
+		.await
+		.expect_err("prompt complete should be rejected by request-phase guardrail");
+	assert!(
+		err.to_string().contains("blocked completion/complete"),
+		"{err}"
+	);
+
+	let err = client
+		.complete(rmcp::model::CompleteRequestParams::new(
+			rmcp::model::Reference::for_resource("memo://blocked"),
+			rmcp::model::ArgumentInfo::new("id", "1"),
+		))
+		.await
+		.expect_err("resource complete should be rejected by request-phase guardrail");
+	assert!(
+		err.to_string().contains("blocked completion/complete"),
+		"{err}"
+	);
+
+	let recorded = seen.lock().unwrap();
+	assert!(
+		recorded
+			.iter()
+			.any(|(m, b)| m == "resources/subscribe" && b.contains("memo://insights")),
+		"{recorded:?}"
+	);
+	assert!(
+		recorded
+			.iter()
+			.any(|(m, b)| m == "resources/unsubscribe" && b.contains("memo://insights")),
+		"{recorded:?}"
+	);
+	assert!(
+		recorded
+			.iter()
+			.any(|(m, b)| m == "completion/complete" && b.contains("example_prompt")),
+		"{recorded:?}"
+	);
+	assert!(
+		recorded
+			.iter()
+			.any(|(m, b)| m == "completion/complete" && b.contains("memo://blocked")),
+		"{recorded:?}"
+	);
+}
+
+#[tokio::test]
 async fn mcp_guardrails_mutated_request_reaches_upstream() {
 	use crate::test_helpers::extmcpmock::{
 		closure_mock, mutated_request_json, pass_request, pass_response,
