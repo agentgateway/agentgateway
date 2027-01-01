@@ -71,11 +71,11 @@ var mdLinkRe = regexp.MustCompile(`\[.*?\]\(([^)]+)\)`)
 
 func init() {
 	importSources[bedrockMantleSourceName] = func(ctx context.Context, opts importOptions) (*ModelCatalog, []string, error) {
-		// If --providers narrows to providers that exclude Bedrock, contribute nothing.
-		if len(opts.providers) > 0 && !slices.ContainsFunc(opts.providers, func(p string) bool {
+		matches := func(p string) bool {
 			gw, ok := modelsDevMapProviderID(p)
 			return ok && gw == bedrockProviderID
-		}) {
+		}
+		if (len(opts.providers) > 0 && !slices.ContainsFunc(opts.providers, matches)) || slices.ContainsFunc(opts.excludeProviders, matches) {
 			return &ModelCatalog{Providers: map[string]Provider{}}, nil, nil
 		}
 		return awsBedrockMantleFetch(ctx)
