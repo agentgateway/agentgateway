@@ -161,7 +161,9 @@ impl Session {
 					if let Some(id) = self.encode_id() {
 						self.id = id;
 					}
-					Self::handle_error(Some(RequestId::Number(0)), res, false).await?;
+					// Report handshake failures against the client's request id, not the
+					// gateway-generated initialize id 0.
+					Self::handle_error(req_id.clone(), res, false).await?;
 					// Now send the initialized notification
 					let _ = Self::handle_error(
 						None,
@@ -174,13 +176,17 @@ impl Session {
 				},
 				Some(Err(err)) => return Self::handle_error(req_id, Err(err), false).await,
 				None => {
-					// We should fan out the initialize request to all MCP servers
-					let _ = self
-						.send(
+					// We should fan out the initialize request to all MCP servers.
+					// `send` would stamp failures with the synthetic initialize id 0; keep
+					// the client's request id so the pending call can be matched.
+					let res = self
+						.send_internal(
 							ctx.clone(),
 							ClientJsonRpcMessage::request(init_request.into(), RequestId::Number(0)),
 						)
-						.await?;
+						.assert_size::<{ SEND_INTERNAL_FUTURE_SIZE }>()
+						.await;
+					let _ = Self::handle_error(req_id.clone(), res, false).await?;
 					let notification = ClientJsonRpcMessage::notification(
 						rmcp::model::InitializedNotification {
 							method: Default::default(),

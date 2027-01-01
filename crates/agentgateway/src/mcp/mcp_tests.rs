@@ -1555,6 +1555,65 @@ async fn mcp_transport_failure_without_retry_is_jsonrpc_error() {
 	);
 }
 
+/// Stateless legacy requests synthesize an upstream `initialize` with JSON-RPC id 0.
+/// If that handshake fails, the error returned to the client must still carry the
+/// client's original request id so the pending call can be matched.
+#[tokio::test]
+async fn stateless_legacy_upstream_init_failure_preserves_request_id() {
+	let addr: SocketAddr = "127.0.0.1:1".parse().unwrap();
+	let client = reqwest::Client::new();
+
+	// Fan-out initialize path (`tools/list` has no single owning target).
+	{
+		let t = setup_proxy_test("{}")
+			.unwrap()
+			.with_mcp_backend(addr, false, false)
+			.with_bind(simple_bind())
+			.with_route(basic_route(addr));
+		let io = t.serve_real_listener(BIND_KEY).await;
+		let body = serde_json::json!({
+			"jsonrpc": "2.0",
+			"id": 42,
+			"method": "tools/list",
+			"params": {}
+		});
+		let resp = mcp_json_post(&client, &format!("http://{io}/mcp"), &body)
+			.send()
+			.await
+			.unwrap();
+		let json: serde_json::Value = resp.json().await.unwrap();
+		assert_eq!(
+			json["id"], 42,
+			"fanout initialize failure must preserve the client request id, got {json}"
+		);
+	}
+
+	// Single-target initialize path (`tools/call` is routed to one backend).
+	{
+		let t = setup_proxy_test("{}")
+			.unwrap()
+			.with_mcp_backend(addr, false, false)
+			.with_bind(simple_bind())
+			.with_route(basic_route(addr));
+		let io = t.serve_real_listener(BIND_KEY).await;
+		let body = serde_json::json!({
+			"jsonrpc": "2.0",
+			"id": 7,
+			"method": "tools/call",
+			"params": {"name": "echo", "arguments": {}}
+		});
+		let resp = mcp_json_post(&client, &format!("http://{io}/mcp"), &body)
+			.send()
+			.await
+			.unwrap();
+		let json: serde_json::Value = resp.json().await.unwrap();
+		assert_eq!(
+			json["id"], 7,
+			"single-target initialize failure must preserve the client request id, got {json}"
+		);
+	}
+}
+
 #[tokio::test]
 async fn modern_client_multiplex_mixed_servers_falls_back_to_legacy_initialize() {
 	let down_addr = "127.0.0.1:1".parse().unwrap();
