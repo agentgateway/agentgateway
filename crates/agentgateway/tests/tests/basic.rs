@@ -857,3 +857,106 @@ async fn basic_tcp() {
 	let body = read_body(res.into_body()).await;
 	assert_eq!(body.method, Method::POST);
 }
+
+#[rstest::rstest]
+#[case::http1_to_http1(Version::HTTP_11, Version::HTTP_11, vec!["a=1; b=2; c=3"])]
+#[case::http2_to_http1(Version::HTTP_2, Version::HTTP_11, vec!["a=1; b=2; c=3"])]
+#[case::http2_to_http2(Version::HTTP_2, Version::HTTP_2, vec!["a=1", "b=2", "c=3"])]
+#[tokio::test]
+async fn repeated_cookie_headers_combined_for_http1_backend(
+	#[case] client_version: Version,
+	#[case] backend_version: Version,
+	#[case] expected_cookies: Vec<&str>,
+) {
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = listener.local_addr().unwrap();
+	let (tx, rx) = oneshot::channel();
+	let tx = Arc::new(StdMutex::new(Some(tx)));
+	let server = tokio::spawn(async move {
+		let (stream, _) = listener.accept().await.unwrap();
+		let svc = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+			let tx = tx.clone();
+			async move {
+				let cookies: Vec<String> = req
+					.headers()
+					.get_all(header::COOKIE)
+					.iter()
+					.map(|v| v.to_str().unwrap().to_owned())
+					.collect();
+				tx.lock().unwrap().take().unwrap().send(cookies).unwrap();
+				Ok::<_, Infallible>(hyper::Response::new(Body::empty()))
+			}
+		});
+		hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
+			.serve_connection(TokioIo::new(stream), svc)
+			.await
+			.unwrap();
+	});
+
+	let t = setup_proxy_test("{}")
+		.unwrap()
+		.with_raw_backend(BackendWithPolicies {
+			backend: Backend::Opaque(
+				ResourceName::new(strng::format!("{}", addr), "".into()),
+				Target::Address(addr),
+			),
+			inline_policies: vec![BackendTrafficPolicy::HTTP(backend::HTTP {
+				version: Some(backend_version),
+				..Default::default()
+			})],
+		})
+		.with_bind(simple_bind())
+		.with_route(basic_route(addr));
+
+	let io = if client_version == Version::HTTP_2 {
+		t.serve_http2(BIND_KEY)
+	} else {
+		t.serve_http(BIND_KEY)
+	};
+
+	let res = RequestBuilder::new(Method::GET, "http://lo/")
+		.version(client_version)
+		.header(header::COOKIE, "a=1")
+		.header(header::COOKIE, "b=2")
+		.header(header::COOKIE, "c=3")
+		.send(io)
+		.await
+		.unwrap();
+	assert_eq!(res.status(), 200);
+
+	let received = rx.await.unwrap();
+	server.abort();
+	assert_eq!(received, expected_cookies);
+}
+
+#[tokio::test]
+async fn repeated_cookie_headers_combined_on_wire_with_case_preserve() {
+	let (backend_addr, captured_request) = raw_header_backend().await;
+	let mut t = setup_proxy_test("{}")
+		.unwrap()
+		.with_backend(backend_addr)
+		.with_bind(simple_bind())
+		.with_route(basic_route(backend_addr));
+	t.attach_frontend_policy(json!({
+		"http": {
+			"http1HeaderCase": "preserve",
+		},
+	}))
+	.await;
+
+	let mut io = t.serve(BIND_KEY);
+	io.write_all(
+		b"GET / HTTP/1.1\r\nHost: lo\r\nCookie: a=1\r\nCookie: b=2\r\nConnection: close\r\n\r\n",
+	)
+	.await
+	.unwrap();
+
+	let captured_request = tokio::time::timeout(Duration::from_secs(5), captured_request)
+		.await
+		.unwrap()
+		.unwrap();
+	assert!(
+		captured_request.contains("\r\nCookie: a=1; b=2\r\n"),
+		"expected combined Cookie header on wire:\n{captured_request}"
+	);
+}
