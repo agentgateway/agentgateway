@@ -2,11 +2,46 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func TestBedrockSourceProviderFilter(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tt := range []struct {
+		name  string
+		opts  importOptions
+		fetch bool
+	}{
+		{"excluded", importOptions{excludeProviders: []string{"amazon-bedrock"}}, false},
+		{"excluded and requested", importOptions{
+			providers:        []string{"amazon-bedrock"},
+			excludeProviders: []string{"amazon-bedrock"},
+		}, false},
+		{"other provider", importOptions{providers: []string{"openai"}}, false},
+		{"other exclusion", importOptions{excludeProviders: []string{"openai"}}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cat, warnings, err := importSources[bedrockMantleSourceName](ctx, tt.opts)
+			if tt.fetch {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("expected fetch to observe canceled context, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cat.Providers) != 0 || len(warnings) != 0 {
+				t.Fatalf("got providers %v, warnings %v", cat.Providers, warnings)
+			}
+		})
+	}
+}
 
 func TestParseMDAvailabilityReturnsServedCardHrefs(t *testing.T) {
 	// Column layout: name | bedrock-runtime | bedrock-mantle
