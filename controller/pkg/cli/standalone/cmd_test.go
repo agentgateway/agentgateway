@@ -7,9 +7,50 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
+
+func TestAnalyticsInterval(t *testing.T) {
+	c := &client{
+		address: "file://",
+		http: &http.Client{Transport: http.NewFileTransportFS(fstest.MapFS{
+			"api/logs/analytics/summary": {Data: []byte(`{"buckets":[
+				{"start":"2026-04-10T12:34:05Z","requests":1},
+				{"start":"2026-04-10T12:34:20Z","requests":2}
+			]}`)},
+		})},
+	}
+
+	t.Run("sub-minute buckets", func(t *testing.T) {
+		var out bytes.Buffer
+		cmd := analyticsCommand(c)
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"--interval", "15s"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		for _, second := range []int{5, 20} {
+			start := time.Date(2026, time.April, 10, 12, 34, second, 0, time.UTC)
+			if !strings.Contains(out.String(), start.Local().Format(time.DateTime)) {
+				t.Errorf("missing bucket for %v in %q", start, out.String())
+			}
+		}
+	})
+
+	for _, interval := range []string{"-1s", "500ms", "1.5s"} {
+		t.Run(interval, func(t *testing.T) {
+			cmd := analyticsCommand(c)
+			cmd.SetArgs([]string{"--interval", interval})
+			cmd.SilenceErrors = true
+			if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--interval") {
+				t.Fatalf("expected --interval error, got %v", err)
+			}
+		})
+	}
+}
 
 func TestGetResourceSource(t *testing.T) {
 	c := &client{

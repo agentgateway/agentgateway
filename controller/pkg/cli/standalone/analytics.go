@@ -118,13 +118,16 @@ Histograms show lower_bound=count for each group and interval. Use --distributio
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if interval < 0 || interval%time.Second != 0 {
+				return fmt.Errorf("--interval must be a non-negative whole number of seconds")
+			}
 			from := time.Now().Add(-since)
 			body := map[string]any{
 				"timeRange": map[string]any{"from": from.UTC().Format(time.RFC3339)},
 				"filters":   filters,
 			}
 			if interval > 0 {
-				body["bucketSeconds"] = int64(interval.Seconds())
+				body["bucketSeconds"] = int64(interval / time.Second)
 			} else {
 				body["bucketCount"] = 1
 			}
@@ -191,7 +194,7 @@ Histograms show lower_bound=count for each group and interval. Use --distributio
 				if interval > 0 {
 					start := r.Start
 					if t, err := time.Parse(time.RFC3339Nano, r.Start); err == nil {
-						start = t.Local().Format("2006-01-02 15:04")
+						start = t.Local().Format(time.DateTime)
 					}
 					cells = append(cells, start)
 				}
