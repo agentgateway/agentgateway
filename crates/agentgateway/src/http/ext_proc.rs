@@ -1364,6 +1364,7 @@ impl ExtProcInstance {
 								Some(processing_response::Response::ImmediateResponse(_))
 							) {
 								trace!("got immediate response during request body streaming");
+								let _ = tx_chunk.send(Err(Error::NoMoreResponses)).await;
 								return;
 							}
 							let response = handle_response_for_request_mutation(

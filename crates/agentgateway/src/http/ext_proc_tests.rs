@@ -5635,15 +5635,35 @@ mod body_streaming_and_trailers {
 
 	#[tokio::test]
 	async fn full_duplex_stream_error_aborts_request_body() {
-		assert_stream_error_aborts_body(BodyStreamDirection::Request).await;
+		assert_body_aborted(
+			BodyStreamDirection::Request,
+			Err(Status::unavailable("processor failed")),
+		)
+		.await;
 	}
 
 	#[tokio::test]
 	async fn full_duplex_stream_error_aborts_response_body() {
-		assert_stream_error_aborts_body(BodyStreamDirection::Response).await;
+		assert_body_aborted(
+			BodyStreamDirection::Response,
+			Err(Status::unavailable("processor failed")),
+		)
+		.await;
 	}
 
-	async fn assert_stream_error_aborts_body(direction: BodyStreamDirection) {
+	#[tokio::test]
+	async fn full_duplex_immediate_response_aborts_request_body() {
+		assert_body_aborted(
+			BodyStreamDirection::Request,
+			immediate_response(evicted_immediate_response()),
+		)
+		.await;
+	}
+
+	async fn assert_body_aborted(
+		direction: BodyStreamDirection,
+		message: Result<ProcessingResponse, Status>,
+	) {
 		struct Processor(mpsc::UnboundedSender<Sender<Result<ProcessingResponse, Status>>>);
 
 		#[async_trait::async_trait]
@@ -5684,10 +5704,7 @@ mod body_streaming_and_trailers {
 		let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
 		assert_eq!(first, "prefix");
 		let sender = rx.recv().await.unwrap();
-		sender
-			.send(Err(Status::unavailable("processor failed")))
-			.await
-			.unwrap();
+		sender.send(message).await.unwrap();
 		let next = tokio::time::timeout(Duration::from_secs(5), body.frame())
 			.await
 			.unwrap();
