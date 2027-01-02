@@ -71,6 +71,9 @@ backends:
       - ai:
           transformations:
             model: "llmRequest.model.stripPrefix(\"anthropic/\")"
+          finalTransformations:
+            max_tokens: "1024"
+            temperature: "0.5"
           promptCaching:
             cacheSystem: true
             cacheMessages: true

@@ -524,6 +524,9 @@ pub struct LocalLLMProviderDefaults {
 	/// CEL expressions that compute request payload fields, overriding existing values.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	transformation: Option<HashMap<String, Arc<cel::Expression>>>,
+	/// CEL expressions that compute request payload fields after conversion to the provider format, overriding existing values.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	final_transformation: Option<HashMap<String, Arc<cel::Expression>>>,
 	/// CEL expressions that modify the HTTP request (headers, metadata, etc) to the LLM provider.
 	/// Unlike `transformation`, which sets fields in the LLM request payload, this operates on the HTTP request itself.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1145,6 +1148,10 @@ impl LocalLLMModels {
 			self.overrides = merge_optional_maps(defaults.overrides, self.overrides.take());
 			self.transformation =
 				merge_optional_maps(defaults.transformation, self.transformation.take());
+			self.final_transformation = merge_optional_maps(
+				defaults.final_transformation,
+				self.final_transformation.take(),
+			);
 			self.request_transformation = self
 				.request_transformation
 				.take()

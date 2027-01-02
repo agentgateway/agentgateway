@@ -6123,6 +6123,7 @@
 |`llm.providers[].defaults.overrides`|object|Request payload fields to set, overriding any existing values in the request.|
 |`llm.providers[].defaults.overrides.*`|any||
 |`llm.providers[].defaults.transformation`|object|CEL expressions that compute request payload fields, overriding existing values.|
+|`llm.providers[].defaults.finalTransformation`|object|CEL expressions that compute request payload fields after conversion to the provider format, overriding existing values.|
 |`llm.providers[].defaults.requestTransformation`|object|CEL expressions that modify the HTTP request (headers, metadata, etc) to the LLM provider.<br>Unlike `transformation`, which sets fields in the LLM request payload, this operates on the HTTP request itself.|
 |`llm.providers[].defaults.requestTransformation.add`|object|Headers to append using CEL expressions for values.|
 |`llm.providers[].defaults.requestTransformation.set`|object|Headers to set using CEL expressions for values.|
