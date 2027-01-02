@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, anyhow};
 use google_cloud_auth::credentials::{self, AccessTokenCredentials};
@@ -21,6 +22,111 @@ use crate::{apply, const_string, ser_redact};
 
 const_string!(IdToken = "idToken");
 const_string!(AccessToken = "accessToken");
+
+// google-cloud-auth's TokenCache tracks token expiry with tokio::time::Instant
+// (CLOCK_MONOTONIC on Linux), which does not advance while the host is suspended.
+// When wall-clock time moves ahead of monotonic time by at least this threshold,
+// we bump the epoch and rebuild cached credential handles so the next request
+// fetches a fresh token instead of sending an expired one.
+const CLOCK_DRIFT_THRESHOLD: Duration = Duration::from_secs(5);
+
+struct ClockEpoch {
+	wall: SystemTime,
+	mono: Instant,
+	epoch: u64,
+}
+
+impl ClockEpoch {
+	fn new(wall: SystemTime, mono: Instant) -> Self {
+		Self {
+			wall,
+			mono,
+			epoch: 0,
+		}
+	}
+
+	fn current(&mut self, wall: SystemTime, mono: Instant) -> u64 {
+		let mono_elapsed = mono.saturating_duration_since(self.mono);
+		match wall.duration_since(self.wall) {
+			Ok(wall_elapsed) if wall_elapsed.saturating_sub(mono_elapsed) >= CLOCK_DRIFT_THRESHOLD => {
+				self.epoch = self.epoch.wrapping_add(1);
+				self.wall = wall;
+				self.mono = mono;
+			},
+			Ok(wall_elapsed) if wall_elapsed >= mono_elapsed => {},
+			_ => {
+				self.wall = wall;
+				self.mono = mono;
+			},
+		}
+		self.epoch
+	}
+}
+
+static CLOCK_EPOCH: Lazy<Mutex<ClockEpoch>> =
+	Lazy::new(|| Mutex::new(ClockEpoch::new(SystemTime::now(), Instant::now())));
+
+fn current_clock_epoch() -> u64 {
+	CLOCK_EPOCH
+		.lock()
+		.unwrap_or_else(|e| e.into_inner())
+		.current(SystemTime::now(), Instant::now())
+}
+
+struct EpochCache<T>(Mutex<Option<(u64, Arc<T>)>>);
+
+impl<T> EpochCache<T> {
+	const fn new() -> Self {
+		Self(Mutex::new(None))
+	}
+
+	fn with_value(epoch: u64, value: T) -> Self {
+		Self(Mutex::new(Some((epoch, Arc::new(value)))))
+	}
+
+	fn get_or_try_init(
+		&self,
+		epoch: u64,
+		init: impl FnOnce() -> anyhow::Result<T>,
+	) -> anyhow::Result<Arc<T>> {
+		let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+		if let Some((cached_epoch, value)) = guard.as_ref()
+			&& *cached_epoch == epoch
+		{
+			return Ok(value.clone());
+		}
+		let value = Arc::new(init()?);
+		*guard = Some((epoch, value.clone()));
+		Ok(value)
+	}
+}
+
+struct EpochMap<V>(Mutex<(u64, HashMap<String, Arc<V>>)>);
+
+impl<V> EpochMap<V> {
+	fn new(epoch: u64) -> Self {
+		Self(Mutex::new((epoch, HashMap::new())))
+	}
+
+	fn get_or_try_insert(
+		&self,
+		epoch: u64,
+		key: &str,
+		init: impl FnOnce() -> anyhow::Result<V>,
+	) -> anyhow::Result<Arc<V>> {
+		let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+		if guard.0 != epoch {
+			guard.1.clear();
+			guard.0 = epoch;
+		}
+		if let Some(value) = guard.1.get(key) {
+			return Ok(value.clone());
+		}
+		let value = Arc::new(init()?);
+		guard.1.insert(key.to_string(), value.clone());
+		Ok(value)
+	}
+}
 
 #[apply(schema!)]
 #[serde(untagged)]
@@ -90,11 +196,11 @@ pub struct GcpCredential {
 #[derive(Clone)]
 enum GcpCredentialState {
 	Valid {
-		access_token: Option<AccessTokenCredentials>,
+		access_token: Option<Arc<EpochCache<AccessTokenCredentials>>>,
 		raw: SecretString,
 		credential_type: GcpCredentialType,
-		id_tokens: Arc<Mutex<HashMap<String, Arc<credentials::idtoken::IDTokenCredentials>>>>,
-		gdch_tokens: Arc<Mutex<HashMap<String, Arc<credentials::AccessTokenCredentials>>>>,
+		id_tokens: Arc<EpochMap<credentials::idtoken::IDTokenCredentials>>,
+		gdch_tokens: Arc<EpochMap<credentials::AccessTokenCredentials>>,
 	},
 	Invalid {
 		reason: String,
@@ -105,17 +211,21 @@ impl GcpCredential {
 	pub(crate) fn new(raw: SecretString) -> anyhow::Result<Self> {
 		let json = parse_credential_json(&raw)?;
 		let credential_type = GcpCredentialType::from_json(&json)?;
+		let epoch = current_clock_epoch();
 		let access_token = match credential_type {
 			GcpCredentialType::GdchServiceAccount => None,
-			GcpCredentialType::Other => Some(build_access_token_credentials(json)?),
+			GcpCredentialType::Other => Some(Arc::new(EpochCache::with_value(
+				epoch,
+				build_access_token_credentials(json)?,
+			))),
 		};
 		Ok(Self {
 			state: GcpCredentialState::Valid {
 				access_token,
 				raw,
 				credential_type,
-				id_tokens: Default::default(),
-				gdch_tokens: Default::default(),
+				id_tokens: Arc::new(EpochMap::new(epoch)),
+				gdch_tokens: Arc::new(EpochMap::new(epoch)),
 			},
 		})
 	}
@@ -179,20 +289,14 @@ impl std::fmt::Debug for GcpCredential {
 	}
 }
 
-static CREDS: Lazy<anyhow::Result<credentials::AccessTokenCredentials>> = Lazy::new(|| {
-	credentials::Builder::default()
-		.build_access_token_credentials()
-		.map_err(Into::into)
-});
+static CREDS: EpochCache<credentials::AccessTokenCredentials> = EpochCache::new();
 
-fn creds() -> anyhow::Result<&'static credentials::AccessTokenCredentials> {
-	match CREDS.as_ref() {
-		Ok(creds) => Ok(creds),
-		Err(e) => {
-			let msg = format!("Failed to initialize credentials: {}", e);
-			Err(anyhow::anyhow!(msg))
-		},
-	}
+fn creds(epoch: u64) -> anyhow::Result<Arc<credentials::AccessTokenCredentials>> {
+	CREDS.get_or_try_init(epoch, || {
+		credentials::Builder::default()
+			.build_access_token_credentials()
+			.map_err(|e| anyhow!("Failed to initialize credentials: {e}"))
+	})
 }
 
 fn parse_credential_json(credential: &SecretString) -> anyhow::Result<Value> {
@@ -243,14 +347,20 @@ fn build_access_token_credentials(json: Value) -> anyhow::Result<AccessTokenCred
 	}
 }
 
-async fn explicit_access_token(credential: &GcpCredential) -> anyhow::Result<String> {
-	let GcpCredentialState::Valid { access_token, .. } = &credential.state else {
+async fn explicit_access_token(credential: &GcpCredential, epoch: u64) -> anyhow::Result<String> {
+	let GcpCredentialState::Valid {
+		access_token, raw, ..
+	} = &credential.state
+	else {
 		anyhow::bail!("GCP credential configuration is invalid");
 	};
-	let access_token = access_token.as_ref().ok_or_else(|| {
+	let access_token_cache = access_token.as_ref().ok_or_else(|| {
 		anyhow!("GCP gdch_service_account credentials require idToken auth with an audience")
 	})?;
-	let token = access_token.access_token().await?;
+	let creds = access_token_cache.get_or_try_init(epoch, || {
+		build_access_token_credentials(parse_credential_json(raw)?)
+	})?;
+	let token = creds.access_token().await?;
 	Ok(token.token)
 }
 
@@ -260,24 +370,23 @@ enum IdTokenBuilder {
 	Other,
 }
 
-static ID_TOKEN_BUILDER: Lazy<anyhow::Result<IdTokenBuilder>> =
-	Lazy::new(|| match adc::adc_credential_type()? {
+static ID_TOKEN_BUILDER: EpochCache<IdTokenBuilder> = EpochCache::new();
+
+fn id_token_builder(epoch: u64) -> anyhow::Result<Arc<IdTokenBuilder>> {
+	ID_TOKEN_BUILDER.get_or_try_init(epoch, || match adc::adc_credential_type()? {
 		adc::AdcCredentialType::AuthorizedUser(adc) => Ok(IdTokenBuilder::UserAccount(
 			credentials::idtoken::user_account::Builder::new(adc).build()?,
 		)),
 		adc::AdcCredentialType::GdchServiceAccount(adc) => Ok(IdTokenBuilder::GdchServiceAccount(adc)),
 		adc::AdcCredentialType::Other => Ok(IdTokenBuilder::Other),
-	});
+	})
+}
 
-#[allow(clippy::type_complexity)]
-static ID_TOKEN_CACHE: Lazy<
-	Arc<Mutex<HashMap<String, Arc<credentials::idtoken::IDTokenCredentials>>>>,
-> = Lazy::new(|| Arc::new(Mutex::new(HashMap::new())));
+static ID_TOKEN_CACHE: Lazy<EpochMap<credentials::idtoken::IDTokenCredentials>> =
+	Lazy::new(|| EpochMap::new(0));
 
-#[allow(clippy::type_complexity)]
-static GDCH_TOKEN_CACHE: Lazy<
-	Arc<Mutex<HashMap<String, Arc<credentials::AccessTokenCredentials>>>>,
-> = Lazy::new(|| Arc::new(Mutex::new(HashMap::new())));
+static GDCH_TOKEN_CACHE: Lazy<EpochMap<credentials::AccessTokenCredentials>> =
+	Lazy::new(|| EpochMap::new(0));
 
 fn build_id_token_credentials(
 	aud: &str,
@@ -301,7 +410,11 @@ fn build_id_token_credentials(
 	}
 }
 
-async fn explicit_id_token(aud: &str, credential: &GcpCredential) -> anyhow::Result<String> {
+async fn explicit_id_token(
+	aud: &str,
+	credential: &GcpCredential,
+	epoch: u64,
+) -> anyhow::Result<String> {
 	let GcpCredentialState::Valid {
 		raw,
 		credential_type,
@@ -312,40 +425,27 @@ async fn explicit_id_token(aud: &str, credential: &GcpCredential) -> anyhow::Res
 		anyhow::bail!("GCP credential configuration is invalid");
 	};
 	if *credential_type == GcpCredentialType::GdchServiceAccount {
-		return explicit_gdch_token(aud, credential).await;
+		return explicit_gdch_token(aud, credential, epoch).await;
 	}
 
-	let id_token_creds = {
-		let mut cache_guard = id_tokens.lock().unwrap();
-		if let Some(creds) = cache_guard.get(aud) {
-			creds.clone()
-		} else {
-			let creds = Arc::new(build_id_token_credentials(aud, raw)?);
-			cache_guard.insert(aud.to_string(), creds.clone());
-			creds
-		}
-	};
+	let id_token_creds =
+		id_tokens.get_or_try_insert(epoch, aud, || build_id_token_credentials(aud, raw))?;
 	Ok(id_token_creds.id_token().await?)
 }
 
-async fn explicit_gdch_token(aud: &str, credential: &GcpCredential) -> anyhow::Result<String> {
+async fn explicit_gdch_token(
+	aud: &str,
+	credential: &GcpCredential,
+	epoch: u64,
+) -> anyhow::Result<String> {
 	let GcpCredentialState::Valid {
 		raw, gdch_tokens, ..
 	} = &credential.state
 	else {
 		anyhow::bail!("GCP credential configuration is invalid");
 	};
-	let access_token_creds = {
-		let mut cache_guard = gdch_tokens.lock().unwrap();
-		if let Some(creds) = cache_guard.get(aud) {
-			creds.clone()
-		} else {
-			let creds = Arc::new(build_gdch_access_token_credentials(aud, raw)?);
-			cache_guard.insert(aud.to_string(), creds.clone());
-			creds
-		}
-	};
-
+	let access_token_creds =
+		gdch_tokens.get_or_try_insert(epoch, aud, || build_gdch_access_token_credentials(aud, raw))?;
 	let token = access_token_creds.access_token().await?;
 	Ok(token.token)
 }
@@ -360,55 +460,27 @@ fn build_gdch_access_token_credentials(
 		.map_err(anyhow::Error::from)
 }
 
-async fn fetch_id_token(aud: &str) -> anyhow::Result<String> {
-	match ID_TOKEN_BUILDER.as_ref() {
-		Ok(creds) => match creds {
-			IdTokenBuilder::UserAccount(c) => Ok(c.id_token().await?),
-			IdTokenBuilder::GdchServiceAccount(adc) => {
-				let cache = GDCH_TOKEN_CACHE.clone();
-				let access_token_creds = {
-					let mut cache_guard = cache.lock().unwrap();
-					if !cache_guard.contains_key(aud) {
-						let access_token_creds =
-							credentials::gdch::Builder::new(aud, adc.clone()).build_access_token_credentials()?;
-						let v = Arc::new(access_token_creds);
-						cache_guard.insert(aud.to_string(), v.clone());
-						v
-					} else {
-						cache_guard.get(aud).unwrap().clone()
-					}
-				};
-
-				let token = access_token_creds.access_token().await?;
-				Ok(token.token)
-			},
-			IdTokenBuilder::Other => {
-				// Check cache first, get or create the IDTokenCredentials for this audience
-				let cache = ID_TOKEN_CACHE.clone();
-				let id_token_creds = {
-					let mut cache_guard = cache.lock().unwrap();
-					// Get or create the IDTokenCredentials for this audience
-					if !cache_guard.contains_key(aud) {
-						let id_token_creds = credentials::idtoken::Builder::new(aud)
-							.with_include_email()
-							.build()?;
-						let v = Arc::new(id_token_creds);
-						cache_guard.insert(aud.to_string(), v.clone());
-						v
-					} else {
-						// Clone the Arc so we can drop the lock before awaiting
-						cache_guard.get(aud).unwrap().clone()
-					}
-				};
-
-				// IDTokenCredentials handles caching internally, so just call id_token()
-				// Lock is dropped, so we can safely await
-				Ok(id_token_creds.id_token().await?)
-			},
+async fn fetch_id_token(aud: &str, epoch: u64) -> anyhow::Result<String> {
+	let builder =
+		id_token_builder(epoch).map_err(|e| anyhow!("Failed to initialize credentials: {e}"))?;
+	match builder.as_ref() {
+		IdTokenBuilder::UserAccount(c) => Ok(c.id_token().await?),
+		IdTokenBuilder::GdchServiceAccount(adc) => {
+			let access_token_creds = GDCH_TOKEN_CACHE.get_or_try_insert(epoch, aud, || {
+				Ok(credentials::gdch::Builder::new(aud, adc.clone()).build_access_token_credentials()?)
+			})?;
+			let token = access_token_creds.access_token().await?;
+			Ok(token.token)
 		},
-		Err(e) => {
-			let msg = format!("Failed to initialize credentials: {}", e);
-			Err(anyhow::anyhow!(msg))
+		IdTokenBuilder::Other => {
+			let id_token_creds = ID_TOKEN_CACHE.get_or_try_insert(epoch, aud, || {
+				Ok(
+					credentials::idtoken::Builder::new(aud)
+						.with_include_email()
+						.build()?,
+				)
+			})?;
+			Ok(id_token_creds.id_token().await?)
 		},
 	}
 }
@@ -440,6 +512,7 @@ pub(super) async fn fetch_token(
 			"GCP credential configuration is invalid"
 		)));
 	}
+	let epoch = current_clock_epoch();
 	let token = match g {
 		GcpAuth::IdToken {
 			audience,
@@ -458,29 +531,33 @@ pub(super) async fn fetch_token(
 			match credential {
 				Some(credential) => tokio::time::timeout(
 					super::CLOUD_AUTH_TIMEOUT,
-					explicit_id_token(aud.as_ref(), credential),
+					explicit_id_token(aud.as_ref(), credential, epoch),
 				)
 				.await
 				.ctx("GCP ID token fetch timed out after 5s")
 				.map_err(BackendAuthError::credential_provider)?
 				.map_err(classify_gcp_credential_error)?,
-				None => tokio::time::timeout(super::CLOUD_AUTH_TIMEOUT, fetch_id_token(aud.as_ref()))
-					.await
-					.ctx("GCP ID token fetch timed out after 5s")
-					.map_err(BackendAuthError::credential_provider)?
-					.map_err(classify_gcp_credential_error)?,
+				None => tokio::time::timeout(
+					super::CLOUD_AUTH_TIMEOUT,
+					fetch_id_token(aud.as_ref(), epoch),
+				)
+				.await
+				.ctx("GCP ID token fetch timed out after 5s")
+				.map_err(BackendAuthError::credential_provider)?
+				.map_err(classify_gcp_credential_error)?,
 			}
 		},
 		GcpAuth::AccessToken { credential, .. } => match credential {
-			Some(credential) => {
-				tokio::time::timeout(super::CLOUD_AUTH_TIMEOUT, explicit_access_token(credential))
-					.await
-					.ctx("GCP access token fetch timed out after 5s")
-					.map_err(BackendAuthError::credential_provider)?
-					.map_err(classify_gcp_credential_error)?
-			},
+			Some(credential) => tokio::time::timeout(
+				super::CLOUD_AUTH_TIMEOUT,
+				explicit_access_token(credential, epoch),
+			)
+			.await
+			.ctx("GCP access token fetch timed out after 5s")
+			.map_err(BackendAuthError::credential_provider)?
+			.map_err(classify_gcp_credential_error)?,
 			None => {
-				let credentials = creds().map_err(BackendAuthError::local)?;
+				let credentials = creds(epoch).map_err(BackendAuthError::local)?;
 				let token = tokio::time::timeout(super::CLOUD_AUTH_TIMEOUT, credentials.access_token())
 					.await
 					.ctx("GCP access token fetch timed out after 5s")
@@ -631,6 +708,176 @@ mod tests {
 		let sanitized = sanitize_credential_error(&non_allowlisted_missing);
 		assert_eq!(sanitized, "GCP credential could not be loaded");
 		assert!(!sanitized.contains("internal_only"));
+	}
+
+	#[test]
+	fn clock_epoch_bumps_when_wall_clock_jumps_past_monotonic_clock() {
+		let wall0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+		let mono0 = Instant::now();
+		let mut tracker = ClockEpoch::new(wall0, mono0);
+
+		// Normal progress: wall and monotonic advance together.
+		assert_eq!(
+			tracker.current(
+				wall0 + Duration::from_secs(300),
+				mono0 + Duration::from_secs(300)
+			),
+			0
+		);
+
+		// Simulated 35-second suspend: wall jumps ahead while monotonic stands still.
+		let wall1 = wall0 + Duration::from_secs(300 + 35);
+		let mono1 = mono0 + Duration::from_secs(300);
+		assert_eq!(tracker.current(wall1, mono1), 1);
+
+		// Normal progress after resume keeps the new epoch.
+		assert_eq!(
+			tracker.current(
+				wall1 + Duration::from_secs(30),
+				mono1 + Duration::from_secs(30)
+			),
+			1
+		);
+	}
+
+	#[test]
+	fn clock_epoch_accumulates_short_suspends_and_reanchors_backward_steps() {
+		let wall0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+		let mono0 = Instant::now();
+		let mut tracker = ClockEpoch::new(wall0, mono0);
+
+		// Two 3-second drifts stay below threshold individually, then cross 5s together.
+		let wall1 = wall0 + Duration::from_secs(3);
+		assert_eq!(tracker.current(wall1, mono0), 0);
+		let wall2 = wall1 + Duration::from_secs(3);
+		assert_eq!(tracker.current(wall2, mono0), 1);
+
+		// Backward wall-clock step re-anchors without bumping, so a subsequent 6s suspend still triggers.
+		let wall3 = wall2 - Duration::from_secs(20);
+		assert_eq!(tracker.current(wall3, mono0), 1);
+		let wall4 = wall3 + Duration::from_secs(6);
+		assert_eq!(tracker.current(wall4, mono0), 2);
+	}
+
+	#[tokio::test]
+	async fn explicit_access_token_rebuilds_credential_on_epoch_change() {
+		use std::sync::atomic::{AtomicUsize, Ordering};
+
+		use wiremock::matchers::{method, path};
+		use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+		struct CountingTokenResponder(AtomicUsize);
+		impl Respond for CountingTokenResponder {
+			fn respond(&self, _request: &Request) -> ResponseTemplate {
+				let n = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+				ResponseTemplate::new(200).set_body_json(serde_json::json!({
+					"access_token": format!("access-token-{n}"),
+					"expires_in": 3600,
+					"token_type": "Bearer",
+				}))
+			}
+		}
+
+		let server = MockServer::start().await;
+		Mock::given(method("POST"))
+			.and(path("/token"))
+			.respond_with(CountingTokenResponder(AtomicUsize::new(0)))
+			.expect(2)
+			.mount(&server)
+			.await;
+
+		let raw = serde_json::json!({
+			"type": "authorized_user",
+			"client_id": "client-id",
+			"client_secret": "client-secret",
+			"refresh_token": "refresh-token",
+			"token_uri": format!("{}/token", server.uri()),
+		});
+		let cred = GcpCredential::new(SecretString::from(raw.to_string())).expect("valid credential");
+		let cloned = cred.clone();
+		let epoch = current_clock_epoch();
+
+		assert_eq!(
+			explicit_access_token(&cred, epoch).await.unwrap(),
+			"access-token-1"
+		);
+		assert_eq!(
+			explicit_access_token(&cloned, epoch).await.unwrap(),
+			"access-token-1"
+		);
+		assert_eq!(
+			explicit_access_token(&cloned, epoch + 1).await.unwrap(),
+			"access-token-2"
+		);
+		assert_eq!(
+			explicit_access_token(&cred, epoch + 1).await.unwrap(),
+			"access-token-2"
+		);
+	}
+
+	#[tokio::test]
+	async fn explicit_id_token_clears_audience_cache_on_epoch_change() {
+		use std::sync::atomic::{AtomicUsize, Ordering};
+
+		use wiremock::matchers::{method, path};
+		use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+		struct CountingIdTokenResponder(AtomicUsize);
+		impl Respond for CountingIdTokenResponder {
+			fn respond(&self, _request: &Request) -> ResponseTemplate {
+				let n = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+				ResponseTemplate::new(200).set_body_json(serde_json::json!({
+					"access_token": format!("access-token-{n}"),
+					"id_token": format!("id-token-{n}"),
+					"expires_in": 3600,
+					"token_type": "Bearer",
+				}))
+			}
+		}
+
+		let server = MockServer::start().await;
+		Mock::given(method("POST"))
+			.and(path("/token"))
+			.respond_with(CountingIdTokenResponder(AtomicUsize::new(0)))
+			.expect(2)
+			.mount(&server)
+			.await;
+
+		let raw = serde_json::json!({
+			"type": "authorized_user",
+			"client_id": "client-id",
+			"client_secret": "client-secret",
+			"refresh_token": "refresh-token",
+			"token_uri": format!("{}/token", server.uri()),
+		});
+		let cred = GcpCredential::new(SecretString::from(raw.to_string())).expect("valid credential");
+		let cloned = cred.clone();
+		let epoch = current_clock_epoch();
+
+		assert_eq!(
+			explicit_id_token("https://aud.example", &cred, epoch)
+				.await
+				.unwrap(),
+			"id-token-1"
+		);
+		assert_eq!(
+			explicit_id_token("https://aud.example", &cloned, epoch)
+				.await
+				.unwrap(),
+			"id-token-1"
+		);
+		assert_eq!(
+			explicit_id_token("https://aud.example", &cloned, epoch + 1)
+				.await
+				.unwrap(),
+			"id-token-2"
+		);
+		assert_eq!(
+			explicit_id_token("https://aud.example", &cred, epoch + 1)
+				.await
+				.unwrap(),
+			"id-token-2"
+		);
 	}
 }
 
