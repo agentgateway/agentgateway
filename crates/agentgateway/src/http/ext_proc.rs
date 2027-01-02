@@ -11,6 +11,7 @@ use proto::processing_response::Response;
 use protos::envoy::service::ext_proc::v3::ProtocolConfiguration;
 use serde_json::Value as JsonValue;
 use tokio::sync::mpsc::{Receiver, Sender};
+use tokio::sync::watch;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 
@@ -286,6 +287,10 @@ impl InferencePoolRouter {
 		}
 		Ok(())
 	}
+
+	pub(crate) async fn wait_for_immediate_response(&self) -> Option<http::Response> {
+		self.ext_proc.as_ref()?.wait_for_immediate_response().await
+	}
 }
 
 #[apply(schema!)]
@@ -360,6 +365,10 @@ pub struct ExtProcRequest {
 }
 
 impl ExtProcRequest {
+	pub(crate) async fn wait_for_immediate_response(&self) -> Option<http::Response> {
+		self.ext_proc.as_ref()?.wait_for_immediate_response().await
+	}
+
 	pub async fn mutate_request(&mut self, req: &mut http::Request) -> Result<(), ProxyError> {
 		let Some(ext_proc) = &mut self.ext_proc else {
 			return Ok(());
@@ -412,14 +421,8 @@ impl ExtProcRequest {
 		Ok(())
 	}
 
-	pub fn take_body_immediate_response(&self) -> Option<http::Response> {
-		self
-			.ext_proc
-			.as_ref()?
-			.request_body_immediate_response
-			.lock()
-			.unwrap()
-			.take()
+	pub fn immediate_response(&self) -> Option<http::Response> {
+		self.ext_proc.as_ref()?.immediate_response()
 	}
 }
 
@@ -428,7 +431,6 @@ impl ExtProcRequest {
 struct ExtProcInstance {
 	failure_mode: FailureMode,
 	skipped: bool,
-	request_body_immediate_response: Arc<Mutex<Option<http::Response>>>,
 	protocol_config_sent: bool,
 	mode_state: ModeStateMachine,
 	span_client: PolicyClient,
@@ -439,6 +441,7 @@ struct ExtProcInstance {
 	request_stream_polled: Option<tokio::sync::oneshot::Receiver<()>>,
 	rx_resp_for_request: Option<Receiver<ProcessingResponse>>,
 	rx_resp_for_response: Option<Receiver<ProcessingResponse>>,
+	rx_immediate_response: Option<watch::Receiver<Option<ProcessingResponse>>>,
 	cleanly_closed: Arc<AtomicBool>,
 	// Cancelled when the downstream drops while a request or response phase is awaiting the
 	// processor, resetting the gRPC stream so the processor can release any state (e.g. EPP queue slot).
@@ -449,6 +452,17 @@ struct ExtProcInstance {
 }
 
 impl ExtProcInstance {
+	fn immediate_response(&self) -> Option<http::Response> {
+		let rx = self.rx_immediate_response.as_ref()?;
+		rx.borrow().as_ref().and_then(to_immediate_response)
+	}
+
+	async fn wait_for_immediate_response(&self) -> Option<http::Response> {
+		let mut rx = self.rx_immediate_response.clone()?;
+		let response = rx.wait_for(Option::is_some).await.ok()?;
+		response.as_ref().and_then(to_immediate_response)
+	}
+
 	#[allow(clippy::too_many_arguments)]
 	fn new(
 		client: PolicyClient,
@@ -465,7 +479,6 @@ impl ExtProcInstance {
 		let chan = target.grpc_channel(client.clone());
 		Self {
 			skipped: Default::default(),
-			request_body_immediate_response: Arc::new(Mutex::new(None)),
 			failure_mode,
 			protocol_config_sent: false,
 			mode_state: processing_options.into(),
@@ -479,6 +492,7 @@ impl ExtProcInstance {
 			request_stream_polled: None,
 			rx_resp_for_request: None,
 			rx_resp_for_response: None,
+			rx_immediate_response: None,
 			cleanly_closed: Arc::new(AtomicBool::new(false)),
 			cancel: CancellationToken::new(),
 			metadata_context,
@@ -505,6 +519,7 @@ impl ExtProcInstance {
 		let cancel = self.cancel.clone();
 		let (tx_req, mut rx_req) = tokio::sync::mpsc::channel(10);
 		let (tx_resp, mut rx_resp) = tokio::sync::mpsc::channel(10);
+		let (tx_immediate_response, rx_immediate_response) = watch::channel(None);
 		// Enqueueing a ProcessingRequest does not mean we connected to the processor.
 		// Signal when the outbound path actually starts reading the gRPC request stream,
 		// so mutate_request can keep the original HTTP body untouched during setup.
@@ -540,6 +555,12 @@ impl ExtProcInstance {
 				match responses.message().await {
 					Ok(Some(item)) => {
 						trace!("received response item {item:?}");
+						if tx_immediate_response.borrow().is_some() {
+							continue;
+						}
+						if matches!(item.response, Some(Response::ImmediateResponse(_))) {
+							let _ = tx_immediate_response.send(Some(item.clone()));
+						}
 						if tx_resp.send(item).await.is_err() {
 							return;
 						}
@@ -598,6 +619,7 @@ impl ExtProcInstance {
 		self.request_stream_polled = Some(rx_polled);
 		self.rx_resp_for_request = Some(rx_resp_for_request);
 		self.rx_resp_for_response = Some(rx_resp_for_response);
+		self.rx_immediate_response = Some(rx_immediate_response);
 		Ok(())
 	}
 
@@ -1325,7 +1347,6 @@ impl ExtProcInstance {
 				if !step.eos && request_fsm.body_path != BodyPath::BufferedPartial {
 					request_fsm.enter_streaming_continuation();
 					trace!("spawn body!");
-					let immediate_response = self.request_body_immediate_response.clone();
 					let cleanly_closed = self.cleanly_closed.clone();
 					let request_trailers = request_trailers.clone();
 					// Move remaining body response handling to an async task so we can return
@@ -1338,9 +1359,9 @@ impl ExtProcInstance {
 								}
 								return;
 							};
-							if let Some(resp) = to_immediate_response(&presp) {
+							if matches!(presp.response, Some(Response::ImmediateResponse(_))) {
 								trace!("got immediate response during request body streaming");
-								*immediate_response.lock().unwrap() = Some(resp);
+								let _ = tx_chunk.send(Err(Error::NoMoreResponses)).await;
 								return;
 							}
 							let response = handle_response_for_request_mutation(
@@ -1558,7 +1579,7 @@ impl ExtProcInstance {
 		}
 		if self.cleanly_closed.load(Ordering::Relaxed) {
 			self.skipped = true;
-			return Ok((response, None));
+			return Ok((response, self.immediate_response()));
 		}
 		let response_trailers = Arc::new(Mutex::new(None));
 		let headers = resp_to_header_map(&response);
@@ -1634,7 +1655,10 @@ impl ExtProcInstance {
 				})
 				.await?;
 			if self.skipped {
-				return Ok((http::Response::from_parts(parts, body), None));
+				return Ok((
+					http::Response::from_parts(parts, body),
+					self.immediate_response(),
+				));
 			}
 			self.mark_protocol_config_sent_if(sends_protocol_config);
 		}

@@ -1645,6 +1645,68 @@ mod immediate_and_failure {
 	}
 
 	#[tokio::test]
+	async fn immediate_response_while_awaiting_upstream_cancels_upstream() {
+		let (upstream_addr, received, disconnected_rx) = spawn_stalling_http_upstream().await;
+		let ext_proc = ExtProcMock::new(move || InFlightImmediateResponseHandler {
+			upstream_received: received.clone(),
+			..Default::default()
+		})
+		.spawn()
+		.await;
+		let ext_proc_policy = json!({
+			"extProc": {
+				"host": ext_proc.address,
+				"failureMode": ext_proc::FailureMode::FailClosed,
+			},
+		});
+		let t = setup_proxy_test("{}")
+			.unwrap()
+			.with_backend(upstream_addr)
+			.with_backend(ext_proc.address)
+			.with_bind(simple_bind())
+			.with_route(basic_route(upstream_addr))
+			.attach_route_policy_builder(ext_proc_policy)
+			.await;
+		let io = t.serve_http(strng::new("bind"));
+
+		assert_eviction_cancels_upstream(io, disconnected_rx).await;
+	}
+
+	#[tokio::test]
+	async fn immediate_response_is_available_after_clean_close() {
+		let trigger = Arc::new(tokio::sync::Notify::new());
+		let received = trigger.clone();
+		let processor = ExtProcMock::new(move || InFlightImmediateResponseHandler {
+			upstream_received: received.clone(),
+			close_after_evict: true,
+			..Default::default()
+		})
+		.spawn()
+		.await;
+		let mut ext_proc = build_ext_proc_request_for_test(processor.address, Default::default());
+		let mut req = http::Request::new(Body::from("request"));
+
+		tokio::time::timeout(Duration::from_secs(5), async {
+			ext_proc.mutate_request(&mut req).await.unwrap();
+			trigger.notify_one();
+			let instance = ext_proc.ext_proc.as_ref().unwrap();
+			while !instance.cleanly_closed.load(Ordering::Relaxed) {
+				tokio::task::yield_now().await;
+			}
+
+			assert_evicted_response(ext_proc.wait_for_immediate_response().await.unwrap()).await;
+			let mut resp = http::Response::new(Body::from("ok"));
+			let err = ext_proc.mutate_response(&mut resp, None).await.unwrap_err();
+			let crate::proxy::ProxyError::DirectResponse { response, .. } = err else {
+				panic!("expected DirectResponse, got {err:?}");
+			};
+			assert_evicted_response(response.into_response()).await;
+		})
+		.await
+		.unwrap();
+	}
+
+	#[tokio::test]
 	async fn immediate_response_response_body_phase_returns_direct_response() {
 		let mock = body_mock(b"upstream-response").await;
 		let processing_options = json!({
@@ -2412,7 +2474,7 @@ const STANDALONE_SERVICE_NAME: &str = "model-service.default.svc.cluster.local";
 const STANDALONE_SERVICE_REF: &str = "default/model-service.default.svc.cluster.local";
 const STANDALONE_SERVICE_PORT: u16 = 8000;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct StandaloneInferenceRouter {
 	/// Raw value the mock EPP returns in the x-gateway-destination-endpoint header.
 	target: Option<String>,
@@ -2671,6 +2733,132 @@ impl Handler for ImmediateResponseInferenceRouter {
 	}
 }
 
+const EVICTION_REQUEST_BODY: &[u8] = br#"{"model":"test"}"#;
+
+async fn spawn_stalling_http_upstream() -> (
+	SocketAddr,
+	Arc<tokio::sync::Notify>,
+	tokio::sync::oneshot::Receiver<()>,
+) {
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = listener.local_addr().unwrap();
+	let received = Arc::new(tokio::sync::Notify::new());
+	let received_for_conn = received.clone();
+	let (disconnected_tx, disconnected_rx) = tokio::sync::oneshot::channel();
+	tokio::spawn(async move {
+		let (stream, _) = listener.accept().await.unwrap();
+		let _ = hyper::server::conn::http1::Builder::new()
+			.serve_connection(
+				hyper_util::rt::TokioIo::new(stream),
+				hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+					let received_for_service = received_for_conn.clone();
+					async move {
+						let body = req.into_body().collect().await.unwrap().to_bytes();
+						assert_eq!(body.as_ref(), EVICTION_REQUEST_BODY);
+						received_for_service.notify_one();
+						std::future::pending::<Result<http::Response, Infallible>>().await
+					}
+				}),
+			)
+			.await;
+		let _ = disconnected_tx.send(());
+	});
+	(addr, received, disconnected_rx)
+}
+
+async fn assert_eviction_cancels_upstream(
+	io: Client<MemoryConnector, Body>,
+	disconnected_rx: tokio::sync::oneshot::Receiver<()>,
+) {
+	let res = tokio::time::timeout(
+		Duration::from_secs(5),
+		send_request_body(io, Method::POST, "http://lo", EVICTION_REQUEST_BODY),
+	)
+	.await
+	.expect("in-flight ImmediateResponse should interrupt upstream wait");
+	assert_evicted_response(res).await;
+	tokio::time::timeout(Duration::from_secs(5), disconnected_rx)
+		.await
+		.expect("upstream connection should close after ImmediateResponse")
+		.expect("upstream task should report disconnect");
+}
+
+async fn assert_evicted_response(res: http::Response) {
+	assert_eq!(res.status(), 429);
+	assert_eq!(
+		res
+			.headers()
+			.get("x-llm-d-request-dropped-reason")
+			.and_then(|v| v.to_str().ok()),
+		Some("evicted"),
+	);
+	let body = tokio::time::timeout(Duration::from_secs(5), read_body_raw(res.into_body()))
+		.await
+		.expect("evicted response body should finish promptly");
+	assert_eq!(body.as_ref(), b"evicted");
+}
+
+fn evicted_immediate_response() -> proto::ImmediateResponse {
+	proto::ImmediateResponse {
+		status: Some(proto::HttpStatus { code: 429 }),
+		body: "evicted".to_string(),
+		headers: Some(HeaderMutation {
+			set_headers: vec![HeaderValueOption {
+				header: Some(HeaderValue {
+					key: "x-llm-d-request-dropped-reason".to_string(),
+					value: "evicted".to_string(),
+					raw_value: Vec::new(),
+				}),
+				append: Some(false),
+				..Default::default()
+			}],
+			remove_headers: vec![],
+		}),
+		grpc_status: None,
+		details: "".to_string(),
+	}
+}
+
+#[derive(Default)]
+struct InFlightImmediateResponseHandler {
+	router: StandaloneInferenceRouter,
+	upstream_received: Arc<tokio::sync::Notify>,
+	close_after_evict: bool,
+	evicted: bool,
+}
+
+#[async_trait::async_trait]
+impl Handler for InFlightImmediateResponseHandler {
+	async fn handle_request_headers(
+		&mut self,
+		headers: &HttpHeaders,
+		sender: &Sender<Result<ProcessingResponse, Status>>,
+	) -> Result<(), Status> {
+		self.router.handle_request_headers(headers, sender).await
+	}
+
+	async fn handle_request_body(
+		&mut self,
+		body: &proto::HttpBody,
+		sender: &Sender<Result<ProcessingResponse, Status>>,
+	) -> Result<(), Status> {
+		self.router.handle_request_body(body, sender).await?;
+		if body.end_of_stream {
+			self.upstream_received.notified().await;
+			sender
+				.send(immediate_response(evicted_immediate_response()))
+				.await
+				.unwrap();
+			self.evicted = true;
+		}
+		Ok(())
+	}
+
+	fn close_stream(&self) -> bool {
+		self.evicted && self.close_after_evict
+	}
+}
+
 async fn setup_inference_routing_mock(
 	target: Option<String>,
 	request_headers_seen: Arc<AtomicUsize>,
@@ -2829,6 +3017,30 @@ mod standalone_inference_routing {
 			1,
 			"the upstream is called before the EPP replaces its response",
 		);
+	}
+
+	#[tokio::test]
+	async fn standalone_inference_routing_in_flight_immediate_response_cancels_upstream() {
+		let (upstream_addr, received, disconnected_rx) = spawn_stalling_http_upstream().await;
+		let target = upstream_addr.to_string();
+		let request_headers_seen = Arc::new(AtomicUsize::new(0));
+		let request_headers_seen_mock = request_headers_seen.clone();
+		let (_ext_proc, _bind, io) = setup_inference_routing_with(
+			move || InFlightImmediateResponseHandler {
+				router: StandaloneInferenceRouter::new(
+					Some(target.clone()),
+					request_headers_seen_mock.clone(),
+				),
+				upstream_received: received.clone(),
+				close_after_evict: true,
+				evicted: false,
+			},
+			Some("passthrough"),
+		)
+		.await;
+
+		assert_eviction_cancels_upstream(io, disconnected_rx).await;
+		assert_eq!(request_headers_seen.load(Ordering::SeqCst), 1);
 	}
 
 	#[tokio::test]
@@ -5309,15 +5521,35 @@ mod body_streaming_and_trailers {
 
 	#[tokio::test]
 	async fn full_duplex_stream_error_aborts_request_body() {
-		assert_stream_error_aborts_body(BodyStreamDirection::Request).await;
+		assert_body_aborted(
+			BodyStreamDirection::Request,
+			Err(Status::unavailable("processor failed")),
+		)
+		.await;
 	}
 
 	#[tokio::test]
 	async fn full_duplex_stream_error_aborts_response_body() {
-		assert_stream_error_aborts_body(BodyStreamDirection::Response).await;
+		assert_body_aborted(
+			BodyStreamDirection::Response,
+			Err(Status::unavailable("processor failed")),
+		)
+		.await;
 	}
 
-	async fn assert_stream_error_aborts_body(direction: BodyStreamDirection) {
+	#[tokio::test]
+	async fn full_duplex_immediate_response_aborts_request_body() {
+		assert_body_aborted(
+			BodyStreamDirection::Request,
+			immediate_response(evicted_immediate_response()),
+		)
+		.await;
+	}
+
+	async fn assert_body_aborted(
+		direction: BodyStreamDirection,
+		message: Result<ProcessingResponse, Status>,
+	) {
 		struct Processor(mpsc::UnboundedSender<Sender<Result<ProcessingResponse, Status>>>);
 
 		#[async_trait::async_trait]
@@ -5358,10 +5590,7 @@ mod body_streaming_and_trailers {
 		let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
 		assert_eq!(first, "prefix");
 		let sender = rx.recv().await.unwrap();
-		sender
-			.send(Err(Status::unavailable("processor failed")))
-			.await
-			.unwrap();
+		sender.send(message).await.unwrap();
 		let next = tokio::time::timeout(Duration::from_secs(5), body.frame())
 			.await
 			.unwrap();
