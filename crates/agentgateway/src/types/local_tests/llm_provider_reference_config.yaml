@@ -18,6 +18,9 @@ llm:
         minTokens: 1024
       transformation:
         model: llmRequest.model.stripPrefix("anthropic/")
+      finalTransformation:
+        max_tokens: "1024"
+        temperature: "0.2"
   - name: completions-shared
     provider:
       custom:
@@ -36,6 +39,8 @@ llm:
     promptCaching:
       cacheMessages: true
       minTokens: 2048
+    finalTransformation:
+      temperature: "0.5"
   - name: example/*
     provider:
       reference: completions-shared
