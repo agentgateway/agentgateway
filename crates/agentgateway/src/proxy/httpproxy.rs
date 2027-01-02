@@ -1709,20 +1709,10 @@ impl HTTPProxy {
 				.map(Arc::new);
 		}
 
-		let call_result = match call_result {
-			Ok(Err(
-				e @ ProxyError::DirectResponse {
-					reason: ProxyResponseReason::ExtProc,
-					..
-				},
-			)) => return Err(e),
-			other => other,
-		};
-
 		// If ext_proc returned an ImmediateResponse during the request body phase, it stored
 		// the response and dropped the body channel.  Return it regardless of whether the
 		// upstream call succeeded (with empty body) or failed (body parse error).
-		if let Some(resp) = response_policies.take_ext_proc_body_immediate_response() {
+		if let Some(resp) = response_policies.ext_proc_immediate_response() {
 			return Err(ProxyError::direct_response_from(
 				ProxyResponseReason::ExtProc,
 				resp,
@@ -3109,7 +3099,6 @@ async fn wait_for_immediate_response(
 	policies: &ResponsePolicies,
 ) -> Option<Response> {
 	tokio::select! {
-		biased;
 		Some(resp) = async { inference?.wait_for_immediate_response().await } => Some(resp),
 		Some(resp) = async { policies.ext_proc.as_ref()?.wait_for_immediate_response().await } => Some(resp),
 		Some(resp) = async { policies.gateway_ext_proc.as_ref()?.wait_for_immediate_response().await } => Some(resp),
@@ -3507,17 +3496,10 @@ async fn send_backend_call(
 	});
 	let resp = tokio::select! {
 		biased;
-
-		Some(evict_resp) = wait_for_immediate_response(
-			maybe_inference.as_deref(),
-			response_policies,
-		) => {
-			Err(ProxyError::direct_response_from(
-				ProxyResponseReason::ExtProc,
-				evict_resp,
-			))
-		}
-		resp = upstream.call(call) => resp
+		Some(resp) = wait_for_immediate_response(maybe_inference.as_deref(), response_policies) => {
+			Err(ProxyError::direct_response_from(ProxyResponseReason::ExtProc, resp))
+		},
+		resp = upstream.call(call) => resp,
 	};
 	if let Some(span) = span.as_deref_mut() {
 		match &resp {
@@ -5370,12 +5352,12 @@ impl ResponsePolicies {
 		&mut self.response_headers
 	}
 
-	fn take_ext_proc_body_immediate_response(&self) -> Option<http::Response> {
+	fn ext_proc_immediate_response(&self) -> Option<http::Response> {
 		for ep in [&self.ext_proc, &self.gateway_ext_proc]
 			.into_iter()
 			.flatten()
 		{
-			if let Some(resp) = ep.take_body_immediate_response() {
+			if let Some(resp) = ep.immediate_response() {
 				return Some(resp);
 			}
 		}
